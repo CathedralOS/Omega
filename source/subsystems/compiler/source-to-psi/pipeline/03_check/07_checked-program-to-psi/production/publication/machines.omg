@@ -6,7 +6,6 @@ use production/publication/place_uses.omg;
 use production/publication/crash_routes.omg;
 use production/publication/blocks.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use production/machines/machine_order.omg;
 use production/stored_views.omg as views;
 use production/machines/boolean_edges.omg;
@@ -76,35 +75,6 @@ machine translate_program(
 
 // Stage 06 checks the normalized interval. Bind it back to the
 // authored comparison before attaching that proposition to a ValueId.
-machine consistent_guarantee(
-    clause: |lowered_ir|::ScalarGuarantee,
-    interval: |lowered_ir|::EntryRange,
-    width: u16
-) -> bool {
-    transition clause {
-        |lowered_ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> {
-            let ceiling: i128 = |bits|::bit_width_mask_u64(width as u64) as i128;
-            let value: i128 = literal as i128;
-            let step: i128 = match strict {
-                true -> 1,
-                false -> 0
-            };
-            transition interval {
-                |lowered_ir|::EntryRange::Bounded { minimum, maximum } ->
-                    minimum <= maximum && width > 0 && width <= 64 && value <= ceiling && match {
-                        equal -> upper && !strict && minimum == value && maximum == value,
-                        upper -> minimum == 0 && maximum == value -% step,
-                        _ -> maximum == ceiling && minimum == value +% step
-                    },
-                _ -> false
-            }
-        },
-        |lowered_ir|::ScalarGuarantee::Pending -> false,
-        |lowered_ir|::ScalarGuarantee::Other -> false,
-        _ -> interval in |lowered_ir|::EntryRange::Unrestricted
-    }
-}
-
 machine translate_machines(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -291,9 +261,6 @@ machine translate_machines(
                                                         final_state.error_code != |publisher|::CANONICAL_PUB_OK -> final_state.error_code,
                                                         !emitted_contract.ok || (emitted_contract.ensure_count as u64) >= initial_state.next_obligation_id ->
                                                             |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
-                                                        emitted_contract.use_legacy_guarantee && (!consistent_guarantee(program.guarantees[machine_slot], program.result_ranges[machine_slot], return_scalar_type.width) || verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0 || return_is_unit || return_scalar_type.signed || declared_mask != 0 || program.residual_ensures[machine_slot]) ->
-                                                            |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
-
                                                         first_extension > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS ->
                                                             |publisher|::CANONICAL_PUB_CAPACITY,
                                                         first_order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER || order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER - first_order || first_storage > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS || places > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS - first_storage ->
@@ -303,25 +270,6 @@ machine translate_machines(
                                                         (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
                                                             |publisher|::CANONICAL_PUB_INVALID_CFG,
                                                         _ -> {
-                                                            match emitted_contract.use_legacy_guarantee {
-                                                                true ->
-                                                                    match program.guarantees[machine_slot] {
-                                                                        |lowered_ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> {
-                                                                            |canonical_publish|::record_guarantee(
-                                                                                @mutable workspace.input,
-                                                                                destination,
-                                                                                declared_result_id,
-                                                                                return_scalar_type.width,
-                                                                                strict,
-                                                                                upper,
-                                                                                equal,
-                                                                                literal
-                                                                            );
-                                                                        },
-                                                                        _ -> {}
-                                                                    },
-                                                                false -> {}
-                                                            };
                                                             workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                 package_key: |storage|::declaration_key(name_result, custody.package_key),
                                                                 nested: name_result.nested,

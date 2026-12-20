@@ -8,7 +8,6 @@ and `PSIOEVD\0` evidence header, then wraps them in a `PSIART\0\0` v4 envelope
 using the existing Omega wire and codec encoders.
 */
 
-use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use publication/program_interfaces.omg as interfaces;
@@ -557,27 +556,6 @@ const BLOCK_SECTION_BEHAVIOR: u8 = 1u8;
 const BLOCK_SECTION_FORMATIONS: u8 = 2u8;
 const BLOCK_SECTION_BODY: u8 = 3u8;
 
-public machine record_guarantee(
-    input: @mutable CanonicalPublishInput,
-    slot: u64,
-    id: u64,
-    width: u16,
-    strict: bool,
-    upper: bool,
-    equal: bool,
-    literal: u64
-)
-    requires slot < CANONICAL_MAX_MACHINES {
-    input.guarantees[slot] = |bounds|::UnsignedBound {
-        value_id: id,
-        width: width,
-        strict: strict,
-        literal_first: !upper,
-        equal: equal,
-        literal: literal
-    };
-}
-
 public machine push_contract_require(
     input: @mutable CanonicalPublishInput,
     prop: |evidence|::ScalarContractProp
@@ -612,7 +590,6 @@ public data CanonicalPublishInput {
     candidate_count: u64;
     candidates: [|candidates|::Candidate; |candidates|::CAPACITY];
     recursion: |recursive_calls|::Scope;
-    guarantees: [|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES];
     interfaces: |interfaces|::ProgramInterfaces;
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
@@ -726,7 +703,7 @@ public machine callee_has_wire_ensures(
     let slot: u64 = |contract_checks|::find_machine_index_by_id(input, callee_id, 0);
     transition slot < input.machine_count && slot < input.machines.length {
         false -> false,
-        true -> input.machines[slot].contract_ensure_count > 0 || |contract_checks|::has_result_bound(input, slot, input.machines[slot].result.id)
+        true -> input.machines[slot].contract_ensure_count > 0
     }
 }
 
@@ -870,7 +847,6 @@ public machine reset_publish_input(
     input.interfaces.entry_count = 0;
     input.interfaces.provider_count = 0;
     input.candidate_count = 0;
-    input.guarantees = zero_value::<[|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES]>();
     input.machine_count = 0u64;
     |scalar|::reset_blocks(@mutable input.blocks);
     input.param_count = 0u64;

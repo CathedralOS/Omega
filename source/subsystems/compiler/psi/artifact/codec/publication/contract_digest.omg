@@ -1,4 +1,5 @@
-use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
+use {psi_types_portable_propositions}/integer_comparisons.omg as comparison;
+use integer_evidence.omg as evidence;
 use publication/side_table_contract.omg as side_table;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
@@ -165,9 +166,52 @@ machine compute_contract_digest(
     }
 }
 
+machine operand(
+    id: u64,
+    literal: i128
+) -> |comparison|::IntegerTerm {
+    match id == 0 {
+        true -> |comparison|::IntegerTerm::Literal { value: literal },
+        false -> |comparison|::IntegerTerm::Value { id: id }
+    }
+}
+
+machine commit_clauses(
+    enc: @mutable |digest|::DomainDigestEncoder,
+    props: @[|evidence|::ScalarContractProp],
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count {
+    transition {
+        count == 0 -> true,
+        first >= props.length -> false,
+        _ -> {
+            let prop: |evidence|::ScalarContractProp = |evidence|::canonical_contract_prop(props[first]);
+            let relation: |comparison|::Relation = match {
+                prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL -> |comparison|::Relation::Equal,
+                prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN -> |comparison|::Relation::LessThan,
+                _ -> |comparison|::Relation::LessOrEqual
+            };
+            let clause: |comparison|::Comparison = |comparison|::Comparison {
+                width: prop.carrier.width,
+                signed: prop.carrier.signed,
+                relation: relation,
+                left: operand(prop.left_value_id, prop.left_literal),
+                right: operand(prop.right_value_id, prop.right_literal)
+            };
+            transition (prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL)
+                    && |comparison|::hash_proposition_for_commitment(enc, clause) {
+                false -> false,
+                true -> commit_clauses(enc, props, first + 1, count - 1)
+            }
+        }
+    }
+}
+
 // Match declaration_contract_commitment in the Rust declaration producer.
 // The scalar profile has relevant runtime formals, optional unconditional
-// Trap/Abort crash routes, service rows and an optional result bound.
+// Trap/Abort crash routes, service rows and scalar requirements and guarantees.
 // Commit the same interned identities used in the declaration.
 machine scalar_contract_digest(
     input: @|canon|::CanonicalPublishInput,
@@ -211,10 +255,11 @@ machine scalar_contract_digest(
         }
     };
     let typed: bool = callable_ok && formals_ok && commit_identity(scratch, scratch.result_type_idx[index], @mutable enc);
-    |digest|::dde_len(@mutable enc, 0); // requires
-    let normal: |bounds|::UnsignedBound = input.guarantees[index];
-    transition typed && (normal.value_id == 0 || (normal.value_id == spec.result.id && normal.width == spec.result.scalar_type.width && !spec.result.scalar_type.signed
-            && |bounds|::hash_proposition_for_commitment(@mutable enc, normal))) {
+    // Rust hashes the requirement count followed by the ordered premises and
+    // guarantees. There is no second length prefix for the guarantees.
+    |digest|::dde_len(@mutable enc, spec.contract_require_count as u64);
+    transition typed && commit_clauses(@mutable enc, @input.contract_requires[..], spec.first_contract_require as u64, spec.contract_require_count as u64)
+            && commit_clauses(@mutable enc, @input.contract_ensures[..], spec.first_contract_ensure as u64, spec.contract_ensure_count as u64) {
         true -> {
             let has_trap: bool = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
             let has_abort: bool = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;

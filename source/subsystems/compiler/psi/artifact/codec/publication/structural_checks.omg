@@ -1,4 +1,4 @@
-use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
+use integer_evidence.omg as evidence;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -505,27 +505,28 @@ machine validate_machine_structural_spec(
 // check every incoming argument, including arms the caller never takes.
 // Source jumps carry one scalar and branches carry none. Each demanded
 // block therefore feeds only one target. Slot zero denotes the returns.
-machine valid_literal_guarantee(
+machine prove_unsigned_return_paths(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
-    bound: |bounds|::UnsignedBound
+    prop: |evidence|::ScalarContractProp
 ) -> bool {
+    // The general contract checker already validated the carrier and result
+    // operand. This walk also handles jumps forwarding a block parameter.
     transition {
-        bound.value_id == 0 -> bound.width == 0 && bound.literal == 0 && !bound.literal_first && !bound.strict && !bound.equal,
-        bound.width == 0 || bound.width > 64 || spec.block_ext_count != 0 -> false,
-        spec.result.id != bound.value_id || !|scalar|::same_type(spec.result.scalar_type, |scalar|::unsigned_type(bound.width)) -> false,
+        spec.block_ext_count != 0 || prop.carrier.signed || prop.carrier.width == 0 || prop.carrier.width > 64 -> false,
+        prop.left_value_id != 0 && prop.right_value_id != 0 -> false,
         spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
         _ -> {
             mutable targets: [u64; 513];
             targets[0] = 0;
-            prove(input, spec, bound, @mutable targets[..], 0, 1)
+            prove(input, spec, prop, @mutable targets[..], 0, 1)
         }
     }
 
     machine prove(
         input: @|canon|::CanonicalPublishInput,
         spec: |canon|::PublishedMachineSpec,
-        bound: |bounds|::UnsignedBound,
+        prop: |evidence|::ScalarContractProp,
         targets: @mutable [u64],
         current: u64,
         count: u64
@@ -539,10 +540,10 @@ machine valid_literal_guarantee(
             true -> true,
             false -> {
                 let target: u64 = targets[current];
-                let next: u64 = incoming(input, spec, bound, target, targets, count, 0, false);
+                let next: u64 = incoming(input, spec, prop, target, targets, count, 0, false);
                 transition {
                     next < count || next > targets.length -> false,
-                    _ -> prove(input, spec, bound, targets, current + 1, next)
+                    _ -> prove(input, spec, prop, targets, current + 1, next)
                 }
             }
         }
@@ -551,7 +552,7 @@ machine valid_literal_guarantee(
     machine incoming(
         input: @|canon|::CanonicalPublishInput,
         spec: |canon|::PublishedMachineSpec,
-        bound: |bounds|::UnsignedBound,
+        prop: |evidence|::ScalarContractProp,
         target: u64,
         targets: @mutable [u64],
         count: u64,
@@ -590,8 +591,8 @@ machine valid_literal_guarantee(
                     _ -> false
                 };
                 transition {
-                    !required -> incoming(input, spec, bound, target, targets, count, index + 1, found),
-                    value == 0 || value == bound.value_id -> 0,
+                    !required -> incoming(input, spec, prop, target, targets, count, index + 1, found),
+                    value == 0 || value == spec.result.id -> 0,
                     row.param_count == 1 && row.first_param < input.blocks.param_count && row.first_param < input.blocks.params.length && input.blocks.params[row.first_param].id == value -> {
                         transition row.id != 0 && row.id != spec.entry_block && count < targets.length && |scalar|::same_type(
                                 input.blocks.params[row.first_param].scalar_type,
@@ -599,13 +600,13 @@ machine valid_literal_guarantee(
                             ) {
                             true -> {
                                 targets[count] = row.id;
-                                incoming(input, spec, bound, target, targets, count + 1, index + 1, true)
+                                incoming(input, spec, prop, target, targets, count + 1, index + 1, true)
                             },
                             false -> 0
                         }
                     },
-                    literal(input, bound, row, value, row.op_count) || (!bound.equal && !bound.literal_first && proved_unsigned_upper(input, bound.literal, bound.strict, row, value, row.op_count, bound.width)) ->
-                        incoming(input, spec, bound, target, targets, count, index + 1, true),
+                    literal(input, prop, row, value, row.op_count) || (prop.relation_tag != |evidence|::SCALAR_PROP_EQUAL && prop.right_value_id == 0 && prop.right_literal >= 0 && prop.right_literal <= 18446744073709551615i128 && proved_unsigned_upper(input, prop.right_literal as u64, prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN, row, value, row.op_count, prop.carrier.width)) ->
+                        incoming(input, spec, prop, target, targets, count, index + 1, true),
                     _ -> 0
                 }
             }
@@ -614,7 +615,7 @@ machine valid_literal_guarantee(
 
     machine literal(
         input: @|canon|::CanonicalPublishInput,
-        bound: |bounds|::UnsignedBound,
+        prop: |evidence|::ScalarContractProp,
         row: |scalar|::ScalarBlock,
         value: u64,
         remaining: u64
@@ -626,14 +627,25 @@ machine valid_literal_guarantee(
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[slot];
                 transition {
-                    op.result.id != value -> literal(input, bound, row, value, remaining - 1),
+                    op.result.id != value -> literal(input, prop, row, value, remaining - 1),
                     op.kind != |scalar|::INTEGER_CONSTANT || op.constant_high != 0 || op.obligation != 0 -> false,
-                    !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(bound.width)) -> false,
-                    bound.width < 64 && (op.constant >>((bound.width as u64) & 63u64)) != 0 -> false,
-                    bound.equal -> !bound.strict && !bound.literal_first && op.constant == bound.literal,
-                    op.constant == bound.literal -> !bound.strict,
-                    bound.literal_first -> bound.literal < op.constant,
-                    _ -> op.constant < bound.literal
+                    !|scalar|::same_type(op.result.scalar_type, prop.carrier) -> false,
+                    prop.carrier.width < 64 && (op.constant >>((prop.carrier.width as u64) & 63u64)) != 0 -> false,
+                    _ -> {
+                        let left: i128 = match prop.left_value_id == 0 {
+                            true -> prop.left_literal,
+                            false -> op.constant as i128
+                        };
+                        let right: i128 = match prop.right_value_id == 0 {
+                            true -> prop.right_literal,
+                            false -> op.constant as i128
+                        };
+                        match {
+                            prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL -> left == right,
+                            prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN -> left < right,
+                            _ -> left <= right
+                        }
+                    }
                 }
             }
         }

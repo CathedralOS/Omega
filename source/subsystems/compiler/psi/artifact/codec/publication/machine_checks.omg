@@ -5,7 +5,6 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
 use publication/contract_checks.omg;
 use publication/machine_graph.omg;
-use publication/operation_checks.omg;
 use publication/rank_checks.omg;
 use publication/structural_checks.omg;
 
@@ -182,12 +181,7 @@ machine validate_all_machines(
                 && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
                 && spec.synchronous_entry_count <= |canon|::CANONICAL_MAX_SERVICES && spec.service_reach_count <= |canon|::CANONICAL_MAX_SERVICES
                 && spec.first_ranked_component <= input.ranked_component_count && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
-            let legacy_ok: bool = |structural_checks|::valid_literal_guarantee(input, spec, input.guarantees[m_idx]) || |operation_checks|::valid_formal_guarantee(
-                input,
-                spec,
-                input.guarantees[m_idx]
-            );
-            transition ranges_ok && |contract_checks|::validate_machine_contract_clauses(input, m_idx, spec, legacy_ok) {
+            transition ranges_ok && |contract_checks|::validate_machine_contract_clauses(input, m_idx, spec) {
                 false -> false,
                 _ -> {
                     let struct_ok: bool = |structural_checks|::validate_machine_structural_spec(input, scratch, m_idx, spec);

@@ -1,0 +1,146 @@
+// Portable digest for fixed integer comparisons in declaration contracts.
+// Tags and primitive hash widths follow psi/types/structural/portable_propositions.rs.
+use portable_propositions.omg as terms;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+public data IntegerTerm [copy] {
+    case Value(id: u64);
+    case Literal(value: i128);
+}
+
+public data Relation [copy] {
+    case Equal;
+    case LessThan;
+    case LessOrEqual;
+}
+
+public data Comparison [copy] {
+    width: u16;
+    signed: bool;
+    relation: Relation;
+    left: IntegerTerm;
+    right: IntegerTerm;
+}
+
+public data PropositionDigest [copy] {
+    ok: bool;
+    bytes: [u8; 32];
+}
+
+// PortableEncoder writes tags directly. DigestHasher::write prefixes each
+// primitive emitted by Hash with the byte length of that primitive.
+machine hash_word(
+    enc: @mutable |digest|::DomainDigestEncoder,
+    word: u64
+) {
+    |digest|::dde_len(enc, 8);
+    |digest|::dde_u64(enc, word);
+}
+
+machine hash_integer_type(
+    enc: @mutable |digest|::DomainDigestEncoder,
+    comparison: Comparison
+) {
+    hash_word(enc, 0); // IntegerCarrier::Fixed
+    hash_word(
+        enc,
+        match comparison.signed {
+            true -> 0,
+            false -> 1
+        }
+    );
+    |digest|::dde_len(enc, 2);
+    |digest|::dde_u16(enc, comparison.width);
+}
+
+machine fits(
+    operand: IntegerTerm,
+    width: u64,
+    signed: bool
+) -> bool {
+    transition operand {
+        IntegerTerm::Value { id } -> id != 0,
+        IntegerTerm::Literal { value } -> {
+            let half: i128 = (1u64 << ((width -| 1u64) & 63u64)) as i128;
+            match signed {
+                true -> value >= 0i128 -% half && value < half,
+                false -> value >= 0 && value < half +% half
+            }
+        }
+    }
+}
+
+machine encode_term(
+    enc: @mutable |digest|::DomainDigestEncoder,
+    comparison: Comparison,
+    operand: IntegerTerm
+) {
+    transition operand {
+        IntegerTerm::Literal { value } -> {
+            |digest|::dde_byte(enc, |terms|::TERM_INTEGER_LITERAL);
+            hash_integer_type(enc, comparison);
+            hash_word(
+                enc,
+                match comparison.signed {
+                    true -> 0,
+                    false -> 1
+                }
+            );
+            // Rust hashes the full i128 or u128 leaf, even for narrow carriers.
+            |digest|::dde_len(enc, 16);
+            |digest|::dde_u64(enc, (value & 18446744073709551615i128) as u64);
+            |digest|::dde_u64(
+                enc,
+                match value < 0 {
+                    true -> 18446744073709551615u64,
+                    false -> 0u64
+                }
+            );
+        },
+        IntegerTerm::Value { id } -> {
+            |digest|::dde_byte(enc, 4);
+            hash_word(enc, id);
+            |digest|::dde_byte(enc, |terms|::SCALAR_INTEGER);
+            hash_integer_type(enc, comparison);
+        }
+    }
+}
+
+public machine portable_proposition_digest(
+    comparison: Comparison
+) -> PropositionDigest {
+    let width: u64 = comparison.width as u64;
+    transition {
+        width == 0 || width > 64 -> PropositionDigest { .. },
+        !fits(comparison.left, width, comparison.signed) || !fits(comparison.right, width, comparison.signed) -> PropositionDigest { .. },
+        _ -> {
+            mutable enc: |digest|::DomainDigestEncoder;
+            |digest|::dde_init(@mutable enc, "omega.psi.portable-proposition.v1\0");
+            let tag: u8 = match comparison.relation {
+                Relation::Equal -> |terms|::PROP_EQUAL,
+                Relation::LessThan -> |terms|::PROP_LESS_THAN,
+                Relation::LessOrEqual -> |terms|::PROP_LESS_OR_EQUAL
+            };
+            |digest|::dde_byte(@mutable enc, tag);
+            encode_term(@mutable enc, comparison, comparison.left);
+            encode_term(@mutable enc, comparison, comparison.right);
+            PropositionDigest { ok: true, bytes: |digest|::dde_finish(@enc) }
+        }
+    }
+}
+
+// Hash for [u8; 32] emits the array length and its bytes into Commitment.
+// An invalid proposition leaves the outer contract digest untouched.
+public machine hash_proposition_for_commitment(
+    outer: @mutable |digest|::DomainDigestEncoder,
+    comparison: Comparison
+) -> bool {
+    let encoded: PropositionDigest = portable_proposition_digest(comparison);
+    match encoded.ok {
+        false -> false,
+        true -> {
+            |digest|::dde_bytes(outer, @encoded.bytes[..]);
+            true
+        }
+    }
+}

@@ -6,6 +6,7 @@ use {psi_publication_records}/checked_program_entry.omg as cpe;
 use {psi_publication_records}/published_entry.omg as publication;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use publication/closed_module.omg as cm;
+use publication/contract_digest.omg as declaration_digest;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -9746,27 +9747,60 @@ public machine test_bitwise_mask_and_narrow_cast_guarantees(
         ..
     };
     bufs.input.machine_count = 1u64;
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, false, 255u64);
+    bufs.input.machines[0].first_contract_ensure = 0;
+    bufs.input.machines[0].contract_ensure_count = 1;
+    bufs.input.contract_ensure_count = 1;
+    bufs.input.contract_ensures[0] = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        left_value_id: 2,
+        right_literal: 255,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
     let mask_ok: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(mask_ok.ok && mask_ok.written > 35u64);
 
     // The same mask allows zero. Its upper bound cannot prove equality.
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, true, 255u64);
+    bufs.input.contract_ensures[0] = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+        left_value_id: 2,
+        right_literal: 255,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
     let mask_equal: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!mask_equal.ok && mask_equal.written == 0u64);
 
     // Negative twin 1: strict `< 255` cannot be proved from `& 255`.
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, true, true, false, 255u64);
+    bufs.input.contract_ensures[0] = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_THAN,
+        left_value_id: 2,
+        right_literal: 255,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
     let mask_strict_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!mask_strict_bad.ok && mask_strict_bad.written == 0u64);
 
     // Negative twin 2: `<= 254` cannot be proved from `& 255`.
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, false, 254u64);
+    bufs.input.contract_ensures[0] = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        left_value_id: 2,
+        right_literal: 254,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
     let mask_too_small: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!mask_too_small.ok && mask_too_small.written == 0u64);
 
     // Negative twin 3: lower bound `>= 1` cannot be proved from `& 255`.
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, false, false, 1u64);
+    bufs.input.contract_ensures[0] = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        right_value_id: 2,
+        left_literal: 1,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
     let mask_lower_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!mask_lower_bad.ok && mask_lower_bad.written == 0u64);
 
@@ -9842,12 +9876,27 @@ public machine test_bitwise_mask_and_narrow_cast_guarantees(
         ..
     };
     bufs.input.machine_count = 1u64;
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, false, 31u64);
+    bufs.input.machines[0].first_contract_ensure = 0;
+    bufs.input.machines[0].contract_ensure_count = 1;
+    bufs.input.contract_ensure_count = 1;
+    bufs.input.contract_ensures[0] = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        left_value_id: 2,
+        right_literal: 31,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
     let trunc_ok: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(trunc_ok.ok && trunc_ok.written > 35u64);
 
     // Negative twin 4: `<= 30` cannot be proved from `(val & 31u64) as u8 as u64`.
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, false, 30u64);
+    bufs.input.contract_ensures[0] = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        left_value_id: 2,
+        right_literal: 30,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
     let trunc_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!trunc_bad.ok && trunc_bad.written == 0u64);
 }
@@ -10182,6 +10231,15 @@ public machine test_conditional_requires_ensures_soundness(
     let sum_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let sum_len: u64 = sum_pub.written;
     require_ok(sum_pub.ok && sum_len > 35u64 && sum_len <= bufs.artifact.length);
+    // Vary one clause at a time with the same interned declaration identities.
+    let original: [u8; 32] = |declaration_digest|::compute_contract_digest(@bufs.input, @bufs.scratch, 0, "add");
+    bufs.input.contract_requires[0].right_literal = 49;
+    let stronger: [u8; 32] = |declaration_digest|::compute_contract_digest(@bufs.input, @bufs.scratch, 0, "add");
+    bufs.input.contract_requires[0].right_literal = 50;
+    bufs.input.contract_ensures[0].right_literal = 101;
+    let weaker: [u8; 32] = |declaration_digest|::compute_contract_digest(@bufs.input, @bufs.scratch, 0, "add");
+    bufs.input.contract_ensures[0].right_literal = 100;
+    require_ok(!|cm|::digest32_eq(@original, @stronger) && !|cm|::digest32_eq(@original, @weaker));
     let sum_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..sum_len], |cm|::default_load_limits());
     require_ok(sum_env.status == |env|::ENV_OK && sum_env.slices.marker == 4u16 && sum_env.slices.has_publication);
     let sum_sem_start: u64 = sum_env.slices.semantic_start;
@@ -10238,14 +10296,11 @@ public machine test_conditional_requires_ensures_soundness(
     bufs.input.contract_requires[1].relation_tag = |evidence|::SCALAR_PROP_EQUAL;
     bufs.input.contract_requires[2].relation_tag = |evidence|::SCALAR_PROP_EQUAL;
     bufs.input.contract_requires[3].relation_tag = |evidence|::SCALAR_PROP_EQUAL;
-    bufs.input.machines[0].contract_ensure_count = 0u32;
-    bufs.input.machines[1].first_contract_ensure = 0u32;
-    bufs.input.contract_ensure_count = 1u64;
     bufs.input.contract_ensures[0].relation_tag = |evidence|::SCALAR_PROP_EQUAL;
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 3u64, 64u16, false, true, true, 100u64);
+    bufs.input.contract_ensures[1].relation_tag = |evidence|::SCALAR_PROP_EQUAL;
     let exact_sum: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(exact_sum.ok && exact_sum.written > 35u64);
-    |canon|::record_guarantee(@mutable bufs.input, 0u64, 3u64, 64u16, false, true, true, 101u64);
+    bufs.input.contract_ensures[0].right_literal = 101;
     let wrong_sum: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!wrong_sum.ok && wrong_sum.written == 0u64);
 
