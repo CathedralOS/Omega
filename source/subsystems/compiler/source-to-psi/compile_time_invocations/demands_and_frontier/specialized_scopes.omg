@@ -1,0 +1,774 @@
+use demands.omg as demand_types;
+
+public data EntryApplicationRecord [copy] {
+    source_identity: u64;
+    application_index: u64;
+    application_valid: bool;
+    registration_operation: |demand_types|::SymbolKey;
+    closed_symbol: |demand_types|::SymbolKey;
+}
+
+public data ProductOperandRecord [copy] {
+    application: |demand_types|::SymbolKey;
+    is_valid: bool;
+    has_implementation: bool;
+    declaration: |demand_types|::SymbolKey;
+    identity_encoding: u64;
+    owner: |demand_types|::SymbolKey;
+}
+
+public data CapturedMachineApplicationRecord [copy] {
+    declaration: |demand_types|::SymbolKey;
+    identity_encoding: u64;
+    binding_lexical_owner: |demand_types|::SymbolKey;
+    member_start: u64;
+    member_count: u64;
+}
+
+public data SpecializedScopeHeader [copy] {
+    scope_count: u64;
+    entries_per_scope: u64;
+}
+
+public data SpecializedScopeOutcome [copy] {
+    valid: bool;
+    total_entry_count: u64;
+}
+
+public machine specialized_scope_header_empty(
+    entries_per_scope: u64
+) -> SpecializedScopeHeader
+    reaches none {
+    SpecializedScopeHeader { scope_count: 0u64, entries_per_scope: entries_per_scope }
+}
+
+public machine specialized_scope_entry_at(
+    header: @SpecializedScopeHeader,
+    scopes: @[|demand_types|::TargetLayoutScopeRecord],
+    entry_counts: @[u64],
+    entries: @[|demand_types|::SymbolKey],
+    scope_index: u64,
+    entry_offset: u64
+) -> |demand_types|::SymbolKey
+    reaches none {
+    match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
+        false -> |demand_types|::NO_SYMBOL_KEY,
+        true -> {
+            let entry_start: u64 = scopes[scope_index].entry_start;
+            let entry_count: u64 = entry_counts[scope_index];
+            match entry_offset < entry_count && entry_offset < header.entries_per_scope && entry_start <= entries.length {
+                false -> |demand_types|::NO_SYMBOL_KEY,
+                true ->
+                    match entry_offset < entries.length - entry_start {
+                        false -> |demand_types|::NO_SYMBOL_KEY,
+                        true -> read_entry(entries, entry_start, entry_offset)
+                    }
+            }
+        }
+    }
+
+    machine read_entry(
+        entries: @[|demand_types|::SymbolKey],
+        entry_start: u64,
+        entry_offset: u64
+    ) -> |demand_types|::SymbolKey
+        reaches none
+        requires entry_start <= entries.length
+        requires entry_offset < entries.length - entry_start {
+        let flat_index: u64 = entry_start + entry_offset;
+        entries[flat_index]
+    }
+}
+
+public machine specialized_scope_contains_entry(
+    header: @SpecializedScopeHeader,
+    scopes: @[|demand_types|::TargetLayoutScopeRecord],
+    entry_counts: @[u64],
+    entries: @[|demand_types|::SymbolKey],
+    scope_index: u64,
+    target_symbol: |demand_types|::SymbolKey
+) -> bool
+    reaches none {
+    match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
+        false -> false,
+        true -> {
+            let entry_start: u64 = scopes[scope_index].entry_start;
+            let raw_count: u64 = entry_counts[scope_index];
+            let capped_count: u64 = match raw_count <= header.entries_per_scope {
+                true -> raw_count,
+                false -> header.entries_per_scope
+            };
+            match entry_start <= entries.length {
+                false -> false,
+                true -> {
+                    let available: u64 = entries.length - entry_start;
+                    let scan_limit: u64 = match capped_count <= available {
+                        true -> capped_count,
+                        false -> available
+                    };
+                    scan(entries, entry_start, scan_limit, 0u64, target_symbol)
+                }
+            }
+        }
+    }
+
+    machine scan(
+        entries: @[|demand_types|::SymbolKey],
+        entry_start: u64,
+        entry_count: u64,
+        entry_offset: u64,
+        target_symbol: |demand_types|::SymbolKey
+    ) -> bool
+        reaches none
+        requires entry_start <= entries.length
+        requires entry_count <= entries.length - entry_start
+        requires entry_offset <= entry_count
+        terminates by entry_count - entry_offset {
+        transition entry_offset < entry_count {
+            false -> false,
+            true -> {
+                let flat_index: u64 = entry_start + entry_offset;
+                match |demand_types|::symbol_key_equals(entries[flat_index], target_symbol) {
+                    true -> true,
+                    false -> scan(entries, entry_start, entry_count, entry_offset + 1u64, target_symbol)
+                }
+            }
+        }
+    }
+}
+
+machine append_unique_scope_entry(
+    header: @SpecializedScopeHeader,
+    scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+    entry_counts: @mutable [u64],
+    entries: @mutable [|demand_types|::SymbolKey],
+    scope_index: u64,
+    symbol: |demand_types|::SymbolKey
+) -> bool
+    reaches none
+    requires scope_index < header.scope_count
+    requires scope_index < scopes.length
+    requires scope_index < entry_counts.length {
+    match specialized_scope_contains_entry(header, scopes, entry_counts, entries, scope_index, symbol) {
+        true -> true,
+        false -> {
+            let current_count: u64 = entry_counts[scope_index];
+            let entry_start: u64 = scopes[scope_index].entry_start;
+            match current_count < header.entries_per_scope && entry_start <= entries.length && current_count < entries.length - entry_start {
+                false -> false,
+                true -> {
+                    let flat_index: u64 = entry_start + current_count;
+                    entries[flat_index] = symbol;
+                    entry_counts[scope_index] = current_count + 1u64;
+                    scopes[scope_index].entry_count = current_count + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+data OperandLookup [copy] {
+    found: bool;
+    operand_index: u64;
+}
+
+machine find_product_operand(
+    product_operands: @[ProductOperandRecord],
+    application: |demand_types|::SymbolKey
+) -> OperandLookup
+    reaches none {
+    scan(product_operands, 0u64, application)
+
+    machine scan(
+        product_operands: @[ProductOperandRecord],
+        operand_index: u64,
+        application: |demand_types|::SymbolKey
+    ) -> OperandLookup
+        reaches none
+        requires operand_index <= product_operands.length
+        terminates by product_operands.length - operand_index {
+        transition operand_index < product_operands.length {
+            false -> OperandLookup { found: false, operand_index: 0u64 },
+            true ->
+                match |demand_types|::symbol_key_equals(product_operands[operand_index].application, application) {
+                    true -> OperandLookup { found: true, operand_index: operand_index },
+                    false -> scan(product_operands, operand_index + 1u64, application)
+                }
+        }
+    }
+}
+
+// Expand the scopes that contain each registration or applied provider.
+public machine extend_specialized_scopes(
+    program_identity: u64,
+    base_scopes: @[|demand_types|::TargetLayoutScopeRecord],
+    base_scope_entries: @[|demand_types|::SymbolKey],
+    provider_selections: @[|demand_types|::ProviderSelectionRecord],
+    entries: @[EntryApplicationRecord],
+    product_operands: @[ProductOperandRecord],
+    captured_applications: @[CapturedMachineApplicationRecord],
+    captured_member_instances: @[|demand_types|::SymbolKey],
+    entries_per_scope: u64,
+    output_header: @mutable SpecializedScopeHeader,
+    output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+    output_entry_counts: @mutable [u64],
+    output_entries: @mutable [|demand_types|::SymbolKey]
+) -> SpecializedScopeOutcome
+    reaches none {
+    match base_scopes.length <= output_scopes.length && base_scopes.length <= output_entry_counts.length {
+        false -> SpecializedScopeOutcome { valid: false, total_entry_count: 0u64 },
+        true -> {
+            output_header.scope_count = base_scopes.length;
+            output_header.entries_per_scope = entries_per_scope;
+            let seeded_ok: bool = seed_base_scopes(
+                base_scopes,
+                base_scope_entries,
+                entries_per_scope,
+                0u64,
+                0u64,
+                output_scopes,
+                output_entry_counts,
+                output_entries
+            );
+            match seeded_ok {
+                false -> SpecializedScopeOutcome { valid: false, total_entry_count: 0u64 },
+                true -> {
+                    let entries_ok: bool = apply_entry_applications(
+                        program_identity,
+                        entries,
+                        0u64,
+                        output_header,
+                        output_scopes,
+                        output_entry_counts,
+                        output_entries
+                    );
+                    match entries_ok {
+                        false -> SpecializedScopeOutcome { valid: false, total_entry_count: 0u64 },
+                        true -> {
+                            let captures_ok: bool = apply_provider_captures(
+                                output_header,
+                                output_scopes,
+                                output_entry_counts,
+                                output_entries,
+                                0u64,
+                                provider_selections,
+                                product_operands,
+                                captured_applications,
+                                captured_member_instances
+                            );
+                            match captures_ok {
+                                false -> SpecializedScopeOutcome { valid: false, total_entry_count: 0u64 },
+                                true -> {
+                                    let total_entries: u64 = sum_scope_entries(output_entry_counts, output_header.scope_count, 0u64, 0u64);
+                                    SpecializedScopeOutcome { valid: true, total_entry_count: total_entries }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_base_entries(
+        base_scope_entries: @[|demand_types|::SymbolKey],
+        source_start: u64,
+        source_count: u64,
+        entry_offset: u64,
+        entry_start: u64,
+        output_entries: @mutable [|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires entry_start <= output_entries.length
+        requires source_count <= output_entries.length - entry_start
+        requires entry_offset <= source_count
+        terminates by source_count - entry_offset {
+        transition entry_offset < source_count {
+            false -> true,
+            true ->
+                match source_start <= base_scope_entries.length && entry_offset < base_scope_entries.length - source_start {
+                    false -> false,
+                    true -> {
+                        let source_index: u64 = source_start + entry_offset;
+                        let flat_index: u64 = entry_start + entry_offset;
+                        output_entries[flat_index] = base_scope_entries[source_index];
+                        copy_base_entries(base_scope_entries, source_start, source_count, entry_offset + 1u64, entry_start, output_entries)
+                    }
+                }
+        }
+    }
+
+    machine seed_base_scopes(
+        base_scopes: @[|demand_types|::TargetLayoutScopeRecord],
+        base_scope_entries: @[|demand_types|::SymbolKey],
+        entries_per_scope: u64,
+        scope_index: u64,
+        next_entry_start: u64,
+        output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+        output_entry_counts: @mutable [u64],
+        output_entries: @mutable [|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires base_scopes.length <= output_scopes.length
+        requires base_scopes.length <= output_entry_counts.length
+        requires scope_index <= base_scopes.length
+        requires next_entry_start <= output_entries.length
+        terminates by base_scopes.length - scope_index {
+        transition scope_index < base_scopes.length {
+            false -> true,
+            true -> {
+                let base_scope: |demand_types|::TargetLayoutScopeRecord = base_scopes[scope_index];
+                let remaining_slots: u64 = output_entries.length - next_entry_start;
+                match base_scope.entry_count <= entries_per_scope && entries_per_scope <= remaining_slots && base_scope.entry_count <= remaining_slots {
+                    false -> false,
+                    true -> {
+                        output_scopes[scope_index] = |demand_types|::TargetLayoutScopeRecord {
+                            target_id: base_scope.target_id,
+                            checks_subject: base_scope.checks_subject,
+                            entry_start: next_entry_start,
+                            entry_count: base_scope.entry_count,
+                            provider_start: base_scope.provider_start,
+                            provider_count: base_scope.provider_count
+                        };
+                        output_entry_counts[scope_index] = base_scope.entry_count;
+                        match copy_base_entries(base_scope_entries, base_scope.entry_start, base_scope.entry_count, 0u64, next_entry_start, output_entries) {
+                            false -> false,
+                            true ->
+                                seed_base_scopes(
+                                    base_scopes,
+                                    base_scope_entries,
+                                    entries_per_scope,
+                                    scope_index + 1u64,
+                                    next_entry_start + entries_per_scope,
+                                    output_scopes,
+                                    output_entry_counts,
+                                    output_entries
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine propagate_entry_to_scopes(
+        registration_operation: |demand_types|::SymbolKey,
+        closed_symbol: |demand_types|::SymbolKey,
+        scope_index: u64,
+        output_header: @SpecializedScopeHeader,
+        output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+        output_entry_counts: @mutable [u64],
+        output_entries: @mutable [|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires output_header.scope_count <= output_scopes.length
+        requires output_header.scope_count <= output_entry_counts.length
+        requires scope_index <= output_header.scope_count
+        terminates by output_header.scope_count - scope_index {
+        transition scope_index < output_header.scope_count {
+            false -> true,
+            true ->
+                match specialized_scope_contains_entry(output_header, output_scopes, output_entry_counts, output_entries, scope_index, registration_operation) {
+                    false ->
+                        propagate_entry_to_scopes(
+                            registration_operation,
+                            closed_symbol,
+                            scope_index + 1u64,
+                            output_header,
+                            output_scopes,
+                            output_entry_counts,
+                            output_entries
+                        ),
+                    true ->
+                        match append_unique_scope_entry(output_header, output_scopes, output_entry_counts, output_entries, scope_index, closed_symbol) {
+                            false -> false,
+                            true ->
+                                propagate_entry_to_scopes(
+                                    registration_operation,
+                                    closed_symbol,
+                                    scope_index + 1u64,
+                                    output_header,
+                                    output_scopes,
+                                    output_entry_counts,
+                                    output_entries
+                                )
+                        }
+                }
+        }
+    }
+
+    machine apply_entry_applications(
+        program_identity: u64,
+        entries: @[EntryApplicationRecord],
+        entry_index: u64,
+        output_header: @SpecializedScopeHeader,
+        output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+        output_entry_counts: @mutable [u64],
+        output_entries: @mutable [|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires output_header.scope_count <= output_scopes.length
+        requires output_header.scope_count <= output_entry_counts.length
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index {
+        transition entry_index < entries.length {
+            false -> true,
+            true -> {
+                let entry: EntryApplicationRecord = entries[entry_index];
+                // Fail closed when source identity mismatches OR static application handle is invalid.
+                match entry.source_identity == program_identity && entry.application_valid {
+                    false -> false,
+                    true ->
+                        match propagate_entry_to_scopes(
+                                entry.registration_operation,
+                                entry.closed_symbol,
+                                0u64,
+                                output_header,
+                                output_scopes,
+                                output_entry_counts,
+                                output_entries
+                            ) {
+                            false -> false,
+                            true ->
+                                apply_entry_applications(
+                                    program_identity,
+                                    entries,
+                                    entry_index + 1u64,
+                                    output_header,
+                                    output_scopes,
+                                    output_entry_counts,
+                                    output_entries
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine append_captured_members(
+        output_header: @SpecializedScopeHeader,
+        output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+        output_entry_counts: @mutable [u64],
+        output_entries: @mutable [|demand_types|::SymbolKey],
+        scope_index: u64,
+        captured_member_instances: @[|demand_types|::SymbolKey],
+        member_start: u64,
+        member_count: u64,
+        member_offset: u64
+    ) -> bool
+        reaches none
+        requires scope_index < output_header.scope_count
+        requires scope_index < output_scopes.length
+        requires scope_index < output_entry_counts.length
+        requires member_offset <= member_count
+        terminates by member_count - member_offset {
+        transition member_offset < member_count {
+            false -> true,
+            true ->
+                match member_start <= captured_member_instances.length && member_offset < captured_member_instances.length - member_start {
+                    false -> false,
+                    true -> {
+                        let member_index: u64 = member_start + member_offset;
+                        match append_unique_scope_entry(
+                                output_header,
+                                output_scopes,
+                                output_entry_counts,
+                                output_entries,
+                                scope_index,
+                                captured_member_instances[member_index]
+                            ) {
+                            false -> false,
+                            true ->
+                                append_captured_members(
+                                    output_header,
+                                    output_scopes,
+                                    output_entry_counts,
+                                    output_entries,
+                                    scope_index,
+                                    captured_member_instances,
+                                    member_start,
+                                    member_count,
+                                    member_offset + 1u64
+                                )
+                        }
+                    }
+                }
+        }
+    }
+
+    machine match_captured_applications(
+        output_header: @SpecializedScopeHeader,
+        output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+        output_entry_counts: @mutable [u64],
+        output_entries: @mutable [|demand_types|::SymbolKey],
+        scope_index: u64,
+        operand: ProductOperandRecord,
+        captured_applications: @[CapturedMachineApplicationRecord],
+        capture_index: u64,
+        captured_member_instances: @[|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires scope_index < output_header.scope_count
+        requires scope_index < output_scopes.length
+        requires scope_index < output_entry_counts.length
+        requires capture_index <= captured_applications.length
+        terminates by captured_applications.length - capture_index {
+        transition capture_index < captured_applications.length {
+            false -> true,
+            true -> {
+                let capture: CapturedMachineApplicationRecord = captured_applications[capture_index];
+                // Exact 3-way match: declaration, identity_encoding, and binding lexical owner == operand.owner.
+                let matches_all_three: bool = |demand_types|::symbol_key_equals(capture.declaration, operand.declaration) && capture.identity_encoding == operand.identity_encoding
+                    && |demand_types|::symbol_key_equals(capture.binding_lexical_owner, operand.owner);
+                match matches_all_three {
+                    false ->
+                        match_captured_applications(
+                            output_header,
+                            output_scopes,
+                            output_entry_counts,
+                            output_entries,
+                            scope_index,
+                            operand,
+                            captured_applications,
+                            capture_index + 1u64,
+                            captured_member_instances
+                        ),
+                    true ->
+                        match append_captured_members(
+                                output_header,
+                                output_scopes,
+                                output_entry_counts,
+                                output_entries,
+                                scope_index,
+                                captured_member_instances,
+                                capture.member_start,
+                                capture.member_count,
+                                0u64
+                            ) {
+                            false -> false,
+                            true ->
+                                match_captured_applications(
+                                    output_header,
+                                    output_scopes,
+                                    output_entry_counts,
+                                    output_entries,
+                                    scope_index,
+                                    operand,
+                                    captured_applications,
+                                    capture_index + 1u64,
+                                    captured_member_instances
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_scope_providers(
+        output_header: @SpecializedScopeHeader,
+        output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+        output_entry_counts: @mutable [u64],
+        output_entries: @mutable [|demand_types|::SymbolKey],
+        scope_index: u64,
+        provider_selections: @[|demand_types|::ProviderSelectionRecord],
+        provider_start: u64,
+        provider_count: u64,
+        provider_offset: u64,
+        product_operands: @[ProductOperandRecord],
+        captured_applications: @[CapturedMachineApplicationRecord],
+        captured_member_instances: @[|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires scope_index < output_header.scope_count
+        requires scope_index < output_scopes.length
+        requires scope_index < output_entry_counts.length
+        requires provider_offset <= provider_count
+        terminates by provider_count - provider_offset {
+        transition provider_offset < provider_count {
+            false -> true,
+            true ->
+                match provider_start <= provider_selections.length && provider_offset < provider_selections.length - provider_start {
+                    false ->
+                        walk_scope_providers(
+                            output_header,
+                            output_scopes,
+                            output_entry_counts,
+                            output_entries,
+                            scope_index,
+                            provider_selections,
+                            provider_start,
+                            provider_count,
+                            provider_offset + 1u64,
+                            product_operands,
+                            captured_applications,
+                            captured_member_instances
+                        ),
+                    true -> {
+                        let selection_index: u64 = provider_start + provider_offset;
+                        let selection: |demand_types|::ProviderSelectionRecord = provider_selections[selection_index];
+                        match selection.provider_applied {
+                            false ->
+                                walk_scope_providers(
+                                    output_header,
+                                    output_scopes,
+                                    output_entry_counts,
+                                    output_entries,
+                                    scope_index,
+                                    provider_selections,
+                                    provider_start,
+                                    provider_count,
+                                    provider_offset + 1u64,
+                                    product_operands,
+                                    captured_applications,
+                                    captured_member_instances
+                                ),
+                            true -> {
+                                let found_operand: OperandLookup = find_product_operand(product_operands, selection.provider_application);
+                                match found_operand.found && found_operand.operand_index < product_operands.length {
+                                    false ->
+                                        walk_scope_providers(
+                                            output_header,
+                                            output_scopes,
+                                            output_entry_counts,
+                                            output_entries,
+                                            scope_index,
+                                            provider_selections,
+                                            provider_start,
+                                            provider_count,
+                                            provider_offset + 1u64,
+                                            product_operands,
+                                            captured_applications,
+                                            captured_member_instances
+                                        ),
+                                    true -> {
+                                        let operand: ProductOperandRecord = product_operands[found_operand.operand_index];
+                                        match operand.is_valid && operand.has_implementation {
+                                            false ->
+                                                walk_scope_providers(
+                                                    output_header,
+                                                    output_scopes,
+                                                    output_entry_counts,
+                                                    output_entries,
+                                                    scope_index,
+                                                    provider_selections,
+                                                    provider_start,
+                                                    provider_count,
+                                                    provider_offset + 1u64,
+                                                    product_operands,
+                                                    captured_applications,
+                                                    captured_member_instances
+                                                ),
+                                            true ->
+                                                match match_captured_applications(
+                                                        output_header,
+                                                        output_scopes,
+                                                        output_entry_counts,
+                                                        output_entries,
+                                                        scope_index,
+                                                        operand,
+                                                        captured_applications,
+                                                        0u64,
+                                                        captured_member_instances
+                                                    ) {
+                                                    false -> false,
+                                                    true ->
+                                                        walk_scope_providers(
+                                                            output_header,
+                                                            output_scopes,
+                                                            output_entry_counts,
+                                                            output_entries,
+                                                            scope_index,
+                                                            provider_selections,
+                                                            provider_start,
+                                                            provider_count,
+                                                            provider_offset + 1u64,
+                                                            product_operands,
+                                                            captured_applications,
+                                                            captured_member_instances
+                                                        )
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine apply_provider_captures(
+        output_header: @SpecializedScopeHeader,
+        output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+        output_entry_counts: @mutable [u64],
+        output_entries: @mutable [|demand_types|::SymbolKey],
+        scope_index: u64,
+        provider_selections: @[|demand_types|::ProviderSelectionRecord],
+        product_operands: @[ProductOperandRecord],
+        captured_applications: @[CapturedMachineApplicationRecord],
+        captured_member_instances: @[|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires output_header.scope_count <= output_scopes.length
+        requires output_header.scope_count <= output_entry_counts.length
+        requires scope_index <= output_header.scope_count
+        terminates by output_header.scope_count - scope_index {
+        transition scope_index < output_header.scope_count {
+            false -> true,
+            true -> {
+                let scope: |demand_types|::TargetLayoutScopeRecord = output_scopes[scope_index];
+                match walk_scope_providers(
+                        output_header,
+                        output_scopes,
+                        output_entry_counts,
+                        output_entries,
+                        scope_index,
+                        provider_selections,
+                        scope.provider_start,
+                        scope.provider_count,
+                        0u64,
+                        product_operands,
+                        captured_applications,
+                        captured_member_instances
+                    ) {
+                    false -> false,
+                    true ->
+                        apply_provider_captures(
+                            output_header,
+                            output_scopes,
+                            output_entry_counts,
+                            output_entries,
+                            scope_index + 1u64,
+                            provider_selections,
+                            product_operands,
+                            captured_applications,
+                            captured_member_instances
+                        )
+                }
+            }
+        }
+    }
+
+    machine sum_scope_entries(
+        output_entry_counts: @[u64],
+        scope_count: u64,
+        scope_index: u64,
+        running_total: u64
+    ) -> u64
+        reaches none
+        requires scope_count <= output_entry_counts.length
+        requires scope_index <= scope_count
+        terminates by scope_count - scope_index {
+        transition scope_index < scope_count {
+            false -> running_total,
+            true ->
+                sum_scope_entries(
+                    output_entry_counts,
+                    scope_count,
+                    scope_index + 1u64,
+                    |demand_types|::bounded_add_u64(running_total, output_entry_counts[scope_index])
+                )
+        }
+    }
+}

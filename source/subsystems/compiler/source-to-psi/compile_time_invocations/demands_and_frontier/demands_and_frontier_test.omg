@@ -1,10 +1,7 @@
 use demands.omg as demand_types;
 use typed_invocation.omg as invocation_lifecycle;
-use demand_order.omg as order_engine;
 use frontier.omg as frontier_engine;
-use demanded_values.omg as value_engine;
-use compile_time_invocations.omg as invocation_driver;
-use demands_and_frontier_entrypoints.omg as daf_ep;
+use specialized_scopes.omg as scopes;
 
 public trait DemandsAndFrontierTests {
     machine run()
@@ -38,28 +35,8 @@ data TestInvocationScratch {
     statements: [|invocation_lifecycle|::TransitionStatementEntry; 4];
 }
 
-data TestOrderScratch {
-    round_positions: [u32; 8];
-}
-
-data TestReachScratch {
-    source_output: [|demand_types|::SymbolKey; 16];
-    executed_output: [|demand_types|::SymbolKey; 16];
-}
-
-data TestValueScratch {
-    judgments: [|value_engine|::JudgedCallRecord; 2];
-    notes: [|value_engine|::CycleDiagnosticNote; 4];
-}
-
 data TestFrontierScratch {
     output_jobs: [|frontier_engine|::SourceJobRow; 16];
-}
-
-data TestOrchestrationScratch {
-    layout_roots_output: [|demand_types|::SymbolKey; 8];
-    non_layout_holders_output: [|demand_types|::SymbolKey; 8];
-    evaluated_inputs_output: [|invocation_driver|::EvaluatedInputEntry; 8];
 }
 
 machine assert_true(
@@ -132,66 +109,6 @@ machine demand_refusal_is_missing_source_file(
     reaches none {
     match refusal {
         |demand_types|::DemandRefusal::MissingDeclarationSourceFile -> true,
-        _ -> false
-    }
-}
-
-machine driver_refusal_is_fixed_layout_invalid(
-    refusal: |invocation_driver|::DriverRefusalTag
-) -> bool
-    reaches none {
-    match refusal {
-        |invocation_driver|::DriverRefusalTag::FixedLayoutScopeInvalid -> true,
-        _ -> false
-    }
-}
-
-machine driver_refusal_is_invocation_failed(
-    refusal: |invocation_driver|::DriverRefusalTag
-) -> bool
-    reaches none {
-    match refusal {
-        |invocation_driver|::DriverRefusalTag::CompileTimeInvocationFailed -> true,
-        _ -> false
-    }
-}
-
-machine driver_refusal_is_domain_plan_invalid(
-    refusal: |invocation_driver|::DriverRefusalTag
-) -> bool
-    reaches none {
-    match refusal {
-        |invocation_driver|::DriverRefusalTag::DomainAccessPlanInvalid -> true,
-        _ -> false
-    }
-}
-
-machine layout_dispatch_is_skip_closed(
-    dispatch: |invocation_driver|::SpecializedLayoutDispatch
-) -> bool
-    reaches none {
-    match dispatch {
-        |invocation_driver|::SpecializedLayoutDispatch::SkipNoMissingClosedStorage -> true,
-        _ -> false
-    }
-}
-
-machine layout_dispatch_is_skip_targets(
-    dispatch: |invocation_driver|::SpecializedLayoutDispatch
-) -> bool
-    reaches none {
-    match dispatch {
-        |invocation_driver|::SpecializedLayoutDispatch::SkipNoMissingTargets -> true,
-        _ -> false
-    }
-}
-
-machine layout_dispatch_is_evaluate(
-    dispatch: |invocation_driver|::SpecializedLayoutDispatch
-) -> bool
-    reaches none {
-    match dispatch {
-        |invocation_driver|::SpecializedLayoutDispatch::EvaluateMissingTargets -> true,
         _ -> false
     }
 }
@@ -543,15 +460,15 @@ public machine test_specialized_scopes_entry_and_provider_captures()
             provider_application: provider_app_symbol
         }
     ];
-    let product_operands: [|invocation_driver|::ProductOperandRecord; 1] = [|invocation_driver|::ProductOperandRecord { application: provider_app_symbol, is_valid: true, has_implementation: true, declaration: conformance_declaration, identity_encoding: 9001u64, owner: lexical_owner }];
+    let product_operands: [|scopes|::ProductOperandRecord; 1] = [|scopes|::ProductOperandRecord { application: provider_app_symbol, is_valid: true, has_implementation: true, declaration: conformance_declaration, identity_encoding: 9001u64, owner: lexical_owner }];
     let captured_members: [|demand_types|::SymbolKey; 3] = [
         captured_instance_first,
         captured_instance_second,
         captured_instance_first
     ];
-    let captured_applications: [|invocation_driver|::CapturedMachineApplicationRecord; 4] = [
+    let captured_applications: [|scopes|::CapturedMachineApplicationRecord; 4] = [
         // Exact 3-way match (includes duplicate captured_instance_first to verify deduplication).
-        |invocation_driver|::CapturedMachineApplicationRecord {
+        |scopes|::CapturedMachineApplicationRecord {
             declaration: conformance_declaration,
             identity_encoding: 9001u64,
             binding_lexical_owner: lexical_owner,
@@ -559,7 +476,7 @@ public machine test_specialized_scopes_entry_and_provider_captures()
             member_count: 3u64
         },
         // Mismatch 1: wrong declaration.
-        |invocation_driver|::CapturedMachineApplicationRecord {
+        |scopes|::CapturedMachineApplicationRecord {
             declaration: wrong_declaration,
             identity_encoding: 9001u64,
             binding_lexical_owner: lexical_owner,
@@ -567,7 +484,7 @@ public machine test_specialized_scopes_entry_and_provider_captures()
             member_count: 1u64
         },
         // Mismatch 2: wrong identity_encoding.
-        |invocation_driver|::CapturedMachineApplicationRecord {
+        |scopes|::CapturedMachineApplicationRecord {
             declaration: conformance_declaration,
             identity_encoding: 9002u64,
             binding_lexical_owner: lexical_owner,
@@ -575,7 +492,7 @@ public machine test_specialized_scopes_entry_and_provider_captures()
             member_count: 1u64
         },
         // Mismatch 3: wrong binding_lexical_owner.
-        |invocation_driver|::CapturedMachineApplicationRecord {
+        |scopes|::CapturedMachineApplicationRecord {
             declaration: conformance_declaration,
             identity_encoding: 9001u64,
             binding_lexical_owner: wrong_owner,
@@ -583,8 +500,8 @@ public machine test_specialized_scopes_entry_and_provider_captures()
             member_count: 1u64
         }
     ];
-    let entries: [|invocation_driver|::EntryApplicationRecord; 2] = [
-        |invocation_driver|::EntryApplicationRecord {
+    let entries: [|scopes|::EntryApplicationRecord; 2] = [
+        |scopes|::EntryApplicationRecord {
             source_identity: 42u64,
             application_index: 0u64,
             application_valid: true,
@@ -592,7 +509,7 @@ public machine test_specialized_scopes_entry_and_provider_captures()
             closed_symbol: closed_entry
         },
         // Duplicate closed_entry must not duplicate inside scope 0.
-        |invocation_driver|::EntryApplicationRecord {
+        |scopes|::EntryApplicationRecord {
             source_identity: 42u64,
             application_index: 1u64,
             application_valid: true,
@@ -601,8 +518,11 @@ public machine test_specialized_scopes_entry_and_provider_captures()
         }
     ];
 
-    mutable scope_table: |invocation_driver|::SpecializedScopeTable = |invocation_driver|::specialized_scope_table_empty();
-    let outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+    mutable header: |scopes|::SpecializedScopeHeader = |scopes|::specialized_scope_header_empty(4u64);
+    mutable out_scopes: [|demand_types|::TargetLayoutScopeRecord; 2];
+    mutable counts: [u64; 2];
+    mutable out_entries: [|demand_types|::SymbolKey; 8];
+    let outcome: |scopes|::SpecializedScopeOutcome = |scopes|::extend_specialized_scopes(
         42u64,
         @base_scopes[..],
         @base_scope_entries[..],
@@ -611,22 +531,26 @@ public machine test_specialized_scopes_entry_and_provider_captures()
         @product_operands[..],
         @captured_applications[..],
         @captured_members[..],
-        @mutable scope_table
+        4u64,
+        @mutable header,
+        @mutable out_scopes[..],
+        @mutable counts[..],
+        @mutable out_entries[..]
     );
-    assert_true(|invocation_driver|::driver_refusal_is_none(outcome.refusal));
+    assert_true(outcome.valid);
     // Scope 0: template_entry, closed_entry, captured_instance_first, captured_instance_second (4).
     // Scope 1: other_entry only (unapplied provider + does not contain template_entry) (1).
-    assert_true(scope_table.entry_counts[0u64] == 4u64);
-    assert_true(scope_table.entry_counts[1u64] == 1u64);
+    assert_true(counts[0u64] == 4u64);
+    assert_true(counts[1u64] == 1u64);
     assert_true(outcome.total_entry_count == 5u64);
-    assert_true(|invocation_driver|::specialized_scope_contains_entry(@scope_table, 0u64, closed_entry));
-    assert_true(|invocation_driver|::specialized_scope_contains_entry(@scope_table, 0u64, captured_instance_first));
-    assert_true(|invocation_driver|::specialized_scope_contains_entry(@scope_table, 0u64, captured_instance_second));
-    assert_true(!|invocation_driver|::specialized_scope_contains_entry(@scope_table, 1u64, closed_entry));
+    assert_true(|scopes|::specialized_scope_contains_entry(@header, @out_scopes[..], @counts[..], @out_entries[..], 0u64, closed_entry));
+    assert_true(|scopes|::specialized_scope_contains_entry(@header, @out_scopes[..], @counts[..], @out_entries[..], 0u64, captured_instance_first));
+    assert_true(|scopes|::specialized_scope_contains_entry(@header, @out_scopes[..], @counts[..], @out_entries[..], 0u64, captured_instance_second));
+    assert_true(!|scopes|::specialized_scope_contains_entry(@header, @out_scopes[..], @counts[..], @out_entries[..], 1u64, closed_entry));
 
     // Negative twin 1: mismatched source_identity -> FixedLayoutScopeInvalid.
-    let wrong_source_entries: [|invocation_driver|::EntryApplicationRecord; 1] = [|invocation_driver|::EntryApplicationRecord { source_identity: 99u64, application_index: 0u64, application_valid: true, registration_operation: template_entry, closed_symbol: closed_entry }];
-    let wrong_source_outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+    let wrong_source_entries: [|scopes|::EntryApplicationRecord; 1] = [|scopes|::EntryApplicationRecord { source_identity: 99u64, application_index: 0u64, application_valid: true, registration_operation: template_entry, closed_symbol: closed_entry }];
+    let wrong_source_outcome: |scopes|::SpecializedScopeOutcome = |scopes|::extend_specialized_scopes(
         42u64,
         @base_scopes[..],
         @base_scope_entries[..],
@@ -635,13 +559,17 @@ public machine test_specialized_scopes_entry_and_provider_captures()
         @product_operands[..],
         @captured_applications[..],
         @captured_members[..],
-        @mutable scope_table
+        4u64,
+        @mutable header,
+        @mutable out_scopes[..],
+        @mutable counts[..],
+        @mutable out_entries[..]
     );
-    assert_true(driver_refusal_is_fixed_layout_invalid(wrong_source_outcome.refusal));
+    assert_true(!wrong_source_outcome.valid);
 
     // Negative twin 2: invalid application handle -> FixedLayoutScopeInvalid.
-    let invalid_handle_entries: [|invocation_driver|::EntryApplicationRecord; 1] = [|invocation_driver|::EntryApplicationRecord { source_identity: 42u64, application_index: 0u64, application_valid: false, registration_operation: template_entry, closed_symbol: closed_entry }];
-    let invalid_handle_outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+    let invalid_handle_entries: [|scopes|::EntryApplicationRecord; 1] = [|scopes|::EntryApplicationRecord { source_identity: 42u64, application_index: 0u64, application_valid: false, registration_operation: template_entry, closed_symbol: closed_entry }];
+    let invalid_handle_outcome: |scopes|::SpecializedScopeOutcome = |scopes|::extend_specialized_scopes(
         42u64,
         @base_scopes[..],
         @base_scope_entries[..],
@@ -650,13 +578,17 @@ public machine test_specialized_scopes_entry_and_provider_captures()
         @product_operands[..],
         @captured_applications[..],
         @captured_members[..],
-        @mutable scope_table
+        4u64,
+        @mutable header,
+        @mutable out_scopes[..],
+        @mutable counts[..],
+        @mutable out_entries[..]
     );
-    assert_true(driver_refusal_is_fixed_layout_invalid(invalid_handle_outcome.refusal));
+    assert_true(!invalid_handle_outcome.valid);
 
     // Negative twin 3: only the 3 mismatched captures -> 0 captured instances added.
-    let empty_entries: [|invocation_driver|::EntryApplicationRecord; 0] = [];
-    let mismatch_only_outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+    let empty_entries: [|scopes|::EntryApplicationRecord; 0] = [];
+    let mismatch_only_outcome: |scopes|::SpecializedScopeOutcome = |scopes|::extend_specialized_scopes(
         42u64,
         @base_scopes[..],
         @base_scope_entries[..],
@@ -665,287 +597,15 @@ public machine test_specialized_scopes_entry_and_provider_captures()
         @product_operands[..],
         @captured_applications[1u64..4u64],
         @captured_members[..],
-        @mutable scope_table
+        4u64,
+        @mutable header,
+        @mutable out_scopes[..],
+        @mutable counts[..],
+        @mutable out_entries[..]
     );
-    assert_true(|invocation_driver|::driver_refusal_is_none(mismatch_only_outcome.refusal));
-    assert_true(scope_table.entry_counts[0u64] == 1u64);
-    assert_true(scope_table.entry_counts[1u64] == 1u64);
-}
-
-public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    let root_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
-    let empty_scopes: [|demand_types|::TargetLayoutScopeRecord; 0] = [];
-    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
-    let empty_selections: [|demand_types|::ProviderSelectionRecord; 0] = [];
-    let empty_entries: [|invocation_driver|::EntryApplicationRecord; 0] = [];
-    let empty_operands: [|invocation_driver|::ProductOperandRecord; 0] = [];
-    let empty_captures: [|invocation_driver|::CapturedMachineApplicationRecord; 0] = [];
-    let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
-    let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
-    let subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
-    let packages: [u64; 0] = [];
-    let empty_headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
-    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
-    let empty_realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
-    let empty_specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
-    let empty_slots: [|demand_types|::DependencySlotRow; 0] = [];
-    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
-    let empty_descriptors: [|value_engine|::DemandedValueDescriptor; 0] = [];
-    let empty_behaviors: [|value_engine|::ValueEvaluationBehavior; 0] = [];
-    let valid_roots: [|demand_types|::SymbolKey; 1] = [root_symbol];
-    let stale_roots: [|demand_types|::SymbolKey; 1] = [|demand_types|::NO_SYMBOL_KEY];
-
-    mutable settlement_log: |value_engine|::SettlementExecutionLog = |value_engine|::settlement_log_empty();
-
-    // Positive fast-exit: 0 const arguments skips settlement cleanly.
-    let zero_args_outcome: |invocation_driver|::SpecializedConstArgumentsOutcome = |invocation_driver|::evaluate_specialized_const_arguments(
-        7u64,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_entries[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_symbols[..],
-        @valid_roots[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_slots[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @empty_descriptors[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_behaviors[..],
-        1u64,
-        @mutable settlement_log
-    );
-    assert_true(|invocation_driver|::driver_refusal_is_none(zero_args_outcome.refusal));
-    assert_true(!zero_args_outcome.evaluated);
-
-    // Negative twin 1: stale root in evaluate_specialized_const_arguments -> CompileTimeInvocationFailed.
-    let stale_args_outcome: |invocation_driver|::SpecializedConstArgumentsOutcome = |invocation_driver|::evaluate_specialized_const_arguments(
-        7u64,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_entries[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_symbols[..],
-        @stale_roots[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_slots[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @empty_descriptors[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_behaviors[..],
-        1u64,
-        @mutable settlement_log
-    );
-    assert_true(driver_refusal_is_invocation_failed(stale_args_outcome.refusal));
-
-    // Layout fast-exit 1: has_missing_closed_storage == false returns SkipNoMissingClosedStorage
-    // BEFORE demand closure (even if stale_roots would fail demand closure!).
-    let empty_flags: [bool; 0] = [];
-    let skip_closed_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
-        7u64,
-        false,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_entries[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_symbols[..],
-        @stale_roots[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_slots[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @empty_descriptors[..],
-        @empty_flags[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_behaviors[..],
-        1u64,
-        @mutable settlement_log
-    );
-    assert_true(layout_dispatch_is_skip_closed(skip_closed_outcome.dispatch));
-    assert_true(|invocation_driver|::driver_refusal_is_none(skip_closed_outcome.refusal));
-
-    // Negative twin 2: identical stale_roots with has_missing_closed_storage == true maps to
-    // FixedLayoutScopeInvalid (NOT CompileTimeInvocationFailed!).
-    let stale_layouts_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
-        7u64,
-        true,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_entries[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_symbols[..],
-        @stale_roots[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_slots[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @empty_descriptors[..],
-        @empty_flags[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_behaviors[..],
-        1u64,
-        @mutable settlement_log
-    );
-    assert_true(driver_refusal_is_fixed_layout_invalid(stale_layouts_outcome.refusal));
-
-    // Layout fast-exit 2: retain_missing_targets keeps 0 layouts -> SkipNoMissingTargets.
-    let one_layout: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_LAYOUT, local_index: 0u32, holder_start: 0u32, holder_end: 1u32, root_start: 0u32, root_end: 1u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 1u64 }];
-    let one_behavior: [|value_engine|::ValueEvaluationBehavior; 1] = [|value_engine|::ValueEvaluationBehavior { has_planned_call: false, planned_call: |value_engine|::EMPTY_PLANNED_CALL, actual_call: |value_engine|::EMPTY_PLANNED_CALL, succeeds: true, entry_id: 77u64, error_code: 0u64 }];
-    let none_missing: [bool; 1] = [false];
-    let skip_targets_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
-        7u64,
-        true,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_entries[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_symbols[..],
-        @valid_roots[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_slots[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @one_layout[..],
-        @none_missing[..],
-        @valid_roots[..],
-        @valid_roots[..],
-        @empty_symbols[..],
-        @one_behavior[..],
-        1u64,
-        @mutable settlement_log
-    );
-    assert_true(layout_dispatch_is_skip_targets(skip_targets_outcome.dispatch));
-
-    // Positive: 1 missing target layout -> EvaluateMissingTargets & settled_layout_count == 1.
-    let layout_holder_symbols: [|demand_types|::SymbolKey; 1] = [make_symbol(2u32, 1u32)];
-    let one_missing: [bool; 1] = [true];
-    let evaluate_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
-        7u64,
-        true,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_entries[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_symbols[..],
-        @valid_roots[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_slots[..],
-        @empty_symbols[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @one_layout[..],
-        @one_missing[..],
-        @layout_holder_symbols[..],
-        @valid_roots[..],
-        @empty_symbols[..],
-        @one_behavior[..],
-        1u64,
-        @mutable settlement_log
-    );
-    assert_true(layout_dispatch_is_evaluate(evaluate_outcome.dispatch));
-    assert_true(evaluate_outcome.settled_layout_count == 1u64);
-    assert_true(evaluate_outcome.rounds_executed == 1u64);
+    assert_true(mismatch_only_outcome.valid);
+    assert_true(counts[0u64] == 1u64);
+    assert_true(counts[1u64] == 1u64);
 }
 
 public machine test_demands_conformance_isolation_and_supplies()
@@ -1473,770 +1133,6 @@ public machine test_typed_invocation_lifecycle_and_refusals()
         expression_span
     );
     assert_true(typed_refusal_is_duplicate_caller(duplicate_caller.refusal));
-}
-
-public machine test_demand_order_chains_generations_diamonds_and_settle_guards()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
-    let declaration_zero: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
-    let declaration_one: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
-    let declaration_two: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
-    let declaration_three: |demand_types|::SymbolKey = make_symbol(4u32, 1u32);
-    let declaration_four: |demand_types|::SymbolKey = make_symbol(5u32, 1u32);
-    let declaration_five: |demand_types|::SymbolKey = make_symbol(6u32, 1u32);
-
-    // 1. Chain 0 -> 1 -> 2, 3 free => rounds [2, 3], [1], [0], Finished.
-    let chain_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
-    let chain_holders: [|demand_types|::SymbolKey; 4] = [
-        declaration_zero,
-        declaration_one,
-        declaration_two,
-        declaration_three
-    ];
-    let chain_read_starts: [u32; 5] = [0u32, 1u32, 2u32, 2u32, 2u32];
-    let chain_reads: [|demand_types|::SymbolKey; 2] = [declaration_one, declaration_two];
-    let waits_all_true: [bool; 4] = [true, true, true, true];
-    mutable order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @chain_holder_starts[..],
-        @chain_holders[..],
-        @chain_read_starts[..],
-        @chain_reads[..],
-        @waits_all_true[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    mutable order_scratch: TestOrderScratch = TestOrderScratch { .. };
-    let first_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(first_round.kind == |order_engine|::ROUND_KIND_EVALUATE);
-    assert_true(first_round.item_count == 2u64);
-    assert_true(order_scratch.round_positions[0u64] == 2u32 && order_scratch.round_positions[1u64] == 3u32);
-    // Negative settle guards: settling 0 prematurely fails with STILL_WAITING; out-of-range fails.
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_STILL_WAITING);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 9u64) == |order_engine|::ORDER_STATUS_OUT_OF_RANGE);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 2u64) == |order_engine|::ORDER_STATUS_OK);
-    // Double settle fails with ALREADY_SETTLED.
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 2u64) == |order_engine|::ORDER_STATUS_ALREADY_SETTLED);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 3u64) == |order_engine|::ORDER_STATUS_OK);
-
-    let second_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(second_round.kind == |order_engine|::ROUND_KIND_EVALUATE);
-    assert_true(second_round.item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
-
-    let third_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(third_round.kind == |order_engine|::ROUND_KIND_EVALUATE);
-    assert_true(third_round.item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
-    let done_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(done_round.kind == |order_engine|::ROUND_KIND_FINISHED);
-
-    // 2. Generation-sensitive shared holder + duplicate reads.
-    let generation_one_holder: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
-    let generation_two_holder: |demand_types|::SymbolKey = make_symbol(3u32, 2u32);
-    let shared_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 3u32];
-    let shared_holders: [|demand_types|::SymbolKey; 3] = [
-        generation_one_holder,
-        generation_two_holder,
-        generation_one_holder
-    ];
-    let generation_one_read_starts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 2u32];
-    let generation_one_reads: [|demand_types|::SymbolKey; 2] = [generation_one_holder, generation_one_holder];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @shared_holder_starts[..],
-        @shared_holders[..],
-        @generation_one_read_starts[..],
-        @generation_one_reads[..],
-        @waits_all_true[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let bounds_generation_one: |order_engine|::NeedSliceBounds = |order_engine|::demand_order_needs_bounds(@order, 3u64);
-    assert_true(bounds_generation_one.start_offset <= 510u64 && bounds_generation_one.start_offset <= bounds_generation_one.end_offset && bounds_generation_one.end_offset <= 512u64);
-    assert_true(bounds_generation_one.end_offset - bounds_generation_one.start_offset == 2u64);
-    let first_need_slot: u64 = bounds_generation_one.start_offset;
-    assert_true(order.needs[first_need_slot] == 0u32);
-    assert_true(order.needs[first_need_slot + 1u64] == 2u32);
-
-    // Negative twin: reading (3, 2) matches ONLY value 1.
-    let generation_two_read_starts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 1u32];
-    let generation_two_reads: [|demand_types|::SymbolKey; 1] = [generation_two_holder];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @shared_holder_starts[..],
-        @shared_holders[..],
-        @generation_two_read_starts[..],
-        @generation_two_reads[..],
-        @waits_all_true[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let bounds_generation_two: |order_engine|::NeedSliceBounds = |order_engine|::demand_order_needs_bounds(@order, 3u64);
-    assert_true(bounds_generation_two.start_offset < 512u64 && bounds_generation_two.start_offset <= bounds_generation_two.end_offset && bounds_generation_two.end_offset <= 512u64);
-    assert_true(bounds_generation_two.end_offset - bounds_generation_two.start_offset == 1u64);
-    assert_true(order.needs[bounds_generation_two.start_offset] == 1u32);
-
-    // 3. Diamond DAG + multi-holder deduplication + unheld declaration -> [3], [0, 1], [2], Finished.
-    let diamond_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 5u32];
-    let diamond_holders: [|demand_types|::SymbolKey; 5] = [
-        declaration_zero,
-        declaration_one,
-        declaration_two,
-        declaration_three,
-        declaration_four
-    ];
-    let diamond_read_starts: [u32; 5] = [0u32, 2u32, 4u32, 7u32, 7u32];
-    let diamond_reads: [|demand_types|::SymbolKey; 7] = [
-        declaration_three,
-        declaration_four,
-        declaration_three,
-        declaration_four,
-        declaration_zero,
-        declaration_one,
-        declaration_five
-    ];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @diamond_holder_starts[..],
-        @diamond_holders[..],
-        @diamond_read_starts[..],
-        @diamond_reads[..],
-        @waits_all_true[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let diamond_first: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(diamond_first.item_count == 1u64 && order_scratch.round_positions[0u64] == 3u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 3u64) == |order_engine|::ORDER_STATUS_OK);
-    let diamond_second: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(diamond_second.item_count == 2u64 && order_scratch.round_positions[0u64] == 0u32 && order_scratch.round_positions[1u64] == 1u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
-    let diamond_third: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(diamond_third.item_count == 1u64 && order_scratch.round_positions[0u64] == 2u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 2u64) == |order_engine|::ORDER_STATUS_OK);
-    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
-}
-
-public machine test_demand_order_cycles_self_wait_rotation_and_suppression()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
-    let declaration_zero: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
-    let declaration_one: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
-    let declaration_two: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
-    let declaration_three: |demand_types|::SymbolKey = make_symbol(4u32, 1u32);
-    mutable order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
-    mutable order_scratch: TestOrderScratch = TestOrderScratch { .. };
-
-    // 1. Stem 0 -> 1 <-> 2, 3 free => round [3], then NoFirstStep([1, 2]) (stem 0 stripped).
-    let four_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
-    let four_holders: [|demand_types|::SymbolKey; 4] = [
-        declaration_zero,
-        declaration_one,
-        declaration_two,
-        declaration_three
-    ];
-    let stem_read_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 3u32];
-    let stem_reads: [|demand_types|::SymbolKey; 3] = [declaration_one, declaration_two, declaration_one];
-    let waits_four: [bool; 4] = [true, true, true, true];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @four_holder_starts[..],
-        @four_holders[..],
-        @stem_read_starts[..],
-        @stem_reads[..],
-        @waits_four[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let free_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(free_round.kind == |order_engine|::ROUND_KIND_EVALUATE && free_round.item_count == 1u64);
-    assert_true(order_scratch.round_positions[0u64] == 3u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 3u64) == |order_engine|::ORDER_STATUS_OK);
-    let cycle_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(cycle_round.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
-    assert_true(cycle_round.item_count == 2u64);
-    assert_true(order_scratch.round_positions[0u64] == 1u32 && order_scratch.round_positions[1u64] == 2u32);
-
-    // 2. Self-cycle with waits_for_itself = true vs false twin.
-    let two_holder_starts: [u32; 3] = [0u32, 1u32, 2u32];
-    let two_holders: [|demand_types|::SymbolKey; 2] = [declaration_zero, declaration_one];
-    let self_read_starts: [u32; 3] = [0u32, 2u32, 2u32];
-    let self_reads: [|demand_types|::SymbolKey; 2] = [declaration_zero, declaration_one];
-    let waits_self_true: [bool; 2] = [true, true];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @two_holder_starts[..],
-        @two_holders[..],
-        @self_read_starts[..],
-        @self_reads[..],
-        @waits_self_true[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let self_round_first: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(self_round_first.item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
-    let self_round_second: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(self_round_second.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
-    assert_true(self_round_second.item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
-
-    // Positive twin: waits_for_itself = [false, true] settles [1], [0], Finished.
-    let waits_self_false: [bool; 2] = [false, true];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @two_holder_starts[..],
-        @two_holders[..],
-        @self_read_starts[..],
-        @self_reads[..],
-        @waits_self_false[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
-    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
-    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
-
-    // 3. Mutual cycle with transitive self-reads prefers non-self edge -> NoFirstStep([0, 1]).
-    let mutual_read_starts: [u32; 3] = [0u32, 2u32, 4u32];
-    let mutual_reads: [|demand_types|::SymbolKey; 4] = [
-        declaration_zero,
-        declaration_one,
-        declaration_zero,
-        declaration_one
-    ];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @two_holder_starts[..],
-        @two_holders[..],
-        @mutual_read_starts[..],
-        @mutual_reads[..],
-        @waits_self_true[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let mutual_cycle: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(mutual_cycle.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
-    assert_true(mutual_cycle.item_count == 2u64);
-    assert_true(order_scratch.round_positions[0u64] == 0u32 && order_scratch.round_positions[1u64] == 1u32);
-
-    // 4. Canonical rotation: 0 -> 2 -> 3 -> 1 -> 2 strips stem 0 and rotates [2, 3, 1] -> [1, 2, 3].
-    let rotation_read_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
-    let rotation_reads: [|demand_types|::SymbolKey; 4] = [
-        declaration_two,
-        declaration_two,
-        declaration_three,
-        declaration_one
-    ];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @four_holder_starts[..],
-        @four_holders[..],
-        @rotation_read_starts[..],
-        @rotation_reads[..],
-        @waits_four[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let rotated_cycle: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(rotated_cycle.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
-    assert_true(rotated_cycle.item_count == 3u64);
-    assert_true(order_scratch.round_positions[0u64] == 1u32 && order_scratch.round_positions[1u64] == 2u32 && order_scratch.round_positions[2u64] == 3u32);
-
-    // 5. Empty demand set -> immediate Finished.
-    let zero_starts: [u32; 1] = [0u32];
-    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
-    let empty_waits: [bool; 0] = [];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @zero_starts[..],
-        @empty_symbols[..],
-        @zero_starts[..],
-        @empty_symbols[..],
-        @empty_waits[..],
-        @empty_suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
-
-    // 6. waits_on_holder suppression via EdgePolicyPair breaks 0 <-> 1 cycle -> [1], [0], Finished.
-    let plain_mutual_starts: [u32; 3] = [0u32, 1u32, 2u32];
-    let plain_mutual_reads: [|demand_types|::SymbolKey; 2] = [declaration_one, declaration_zero];
-    let suppressed: [|order_engine|::EdgePolicyPair; 1] = [|order_engine|::EdgePolicyPair { reader_index: 1u32, target_index: 0u32, holder_symbol: declaration_zero }];
-    assert_true(|order_engine|::demand_order_build(
-        @mutable order,
-        @two_holder_starts[..],
-        @two_holders[..],
-        @plain_mutual_starts[..],
-        @plain_mutual_reads[..],
-        @waits_self_true[..],
-        @suppressed[..]
-    ) == |order_engine|::ORDER_STATUS_OK);
-    let suppressed_first: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(suppressed_first.item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
-    let suppressed_second: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
-    assert_true(suppressed_second.item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
-    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
-    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
-}
-
-public machine test_computation_reach_two_queue_priority()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    let symbol_alpha: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
-    let symbol_beta: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
-    let symbol_gamma: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
-    let symbol_delta: |demand_types|::SymbolKey = make_symbol(4u32, 1u32);
-    let symbol_epsilon: |demand_types|::SymbolKey = make_symbol(5u32, 1u32);
-    let symbol_zeta: |demand_types|::SymbolKey = make_symbol(6u32, 1u32);
-    let state_child_of_beta: |demand_types|::SymbolKey = make_symbol(99u32, 1u32);
-
-    // Alpha executes Beta (via state_child_of_beta normalized to Beta) and reflects Gamma.
-    // Gamma has normal edge to Delta.
-    // Beta executes Epsilon and reflects Zeta.
-    // Epsilon executes Delta (so Delta is dual-reached!).
-    let dependency_slots: [|demand_types|::DependencySlotRow; 4] = [
-        |demand_types|::DependencySlotRow {
-            owner_symbol: symbol_alpha,
-            edge_start: 0u64,
-            edge_count: 3u64,
-            only_described_start: 0u64,
-            only_described_count: 1u64
-        },
-        |demand_types|::DependencySlotRow {
-            owner_symbol: symbol_beta,
-            edge_start: 3u64,
-            edge_count: 2u64,
-            only_described_start: 1u64,
-            only_described_count: 1u64
-        },
-        |demand_types|::DependencySlotRow {
-            owner_symbol: symbol_gamma,
-            edge_start: 5u64,
-            edge_count: 1u64,
-            only_described_start: 0u64,
-            only_described_count: 0u64
-        },
-        |demand_types|::DependencySlotRow {
-            owner_symbol: symbol_epsilon,
-            edge_start: 6u64,
-            edge_count: 1u64,
-            only_described_start: 0u64,
-            only_described_count: 0u64
-        }
-    ];
-    // Include an invalid symbol in Alpha's edges to verify invalid handles are skipped cleanly.
-    let dependency_edges: [|demand_types|::SymbolKey; 7] = [
-        state_child_of_beta,
-        symbol_gamma,
-        |demand_types|::NO_SYMBOL_KEY,
-        symbol_epsilon,
-        symbol_zeta,
-        symbol_delta,
-        symbol_delta
-    ];
-    let only_described_edges: [|demand_types|::SymbolKey; 2] = [symbol_gamma, symbol_zeta];
-    let refusal_owners: [|demand_types|::RefusalOwnerRow; 1] = [|demand_types|::RefusalOwnerRow { symbol: state_child_of_beta, owner_symbol: symbol_beta }];
-    let start_roots: [|demand_types|::SymbolKey; 1] = [symbol_alpha];
-    mutable reach_scratch: TestReachScratch = TestReachScratch { .. };
-
-    let reach: |value_engine|::ComputationReachResult = |value_engine|::compute_computation_reach(
-        @dependency_slots[..],
-        @dependency_edges[..],
-        @only_described_edges[..],
-        @refusal_owners[..],
-        @start_roots[..],
-        0u64,
-        1u64,
-        @mutable reach_scratch.source_output[..],
-        @mutable reach_scratch.executed_output[..]
-    );
-    assert_true(!reach.overflowed);
-    assert_true(reach.source_count == 6u64);
-    assert_true(reach.executed_count == 4u64);
-    // Executed contains {Alpha, Beta, Delta, Epsilon}; excludes reflected-only {Gamma, Zeta}.
-    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_alpha));
-    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_beta));
-    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_delta));
-    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_epsilon));
-    assert_true(!|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_gamma));
-    assert_true(!|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_zeta));
-
-    // Negative twin: pure reflected-only path Alpha -(described)-> Gamma -> Delta keeps BOTH
-    // Gamma and Delta out of `executed`, while keeping them in `source`!
-    let reflected_only_slots: [|demand_types|::DependencySlotRow; 2] = [
-        |demand_types|::DependencySlotRow {
-            owner_symbol: symbol_alpha,
-            edge_start: 0u64,
-            edge_count: 1u64,
-            only_described_start: 0u64,
-            only_described_count: 1u64
-        },
-        |demand_types|::DependencySlotRow {
-            owner_symbol: symbol_gamma,
-            edge_start: 1u64,
-            edge_count: 1u64,
-            only_described_start: 0u64,
-            only_described_count: 0u64
-        }
-    ];
-    let reflected_only_edges: [|demand_types|::SymbolKey; 2] = [symbol_gamma, symbol_delta];
-    let reflected_only_described: [|demand_types|::SymbolKey; 1] = [symbol_gamma];
-    let reflected_reach: |value_engine|::ComputationReachResult = |value_engine|::compute_computation_reach(
-        @reflected_only_slots[..],
-        @reflected_only_edges[..],
-        @reflected_only_described[..],
-        @refusal_owners[..],
-        @start_roots[..],
-        0u64,
-        1u64,
-        @mutable reach_scratch.source_output[..],
-        @mutable reach_scratch.executed_output[..]
-    );
-    assert_true(!reflected_reach.overflowed);
-    assert_true(reflected_reach.source_count == 3u64);
-    assert_true(reflected_reach.executed_count == 1u64);
-    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.source_output[..], reflected_reach.source_count, symbol_delta));
-    assert_true(!|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reflected_reach.executed_count, symbol_delta));
-}
-
-public machine test_demanded_values_settlement_sharing_caching_and_cycles()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    let layout_holder: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
-    let access_domain: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
-    let argument_holder: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
-    let initializer_const: |demand_types|::SymbolKey = make_symbol(40u32, 1u32);
-    let helper_machine: |demand_types|::SymbolKey = make_symbol(50u32, 1u32);
-
-    // Kind 0 Layout (free), Kind 1 AccessPlan (reads own domain -> allowed because waits_for_itself=false!),
-    // Kind 2 ConstArgument (reads helper_machine -> initializer_const), Kind 3 Initializer (reads layout_holder).
-    // Expected rounds:
-    // Round 0: Layout (0) & AccessPlan (1) -> served = true (Layout), 2 planned calls -> shared_call_rounds += 1.
-    // Round 1: Initializer (3) -> served = false (no refresh!), 1 planned call -> no share.
-    // Round 2: ConstArgument (2) -> served = true (refresh!).
-    let dependency_slots: [|demand_types|::DependencySlotRow; 1] = [|demand_types|::DependencySlotRow { owner_symbol: helper_machine, edge_start: 0u64, edge_count: 1u64, only_described_start: 0u64, only_described_count: 0u64 }];
-    let dependency_edges: [|demand_types|::SymbolKey; 1] = [initializer_const];
-    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
-    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
-    let const_symbols: [|demand_types|::SymbolKey; 1] = [initializer_const];
-
-    let descriptors: [|value_engine|::DemandedValueDescriptor; 4] = [
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_LAYOUT,
-            local_index: 0u32,
-            holder_start: 0u32,
-            holder_end: 1u32,
-            root_start: 0u32,
-            root_end: 0u32,
-            has_span: true,
-            span: make_span(1u64, 1u64, 5u64),
-            description_id: 100u64
-        },
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_ACCESS_PLAN,
-            local_index: 0u32,
-            holder_start: 1u32,
-            holder_end: 2u32,
-            root_start: 0u32,
-            root_end: 1u32,
-            has_span: true,
-            span: make_span(1u64, 10u64, 15u64),
-            description_id: 200u64
-        },
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_CONST_ARGUMENT,
-            local_index: 0u32,
-            holder_start: 2u32,
-            holder_end: 3u32,
-            root_start: 1u32,
-            root_end: 2u32,
-            has_span: true,
-            span: make_span(1u64, 20u64, 25u64),
-            description_id: 300u64
-        },
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_INITIALIZER,
-            local_index: 0u32,
-            holder_start: 3u32,
-            holder_end: 4u32,
-            root_start: 2u32,
-            root_end: 3u32,
-            has_span: true,
-            span: make_span(1u64, 30u64, 35u64),
-            description_id: 400u64
-        }
-    ];
-    let holders: [|demand_types|::SymbolKey; 4] = [
-        layout_holder,
-        access_domain,
-        argument_holder,
-        initializer_const
-    ];
-    let roots: [|demand_types|::SymbolKey; 3] = [access_domain, helper_machine, layout_holder];
-
-    let layout_call: |value_engine|::PlannedCallKey = |value_engine|::PlannedCallKey {
-        program_kind: |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES,
-        requester_symbol: layout_holder,
-        target_symbol: make_symbol(90u32, 1u32),
-        argument_fingerprint: 11u64
-    };
-    let access_call: |value_engine|::PlannedCallKey = |value_engine|::PlannedCallKey {
-        program_kind: |value_engine|::CALL_PROGRAM_GENERAL,
-        requester_symbol: access_domain,
-        target_symbol: make_symbol(91u32, 1u32),
-        argument_fingerprint: 22u64
-    };
-    let behaviors: [|value_engine|::ValueEvaluationBehavior; 4] = [
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: true,
-            planned_call: layout_call,
-            actual_call: layout_call,
-            succeeds: true,
-            entry_id: 1u64,
-            error_code: 0u64
-        },
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: true,
-            planned_call: access_call,
-            actual_call: access_call,
-            succeeds: true,
-            entry_id: 2u64,
-            error_code: 0u64
-        },
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: false,
-            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
-            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
-            succeeds: true,
-            entry_id: 3u64,
-            error_code: 0u64
-        },
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: false,
-            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
-            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
-            succeeds: true,
-            entry_id: 4u64,
-            error_code: 0u64
-        }
-    ];
-
-    mutable log: |value_engine|::SettlementExecutionLog = |value_engine|::settlement_log_empty();
-    let status: u8 = |value_engine|::settle_in_demand_order(
-        @descriptors[..],
-        @holders[..],
-        @roots[..],
-        @const_symbols[..],
-        @dependency_slots[..],
-        @dependency_edges[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @behaviors[..],
-        true,
-        50u64,
-        true,
-        4u64,
-        false,
-        0u64,
-        @mutable log
-    );
-    assert_true(status == |value_engine|::SETTLE_STATUS_OK);
-    assert_true(log.rounds_executed == 3u64);
-    assert_true(log.used_first_program);
-    assert_true(log.programs_prepared == 2u64);
-    assert_true(log.shared_call_rounds == 1u64);
-    assert_true(log.judgment_cache_hits == 2u64);
-    assert_true(log.refresh_count == 2u64);
-    assert_true(log.evaluated_count == 4u64);
-    assert_true(log.evaluated_positions[0u64] == 0u32 && log.evaluated_positions[1u64] == 1u32);
-    assert_true(log.evaluated_positions[2u64] == 3u32 && log.evaluated_positions[3u64] == 2u32);
-    // Recorded reaches: ConstArgument (pos 2) recorded ONLY initializer_const (1); Initializer (pos 3) recorded layout_holder (1).
-    assert_true(log.recorded_reach_count == 2u64);
-    assert_true(|demand_types|::symbol_key_equals(log.recorded_reaches[0u64].reached_symbol, initializer_const));
-    assert_true(|demand_types|::symbol_key_equals(log.recorded_reaches[1u64].reached_symbol, layout_holder));
-
-    // Caller sharing, judge_batch single-element bypass, and demand_entry cache mismatch twins.
-    mutable single_round_program: |value_engine|::RoundProgramState = |value_engine|::round_program_create(0u64, 10u64, false);
-    assert_true(!|value_engine|::round_program_share_calls(@mutable single_round_program, 1u64));
-    assert_true(single_round_program.layout_policies_generation == 11u64);
-    assert_true(|value_engine|::round_program_share_calls(@mutable single_round_program, 2u64));
-    assert_true(single_round_program.layout_policies_generation == 12u64);
-
-    let single_demand: [|value_engine|::RoundDemandRow; 1] = [|value_engine|::RoundDemandRow { position: 0u32, kind: |value_engine|::VALUE_KIND_LAYOUT, local_index: 0u32, has_planned_call: true, planned_call: layout_call }];
-    mutable value_scratch: TestValueScratch = TestValueScratch { .. };
-    value_scratch.judgments[0u64].has_judgment = true;
-    let single_judged: u64 = |value_engine|::judge_round_batch(
-        @single_round_program,
-        @single_demand[..],
-        0u64,
-        1u64,
-        @behaviors[..],
-        @mutable value_scratch.judgments[..]
-    );
-    assert_true(single_judged == 0u64);
-    assert_true(!value_scratch.judgments[0u64].has_judgment);
-
-    let matched_record: |value_engine|::JudgedCallRecord = |value_engine|::JudgedCallRecord {
-        has_judgment: true,
-        program_generation: 12u64,
-        program_kind: |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES,
-        planned_call: layout_call,
-        succeeded: true,
-        entry_id: 1u64,
-        error_code: 0u64
-    };
-    assert_true(|value_engine|::demand_entry_matches_judgment(12u64, |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES, layout_call, matched_record));
-    // Negative cache mismatch twins: wrong generation, wrong kind, wrong fingerprint.
-    assert_true(!|value_engine|::demand_entry_matches_judgment(13u64, |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES, layout_call, matched_record));
-    assert_true(!|value_engine|::demand_entry_matches_judgment(12u64, |value_engine|::CALL_PROGRAM_GENERAL, layout_call, matched_record));
-    assert_true(!|value_engine|::demand_entry_matches_judgment(12u64, |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES, access_call, matched_record));
-
-    // Negative twin: partial settlement before multi-node cycle (FREE settles in Round 0,
-    // Round 1 refuses mutual cycle [capacity argument, TOTAL constant] with 1 note).
-    let free_const: |demand_types|::SymbolKey = make_symbol(60u32, 1u32);
-    let cycle_descriptors: [|value_engine|::DemandedValueDescriptor; 3] = [
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_CONST_ARGUMENT,
-            local_index: 0u32,
-            holder_start: 0u32,
-            holder_end: 1u32,
-            root_start: 0u32,
-            root_end: 1u32,
-            has_span: true,
-            span: make_span(2u64, 5u64, 15u64),
-            description_id: 501u64
-        },
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_INITIALIZER,
-            local_index: 0u32,
-            holder_start: 1u32,
-            holder_end: 2u32,
-            root_start: 1u32,
-            root_end: 2u32,
-            has_span: true,
-            span: make_span(2u64, 20u64, 30u64),
-            description_id: 502u64
-        },
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_INITIALIZER,
-            local_index: 1u32,
-            holder_start: 2u32,
-            holder_end: 3u32,
-            root_start: 0u32,
-            root_end: 0u32,
-            has_span: false,
-            span: |demand_types|::EMPTY_SOURCE_SPAN,
-            description_id: 503u64
-        }
-    ];
-    let cycle_holders: [|demand_types|::SymbolKey; 3] = [argument_holder, initializer_const, free_const];
-    let cycle_roots: [|demand_types|::SymbolKey; 2] = [initializer_const, argument_holder];
-    let cycle_status: u8 = |value_engine|::settle_in_demand_order(
-        @cycle_descriptors[..],
-        @cycle_holders[..],
-        @cycle_roots[..],
-        @const_symbols[..],
-        @dependency_slots[..],
-        @dependency_edges[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @behaviors[0u64..3u64],
-        false,
-        0u64,
-        false,
-        2u64,
-        false,
-        0u64,
-        @mutable log
-    );
-    assert_true(cycle_status == |value_engine|::SETTLE_STATUS_CYCLE);
-    assert_true(log.evaluated_count == 1u64 && log.evaluated_positions[0u64] == 2u32);
-    assert_true(log.cycle_header.shape == |value_engine|::CYCLE_DIAGNOSTIC_MULTI);
-    assert_true(log.cycle_header.primary_position == 0u32);
-    assert_true(log.cycle_header.note_count == 1u64);
-    assert_true(log.cycle_notes[0u64].position == 1u32);
-    assert_true(log.cycle_header.refusal_kind == |frontier_engine|::DRIVER_REFUSAL_COMPILE_TIME_EVALUATION_CYCLE);
-
-    // Self-cycle & empty-cycle diagnostic shapes.
-    let empty_cycle_positions: [u32; 0] = [];
-    let empty_header: |value_engine|::CycleDiagnosticHeader = |value_engine|::build_no_first_step_diagnostic(
-        @cycle_descriptors[..],
-        @empty_cycle_positions[..],
-        0u64,
-        @mutable value_scratch.notes[..]
-    );
-    assert_true(empty_header.shape == |value_engine|::CYCLE_DIAGNOSTIC_EMPTY);
-    let self_cycle_positions: [u32; 1] = [1u32];
-    let self_header: |value_engine|::CycleDiagnosticHeader = |value_engine|::build_no_first_step_diagnostic(
-        @cycle_descriptors[..],
-        @self_cycle_positions[..],
-        1u64,
-        @mutable value_scratch.notes[..]
-    );
-    assert_true(self_header.shape == |value_engine|::CYCLE_DIAGNOSTIC_SELF);
-    assert_true(self_header.note_count == 0u64 && self_header.primary_description_id == 502u64);
-
-    // Mid-round evaluation error: second value in a 2-value round fails -> first settles, refresh skipped.
-    let failing_behaviors: [|value_engine|::ValueEvaluationBehavior; 2] = [
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: false,
-            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
-            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
-            succeeds: true,
-            entry_id: 1u64,
-            error_code: 0u64
-        },
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: false,
-            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
-            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
-            succeeds: false,
-            entry_id: 0u64,
-            error_code: 777u64
-        }
-    ];
-    let fail_status: u8 = |value_engine|::settle_in_demand_order(
-        @descriptors[0u64..2u64],
-        @holders[..],
-        @roots[..],
-        @const_symbols[..],
-        @dependency_slots[..],
-        @dependency_edges[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @failing_behaviors[..],
-        false,
-        0u64,
-        false,
-        2u64,
-        false,
-        0u64,
-        @mutable log
-    );
-    assert_true(fail_status == |value_engine|::SETTLE_STATUS_EVALUATION_FAILED);
-    assert_true(log.evaluated_count == 1u64 && log.failed_position == 1u32);
-    assert_true(log.failed_error_code == 777u64 && log.refresh_count == 0u64);
-
-    // Empty demand set returns OK with 0 rounds & 0 refreshes.
-    let empty_descriptors: [|value_engine|::DemandedValueDescriptor; 0] = [];
-    let empty_behaviors: [|value_engine|::ValueEvaluationBehavior; 0] = [];
-    assert_true(|value_engine|::settle_in_demand_order(
-        @empty_descriptors[..],
-        @holders[..],
-        @roots[..],
-        @const_symbols[..],
-        @dependency_slots[..],
-        @dependency_edges[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        @empty_behaviors[..],
-        false,
-        0u64,
-        false,
-        1u64,
-        false,
-        0u64,
-        @mutable log
-    ) == |value_engine|::SETTLE_STATUS_OK);
-    assert_true(log.rounds_executed == 0u64 && log.refresh_count == 0u64);
 }
 
 public machine test_frontier_recorded_work_and_declared_jobs()
@@ -2838,221 +1734,6 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
     assert_true(|frontier_engine|::pre_check_require_rejoined_authorities(@pair_after_recovery[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
 }
 
-public machine test_orchestrate_demanded_values_full_pipeline()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    check_orchestration_capacity(2u64, 3u64, 2u64);
-    check_orchestration_capacity(1u64, 3u64, 2u64);
-    check_orchestration_capacity(2u64, 2u64, 2u64);
-    check_orchestration_capacity(2u64, 3u64, 1u64);
-}
-
-machine check_orchestration_capacity(
-    root_capacity: u64,
-    holder_capacity: u64,
-    input_capacity: u64
-)
-    crashes? Trap
-    requires root_capacity <= 2u64
-    requires holder_capacity <= 3u64
-    requires input_capacity <= 2u64 {
-    let entry_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
-    let layout_first_holder: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
-    let layout_second_holder: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
-    let plan_holder: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
-    let argument_holder: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
-    let initializer_holder: |demand_types|::SymbolKey = make_symbol(40u32, 1u32);
-    let layout_first_root: |demand_types|::SymbolKey = make_symbol(50u32, 1u32);
-    let layout_second_root: |demand_types|::SymbolKey = make_symbol(51u32, 1u32);
-
-    // Layout 0 reads layout_first_root (no dependency on non-layout holders -> precompilable!).
-    // Layout 1 reads layout_second_root -> initializer_holder (depends on a non-layout holder -> NOT precompiled!).
-    let dependency_slots: [|demand_types|::DependencySlotRow; 1] = [|demand_types|::DependencySlotRow { owner_symbol: layout_second_root, edge_start: 0u64, edge_count: 1u64, only_described_start: 0u64, only_described_count: 0u64 }];
-    let dependency_edges: [|demand_types|::SymbolKey; 1] = [initializer_holder];
-    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
-    let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
-    let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
-    let subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
-    let packages: [u64; 0] = [];
-    let empty_scopes: [|demand_types|::TargetLayoutScopeRecord; 0] = [];
-    let empty_selections: [|demand_types|::ProviderSelectionRecord; 0] = [];
-    let empty_headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
-    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
-    let empty_realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
-    let empty_specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
-    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
-    let request_entries: [|demand_types|::SymbolKey; 1] = [entry_symbol];
-
-    let holders: [|demand_types|::SymbolKey; 5] = [
-        layout_first_holder,
-        layout_second_holder,
-        plan_holder,
-        argument_holder,
-        initializer_holder
-    ];
-    let roots: [|demand_types|::SymbolKey; 2] = [layout_first_root, layout_second_root];
-    let const_symbols: [|demand_types|::SymbolKey; 1] = [initializer_holder];
-
-    let layout_descriptors: [|value_engine|::DemandedValueDescriptor; 2] = [
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_LAYOUT,
-            local_index: 0u32,
-            holder_start: 0u32,
-            holder_end: 1u32,
-            root_start: 0u32,
-            root_end: 1u32,
-            has_span: false,
-            span: |demand_types|::EMPTY_SOURCE_SPAN,
-            description_id: 1u64
-        },
-        |value_engine|::DemandedValueDescriptor {
-            kind: |value_engine|::VALUE_KIND_LAYOUT,
-            local_index: 1u32,
-            holder_start: 1u32,
-            holder_end: 2u32,
-            root_start: 1u32,
-            root_end: 2u32,
-            has_span: false,
-            span: |demand_types|::EMPTY_SOURCE_SPAN,
-            description_id: 2u64
-        }
-    ];
-    let plan_descriptors: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_ACCESS_PLAN, local_index: 0u32, holder_start: 2u32, holder_end: 3u32, root_start: 0u32, root_end: 0u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 3u64 }];
-    let argument_descriptors: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_CONST_ARGUMENT, local_index: 0u32, holder_start: 3u32, holder_end: 4u32, root_start: 0u32, root_end: 0u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 4u64 }];
-    let initializer_descriptors: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_INITIALIZER, local_index: 0u32, holder_start: 4u32, holder_end: 5u32, root_start: 0u32, root_end: 1u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 5u64 }];
-    let ok_behavior_argument: [|value_engine|::ValueEvaluationBehavior; 1] = [|value_engine|::ValueEvaluationBehavior { has_planned_call: false, planned_call: |value_engine|::EMPTY_PLANNED_CALL, actual_call: |value_engine|::EMPTY_PLANNED_CALL, succeeds: true, entry_id: 3001u64, error_code: 0u64 }];
-    let ok_behavior_initializer: [|value_engine|::ValueEvaluationBehavior; 1] = [|value_engine|::ValueEvaluationBehavior { has_planned_call: false, planned_call: |value_engine|::EMPTY_PLANNED_CALL, actual_call: |value_engine|::EMPTY_PLANNED_CALL, succeeds: true, entry_id: 4001u64, error_code: 0u64 }];
-    let ok_behaviors_two: [|value_engine|::ValueEvaluationBehavior; 2] = [
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: false,
-            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
-            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
-            succeeds: true,
-            entry_id: 1001u64,
-            error_code: 0u64
-        },
-        |value_engine|::ValueEvaluationBehavior {
-            has_planned_call: false,
-            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
-            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
-            succeeds: true,
-            entry_id: 1002u64,
-            error_code: 0u64
-        }
-    ];
-
-    mutable orchestration_scratch: TestOrchestrationScratch = TestOrchestrationScratch { .. };
-    mutable settlement_log: |value_engine|::SettlementExecutionLog = |value_engine|::settlement_log_empty();
-
-    let summary: |invocation_driver|::EvaluationOrchestrationSummary = |invocation_driver|::evaluate_demanded_values_with_timings(
-        @request_entries[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @dependency_slots[..],
-        @dependency_edges[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        true,
-        @layout_descriptors[..],
-        @plan_descriptors[..],
-        @argument_descriptors[..],
-        @initializer_descriptors[..],
-        @holders[..],
-        @roots[..],
-        @const_symbols[..],
-        @ok_behaviors_two[..],
-        @ok_behavior_argument[..],
-        @ok_behavior_argument[..],
-        @ok_behavior_initializer[..],
-        2u64,
-        @mutable orchestration_scratch.layout_roots_output[0u64..root_capacity],
-        @mutable orchestration_scratch.non_layout_holders_output[0u64..holder_capacity],
-        @mutable orchestration_scratch.evaluated_inputs_output[0u64..input_capacity],
-        @mutable settlement_log
-    );
-    match root_capacity < 2u64 || holder_capacity < 3u64 || input_capacity < 2u64 {
-        true -> {
-            assert_true(driver_refusal_is_invocation_failed(summary.refusal));
-            assert_true(summary.precompiled_layout_policy_count == 0u64);
-            assert_true(summary.total_input_count == 0u64);
-            assert_true(settlement_log.evaluated_count == 0u64);
-        },
-        false -> {
-            assert_true(|invocation_driver|::driver_refusal_is_none(summary.refusal));
-            assert_true(summary.used_layout_bootstrap);
-            assert_true(summary.precompiled_layout_policy_count == 1u64);
-            assert_true(summary.layout_root_count == 2u64);
-            assert_true(summary.non_layout_holder_count == 3u64);
-            assert_true(|demand_types|::symbol_key_equals(orchestration_scratch.non_layout_holders_output[0u64], plan_holder));
-            assert_true(|demand_types|::symbol_key_equals(orchestration_scratch.non_layout_holders_output[1u64], argument_holder));
-            assert_true(|demand_types|::symbol_key_equals(orchestration_scratch.non_layout_holders_output[2u64], initializer_holder));
-            // Arguments strictly before Initializers in EvaluatedValues.inputs!
-            assert_true(summary.total_input_count == 2u64);
-            assert_true(orchestration_scratch.evaluated_inputs_output[0u64].kind == |value_engine|::VALUE_KIND_CONST_ARGUMENT);
-            assert_true(orchestration_scratch.evaluated_inputs_output[0u64].value_id == 3001u64);
-            assert_true(orchestration_scratch.evaluated_inputs_output[1u64].kind == |value_engine|::VALUE_KIND_INITIALIZER);
-            assert_true(orchestration_scratch.evaluated_inputs_output[1u64].value_id == 4001u64);
-            assert_true(summary.recorded_constant_reach_count == 1u64);
-        }
-    };
-    // Negative twin: access plan discovery failure maps to DomainAccessPlanInvalid.
-    let bad_plan_summary: |invocation_driver|::EvaluationOrchestrationSummary = |invocation_driver|::evaluate_demanded_values_with_timings(
-        @request_entries[..],
-        @empty_symbols[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @subjects[..],
-        @packages[..],
-        false,
-        @empty_scopes[..],
-        @empty_symbols[..],
-        @empty_selections[..],
-        @empty_symbols[..],
-        @empty_headers[..],
-        @empty_symbols[..],
-        @empty_traits[..],
-        @empty_symbols[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @dependency_slots[..],
-        @dependency_edges[..],
-        @empty_symbols[..],
-        @empty_owners[..],
-        false,
-        @layout_descriptors[..],
-        @plan_descriptors[..],
-        @argument_descriptors[..],
-        @initializer_descriptors[..],
-        @holders[..],
-        @roots[..],
-        @const_symbols[..],
-        @ok_behaviors_two[..],
-        @ok_behavior_argument[..],
-        @ok_behavior_argument[..],
-        @ok_behavior_initializer[..],
-        2u64,
-        @mutable orchestration_scratch.layout_roots_output[..],
-        @mutable orchestration_scratch.non_layout_holders_output[..],
-        @mutable orchestration_scratch.evaluated_inputs_output[..],
-        @mutable settlement_log
-    );
-    assert_true(driver_refusal_is_domain_plan_invalid(bad_plan_summary.refusal));
-}
-
 machine product_subject(
     index: u32,
     role: |demand_types|::SubjectRole
@@ -3217,689 +1898,17 @@ public machine test_registered_subjects_defer_only_implicit_test_demands()
     assert_true(invalid.refusal in |demand_types|::DemandRefusal::InvalidSubjectDeclaration);
 }
 
-public machine test_wired_all_demands_and_frontier_entrypoints()
+public machine test_symbol_and_frontier_status()
     satisfies DemandsAndFrontierTests::run
     crashes? Trap {
-    // 1. compile_time_invocations.omg
-    assert_true(|daf_ep|::daf_driver_refusal_is_none(|invocation_driver|::DriverRefusalTag::None));
-
-    // 2. demand_order.omg (empty demand order has empty bounds)
-    let empty_order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
-    let bounds: |order_engine|::NeedSliceBounds = |daf_ep|::daf_demand_order_needs_bounds(@empty_order, 0u64);
-    assert_true(bounds.start_offset == 0u64 && bounds.end_offset == 0u64);
-
-    // 3. demanded_values.omg (positive layout waits for itself vs negative access plan)
-    assert_true(|daf_ep|::daf_value_kind_waits_for_itself(|value_engine|::VALUE_KIND_LAYOUT));
-    assert_true(!|daf_ep|::daf_value_kind_waits_for_itself(|value_engine|::VALUE_KIND_ACCESS_PLAN));
-
-    // 4. demands.omg (positive valid key vs fail-closed NO_SYMBOL_KEY)
     let valid_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: 1u32, generation: 1u32 };
-    assert_true(|daf_ep|::daf_symbol_key_is_valid(valid_sym));
-    assert_true(!|daf_ep|::daf_symbol_key_is_valid(|demand_types|::NO_SYMBOL_KEY));
+    assert_true(|demand_types|::symbol_key_is_valid(valid_sym));
+    assert_true(!|demand_types|::symbol_key_is_valid(|demand_types|::NO_SYMBOL_KEY));
 
-    // 5. frontier.omg
-    let fok: |frontier_engine|::FrontierError = |daf_ep|::daf_frontier_ok();
+    let fok: |frontier_engine|::FrontierError = |frontier_engine|::frontier_ok();
     assert_true(fok.status == |frontier_engine|::FRONTIER_STATUS_OK);
 
-    // 6. typed_invocation.omg
-    assert_true(|daf_ep|::daf_typed_invocation_refusal_is_none(|invocation_lifecycle|::TypedInvocationRefusal::None));
-}
-
-machine fill_u32_dirty(
-    buf: @mutable [u32],
-    val: u32,
-    idx: u64
-)
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
-        false -> {},
-        true -> {
-            buf[idx] = val;
-            fill_u32_dirty(buf, val, idx + 1u64)
-        }
-    }
-}
-
-machine build_100_dag_inputs(
-    holder_starts: @mutable [u32],
-    holder_symbols: @mutable [|demand_types|::SymbolKey],
-    read_starts: @mutable [u32],
-    read_symbols: @mutable [|demand_types|::SymbolKey],
-    waits_for_itself: @mutable [bool],
-    idx: u64
-)
-    requires idx <= 100u64 && holder_starts.length >= 101u64 && holder_symbols.length >= 100u64
-    requires read_starts.length >= 101u64 && read_symbols.length >= 100u64 && waits_for_itself.length >= 100u64
-    terminates by 100u64 - idx {
-    transition idx < 100u64 {
-        false -> {
-            holder_starts[100u64] = 100u32;
-            read_starts[100u64] = 90u32;
-        },
-        true -> {
-            holder_starts[idx] = idx as u32;
-            holder_symbols[idx] = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
-            waits_for_itself[idx] = false;
-            // Layer structure: 10 roots (0..10) have 0 reads; value `i >= 10` depends on `i - 10`.
-            match idx < 10u64 {
-                true -> {
-                    read_starts[idx] = 0u32;
-                },
-                false -> {
-                    let r_pos: u64 = idx - 10u64;
-                    read_starts[idx] = r_pos as u32;
-                    read_symbols[r_pos] = |demand_types|::SymbolKey { arena_index: (r_pos + 1u64) as u32, generation: 1u32 };
-                }
-            };
-            build_100_dag_inputs(holder_starts, holder_symbols, read_starts, read_symbols, waits_for_itself, idx + 1u64)
-        }
-    }
-}
-
-machine settle_layer_positions(
-    header: @mutable |order_engine|::DemandOrderHeader,
-    waiting_for: @mutable [u32],
-    reader_starts: @[u32],
-    readers: @[u32],
-    settled: @mutable [bool],
-    ready: @mutable [u32],
-    positions: @[u32],
-    count: u64,
-    idx: u64,
-    expected_base: u64
-)
-    requires count <= 100u64 && idx <= count && count <= positions.length && expected_base <= 100u64
-    crashes? Trap
-    terminates by count - idx {
-    transition idx < count {
-        false -> {},
-        true -> {
-            let pos: u64 = positions[idx] as u64;
-            assert_true(pos == expected_base + idx);
-            let st: u8 = |daf_ep|::daf_demand_order_settle_slices(header, waiting_for, reader_starts, readers, settled, ready, pos);
-            assert_true(st == |order_engine|::ORDER_STATUS_OK);
-            settle_layer_positions(header, waiting_for, reader_starts, readers, settled, ready, positions, count, idx + 1u64, expected_base)
-        }
-    }
-}
-
-machine run_10_layers(
-    header: @mutable |order_engine|::DemandOrderHeader,
-    waiting_for: @mutable [u32],
-    need_starts: @[u32],
-    needs: @[u32],
-    reader_starts: @[u32],
-    readers: @[u32],
-    settled: @mutable [bool],
-    ready: @mutable [u32],
-    visit_scratch: @mutable [u32],
-    walk_scratch: @mutable [u32],
-    out_positions: @mutable [u32],
-    layer: u64
-)
-    requires layer <= 10u64 && out_positions.length >= 10u64
-    crashes? Trap
-    terminates by 10u64 - layer {
-    transition layer < 10u64 {
-        false -> {},
-        true -> {
-            let rd: |order_engine|::RoundOutcome = |daf_ep|::daf_demand_order_next_round_slices(
-                header,
-                need_starts,
-                needs,
-                @settled[..],
-                @ready[..],
-                visit_scratch,
-                walk_scratch,
-                out_positions
-            );
-            assert_true(rd.kind == |order_engine|::ROUND_KIND_EVALUATE && rd.item_count == 10u64);
-            settle_layer_positions(header, waiting_for, reader_starts, readers, settled, ready, @out_positions[..], 10u64, 0u64, layer * 10u64);
-            run_10_layers(
-                header,
-                waiting_for,
-                need_starts,
-                needs,
-                reader_starts,
-                readers,
-                settled,
-                ready,
-                visit_scratch,
-                walk_scratch,
-                out_positions,
-                layer + 1u64
-            )
-        }
-    }
-}
-
-machine build_80_stem_cycle_inputs(
-    holder_starts: @mutable [u32],
-    holder_symbols: @mutable [|demand_types|::SymbolKey],
-    read_starts: @mutable [u32],
-    read_symbols: @mutable [|demand_types|::SymbolKey],
-    waits_for_itself: @mutable [bool],
-    idx: u64
-)
-    requires idx <= 80u64 && holder_starts.length >= 81u64 && holder_symbols.length >= 80u64
-    requires read_starts.length >= 81u64 && read_symbols.length >= 80u64 && waits_for_itself.length >= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
-        false -> {
-            holder_starts[80u64] = 80u32;
-            read_starts[80u64] = 80u32;
-        },
-        true -> {
-            holder_starts[idx] = idx as u32;
-            holder_symbols[idx] = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 2u32 };
-            waits_for_itself[idx] = false;
-            read_starts[idx] = idx as u32;
-            // Stem 0 -> 1 -> ... -> 70 -> 71 -> ... -> 79 -> 70 (10-node cycle on 70..79).
-            let target_idx: u64 = match idx == 79u64 {
-                true -> 70u64,
-                false -> idx + 1u64
-            };
-            read_symbols[idx] = |demand_types|::SymbolKey { arena_index: (target_idx + 1u64) as u32, generation: 2u32 };
-            build_80_stem_cycle_inputs(holder_starts, holder_symbols, read_starts, read_symbols, waits_for_itself, idx + 1u64)
-        }
-    }
-}
-
-public machine test_demand_order_unbounded_100_dag_and_80_cycle()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    // 1. 100-value 10-layer DAG (> legacy DEMAND_ORDER_MAX_VALUES = 64) with dirty scratch.
-    mutable holder_starts100: [u32; 101];
-    mutable holder_syms100: [|demand_types|::SymbolKey; 100];
-    mutable read_starts100: [u32; 101];
-    mutable read_syms100: [|demand_types|::SymbolKey; 100];
-    mutable self_wait100: [bool; 100];
-    let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
-    build_100_dag_inputs(
-        @mutable holder_starts100[..],
-        @mutable holder_syms100[..],
-        @mutable read_starts100[..],
-        @mutable read_syms100[..],
-        @mutable self_wait100[..],
-        0u64
-    );
-
-    mutable hdr: |order_engine|::DemandOrderHeader = |order_engine|::demand_order_header_empty();
-    mutable waiting_for: [u32; 100];
-    mutable need_starts: [u32; 101];
-    mutable needs: [u32; 100];
-    mutable reader_starts: [u32; 101];
-    mutable readers: [u32; 100];
-    mutable settled: [bool; 100];
-    mutable ready: [u32; 100];
-    mutable held_scratch: [|order_engine|::HolderBinding; 100];
-    mutable reader_counts: [u32; 100];
-    mutable next_cursors: [u32; 100];
-    mutable visit_scratch: [u32; 100];
-    mutable walk_scratch: [u32; 100];
-    mutable out_positions: [u32; 100];
-    fill_u32_dirty(@mutable reader_counts[..], 777u32, 0u64);
-    fill_u32_dirty(@mutable visit_scratch[..], 999u32, 0u64);
-
-    let build_st: u8 = |daf_ep|::daf_demand_order_build_slices(
-        @mutable hdr,
-        @mutable waiting_for[..],
-        @mutable need_starts[..],
-        @mutable needs[..],
-        @mutable reader_starts[..],
-        @mutable readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        @mutable held_scratch[..],
-        @mutable reader_counts[..],
-        @mutable next_cursors[..],
-        @holder_starts100[..],
-        @holder_syms100[..],
-        @read_starts100[..],
-        @read_syms100[0u64..90u64],
-        @self_wait100[..],
-        @empty_suppressed[..]
-    );
-    assert_true(build_st == |order_engine|::ORDER_STATUS_OK && hdr.value_count == 100u64 && hdr.need_edge_count == 90u64 && hdr.ready_count == 10u64);
-
-    let b99: |order_engine|::NeedSliceBounds = |daf_ep|::daf_demand_order_needs_bounds_slices(@hdr, @need_starts[..], 99u64);
-    assert_true(b99.start_offset <= b99.end_offset && b99.end_offset - b99.start_offset == 1u64 && b99.start_offset < 100u64 && needs[b99.start_offset] == 89u32);
-
-    // Negative twin: settling a waiting node (99) fails closed.
-    let wait_st: u8 = |daf_ep|::daf_demand_order_settle_slices(
-        @mutable hdr,
-        @mutable waiting_for[..],
-        @reader_starts[..],
-        @readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        99u64
-    );
-    assert_true(wait_st == |order_engine|::ORDER_STATUS_STILL_WAITING);
-
-    run_10_layers(
-        @mutable hdr,
-        @mutable waiting_for[..],
-        @need_starts[..],
-        @needs[..],
-        @reader_starts[..],
-        @readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        @mutable visit_scratch[..],
-        @mutable walk_scratch[..],
-        @mutable out_positions[..],
-        0u64
-    );
-    let done: |order_engine|::RoundOutcome = |daf_ep|::daf_demand_order_next_round_slices(
-        @mutable hdr,
-        @need_starts[..],
-        @needs[..],
-        @settled[..],
-        @ready[..],
-        @mutable visit_scratch[..],
-        @mutable walk_scratch[..],
-        @mutable out_positions[..]
-    );
-    assert_true(done.kind == |order_engine|::ROUND_KIND_FINISHED && done.item_count == 0u64);
-
-    // Negative twin: settling an already-settled node fails closed.
-    let dup_st: u8 = |daf_ep|::daf_demand_order_settle_slices(
-        @mutable hdr,
-        @mutable waiting_for[..],
-        @reader_starts[..],
-        @readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        0u64
-    );
-    assert_true(dup_st == |order_engine|::ORDER_STATUS_ALREADY_SETTLED);
-
-    // Negative twin: undersized needs slice fails closed with ORDER_STATUS_CAPACITY_EXCEEDED.
-    let cap_st: u8 = |daf_ep|::daf_demand_order_build_slices(
-        @mutable hdr,
-        @mutable waiting_for[..],
-        @mutable need_starts[..],
-        @mutable needs[0u64..50u64],
-        @mutable reader_starts[..],
-        @mutable readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        @mutable held_scratch[..],
-        @mutable reader_counts[..],
-        @mutable next_cursors[..],
-        @holder_starts100[..],
-        @holder_syms100[..],
-        @read_starts100[..],
-        @read_syms100[0u64..90u64],
-        @self_wait100[..],
-        @empty_suppressed[..]
-    );
-    assert_true(cap_st == |order_engine|::ORDER_STATUS_CAPACITY_EXCEEDED);
-
-    // 2. 80-value stem + 10-node cycle (70..79) > legacy 64-value cap on dirty visit scratch.
-    mutable hs80: [u32; 81];
-    mutable hsym80: [|demand_types|::SymbolKey; 80];
-    mutable rs80: [u32; 81];
-    mutable rsym80: [|demand_types|::SymbolKey; 80];
-    mutable sw80: [bool; 80];
-    build_80_stem_cycle_inputs(@mutable hs80[..], @mutable hsym80[..], @mutable rs80[..], @mutable rsym80[..], @mutable sw80[..], 0u64);
-    fill_u32_dirty(@mutable reader_counts[..], 555u32, 0u64);
-    fill_u32_dirty(@mutable visit_scratch[..], 888u32, 0u64);
-
-    let cyc_build: u8 = |daf_ep|::daf_demand_order_build_slices(
-        @mutable hdr,
-        @mutable waiting_for[..],
-        @mutable need_starts[..],
-        @mutable needs[..],
-        @mutable reader_starts[..],
-        @mutable readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        @mutable held_scratch[..],
-        @mutable reader_counts[..],
-        @mutable next_cursors[..],
-        @hs80[..],
-        @hsym80[..],
-        @rs80[..],
-        @rsym80[..],
-        @sw80[..],
-        @empty_suppressed[..]
-    );
-    assert_true(cyc_build == |order_engine|::ORDER_STATUS_OK && hdr.ready_count == 0u64);
-
-    let cyc: |order_engine|::RoundOutcome = |daf_ep|::daf_demand_order_next_round_slices(
-        @mutable hdr,
-        @need_starts[..],
-        @needs[..],
-        @settled[..],
-        @ready[..],
-        @mutable visit_scratch[..],
-        @mutable walk_scratch[..],
-        @mutable out_positions[..]
-    );
-    assert_true(cyc.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP && cyc.item_count == 10u64);
-    assert_true(out_positions[0u64] == 70u32 && out_positions[1u64] == 71u32 && out_positions[9u64] == 79u32);
-}
-
-machine build_300_reach_chain(
-    slots: @mutable [|demand_types|::DependencySlotRow],
-    edges: @mutable [|demand_types|::SymbolKey],
-    only_desc: @mutable [|demand_types|::SymbolKey],
-    idx: u64
-)
-    requires idx <= 300u64 && slots.length >= 300u64 && edges.length >= 300u64 && only_desc.length >= 1u64
-    terminates by 300u64 - idx {
-    transition idx < 300u64 {
-        false -> {},
-        true -> {
-            let sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
-            match idx < 299u64 {
-                true -> {
-                    let next_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (idx + 2u64) as u32, generation: 1u32 };
-                    edges[idx] = next_sym;
-                    // Transition from executable to described-only at node 149 -> 150.
-                    match idx == 149u64 {
-                        true -> {
-                            only_desc[0u64] = next_sym;
-                            slots[idx] = |demand_types|::DependencySlotRow {
-                                owner_symbol: sym,
-                                edge_start: idx,
-                                edge_count: 1u64,
-                                only_described_start: 0u64,
-                                only_described_count: 1u64
-                            };
-                        },
-                        false -> {
-                            slots[idx] = |demand_types|::DependencySlotRow {
-                                owner_symbol: sym,
-                                edge_start: idx,
-                                edge_count: 1u64,
-                                only_described_start: 0u64,
-                                only_described_count: 0u64
-                            };
-                        }
-                    };
-                },
-                false -> {
-                    slots[idx] = |demand_types|::DependencySlotRow {
-                        owner_symbol: sym,
-                        edge_start: 0u64,
-                        edge_count: 0u64,
-                        only_described_start: 0u64,
-                        only_described_count: 0u64
-                    };
-                }
-            };
-            build_300_reach_chain(slots, edges, only_desc, idx + 1u64)
-        }
-    }
-}
-
-machine build_80_settlement_dag(
-    descs: @mutable [|value_engine|::DemandedValueDescriptor],
-    holders: @mutable [|demand_types|::SymbolKey],
-    roots: @mutable [|demand_types|::SymbolKey],
-    dep_slots: @mutable [|demand_types|::DependencySlotRow],
-    dep_edges: @mutable [|demand_types|::SymbolKey],
-    behaviors: @mutable [|value_engine|::ValueEvaluationBehavior],
-    idx: u64
-)
-    requires idx <= 80u64 && descs.length >= 80u64 && holders.length >= 80u64 && roots.length >= 80u64
-    requires dep_slots.length >= 80u64 && dep_edges.length >= 80u64 && behaviors.length >= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
-        false -> {},
-        true -> {
-            let sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
-            holders[idx] = sym;
-            // 4 layers of 20 values each: 0..20 have no deps; `i >= 20` depends on `i - 20`.
-            let root_start: u32 = idx as u32;
-            let root_end: u32 = match idx < 20u64 {
-                true -> root_start,
-                false -> (idx + 1u64) as u32
-            };
-            match idx >= 20u64 {
-                true -> {
-                    let prev_idx: u64 = idx - 20u64;
-                    let prev_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (prev_idx + 1u64) as u32, generation: 1u32 };
-                    roots[idx] = prev_sym;
-                },
-                false -> {
-                    roots[idx] = |demand_types|::NO_SYMBOL_KEY;
-                }
-            };
-            dep_slots[idx] = |demand_types|::DependencySlotRow {
-                owner_symbol: sym,
-                edge_start: 0u64,
-                edge_count: 0u64,
-                only_described_start: 0u64,
-                only_described_count: 0u64
-            };
-            dep_edges[idx] = sym;
-            descs[idx] = |value_engine|::DemandedValueDescriptor {
-                kind: |value_engine|::VALUE_KIND_INITIALIZER,
-                local_index: idx as u32,
-                holder_start: idx as u32,
-                holder_end: (idx + 1u64) as u32,
-                root_start: root_start,
-                root_end: root_end,
-                has_span: false,
-                span: |demand_types|::EMPTY_SOURCE_SPAN,
-                description_id: idx + 1u64
-            };
-            let call_key: |value_engine|::PlannedCallKey = |value_engine|::PlannedCallKey {
-                program_kind: |value_engine|::CALL_PROGRAM_GENERAL,
-                requester_symbol: sym,
-                target_symbol: sym,
-                argument_fingerprint: idx + 1u64
-            };
-            behaviors[idx] = |value_engine|::ValueEvaluationBehavior {
-                has_planned_call: true,
-                planned_call: call_key,
-                actual_call: call_key,
-                succeeds: true,
-                entry_id: idx + 1u64,
-                error_code: 0u64
-            };
-            build_80_settlement_dag(descs, holders, roots, dep_slots, dep_edges, behaviors, idx + 1u64)
-        }
-    }
-}
-
-public machine test_demanded_values_unbounded_300_reach_and_80_settlement()
-    satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
-    // 1. 300-symbol reach chain (> legacy 256-entry stack cap) split 150 executed + 150 described-only.
-    mutable slots300: [|demand_types|::DependencySlotRow; 300];
-    mutable edges300: [|demand_types|::SymbolKey; 300];
-    mutable only_desc1: [|demand_types|::SymbolKey; 1];
-    let empty_refusals: [|demand_types|::RefusalOwnerRow; 0] = [];
-    build_300_reach_chain(@mutable slots300[..], @mutable edges300[..], @mutable only_desc1[..], 0u64);
-    let root300: [|demand_types|::SymbolKey; 1] = [|demand_types|::SymbolKey { arena_index: 1u32, generation: 1u32 }];
-    mutable pending300: [|demand_types|::SymbolKey; 300];
-    mutable described300: [|demand_types|::SymbolKey; 300];
-    mutable src300: [|demand_types|::SymbolKey; 300];
-    mutable exec300: [|demand_types|::SymbolKey; 300];
-    let reach_ok: |value_engine|::ComputationReachResult = |daf_ep|::daf_compute_computation_reach_with_scratch(
-        @slots300[..],
-        @edges300[..],
-        @only_desc1[..],
-        @empty_refusals[..],
-        @root300[..],
-        0u64,
-        1u64,
-        @mutable pending300[..],
-        @mutable described300[..],
-        @mutable src300[..],
-        @mutable exec300[..]
-    );
-    assert_true(!reach_ok.overflowed && reach_ok.source_count == 300u64 && reach_ok.executed_count == 150u64);
-
-    // Negative twin: undersized source_output fails closed with overflowed == true.
-    let reach_short: |value_engine|::ComputationReachResult = |daf_ep|::daf_compute_computation_reach_with_scratch(
-        @slots300[..],
-        @edges300[..],
-        @only_desc1[..],
-        @empty_refusals[..],
-        @root300[..],
-        0u64,
-        1u64,
-        @mutable pending300[..],
-        @mutable described300[..],
-        @mutable src300[0u64..128u64],
-        @mutable exec300[..]
-    );
-    assert_true(reach_short.overflowed);
-
-    // 2. 80-value 4-layer settlement DAG (> legacy SETTLE_MAX_VALUES = 64) composing demand_order_*_slices.
-    mutable descs80: [|value_engine|::DemandedValueDescriptor; 80];
-    mutable holders80: [|demand_types|::SymbolKey; 80];
-    mutable roots80: [|demand_types|::SymbolKey; 80];
-    mutable dep_slots80: [|demand_types|::DependencySlotRow; 80];
-    mutable dep_edges80: [|demand_types|::SymbolKey; 80];
-    mutable behaviors80: [|value_engine|::ValueEvaluationBehavior; 80];
-    let empty_syms: [|demand_types|::SymbolKey; 0] = [];
-    build_80_settlement_dag(
-        @mutable descs80[..],
-        @mutable holders80[..],
-        @mutable roots80[..],
-        @mutable dep_slots80[..],
-        @mutable dep_edges80[..],
-        @mutable behaviors80[..],
-        0u64
-    );
-
-    mutable log_hdr: |value_engine|::SettlementLogHeader = |value_engine|::settlement_log_header_empty();
-    mutable eval_pos: [u32; 80];
-    mutable eval_rnd: [u64; 80];
-    mutable rec_reach: [|value_engine|::RecordedReachEntry; 80];
-    mutable cyc_notes: [|value_engine|::CycleDiagnosticNote; 80];
-    mutable hs80: [u32; 81];
-    mutable flat_h80: [|demand_types|::SymbolKey; 80];
-    mutable rs80: [u32; 81];
-    mutable flat_r80: [|demand_types|::SymbolKey; 80];
-    mutable sw80: [bool; 80];
-    mutable r_src80: [|demand_types|::SymbolKey; 80];
-    mutable r_exec80: [|demand_types|::SymbolKey; 80];
-    mutable p_stk80: [|demand_types|::SymbolKey; 80];
-    mutable d_stk80: [|demand_types|::SymbolKey; 80];
-    mutable wf80: [u32; 80];
-    mutable ns80: [u32; 81];
-    mutable needs80: [u32; 80];
-    mutable rds80: [u32; 81];
-    mutable readers80: [u32; 80];
-    mutable settled80: [bool; 80];
-    mutable ready80: [u32; 80];
-    mutable held_b80: [|order_engine|::HolderBinding; 80];
-    mutable rcnt80: [u32; 80];
-    mutable rcur80: [u32; 80];
-    mutable vis80: [u32; 80];
-    mutable wlk80: [u32; 80];
-    mutable rpos80: [u32; 80];
-    mutable rdem80: [|value_engine|::RoundDemandRow; 80];
-    mutable bjudg80: [|value_engine|::JudgedCallRecord; 80];
-
-    let st: u8 = |daf_ep|::daf_settle_in_demand_order_slices(
-        @descs80[..],
-        @holders80[..],
-        @roots80[..],
-        @empty_syms[..],
-        @dep_slots80[..],
-        @dep_edges80[..],
-        @empty_syms[..],
-        @empty_refusals[..],
-        @behaviors80[..],
-        true,
-        10u64,
-        false,
-        4u64,
-        false,
-        0u64,
-        @mutable log_hdr,
-        @mutable eval_pos[..],
-        @mutable eval_rnd[..],
-        @mutable rec_reach[..],
-        @mutable cyc_notes[..],
-        @mutable hs80[..],
-        @mutable flat_h80[..],
-        @mutable rs80[..],
-        @mutable flat_r80[..],
-        @mutable sw80[..],
-        @mutable r_src80[..],
-        @mutable r_exec80[..],
-        @mutable p_stk80[..],
-        @mutable d_stk80[..],
-        @mutable wf80[..],
-        @mutable ns80[..],
-        @mutable needs80[..],
-        @mutable rds80[..],
-        @mutable readers80[..],
-        @mutable settled80[..],
-        @mutable ready80[..],
-        @mutable held_b80[..],
-        @mutable rcnt80[..],
-        @mutable rcur80[..],
-        @mutable vis80[..],
-        @mutable wlk80[..],
-        @mutable rpos80[..],
-        @mutable rdem80[..],
-        @mutable bjudg80[..]
-    );
-    assert_true(st == |value_engine|::SETTLE_STATUS_OK);
-    assert_true(log_hdr.rounds_executed == 4u64 && log_hdr.evaluated_count == 80u64 && log_hdr.shared_call_rounds == 4u64);
-    assert_true(log_hdr.recorded_reach_count == 60u64 && log_hdr.used_first_program);
-    assert_true(eval_pos[0u64] == 0u32 && eval_rnd[0u64] == 0u64 && eval_pos[79u64] == 79u32 && eval_rnd[79u64] == 3u64);
-
-    // Negative twin: undersized waiting_for_scratch fails closed with SETTLE_STATUS_CAPACITY_EXCEEDED.
-    let st_short: u8 = |daf_ep|::daf_settle_in_demand_order_slices(
-        @descs80[..],
-        @holders80[..],
-        @roots80[..],
-        @empty_syms[..],
-        @dep_slots80[..],
-        @dep_edges80[..],
-        @empty_syms[..],
-        @empty_refusals[..],
-        @behaviors80[..],
-        true,
-        10u64,
-        false,
-        4u64,
-        false,
-        0u64,
-        @mutable log_hdr,
-        @mutable eval_pos[..],
-        @mutable eval_rnd[..],
-        @mutable rec_reach[..],
-        @mutable cyc_notes[..],
-        @mutable hs80[..],
-        @mutable flat_h80[..],
-        @mutable rs80[..],
-        @mutable flat_r80[..],
-        @mutable sw80[..],
-        @mutable r_src80[..],
-        @mutable r_exec80[..],
-        @mutable p_stk80[..],
-        @mutable d_stk80[..],
-        @mutable wf80[0u64..64u64],
-        @mutable ns80[..],
-        @mutable needs80[..],
-        @mutable rds80[..],
-        @mutable readers80[..],
-        @mutable settled80[..],
-        @mutable ready80[..],
-        @mutable held_b80[..],
-        @mutable rcnt80[..],
-        @mutable rcur80[..],
-        @mutable vis80[..],
-        @mutable wlk80[..],
-        @mutable rpos80[..],
-        @mutable rdem80[..],
-        @mutable bjudg80[..]
-    );
-    assert_true(st_short == |value_engine|::SETTLE_STATUS_CAPACITY_EXCEEDED);
+    assert_true(|invocation_lifecycle|::typed_invocation_refusal_is_none(|invocation_lifecycle|::TypedInvocationRefusal::None));
 }
 
 machine fill_20_scopes_and_base_entries(
@@ -3932,7 +1941,7 @@ machine fill_20_scopes_and_base_entries(
 }
 
 machine fill_36_entry_applications(
-    apps: @mutable [|invocation_driver|::EntryApplicationRecord],
+    apps: @mutable [|scopes|::EntryApplicationRecord],
     idx: u64
 )
     requires idx <= 36u64 && apps.length >= 36u64
@@ -3940,7 +1949,7 @@ machine fill_36_entry_applications(
     transition idx < 36u64 {
         false -> {},
         true -> {
-            apps[idx] = |invocation_driver|::EntryApplicationRecord {
+            apps[idx] = |scopes|::EntryApplicationRecord {
                 source_identity: 42u64,
                 application_index: idx,
                 application_valid: true,
@@ -3952,78 +1961,26 @@ machine fill_36_entry_applications(
     }
 }
 
-machine fill_80_kind_values(
-    descs: @mutable [|value_engine|::DemandedValueDescriptor],
-    holders: @mutable [|demand_types|::SymbolKey],
-    behaviors: @mutable [|value_engine|::ValueEvaluationBehavior],
-    missing_flags: @mutable [bool],
-    idx: u64
-)
-    requires idx <= 80u64 && descs.length >= 80u64 && holders.length >= 80u64
-    requires behaviors.length >= 80u64 && missing_flags.length >= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
-        false -> {},
-        true -> {
-            let sym: |demand_types|::SymbolKey = make_symbol((2000u64 + idx) as u32, 1u32);
-            holders[idx] = sym;
-            descs[idx] = |value_engine|::DemandedValueDescriptor {
-                kind: |value_engine|::VALUE_KIND_LAYOUT,
-                local_index: idx as u32,
-                holder_start: idx as u32,
-                holder_end: (idx + 1u64) as u32,
-                root_start: 0u32,
-                root_end: 0u32,
-                has_span: false,
-                span: |demand_types|::EMPTY_SOURCE_SPAN,
-                description_id: idx + 1u64
-            };
-            behaviors[idx] = |value_engine|::ValueEvaluationBehavior {
-                has_planned_call: false,
-                planned_call: |value_engine|::EMPTY_PLANNED_CALL,
-                actual_call: |value_engine|::EMPTY_PLANNED_CALL,
-                succeeds: true,
-                entry_id: 5000u64 + idx,
-                error_code: 0u64
-            };
-            missing_flags[idx] = idx < 72u64;
-            fill_80_kind_values(descs, holders, behaviors, missing_flags, idx + 1u64)
-        }
-    }
-}
-
-public machine test_compile_time_invocations_unbounded_scopes_layouts_and_orchestration()
+public machine test_scope_propagation_across_twenty_targets()
     satisfies DemandsAndFrontierTests::run
     crashes? Trap {
-    // 1. 20 scopes (> legacy 16) x 40 entries/scope (> legacy 32) = 800 slots (> legacy 512),
-    // propagating 36 closed entries into scope 19 (total 37 entries in scope 19).
+    // Propagate 36 closed entries into scope 19 alongside its existing entry.
     mutable base_scopes: [|demand_types|::TargetLayoutScopeRecord; 20];
     mutable base_entries: [|demand_types|::SymbolKey; 20];
-    mutable entry_apps: [|invocation_driver|::EntryApplicationRecord; 36];
+    mutable entry_apps: [|scopes|::EntryApplicationRecord; 36];
     fill_20_scopes_and_base_entries(@mutable base_scopes[..], @mutable base_entries[..], 0u64);
     fill_36_entry_applications(@mutable entry_apps[..], 0u64);
 
     let empty_providers: [|demand_types|::ProviderSelectionRecord; 0] = [];
-    let empty_operands: [|invocation_driver|::ProductOperandRecord; 0] = [];
-    let empty_captures: [|invocation_driver|::CapturedMachineApplicationRecord; 0] = [];
+    let empty_operands: [|scopes|::ProductOperandRecord; 0] = [];
+    let empty_captures: [|scopes|::CapturedMachineApplicationRecord; 0] = [];
     let empty_syms: [|demand_types|::SymbolKey; 0] = [];
-    let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
-    let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
-    let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
-    let empty_pkgs: [u64; 0] = [];
-    let empty_conf: [|demand_types|::ConformanceHeaderRow; 0] = [];
-    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
-    let empty_realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
-    let empty_specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
-    let empty_dep_slots: [|demand_types|::DependencySlotRow; 0] = [];
-    let empty_refusals: [|demand_types|::RefusalOwnerRow; 0] = [];
-
-    mutable scope_hdr: |invocation_driver|::SpecializedScopeHeader = |invocation_driver|::specialized_scope_header_empty(40u64);
+    mutable scope_hdr: |scopes|::SpecializedScopeHeader = |scopes|::specialized_scope_header_empty(40u64);
     mutable out_scopes: [|demand_types|::TargetLayoutScopeRecord; 20];
     mutable out_counts: [u64; 20];
     mutable out_entries: [|demand_types|::SymbolKey; 800];
 
-    let scope_ok: |invocation_driver|::SpecializedScopeOutcome = |daf_ep|::daf_extend_specialized_scopes_slices(
+    let scope_ok: |scopes|::SpecializedScopeOutcome = |scopes|::extend_specialized_scopes(
         42u64,
         @base_scopes[..],
         @base_entries[..],
@@ -4038,9 +1995,9 @@ public machine test_compile_time_invocations_unbounded_scopes_layouts_and_orches
         @mutable out_counts[..],
         @mutable out_entries[..]
     );
-    assert_true(|daf_ep|::daf_driver_refusal_is_none(scope_ok.refusal));
+    assert_true(scope_ok.valid);
     assert_true(scope_hdr.scope_count == 20u64 && out_counts[19u64] == 37u64 && scope_ok.total_entry_count == 56u64);
-    let last_propagated: |demand_types|::SymbolKey = |daf_ep|::daf_specialized_scope_entry_at_slices(
+    let last_propagated: |demand_types|::SymbolKey = |scopes|::specialized_scope_entry_at(
         @scope_hdr,
         @out_scopes[..],
         @out_counts[..],
@@ -4049,17 +2006,10 @@ public machine test_compile_time_invocations_unbounded_scopes_layouts_and_orches
         36u64
     );
     assert_true(|demand_types|::symbol_key_equals(last_propagated, make_symbol(1035u32, 1u32)));
-    assert_true(|daf_ep|::daf_specialized_scope_contains_entry_slices(
-        @scope_hdr,
-        @out_scopes[..],
-        @out_counts[..],
-        @out_entries[..],
-        19u64,
-        make_symbol(1035u32, 1u32)
-    ));
+    assert_true(|scopes|::specialized_scope_contains_entry(@scope_hdr, @out_scopes[..], @out_counts[..], @out_entries[..], 19u64, make_symbol(1035u32, 1u32)));
 
     // Negative twin: undersized output_scopes (16 < 20) fails closed with FixedLayoutScopeInvalid.
-    let scope_short: |invocation_driver|::SpecializedScopeOutcome = |daf_ep|::daf_extend_specialized_scopes_slices(
+    let scope_short: |scopes|::SpecializedScopeOutcome = |scopes|::extend_specialized_scopes(
         42u64,
         @base_scopes[..],
         @base_entries[..],
@@ -4074,390 +2024,7 @@ public machine test_compile_time_invocations_unbounded_scopes_layouts_and_orches
         @mutable out_counts[..],
         @mutable out_entries[..]
     );
-    assert_true(!|daf_ep|::daf_driver_refusal_is_none(scope_short.refusal));
-
-    // 2. 72 missing layouts (> legacy 64) + 20 scopes (> legacy 16) via evaluate_specialized_layouts_slices.
-    mutable all_descs: [|value_engine|::DemandedValueDescriptor; 80];
-    mutable all_holders: [|demand_types|::SymbolKey; 80];
-    mutable all_behaviors: [|value_engine|::ValueEvaluationBehavior; 80];
-    mutable missing_flags: [bool; 80];
-    fill_80_kind_values(@mutable all_descs[..], @mutable all_holders[..], @mutable all_behaviors[..], @mutable missing_flags[..], 0u64);
-
-    mutable root_s: [|demand_types|::SymbolKey; 64];
-    mutable supply_s: [|demand_types|::SupplyRecord; 16];
-    mutable worklist_s: [|demand_types|::SymbolKey; 128];
-    mutable header_s: [|demand_types|::SymbolKey; 16];
-    mutable method_s: [|demand_types|::SuppliedMethodPair; 16];
-    mutable vis_slot_s: [bool; 16];
-    mutable vis_spec_s: [bool; 16];
-    mutable sel_out_s: [|demand_types|::SymbolKey; 128];
-    mutable comb_descs: [|value_engine|::DemandedValueDescriptor; 80];
-    mutable comb_behavs: [|value_engine|::ValueEvaluationBehavior; 80];
-
-    mutable log_hdr: |value_engine|::SettlementLogHeader = |value_engine|::settlement_log_header_empty();
-    mutable eval_pos: [u32; 80];
-    mutable eval_rnd: [u64; 80];
-    mutable rec_reach: [|value_engine|::RecordedReachEntry; 80];
-    mutable cyc_notes: [|value_engine|::CycleDiagnosticNote; 80];
-    mutable hs80: [u32; 81];
-    mutable flat_h80: [|demand_types|::SymbolKey; 80];
-    mutable rs80: [u32; 81];
-    mutable flat_r80: [|demand_types|::SymbolKey; 80];
-    mutable sw80: [bool; 80];
-    mutable r_src80: [|demand_types|::SymbolKey; 80];
-    mutable r_exec80: [|demand_types|::SymbolKey; 80];
-    mutable p_stk80: [|demand_types|::SymbolKey; 80];
-    mutable d_stk80: [|demand_types|::SymbolKey; 80];
-    mutable wf80: [u32; 80];
-    mutable ns80: [u32; 81];
-    mutable needs80: [u32; 80];
-    mutable rds80: [u32; 81];
-    mutable readers80: [u32; 80];
-    mutable settled80: [bool; 80];
-    mutable ready80: [u32; 80];
-    mutable held_b80: [|order_engine|::HolderBinding; 80];
-    mutable rcnt80: [u32; 80];
-    mutable rcur80: [u32; 80];
-    mutable vis80: [u32; 80];
-    mutable wlk80: [u32; 80];
-    mutable rpos80: [u32; 80];
-    mutable rdem80: [|value_engine|::RoundDemandRow; 80];
-    mutable bjudg80: [|value_engine|::JudgedCallRecord; 80];
-
-    let layouts_ok: |invocation_driver|::SpecializedLayoutsOutcome = |daf_ep|::daf_evaluate_specialized_layouts_slices(
-        42u64,
-        true,
-        @base_scopes[..],
-        @base_entries[..],
-        @empty_providers[..],
-        @empty_syms[..],
-        @entry_apps[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @empty_subjects[..],
-        @empty_pkgs[..],
-        false,
-        @empty_conf[..],
-        @empty_syms[..],
-        @empty_traits[..],
-        @empty_syms[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_dep_slots[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_refusals[..],
-        @all_descs[..],
-        @missing_flags[..],
-        @all_holders[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @all_behaviors[..],
-        4u64,
-        40u64,
-        @mutable out_scopes[..],
-        @mutable out_counts[..],
-        @mutable out_entries[..],
-        @mutable root_s[..],
-        @mutable supply_s[..],
-        @mutable worklist_s[..],
-        @mutable header_s[..],
-        @mutable method_s[..],
-        @mutable vis_slot_s[..],
-        @mutable vis_spec_s[..],
-        @mutable sel_out_s[..],
-        @mutable comb_descs[..],
-        @mutable comb_behavs[..],
-        @mutable log_hdr,
-        @mutable eval_pos[..],
-        @mutable eval_rnd[..],
-        @mutable rec_reach[..],
-        @mutable cyc_notes[..],
-        @mutable hs80[..],
-        @mutable flat_h80[..],
-        @mutable rs80[..],
-        @mutable flat_r80[..],
-        @mutable sw80[..],
-        @mutable r_src80[..],
-        @mutable r_exec80[..],
-        @mutable p_stk80[..],
-        @mutable d_stk80[..],
-        @mutable wf80[..],
-        @mutable ns80[..],
-        @mutable needs80[..],
-        @mutable rds80[..],
-        @mutable readers80[..],
-        @mutable settled80[..],
-        @mutable ready80[..],
-        @mutable held_b80[..],
-        @mutable rcnt80[..],
-        @mutable rcur80[..],
-        @mutable vis80[..],
-        @mutable wlk80[..],
-        @mutable rpos80[..],
-        @mutable rdem80[..],
-        @mutable bjudg80[..]
-    );
-    assert_true(|daf_ep|::daf_driver_refusal_is_none(layouts_ok.refusal) && layouts_ok.settled_layout_count == 72u64);
-
-    // Negative twin: undersized missing_descriptors_scratch (64 < 72) fails closed instead of dropping layouts.
-    let layouts_short: |invocation_driver|::SpecializedLayoutsOutcome = |daf_ep|::daf_evaluate_specialized_layouts_slices(
-        42u64,
-        true,
-        @base_scopes[..],
-        @base_entries[..],
-        @empty_providers[..],
-        @empty_syms[..],
-        @entry_apps[..],
-        @empty_operands[..],
-        @empty_captures[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @empty_subjects[..],
-        @empty_pkgs[..],
-        false,
-        @empty_conf[..],
-        @empty_syms[..],
-        @empty_traits[..],
-        @empty_syms[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_dep_slots[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_refusals[..],
-        @all_descs[..],
-        @missing_flags[..],
-        @all_holders[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @all_behaviors[..],
-        4u64,
-        40u64,
-        @mutable out_scopes[..],
-        @mutable out_counts[..],
-        @mutable out_entries[..],
-        @mutable root_s[..],
-        @mutable supply_s[..],
-        @mutable worklist_s[..],
-        @mutable header_s[..],
-        @mutable method_s[..],
-        @mutable vis_slot_s[..],
-        @mutable vis_spec_s[..],
-        @mutable sel_out_s[..],
-        @mutable comb_descs[0u64..64u64],
-        @mutable comb_behavs[..],
-        @mutable log_hdr,
-        @mutable eval_pos[..],
-        @mutable eval_rnd[..],
-        @mutable rec_reach[..],
-        @mutable cyc_notes[..],
-        @mutable hs80[..],
-        @mutable flat_h80[..],
-        @mutable rs80[..],
-        @mutable flat_r80[..],
-        @mutable sw80[..],
-        @mutable r_src80[..],
-        @mutable r_exec80[..],
-        @mutable p_stk80[..],
-        @mutable d_stk80[..],
-        @mutable wf80[..],
-        @mutable ns80[..],
-        @mutable needs80[..],
-        @mutable rds80[..],
-        @mutable readers80[..],
-        @mutable settled80[..],
-        @mutable ready80[..],
-        @mutable held_b80[..],
-        @mutable rcnt80[..],
-        @mutable rcur80[..],
-        @mutable vis80[..],
-        @mutable wlk80[..],
-        @mutable rpos80[..],
-        @mutable rdem80[..],
-        @mutable bjudg80[..]
-    );
-    assert_true(!|daf_ep|::daf_driver_refusal_is_none(layouts_short.refusal));
-
-    // 3. 80-value 4-kind orchestration (> legacy SETTLE_MAX_VALUES = 64):
-    // 20 layouts + 20 access plans + 20 const arguments + 20 initializers.
-    mutable layout_roots_out: [|demand_types|::SymbolKey; 20];
-    mutable non_layout_holders_out: [|demand_types|::SymbolKey; 80];
-    mutable eval_inputs_out: [|invocation_driver|::EvaluatedInputEntry; 40];
-
-    let orch_ok: |invocation_driver|::EvaluationOrchestrationSummary = |daf_ep|::daf_evaluate_demanded_values_with_timings_slices(
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @empty_subjects[..],
-        @empty_pkgs[..],
-        false,
-        @base_scopes[..],
-        @base_entries[..],
-        @empty_providers[..],
-        @empty_syms[..],
-        @empty_conf[..],
-        @empty_syms[..],
-        @empty_traits[..],
-        @empty_syms[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_dep_slots[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_refusals[..],
-        true,
-        @all_descs[0u64..20u64],
-        @all_descs[20u64..40u64],
-        @all_descs[40u64..60u64],
-        @all_descs[60u64..80u64],
-        @all_holders[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @all_behaviors[0u64..20u64],
-        @all_behaviors[20u64..40u64],
-        @all_behaviors[40u64..60u64],
-        @all_behaviors[60u64..80u64],
-        4u64,
-        @mutable layout_roots_out[..],
-        @mutable non_layout_holders_out[..],
-        @mutable eval_inputs_out[..],
-        @mutable root_s[..],
-        @mutable supply_s[..],
-        @mutable worklist_s[..],
-        @mutable header_s[..],
-        @mutable method_s[..],
-        @mutable vis_slot_s[..],
-        @mutable vis_spec_s[..],
-        @mutable sel_out_s[..],
-        @mutable comb_descs[..],
-        @mutable comb_behavs[..],
-        @mutable log_hdr,
-        @mutable eval_pos[..],
-        @mutable eval_rnd[..],
-        @mutable rec_reach[..],
-        @mutable cyc_notes[..],
-        @mutable hs80[..],
-        @mutable flat_h80[..],
-        @mutable rs80[..],
-        @mutable flat_r80[..],
-        @mutable sw80[..],
-        @mutable r_src80[..],
-        @mutable r_exec80[..],
-        @mutable p_stk80[..],
-        @mutable d_stk80[..],
-        @mutable wf80[..],
-        @mutable ns80[..],
-        @mutable needs80[..],
-        @mutable rds80[..],
-        @mutable readers80[..],
-        @mutable settled80[..],
-        @mutable ready80[..],
-        @mutable held_b80[..],
-        @mutable rcnt80[..],
-        @mutable rcur80[..],
-        @mutable vis80[..],
-        @mutable wlk80[..],
-        @mutable rpos80[..],
-        @mutable rdem80[..],
-        @mutable bjudg80[..]
-    );
-    assert_true(|daf_ep|::daf_driver_refusal_is_none(orch_ok.refusal));
-    assert_true(orch_ok.used_layout_bootstrap && orch_ok.precompiled_layout_policy_count == 20u64);
-    assert_true(orch_ok.non_layout_holder_count == 60u64 && orch_ok.total_input_count == 40u64 && log_hdr.evaluated_count == 80u64);
-    // Arguments emitted before initializers.
-    assert_true(eval_inputs_out[0u64].kind == |value_engine|::VALUE_KIND_CONST_ARGUMENT && eval_inputs_out[0u64].value_id == 5040u64);
-    assert_true(eval_inputs_out[20u64].kind == |value_engine|::VALUE_KIND_INITIALIZER && eval_inputs_out[20u64].value_id == 5060u64);
-
-    // Negative twin: undersized combined_descriptors_scratch (64 < 80) fails closed.
-    let orch_short: |invocation_driver|::EvaluationOrchestrationSummary = |daf_ep|::daf_evaluate_demanded_values_with_timings_slices(
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_bindings[..],
-        @empty_supplies[..],
-        @empty_subjects[..],
-        @empty_pkgs[..],
-        false,
-        @base_scopes[..],
-        @base_entries[..],
-        @empty_providers[..],
-        @empty_syms[..],
-        @empty_conf[..],
-        @empty_syms[..],
-        @empty_traits[..],
-        @empty_syms[..],
-        @empty_realizations[..],
-        @empty_specs[..],
-        @empty_dep_slots[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @empty_refusals[..],
-        true,
-        @all_descs[0u64..20u64],
-        @all_descs[20u64..40u64],
-        @all_descs[40u64..60u64],
-        @all_descs[60u64..80u64],
-        @all_holders[..],
-        @empty_syms[..],
-        @empty_syms[..],
-        @all_behaviors[0u64..20u64],
-        @all_behaviors[20u64..40u64],
-        @all_behaviors[40u64..60u64],
-        @all_behaviors[60u64..80u64],
-        4u64,
-        @mutable layout_roots_out[..],
-        @mutable non_layout_holders_out[..],
-        @mutable eval_inputs_out[..],
-        @mutable root_s[..],
-        @mutable supply_s[..],
-        @mutable worklist_s[..],
-        @mutable header_s[..],
-        @mutable method_s[..],
-        @mutable vis_slot_s[..],
-        @mutable vis_spec_s[..],
-        @mutable sel_out_s[..],
-        @mutable comb_descs[0u64..64u64],
-        @mutable comb_behavs[..],
-        @mutable log_hdr,
-        @mutable eval_pos[..],
-        @mutable eval_rnd[..],
-        @mutable rec_reach[..],
-        @mutable cyc_notes[..],
-        @mutable hs80[..],
-        @mutable flat_h80[..],
-        @mutable rs80[..],
-        @mutable flat_r80[..],
-        @mutable sw80[..],
-        @mutable r_src80[..],
-        @mutable r_exec80[..],
-        @mutable p_stk80[..],
-        @mutable d_stk80[..],
-        @mutable wf80[..],
-        @mutable ns80[..],
-        @mutable needs80[..],
-        @mutable rds80[..],
-        @mutable readers80[..],
-        @mutable settled80[..],
-        @mutable ready80[..],
-        @mutable held_b80[..],
-        @mutable rcnt80[..],
-        @mutable rcur80[..],
-        @mutable vis80[..],
-        @mutable wlk80[..],
-        @mutable rpos80[..],
-        @mutable rdem80[..],
-        @mutable bjudg80[..]
-    );
-    assert_true(!|daf_ep|::daf_driver_refusal_is_none(orch_short.refusal));
+    assert_true(!scope_short.valid);
 }
 
 machine fill_160_unevaluated_constants(
@@ -4522,7 +2089,7 @@ machine populate_80_authority_packages(
     transition idx < 80u64 {
         false -> true,
         true ->
-            match |daf_ep|::daf_authority_scope_add_package_slices(header, packages, grants, 100u64 + idx) {
+            match |frontier_engine|::authority_scope_add_package_slices(header, packages, grants, 100u64 + idx) {
                 false -> false,
                 true -> populate_80_authority_packages(header, packages, grants, idx + 1u64)
             }
@@ -4539,7 +2106,7 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     mutable owned_s: [|demand_types|::SymbolKey; 320];
 
     let inside_const_site: [|frontier_engine|::ConstantUseSite; 1] = [|frontier_engine|::ConstantUseSite { enclosing_declaration: make_symbol(3000u32, 1u32), constant_symbol: make_symbol(3159u32, 1u32), has_valid_expression_span: false, expression_span: |demand_types|::EMPTY_SOURCE_SPAN }];
-    let ok_const_use: |frontier_engine|::FrontierError = |daf_ep|::daf_require_no_unevaluated_constant_use_with_scratch(
+    let ok_const_use: |frontier_engine|::FrontierError = |frontier_engine|::require_no_unevaluated_constant_use_with_scratch(
         @consts160[..],
         @inside_const_site[..],
         @mutable uneval_s[..],
@@ -4549,7 +2116,7 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
 
     // Negative twin 1: non-constant declaration referencing the 160th unevaluated constant is refused.
     let outside_const_site: [|frontier_engine|::ConstantUseSite; 1] = [|frontier_engine|::ConstantUseSite { enclosing_declaration: make_symbol(9999u32, 1u32), constant_symbol: make_symbol(3159u32, 1u32), has_valid_expression_span: true, expression_span: make_span(7u64, 10u64, 20u64) }];
-    let bad_const_use: |frontier_engine|::FrontierError = |daf_ep|::daf_require_no_unevaluated_constant_use_with_scratch(
+    let bad_const_use: |frontier_engine|::FrontierError = |frontier_engine|::require_no_unevaluated_constant_use_with_scratch(
         @consts160[..],
         @outside_const_site[..],
         @mutable uneval_s[..],
@@ -4559,7 +2126,7 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     assert_true(|demand_types|::symbol_key_equals(bad_const_use.offending_symbol, make_symbol(3159u32, 1u32)));
 
     // Negative twin 2: undersized unevaluated_symbols_scratch (128 < 160) fails closed with CAPACITY_EXCEEDED.
-    let short_const_use: |frontier_engine|::FrontierError = |daf_ep|::daf_require_no_unevaluated_constant_use_with_scratch(
+    let short_const_use: |frontier_engine|::FrontierError = |frontier_engine|::require_no_unevaluated_constant_use_with_scratch(
         @consts160[..],
         @inside_const_site[..],
         @mutable uneval_s[0u64..128u64],
@@ -4589,7 +2156,7 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     mutable jobs200: [|frontier_engine|::SourceJobRow; 200];
     mutable written200: [|frontier_engine|::SourceJobRow; 200];
 
-    let deferred_ok: |frontier_engine|::FrontierError = |daf_ep|::daf_defer_declared_requests_slices(
+    let deferred_ok: |frontier_engine|::FrontierError = |frontier_engine|::defer_declared_requests_slices(
         @mutable def_hdr,
         @mutable def_rows[..],
         |frontier_engine|::recorded_work_summary_empty(),
@@ -4617,14 +2184,14 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
         @mutable jobs200[..]
     );
     assert_true(deferred_ok.status == |frontier_engine|::FRONTIER_STATUS_OK && def_hdr.row_count == 200u64);
-    assert_true(|daf_ep|::daf_deferred_refusal_table_contains_slices(
+    assert_true(|frontier_engine|::deferred_refusal_table_contains_slices(
         @def_hdr,
         @def_rows[..],
         make_symbol(4199u32, 1u32),
         |frontier_engine|::DEFERRED_REQUEST_MATERIALIZED_EXPRESSION
     ));
 
-    let req_ok: |frontier_engine|::FrontierError = |daf_ep|::daf_require_recorded_requests_slices(
+    let req_ok: |frontier_engine|::FrontierError = |frontier_engine|::require_recorded_requests_slices(
         @def_hdr,
         @def_rows[..],
         |frontier_engine|::recorded_work_summary_empty(),
@@ -4653,7 +2220,7 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     assert_true(req_ok.status == |frontier_engine|::FRONTIER_STATUS_OK);
 
     // Refresh preserves all 200 non-written, non-layout materialized-expression rows.
-    let ref_ok: |frontier_engine|::FrontierError = |daf_ep|::daf_refresh_evaluated_requests_slices(
+    let ref_ok: |frontier_engine|::FrontierError = |frontier_engine|::refresh_evaluated_requests_slices(
         @mutable def_hdr,
         @mutable def_rows[..],
         @exprs200[..],
@@ -4679,7 +2246,7 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
 
     // Negative twin: undersized deferred rows slice (128 < 200) fails closed with CAPACITY_EXCEEDED.
     mutable short_hdr: |frontier_engine|::DeferredRefusalHeader = |frontier_engine|::deferred_refusal_header_empty();
-    let deferred_short: |frontier_engine|::FrontierError = |daf_ep|::daf_defer_declared_requests_slices(
+    let deferred_short: |frontier_engine|::FrontierError = |frontier_engine|::defer_declared_requests_slices(
         @mutable short_hdr,
         @mutable def_rows[0u64..128u64],
         |frontier_engine|::recorded_work_summary_empty(),
@@ -4713,21 +2280,28 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     mutable prev_pkgs: [u64; 80];
     mutable prev_grants: [|frontier_engine|::AuthorityGrantEdge; 82];
     assert_true(populate_80_authority_packages(@mutable prev_scope, @mutable prev_pkgs[..], @mutable prev_grants[..], 0u64));
-    assert_true(|daf_ep|::daf_authority_scope_grant_edge_slices(@mutable prev_scope, @prev_pkgs[..], @mutable prev_grants[..], 179u64, 100u64));
+    assert_true(|frontier_engine|::authority_scope_grant_edge_slices(@mutable prev_scope, @prev_pkgs[..], @mutable prev_grants[..], 179u64, 100u64));
 
     mutable cur_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
     mutable cur_pkgs: [u64; 80];
     mutable cur_grants: [|frontier_engine|::AuthorityGrantEdge; 82];
     assert_true(populate_80_authority_packages(@mutable cur_scope, @mutable cur_pkgs[..], @mutable cur_grants[..], 0u64));
-    assert_true(|daf_ep|::daf_authority_scope_grant_edge_slices(@mutable cur_scope, @cur_pkgs[..], @mutable cur_grants[..], 179u64, 100u64));
-    assert_true(|daf_ep|::daf_authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 179u64, 100u64));
-    assert_true(!|daf_ep|::daf_authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 100u64, 179u64));
-    assert_true(|daf_ep|::daf_authority_scope_equals_slices(@prev_scope, @prev_pkgs[..], @prev_grants[..], @cur_scope, @cur_pkgs[..], @cur_grants[..]));
-    assert_true(!|daf_ep|::daf_authority_scope_equals_slices(@prev_scope, @prev_pkgs[0u64..79u64], @prev_grants[..], @cur_scope, @cur_pkgs[..], @cur_grants[..]));
+    assert_true(|frontier_engine|::authority_scope_grant_edge_slices(@mutable cur_scope, @cur_pkgs[..], @mutable cur_grants[..], 179u64, 100u64));
+    assert_true(|frontier_engine|::authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 179u64, 100u64));
+    assert_true(!|frontier_engine|::authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 100u64, 179u64));
+    assert_true(|frontier_engine|::authority_scope_equals_slices(@prev_scope, @prev_pkgs[..], @prev_grants[..], @cur_scope, @cur_pkgs[..], @cur_grants[..]));
+    assert_true(!|frontier_engine|::authority_scope_equals_slices(
+        @prev_scope,
+        @prev_pkgs[0u64..79u64],
+        @prev_grants[..],
+        @cur_scope,
+        @cur_pkgs[..],
+        @cur_grants[..]
+    ));
 
     let retained: [|frontier_engine|::RetainedSourceFile; 1] = [|frontier_engine|::RetainedSourceFile { is_toolchain: false, has_package_identity: true, package_identity: 179u64 }];
     mutable auth_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, prev_scope);
-    let rejoin_ok: u8 = |daf_ep|::daf_pre_check_rejoin_source_authority_slices(
+    let rejoin_ok: u8 = |frontier_engine|::pre_check_rejoin_source_authority_slices(
         @mutable auth_state,
         @mutable prev_pkgs[..],
         @mutable prev_grants[..],
@@ -4739,17 +2313,24 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     );
     assert_true(rejoin_ok == |frontier_engine|::AUTHORITY_REJOIN_OK && !auth_state.needs_scope_check);
     let peer_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, cur_scope);
-    assert_true(|daf_ep|::daf_pre_check_same_pending_work_slices(@auth_state, @prev_pkgs[..], @prev_grants[..], @peer_state, @cur_pkgs[..], @cur_grants[..]));
+    assert_true(|frontier_engine|::pre_check_same_pending_work_slices(
+        @auth_state,
+        @prev_pkgs[..],
+        @prev_grants[..],
+        @peer_state,
+        @cur_pkgs[..],
+        @cur_grants[..]
+    ));
     let conts_ok: [|frontier_engine|::PreCheckAuthorityHeader; 1] = [auth_state];
-    assert_true(|daf_ep|::daf_pre_check_require_rejoined_authorities_slices(@conts_ok[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
+    assert_true(|frontier_engine|::pre_check_require_rejoined_authorities_slices(@conts_ok[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
 
     // Negative twin 1: dropping grant 179 -> 100 fails with LOST_GRANT and latches needs_scope_check = true.
     mutable narrowed_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
     mutable narrowed_pkgs: [u64; 80];
     mutable narrowed_grants: [|frontier_engine|::AuthorityGrantEdge; 80];
     assert_true(populate_80_authority_packages(@mutable narrowed_scope, @mutable narrowed_pkgs[..], @mutable narrowed_grants[..], 0u64));
-    assert_true(!|daf_ep|::daf_authority_scope_allows_grant_slices(@narrowed_scope, @narrowed_grants[..], 179u64, 100u64));
-    assert_true(!|daf_ep|::daf_authority_scope_equals_slices(
+    assert_true(!|frontier_engine|::authority_scope_allows_grant_slices(@narrowed_scope, @narrowed_grants[..], 179u64, 100u64));
+    assert_true(!|frontier_engine|::authority_scope_equals_slices(
         @prev_scope,
         @prev_pkgs[..],
         @prev_grants[..],
@@ -4757,7 +2338,7 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
         @narrowed_pkgs[..],
         @narrowed_grants[..]
     ));
-    let rejoin_lost: u8 = |daf_ep|::daf_pre_check_rejoin_source_authority_slices(
+    let rejoin_lost: u8 = |frontier_engine|::pre_check_rejoin_source_authority_slices(
         @mutable auth_state,
         @mutable prev_pkgs[..],
         @mutable prev_grants[..],
@@ -4769,10 +2350,10 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     );
     assert_true(rejoin_lost == |frontier_engine|::AUTHORITY_REJOIN_LOST_GRANT && auth_state.needs_scope_check);
     let conts_latched: [|frontier_engine|::PreCheckAuthorityHeader; 1] = [auth_state];
-    assert_true(|daf_ep|::daf_pre_check_require_rejoined_authorities_slices(@conts_latched[..]).status == |frontier_engine|::FRONTIER_STATUS_AUTHORITY_NOT_REJOINED);
+    assert_true(|frontier_engine|::pre_check_require_rejoined_authorities_slices(@conts_latched[..]).status == |frontier_engine|::FRONTIER_STATUS_AUTHORITY_NOT_REJOINED);
 
     // Negative twin 2: undersized state_packages slice (64 < 80) fails closed with CAPACITY_EXCEEDED.
-    let rejoin_short: u8 = |daf_ep|::daf_pre_check_rejoin_source_authority_slices(
+    let rejoin_short: u8 = |frontier_engine|::pre_check_rejoin_source_authority_slices(
         @mutable auth_state,
         @mutable prev_pkgs[0u64..64u64],
         @mutable prev_grants[..],

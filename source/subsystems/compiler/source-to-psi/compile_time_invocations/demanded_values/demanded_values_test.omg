@@ -452,21 +452,17 @@ public machine test_settle_in_demand_order_rounds_and_cycles()
     require_true(round_items[1u64] == 1u32);
 }
 
-machine fill_80_symbol_dep_chain(
+machine fill_symbol_dep_chain(
     rows: @mutable [|dv|::SymbolDependencyRow],
     edges: @mutable [|order|::SymbolKey],
     index: u64
 )
-    requires rows.length == 80u64 && edges.length == 79u64 && index <= 79u64
-    terminates by 79u64 - index {
-    transition index < 79u64 {
+    requires edges.length <= 4294967294u64 && edges.length < rows.length && index <= edges.length
+    terminates by edges.length - index {
+    transition index < edges.length {
         true -> {
             edges[index] = sym((index + 1u64) as u32);
-            let only_desc_start: u64 = match index == 78u64 {
-                true -> 0u64,
-                false -> 0u64
-            };
-            let only_desc_len: u64 = match index == 78u64 {
+            let only_desc_len: u64 = match index + 1u64 == edges.length {
                 true -> 1u64,
                 false -> 0u64
             };
@@ -475,15 +471,15 @@ machine fill_80_symbol_dep_chain(
                 refusal_target: sym(index as u32),
                 edge_start: index,
                 edge_len: 1u64,
-                only_described_start: only_desc_start,
+                only_described_start: 0u64,
                 only_described_len: only_desc_len
             };
-            fill_80_symbol_dep_chain(rows, edges, index + 1u64)
+            fill_symbol_dep_chain(rows, edges, index + 1u64)
         },
         false -> {
-            rows[79u64] = |dv|::SymbolDependencyRow {
+            rows[edges.length] = |dv|::SymbolDependencyRow {
                 valid: true,
-                refusal_target: sym(79u32),
+                refusal_target: sym(edges.length as u32),
                 edge_start: 0u64,
                 edge_len: 0u64,
                 only_described_start: 0u64,
@@ -493,21 +489,21 @@ machine fill_80_symbol_dep_chain(
     }
 }
 
-public machine test_computation_reach_above_64_symbols()
+public machine test_computation_reach_with_described_tail()
     satisfies CompileTimeDemandedValuesTests::run
     crashes? Trap {
-    mutable rows: [|dv|::SymbolDependencyRow; 80];
-    mutable edges: [|order|::SymbolKey; 79];
-    fill_80_symbol_dep_chain(@mutable rows[..], @mutable edges[..], 0u64);
-    let only_desc: [|order|::SymbolKey; 1] = [sym(79u32)];
+    mutable rows: [|dv|::SymbolDependencyRow; 300];
+    mutable edges: [|order|::SymbolKey; 299];
+    fill_symbol_dep_chain(@mutable rows[..], @mutable edges[..], 0u64);
+    let only_desc: [|order|::SymbolKey; 1] = [sym(299u32)];
     let start: [|order|::SymbolKey; 1] = [sym(0u32)];
-    mutable out_source: [|order|::SymbolKey; 80];
-    mutable out_executed: [|order|::SymbolKey; 80];
+    mutable out_source: [|order|::SymbolKey; 300];
+    mutable out_executed: [|order|::SymbolKey; 300];
 
-    // Caller-supplied 80-symbol scratch reaches all 80 source symbols and 79 executed symbols.
-    mutable pending: [|order|::SymbolKey; 80];
-    mutable described: [|order|::SymbolKey; 80];
-    mutable visited: [bool; 80];
+    // Caller-supplied 300-symbol scratch reaches all 300 source symbols and 299 executed symbols.
+    mutable pending: [|order|::SymbolKey; 300];
+    mutable described: [|order|::SymbolKey; 300];
+    mutable visited: [bool; 300];
     let ok: |dv|::ReachSummary = |dv|::computation_reach(
         @rows[..],
         @edges[..],
@@ -519,9 +515,9 @@ public machine test_computation_reach_above_64_symbols()
         @mutable out_source[..],
         @mutable out_executed[..]
     );
-    require_true(!ok.overflow && ok.source_len == 80u64 && ok.executed_len == 79u64);
-    require_true(out_source[0u64].arena_index == 0u32 && out_source[79u64].arena_index == 79u32);
-    require_true(out_executed[0u64].arena_index == 0u32 && out_executed[78u64].arena_index == 78u32);
+    require_true(!ok.overflow && ok.source_len == 300u64 && ok.executed_len == 299u64);
+    require_true(out_source[0u64].arena_index == 0u32 && out_source[299u64].arena_index == 299u32);
+    require_true(out_executed[0u64].arena_index == 0u32 && out_executed[298u64].arena_index == 298u32);
 
     // Undersized visited or empty pending scratch fails closed with overflow=true.
     let small_vis: |dv|::ReachSummary = |dv|::computation_reach(
@@ -531,7 +527,7 @@ public machine test_computation_reach_above_64_symbols()
         @start[..],
         @mutable pending[..],
         @mutable described[..],
-        @mutable visited[0u64..79u64],
+        @mutable visited[0u64..299u64],
         @mutable out_source[..],
         @mutable out_executed[..]
     );
@@ -588,14 +584,14 @@ machine fill_chain_value_specs(
     }
 }
 
-public machine test_settle_in_demand_order_exceeds_32_values_and_64_rows()
+public machine test_settle_transitive_chain_and_cycles()
     satisfies CompileTimeDemandedValuesTests::run
     crashes? Trap {
-    // 80-node dependency chain (0 -> 1 -> ... -> 79, > legacy 64 rows),
+    // 80-node dependency chain (0 -> 1 -> ... -> 79),
     // with 40 demanded values on tail symbols 40..79.
     mutable rows: [|dv|::SymbolDependencyRow; 80];
-    mutable edges: [|order|::SymbolKey; 79];
-    fill_80_symbol_dep_chain(@mutable rows[..], @mutable edges[..], 0u64);
+    mutable edges: [|order|::SymbolKey; 80];
+    fill_symbol_dep_chain(@mutable rows[..], @mutable edges[..79u64], 0u64);
     rows[78u64].only_described_len = 0u64;
     let only_desc: [|order|::SymbolKey; 0] = [];
     let kinds: [|dv|::DemandedKindSpec; 1] = [|dv|::DemandedKindSpec { value_count: 40u64, waits_for_itself: false, serves_recorded_requests: false }];
@@ -633,7 +629,7 @@ public machine test_settle_in_demand_order_exceeds_32_values_and_64_rows()
     // Positive: settles all 40 values in 40 rounds, reverse order (39 down to 0).
     let ok: |dv|::SettlementOutcome = |dv|::settle_in_demand_order(
         @rows[..],
-        @edges[..],
+        @edges[..79u64],
         @only_desc[..],
         @kinds[..],
         @specs[..],
@@ -671,7 +667,7 @@ public machine test_settle_in_demand_order_exceeds_32_values_and_64_rows()
     // Negative twin: undersized out_rounds (39 < 40) fails closed with SETTLE_ERR_CAPACITY.
     let small_rounds: |dv|::SettlementOutcome = |dv|::settle_in_demand_order(
         @rows[..],
-        @edges[..],
+        @edges[..79u64],
         @only_desc[..],
         @kinds[..],
         @specs[..],
@@ -707,88 +703,7 @@ public machine test_settle_in_demand_order_exceeds_32_values_and_64_rows()
 
     // A back edge closes the transitive dependency graph. Each value now
     // reads all the others, so the canonical witness is the pair 0, 1.
-    let back_edges: [|order|::SymbolKey; 80] = [
-        sym(1u32),
-        sym(2u32),
-        sym(3u32),
-        sym(4u32),
-        sym(5u32),
-        sym(6u32),
-        sym(7u32),
-        sym(8u32),
-        sym(9u32),
-        sym(10u32),
-        sym(11u32),
-        sym(12u32),
-        sym(13u32),
-        sym(14u32),
-        sym(15u32),
-        sym(16u32),
-        sym(17u32),
-        sym(18u32),
-        sym(19u32),
-        sym(20u32),
-        sym(21u32),
-        sym(22u32),
-        sym(23u32),
-        sym(24u32),
-        sym(25u32),
-        sym(26u32),
-        sym(27u32),
-        sym(28u32),
-        sym(29u32),
-        sym(30u32),
-        sym(31u32),
-        sym(32u32),
-        sym(33u32),
-        sym(34u32),
-        sym(35u32),
-        sym(36u32),
-        sym(37u32),
-        sym(38u32),
-        sym(39u32),
-        sym(40u32),
-        sym(41u32),
-        sym(42u32),
-        sym(43u32),
-        sym(44u32),
-        sym(45u32),
-        sym(46u32),
-        sym(47u32),
-        sym(48u32),
-        sym(49u32),
-        sym(50u32),
-        sym(51u32),
-        sym(52u32),
-        sym(53u32),
-        sym(54u32),
-        sym(55u32),
-        sym(56u32),
-        sym(57u32),
-        sym(58u32),
-        sym(59u32),
-        sym(60u32),
-        sym(61u32),
-        sym(62u32),
-        sym(63u32),
-        sym(64u32),
-        sym(65u32),
-        sym(66u32),
-        sym(67u32),
-        sym(68u32),
-        sym(69u32),
-        sym(70u32),
-        sym(71u32),
-        sym(72u32),
-        sym(73u32),
-        sym(74u32),
-        sym(75u32),
-        sym(76u32),
-        sym(77u32),
-        sym(78u32),
-        sym(79u32),
-        sym(40u32)
-    ];
+    edges[79u64] = sym(40u32);
     rows[79u64].edge_start = 79u64;
     rows[79u64].edge_len = 1u64;
     mutable big_source_buf: [|order|::SymbolKey; 1640];
@@ -797,7 +712,7 @@ public machine test_settle_in_demand_order_exceeds_32_values_and_64_rows()
     mutable big_readers: [u32; 1640];
     let cyc_res: |dv|::SettlementOutcome = |dv|::settle_in_demand_order(
         @rows[..],
-        @back_edges[..],
+        @edges[..],
         @only_desc[..],
         @kinds[..],
         @specs[..],
@@ -837,7 +752,7 @@ public machine test_settle_in_demand_order_exceeds_32_values_and_64_rows()
     set_cycle_roots(@mutable rows[..], @mutable root_syms[..], 0);
     let ring: |dv|::SettlementOutcome = |dv|::settle_in_demand_order(
         @rows[..],
-        @back_edges[..],
+        @edges[..],
         @only_desc[..],
         @kinds[..],
         @specs[..],
@@ -891,6 +806,115 @@ machine set_cycle_roots(
                 }
             );
             set_cycle_roots(rows, roots, index + 1)
+        }
+    }
+}
+
+public machine test_four_families_settle_in_one_round()
+    satisfies CompileTimeDemandedValuesTests::run
+    crashes? Trap {
+    let ordinary: |dv|::DemandedKindSpec = |dv|::DemandedKindSpec {
+        value_count: 20u64,
+        waits_for_itself: false,
+        serves_recorded_requests: false
+    };
+    let serving: |dv|::DemandedKindSpec = |dv|::DemandedKindSpec {
+        value_count: 20u64,
+        waits_for_itself: false,
+        serves_recorded_requests: true
+    };
+    let kinds: [|dv|::DemandedKindSpec; 4] = [ordinary, ordinary, ordinary, serving];
+    mutable rows: [|dv|::SymbolDependencyRow; 80];
+    let edges: [|order|::SymbolKey; 0] = [];
+    let only_desc: [|order|::SymbolKey; 0] = [];
+    mutable specs: [|dv|::DemandedValueSpec; 80];
+    mutable holder_syms: [|order|::SymbolKey; 80];
+    mutable root_syms: [|order|::SymbolKey; 80];
+    fill_chain_value_specs(@mutable specs[..], @mutable holder_syms[..], @mutable root_syms[..], 0u64, 80u64, 0u64);
+
+    mutable out_slots: [|dv|::ValueSlot; 80];
+    mutable out_source_spans: [|order|::SliceSpan; 80];
+    mutable out_source_buf: [|order|::SymbolKey; 80];
+    mutable out_rounds: [|dv|::RoundSummary; 80];
+    mutable out_settled: [u32; 80];
+    mutable reach_pending: [|order|::SymbolKey; 80];
+    mutable reach_described: [|order|::SymbolKey; 80];
+    mutable reach_visited: [bool; 80];
+    mutable holder_spans: [|order|::SliceSpan; 80];
+    mutable exec_spans: [|order|::SliceSpan; 80];
+    mutable exec_buf: [|order|::SymbolKey; 80];
+    mutable waits_self: [bool; 80];
+    mutable waiting_for: [u32; 80];
+    mutable need_starts: [u32; 81];
+    mutable needs: [u32; 80];
+    mutable reader_starts: [u32; 81];
+    mutable readers: [u32; 80];
+    mutable settled: [bool; 80];
+    mutable ready: [u32; 80];
+    mutable held_scratch: [|order|::HolderEntry; 80];
+    mutable reader_counts_scratch: [u32; 80];
+    mutable next_cursor_scratch: [u32; 80];
+    mutable step_scratch: [u64; 80];
+    mutable walk_scratch: [u32; 80];
+    mutable round_items: [u32; 80];
+
+    init_rows(@mutable rows[..], 0u64);
+    specs[19u64].has_planned_call = true;
+    specs[19u64].planned_call_id = 10u32;
+    specs[20u64].has_planned_call = true;
+    specs[20u64].planned_call_id = 11u32;
+    let ok: |dv|::SettlementOutcome = |dv|::settle_in_demand_order(
+        @rows[..],
+        @edges[..],
+        @only_desc[..],
+        @kinds[..],
+        @specs[..],
+        @holder_syms[..],
+        @root_syms[..],
+        @mutable out_slots[..],
+        @mutable out_source_spans[..],
+        @mutable out_source_buf[..],
+        @mutable out_rounds[..],
+        @mutable out_settled[..],
+        @mutable reach_pending[..],
+        @mutable reach_described[..],
+        @mutable reach_visited[..],
+        @mutable holder_spans[..],
+        @mutable exec_spans[..],
+        @mutable exec_buf[..],
+        @mutable waits_self[..],
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..]
+    );
+
+    require_true(ok.status == |dv|::SETTLE_OK && ok.slot_count == 80u64 && ok.settled_count == 80u64);
+    require_true(ok.round_count == 1u64 && ok.shared_round_count == 1u64 && ok.refresh_count == 1u64);
+    require_true(out_rounds[0u64].family_count == 4u64 && out_rounds[0u64].planned_call_count == 2u64);
+    require_true(out_slots[79u64].kind == 3u8 && out_slots[79u64].value == 19u32);
+
+    machine init_rows(
+        rows: @mutable [|dv|::SymbolDependencyRow],
+        idx: u64
+    )
+        requires rows.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                rows[idx] = |dv|::SymbolDependencyRow { valid: true, refusal_target: sym(idx as u32), .. };
+                init_rows(rows, idx + 1u64)
+            }
         }
     }
 }

@@ -25,17 +25,16 @@ machine sym(
     |dord|::SymbolKey { arena_index: idx, generation: gen }
 }
 
-// Small graphs share this test fixture. The longer chain and cycle below
-// exercise the same scheduler with separately sized storage.
+// Reuse the graph storage across builds to catch stale schedule state.
 data Graph {
     header: |dord|::DemandOrderHeader;
-    waiting: [u32; 12];
-    need_starts: [u32; 13];
+    waiting: [u32; 100];
+    need_starts: [u32; 101];
     needs: [u32; 128];
-    reader_starts: [u32; 13];
+    reader_starts: [u32; 101];
     readers: [u32; 128];
-    settled: [bool; 12];
-    ready: [u32; 12];
+    settled: [bool; 100];
+    ready: [u32; 100];
 }
 
 machine build_graph(
@@ -47,8 +46,8 @@ machine build_graph(
     graph: @mutable Graph
 ) -> bool {
     mutable held: [|dord|::HolderEntry; 128];
-    mutable counts: [u32; 12];
-    mutable cursor: [u32; 12];
+    mutable counts: [u32; 100];
+    mutable cursor: [u32; 100];
     |dord|::demand_order_build(
         holders,
         holder_symbols,
@@ -73,8 +72,8 @@ machine next_round(
     graph: @mutable Graph,
     items: @mutable [u32]
 ) -> |dord|::Round {
-    mutable steps: [u64; 12];
-    mutable walk: [u32; 12];
+    mutable steps: [u64; 100];
+    mutable walk: [u32; 100];
     |dord|::demand_order_next_round(
         @mutable graph.header,
         @graph.need_starts[..],
@@ -729,4 +728,105 @@ public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
         @mutable rcounts48[..],
         @mutable ncur48[..]
     ));
+}
+
+public machine test_layered_graph_and_cycle_with_long_stem()
+    satisfies CompileTimeDemandOrderTests::run
+    crashes? Trap {
+    mutable graph: Graph;
+    mutable items: [u32; 100];
+    mutable holders: [|dord|::SliceSpan; 100];
+    mutable reads: [|dord|::SliceSpan; 100];
+    mutable symbols: [|dord|::SymbolKey; 100];
+    mutable waits: [bool; 100];
+    init_layers(@mutable holders[..], @mutable reads[..], @mutable symbols[..], @mutable waits[..], 0u64);
+    require_true(build_graph(@holders[..], @symbols[..], @reads[..], @symbols[..], @waits[..], @mutable graph));
+    require_true(graph.header.needs_len == 90u64 && graph.header.readers_len == 90u64);
+    drain_layers(@mutable graph, @mutable items[..], 0u64);
+    require_true(next_round(@mutable graph, @mutable items[..]) in |dord|::Round::Finished);
+
+    // Redirect the same graph into 0 -> ... -> 79 -> 70, excluding the stem.
+    init_stem(@mutable reads[..80u64], 0u64);
+    require_true(build_graph(@holders[..80u64], @symbols[..80u64], @reads[..80u64], @symbols[..80u64], @waits[..80u64], @mutable graph));
+    require_true(cycle_count(next_round(@mutable graph, @mutable items[..])) == 10u64);
+    check_positions(@items[..], 70u64, 0u64);
+
+    machine init_layers(
+        holders: @mutable [|dord|::SliceSpan],
+        reads: @mutable [|dord|::SliceSpan],
+        symbols: @mutable [|dord|::SymbolKey],
+        waits: @mutable [bool],
+        idx: u64
+    )
+        requires holders.length == 100 && reads.length == 100 && symbols.length == 100 && waits.length == 100 && idx <= 100
+        terminates by 100u64 - idx {
+        transition idx < 100u64 {
+            false -> {},
+            true -> {
+                symbols[idx] = sym((idx + 1u64) as u32, 1u32);
+                holders[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
+                waits[idx] = false;
+                reads[idx] = match idx < 10u64 {
+                    true -> |dord|::SliceSpan { start: 0u64, len: 0u64 },
+                    false -> |dord|::SliceSpan { start: idx - 10u64, len: 1u64 }
+                };
+                init_layers(holders, reads, symbols, waits, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_stem(
+        reads: @mutable [|dord|::SliceSpan],
+        idx: u64
+    )
+        requires reads.length == 80 && idx <= 80
+        terminates by 80u64 - idx {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let next: u64 = match idx == 79u64 {
+                    true -> 70u64,
+                    false -> idx + 1u64
+                };
+                reads[idx] = |dord|::SliceSpan { start: next, len: 1u64 };
+                init_stem(reads, idx + 1u64)
+            }
+        }
+    }
+
+    machine check_positions(
+        items: @[u32],
+        start: u64,
+        idx: u64
+    )
+        requires items.length >= 10 && start <= 90 && idx <= 10
+        terminates by 10u64 - idx
+        crashes? Trap {
+        transition idx < 10u64 {
+            false -> {},
+            true -> {
+                require_true(items[idx] == (start + idx) as u32);
+                check_positions(items, start, idx + 1u64)
+            }
+        }
+    }
+
+    machine drain_layers(
+        graph: @mutable Graph,
+        items: @mutable [u32],
+        layer: u64
+    )
+        requires items.length == 100 && layer <= 10
+        terminates by 10u64 - layer
+        crashes? Trap {
+        transition layer < 10u64 {
+            false -> {},
+            true -> {
+                require_true(evaluation_count(next_round(graph, items)) == 10u64);
+                check_positions(items, layer * 10u64, 0u64);
+                require_true(settle_round_items(graph, items, 0u64, 10u64));
+                drain_layers(graph, items, layer + 1u64)
+            }
+        }
+    }
 }
