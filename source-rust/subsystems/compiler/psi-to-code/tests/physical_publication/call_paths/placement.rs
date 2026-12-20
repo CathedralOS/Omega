@@ -768,11 +768,9 @@ impl Expected {
                 Kind::CopyI64 => {
                     let source = values[register_index(0)];
                     if instruction.provenance.operations.is_empty() && source.is_some() {
-                        // The selector shares one materialization for equal
-                        // literals within a call. Anchor each ABI copy at the
-                        // next original argument, then track its own identity.
-                        let &(id, first) = arguments.next().ok_or("extra argument")?;
-                        if instruction.provenance.values != [id] || source != Some(first) {
+                        // Check both sides of the ABI copy against the original argument.
+                        let &(id, _) = arguments.next().ok_or("extra argument")?;
+                        if instruction.provenance.values != [id] || source != Some(id) {
                             return Err("argument copy");
                         }
                         Some(id)
