@@ -17,6 +17,8 @@ pub mod cost;
 pub mod dependence;
 pub mod diagnostic;
 pub mod legality;
+pub mod pairing;
+pub mod versioning;
 
 #[cfg(test)]
 mod tests;
@@ -33,4 +35,11 @@ pub use diagnostic::{
 pub use legality::{
     LoopLegalityTarget, LoopRegisterConstraints, Tier2LegalityStatus, Tier2LegalityVerdict,
     extract_loop_register_constraints, validate_loop_shape_tier2,
+};
+pub use pairing::{
+    JointShapeEvaluation, PairAccess, PairComputation, PairedLoopWorkload, classify_pair_access,
+    evaluate_paired_shape, select_best_paired_shape,
+};
+pub use versioning::{
+    VersioningCostBreakdown, VersioningDispatchPlan, VersioningRefusalReason, plan_loop_versioning,
 };
