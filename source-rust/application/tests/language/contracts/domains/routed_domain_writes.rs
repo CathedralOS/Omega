@@ -844,20 +844,21 @@ fn selected_provider_with_host_reach_checks_the_actual_record_through_a_helper()
         .replace("amount: u32", "amount: Counter");
     let source = r#"use {omega}/language/core/memory/unsafe.omg;
 DECLARATIONS
+public data Status [copy] { case Updated; case Failed; }
 public data Counter { value: u32; }
 public boundary trait Change {
-    machine update(counter: @mutable Counter) -> bool
+    machine update(counter: @mutable Counter) -> RESULT
         BLOCK reaches |unsafe|::ForeignCodeExecution;
 }
 
 public Provider satisfies Change {
-    machine update(counter: @mutable Counter) -> bool BLOCK {
+    machine update(counter: @mutable Counter) -> RESULT BLOCK {
         counter.value = 9;
-        true
+        SUCCESS
     }
 }
 
-machine forward(counter: @mutable Counter) -> bool
+machine forward(counter: @mutable Counter) -> RESULT
     BLOCK reaches |unsafe|::ForeignCodeExecution {
     BLOCK Change::update(counter)
 }
@@ -867,8 +868,8 @@ public machine main()
     crashes? Trap {
     mutable fixed: Ticket in Stamped = stamp(Ticket { amount: Counter { value: 1 } });
     mutable scratch: Ticket = Ticket { amount: Counter { value: 0 } };
-    let changed: bool = BLOCK forward(@mutable FIELD.amount);
-    transition changed && scratch.amount.value == 9 {
+    let changed: RESULT = BLOCK forward(@mutable FIELD.amount);
+    transition SUCCEEDED && scratch.amount.value == 9 {
         true -> {},
         false -> { crash Trap; }
     }
@@ -883,24 +884,35 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Change, |app|::Provider>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }"#;
-    for (label, field, effect, allowed) in [
-        ("open-host-record", "scratch", "", true),
-        ("protected-host-record", "fixed", "", false),
-        ("open-blocking-record", "scratch", "blocks?", true),
-        ("protected-blocking-record", "fixed", "blocks?", false),
+    for (name, effect, result, success, succeeded) in [
+        ("host-record", "", "bool", "true", "changed"),
+        ("blocking-record", "blocks?", "bool", "true", "changed"),
+        (
+            "status",
+            "blocks?",
+            "Status",
+            "Status::Updated",
+            "changed in Status::Updated",
+        ),
     ] {
-        let main = source
+        let program = source
+            .replace("RESULT", result)
+            .replace("SUCCESS", success)
+            .replace("SUCCEEDED", succeeded)
             .replace("DECLARATIONS", &declarations)
-            .replace("FIELD", field)
             .replace("BLOCK", effect);
-        let (ok, report) = project::check(
-            label,
-            &[("main.omg", &main), ("build.omg", build)],
-            &["--check", "--target", "windows_x86_64", "build.omg"],
-        );
-        assert_eq!(ok, allowed, "{label}: {report}");
-        if !allowed {
-            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        for (field, allowed) in [("scratch", true), ("fixed", false)] {
+            let label = format!("{name}-{field}");
+            let main = program.replace("FIELD", field);
+            let (ok, report) = project::check(
+                &label,
+                &[("main.omg", &main), ("build.omg", build)],
+                &["--check", "--target", "windows_x86_64", "build.omg"],
+            );
+            assert_eq!(ok, allowed, "{label}: {report}");
+            if !allowed {
+                assert!(report.contains("not allowed to write"), "{label}: {report}");
+            }
         }
     }
 }
