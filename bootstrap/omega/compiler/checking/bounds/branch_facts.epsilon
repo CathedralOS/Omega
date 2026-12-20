@@ -814,6 +814,79 @@ machine OmegaScalarCompiler::syntax_top_expr_no_mut(
 // Extract only the trailing pure conjunct evaluated AFTER all earlier side
 // effects in a short-circuiting And (truth == 1) or Or (truth == 0) condition.
 // Never extracts the left-hand side when the right-hand side is impure.
+// A transition predicate whose only mutating effect is a single call whose
+// receiver and argument evaluations perform no writes cannot invalidate
+// volatile facts before those arguments are checked. Direct `@mutable` borrows
+// merely form an address; `check_ordinary_call` still expires volatile facts
+// before verifying the callee's entry contract, and `fallthrough_impure`
+// expires them once the call returns.
+machine OmegaScalarCompiler::syntax_predicate_args_no_mut(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32, depth: i32
+) -> i32 {
+    transition (expression >= 0) && (depth > 0) {
+        true -> dispatch(self.parser.expressions[expression])
+        _ -> 0
+    }
+    machine dispatch(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Call -> call_node(self.parser.call_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> unary_node(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Binary -> binary_node(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::PolicyBinary{rule} -> binary_node(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Cast ->
+                self.syntax_predicate_args_no_mut(source, state, before,
+                    self.parser.cast_expressions[row.payload0].value, depth - 1)
+            _ -> self.syntax_no_mut_pass(source, state, before, expression, 0, 64)
+        }
+    }
+    machine unary_node(u: OmegaUnaryExpressionSyntax) {
+        transition u.operator {
+            OmegaUnaryOperatorKind::LogicalNot ->
+                self.syntax_predicate_args_no_mut(source, state, before, u.operand, depth - 1)
+            _ -> self.syntax_no_mut_pass(source, state, before, expression, 0, 64)
+        }
+    }
+    machine binary_node(b: OmegaBinaryExpressionSyntax) {
+        transition self.syntax_no_mut_pass(source, state, before, b.left, 0, 64) {
+            1 -> self.syntax_predicate_args_no_mut(source, state, before, b.right, depth - 1)
+            _ -> 0
+        }
+    }
+    machine call_node(call: OmegaCallExpressionSyntax) {
+        transition (call.machine_argument_count == 0) &&
+            ((call.has_receiver == 0) ||
+             (self.syntax_no_mut_pass(source, state, before, call.receiver, 0, 64) == 1)) {
+            true -> check_args(call.first_argument, call.argument_count, 0)
+            _ -> 0
+        }
+    }
+    machine check_args(first: i32, count: i32, offset: i32) {
+        transition offset < count {
+            true -> check_arg(first, count, offset, self.parser.call_arguments[first + offset])
+            _ -> 1
+        }
+    }
+    machine check_arg(first: i32, count: i32, offset: i32, arg: i32) {
+        let arow: OmegaExpressionSyntax = self.parser.expressions[arg];
+        transition arow.kind {
+            OmegaExpressionKind::Borrow -> check_borrow_arg(first, count, offset, arow.payload0)
+            _ -> check_plain_arg(first, count, offset, arg)
+        }
+    }
+    machine check_borrow_arg(first: i32, count: i32, offset: i32, inner: i32) {
+        transition self.syntax_no_mut_pass(source, state, before, inner, 0, 64) {
+            1 -> check_args(first, count, offset + 1)
+            _ -> 0
+        }
+    }
+    machine check_plain_arg(first: i32, count: i32, offset: i32, arg: i32) {
+        transition self.syntax_no_mut_pass(source, state, before, arg, 0, 64) {
+            1 -> check_args(first, count, offset + 1)
+            _ -> 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::collect_trailing_pure_outcome(
     @mutable self, state: i32, condition: i32, truth: i32
 ) {
@@ -1198,8 +1271,9 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
         }
     }
     machine predicate(offset: i32, covered: i32, index: i32, expression: i32) {
-        transition self.pure_value(expression) {
-            1 -> predicate_check(offset, covered, index, expression)
+        transition (self.pure_value(expression) == 1) ||
+            (self.syntax_predicate_args_no_mut(source, state, first, expression, 8) == 1) {
+            true -> predicate_check(offset, covered, index, expression)
             _ -> predicate_impure(offset, covered, index, expression)
         }
     }
