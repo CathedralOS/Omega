@@ -5,20 +5,14 @@ source-to-psi/compile_time_invocations/demand_order/demand_order.omg:
 Flat CSR dependency scheduling (`DemandOrder`) for compile-time evaluation rounds:
 - Deduplicated `(SymbolKey, value)` holder index with O(log N) lower-bound lookup
 - Compressed sparse `needs` and reverse `readers` adjacency rows
-- Zero-allocation round extraction (`ROUND_EVALUATE` / `ROUND_FINISHED` / `ROUND_NO_FIRST_STEP`)
-- Canonical minimum-rotated dependency circle extraction (`demand_order_circle`)
+- Round extraction into caller storage
+- Dependency cycles rotated to start at the smallest position
 All loops carry exact structural termination measures with zero synthetic fuel.
 */
 
-public const MAX_VALUES: u64 = 32u64;
-public const MAX_EDGES: u64 = 128u64;
 public const MAX_CSR_VALUES: u64 = 1048576u64;
 public const MAX_CSR_EDGES: u64 = 1073741824u64;
 public const UNVISITED_STEP: u64 = 18446744073709551615u64;
-
-public const ROUND_EVALUATE: u8 = 0u8;
-public const ROUND_FINISHED: u8 = 1u8;
-public const ROUND_NO_FIRST_STEP: u8 = 2u8;
 
 public data SymbolKey [copy] {
     arena_index: u32;
@@ -43,30 +37,13 @@ public data DemandOrderHeader [copy] {
     unsettled: u64;
 }
 
-public data RoundSummary [copy] {
-    kind: u8;
-    len: u64;
-}
-
-public data DemandOrder [copy] {
-    count: u64;
-    waiting_for: [u32; 32];
-    need_starts: [u32; 33];
-    needs: [u32; 128];
-    needs_len: u64;
-    reader_starts: [u32; 33];
-    readers: [u32; 128];
-    readers_len: u64;
-    settled: [bool; 32];
-    ready: [u32; 32];
-    ready_len: u64;
-    unsettled: u64;
-}
-
-public data RoundResult [copy] {
-    kind: u8;
-    items: [u32; 32];
-    len: u64;
+// Evaluate and Cycle describe the initialized prefix of the caller's
+// round buffer. InsufficientStorage leaves the pending round available.
+public data Round [copy] {
+    case Evaluate(count: u64);
+    case Finished;
+    case Cycle(count: u64);
+    case InsufficientStorage;
 }
 
 machine sym_key_eq(
@@ -847,7 +824,7 @@ machine clear_order_slices_loop(
 // Unbounded CSR slice-backed port of `DemandOrder::new` / `DemandOrder::with_dependencies`.
 // Caller supplies backing and scratch slices; fails closed with `false` if any slice is
 // undersized or exceeds `MAX_CSR_VALUES` / `MAX_CSR_EDGES`.
-public machine demand_order_build_with_scratch(
+public machine demand_order_build(
     holder_spans: @[SliceSpan],
     holder_syms: @[SymbolKey],
     read_spans: @[SliceSpan],
@@ -934,57 +911,6 @@ public machine demand_order_build_with_scratch(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-// 1:1 port of `DemandOrder::new` / `DemandOrder::with_dependencies` (fixed 32 values / 128 edges).
-public machine demand_order_build(
-    holder_spans: @[SliceSpan],
-    holder_syms: @[SymbolKey],
-    read_spans: @[SliceSpan],
-    read_syms: @[SymbolKey],
-    waits_for_itself: @[bool],
-    out: @mutable DemandOrder
-) -> bool
-    reaches none
-{
-    match holder_spans.length > MAX_VALUES {
-        true -> false,
-        false -> {
-            mutable hdr: DemandOrderHeader;
-            mutable held: [HolderEntry; 128];
-            mutable reader_counts: [u32; 32];
-            mutable next_cursor: [u32; 32];
-            let ok: bool = demand_order_build_with_scratch(
-                holder_spans,
-                holder_syms,
-                read_spans,
-                read_syms,
-                waits_for_itself,
-                @mutable hdr,
-                @mutable out.waiting_for[..],
-                @mutable out.need_starts[..],
-                @mutable out.needs[..],
-                @mutable out.reader_starts[..],
-                @mutable out.readers[..],
-                @mutable out.settled[..],
-                @mutable out.ready[..],
-                @mutable held[..],
-                @mutable reader_counts[..],
-                @mutable next_cursor[..]
-            );
-            match ok {
-                false -> false,
-                true -> {
-                    out.count = hdr.count;
-                    out.needs_len = hdr.needs_len;
-                    out.readers_len = hdr.readers_len;
-                    out.ready_len = hdr.ready_len;
-                    out.unsettled = hdr.unsettled;
-                    true
                 }
             }
         }
@@ -1186,7 +1112,7 @@ machine copy_u32_prefix_loop(
 }
 
 // Unbounded CSR slice-backed port of `DemandOrder::next_round` (including canonical rotated `circle()`).
-public machine demand_order_next_round_with_scratch(
+public machine demand_order_next_round(
     header: @mutable DemandOrderHeader,
     need_starts: @[u32],
     needs: @[u32],
@@ -1195,21 +1121,21 @@ public machine demand_order_next_round_with_scratch(
     step_scratch: @mutable [u64],
     walk_scratch: @mutable [u32],
     out_items: @mutable [u32]
-) -> RoundSummary
+) -> Round
     reaches none
 {
     match header.unsettled == 0u64 {
-        true -> RoundSummary { kind: ROUND_FINISHED, len: 0u64 },
+        true -> Round::Finished,
         false ->
             match header.ready_len == 0u64 {
                 true -> {
                     let count: u64 = header.count;
                     match count > MAX_CSR_VALUES || count >= need_starts.length || count > settled.length || count > step_scratch.length || count > walk_scratch.length {
-                        true -> RoundSummary { kind: ROUND_NO_FIRST_STEP, len: 0u64 },
+                        true -> Round::InsufficientStorage,
                         false -> {
                             let start_val: u64 = find_first_unsettled_loop(settled, 0u64, count);
                             match start_val >= count {
-                                true -> RoundSummary { kind: ROUND_NO_FIRST_STEP, len: 0u64 },
+                                true -> Round::InsufficientStorage,
                                 false -> {
                                     init_steps_loop(step_scratch, 0u64, count);
                                     let res: CircleWalkResult = walk_circle_loop(
@@ -1223,7 +1149,7 @@ public machine demand_order_next_round_with_scratch(
                                         0u64
                                     );
                                     match res.cycle_start < res.walk_len && res.walk_len <= count && res.walk_len - res.cycle_start <= out_items.length {
-                                        false -> RoundSummary { kind: ROUND_NO_FIRST_STEP, len: 0u64 },
+                                        false -> Round::InsufficientStorage,
                                         true -> {
                                             let cycle_len: u64 = res.walk_len - res.cycle_start;
                                             let min_off: u64 = find_min_pos_loop(
@@ -1239,10 +1165,10 @@ public machine demand_order_next_round_with_scratch(
                                                 false -> 0u64
                                             };
                                             match res.cycle_start <= walk_scratch.length && cycle_len <= walk_scratch.length - res.cycle_start {
-                                                false -> RoundSummary { kind: ROUND_NO_FIRST_STEP, len: 0u64 },
+                                                false -> Round::InsufficientStorage,
                                                 true -> {
                                                     copy_rotated_loop(@walk_scratch[..], res.cycle_start, cycle_len, rot, 0u64, out_items);
-                                                    RoundSummary { kind: ROUND_NO_FIRST_STEP, len: cycle_len }
+                                                    Round::Cycle { count: cycle_len }
                                                 }
                                             }
                                         }
@@ -1255,7 +1181,7 @@ public machine demand_order_next_round_with_scratch(
                 false -> {
                     let rlen: u64 = header.ready_len;
                     match rlen > ready.length || rlen > out_items.length {
-                        true -> RoundSummary { kind: ROUND_NO_FIRST_STEP, len: 0u64 },
+                        true -> Round::InsufficientStorage,
                         false -> {
                             match rlen > 1u64 {
                                 true -> {
@@ -1265,42 +1191,12 @@ public machine demand_order_next_round_with_scratch(
                             };
                             copy_u32_prefix_loop(@ready[..], out_items, 0u64, rlen);
                             header.ready_len = 0u64;
-                            RoundSummary { kind: ROUND_EVALUATE, len: rlen }
+                            Round::Evaluate { count: rlen }
                         }
                     }
                 }
             }
     }
-}
-
-// 1:1 port of `DemandOrder::next_round` (fixed 32 values).
-public machine demand_order_next_round(
-    order: @mutable DemandOrder
-) -> RoundResult
-    reaches none
-{
-    mutable out_items: [u32; 32];
-    mutable step: [u64; 32];
-    mutable walk: [u32; 32];
-    mutable hdr: DemandOrderHeader = DemandOrderHeader {
-        count: order.count,
-        needs_len: order.needs_len,
-        readers_len: order.readers_len,
-        ready_len: order.ready_len,
-        unsettled: order.unsettled
-    };
-    let summary: RoundSummary = demand_order_next_round_with_scratch(
-        @mutable hdr,
-        @order.need_starts[..],
-        @order.needs[..],
-        @order.settled[..],
-        @mutable order.ready[..],
-        @mutable step[..],
-        @mutable walk[..],
-        @mutable out_items[..]
-    );
-    order.ready_len = hdr.ready_len;
-    RoundResult { kind: summary.kind, items: out_items, len: summary.len }
 }
 
 machine release_readers_loop(
@@ -1341,7 +1237,7 @@ machine release_readers_loop(
 }
 
 // Unbounded CSR slice-backed port of `DemandOrder::settle`.
-public machine demand_order_settle_with_scratch(
+public machine demand_order_settle(
     header: @mutable DemandOrderHeader,
     reader_starts: @[u32],
     readers: @[u32],
@@ -1370,32 +1266,4 @@ public machine demand_order_settle_with_scratch(
             }
         }
     }
-}
-
-// 1:1 port of `DemandOrder::settle` (fixed 32 values / 128 edges).
-public machine demand_order_settle(
-    order: @mutable DemandOrder,
-    value: u64
-) -> bool
-    reaches none
-{
-    mutable hdr: DemandOrderHeader = DemandOrderHeader {
-        count: order.count,
-        needs_len: order.needs_len,
-        readers_len: order.readers_len,
-        ready_len: order.ready_len,
-        unsettled: order.unsettled
-    };
-    let ok: bool = demand_order_settle_with_scratch(
-        @mutable hdr,
-        @order.reader_starts[..],
-        @order.readers[..],
-        @mutable order.waiting_for[..],
-        @mutable order.settled[..],
-        @mutable order.ready[..],
-        value
-    );
-    order.ready_len = hdr.ready_len;
-    order.unsettled = hdr.unsettled;
-    ok
 }
