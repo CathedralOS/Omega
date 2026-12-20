@@ -224,7 +224,7 @@ pub(super) fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool
     }
 }
 
-fn is_unconstrained_coalesce_inst(inst: &SelectedInstruction) -> bool {
+pub(super) fn is_unconstrained_coalesce_inst(inst: &SelectedInstruction) -> bool {
     !inst.provenance.has_any_obligations()
         && inst.implicit_uses.is_empty()
         && inst.implicit_defs.is_empty()

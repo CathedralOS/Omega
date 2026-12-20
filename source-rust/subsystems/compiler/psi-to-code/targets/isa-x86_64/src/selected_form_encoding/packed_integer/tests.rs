@@ -9,6 +9,59 @@ use crate::selected_form_encoding::{
 };
 
 #[test]
+fn zmm_half_views_and_extrema_select_single_instructions() {
+    use selected_instructions::instructions::IntegerBinary512 as Binary;
+    let physical = crate::validated_x86_64_physical_register_model();
+    let extract = |high| Kind::PackedExtract256Of512Reg {
+        high,
+        linear_pack: false,
+    };
+    let binary = |operation| Kind::PackedIntegerBinary512 { operation };
+    let cases: &[(Kind, Family, &[&str], &[u8])] = &[
+        (
+            Kind::PackedInsertHigh256Of512Reg,
+            Family::PackedInsertHigh256Of512Reg,
+            &["ymm2", "ymm3", "zmm16"],
+            &[0x62, 0xe3, 0xed, 0x48, 0x3a, 0xc3, 1],
+        ),
+        (
+            extract(false),
+            Family::PackedExtract256Of512Reg,
+            &["zmm2", "ymm2"],
+            &[],
+        ),
+        (
+            extract(true),
+            Family::PackedExtract256Of512Reg,
+            &["zmm16", "ymm1"],
+            &[0x62, 0xe3, 0xfd, 0x48, 0x3b, 0xc1, 1],
+        ),
+        (
+            binary(Binary::MinUnsignedByte),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm16"],
+            &[0x62, 0xa1, 0x7d, 0x40, 0xda, 0xc1],
+        ),
+        (
+            binary(Binary::MaxUnsignedByte),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm16"],
+            &[0x62, 0xa1, 0x7d, 0x40, 0xde, 0xc1],
+        ),
+    ];
+    for &(kind, family, names, expected) in cases {
+        let operands: Vec<_> = names
+            .iter()
+            .map(|name| physical.model().view_named(name).unwrap().id)
+            .collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+        assert_eq!(encoded.bytes(), expected, "{kind:?}");
+        validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected).unwrap();
+    }
+}
+
+#[test]
 fn packed_forms_match_golden_bytes_and_reject_corruptions() {
     let physical = crate::validated_x86_64_physical_register_model();
     let v = |name| physical.model().view_named(name).unwrap().id;

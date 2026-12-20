@@ -740,8 +740,9 @@ pub(super) fn validate_size_knowledge(
     match size {
         // Only a register copy may encode to nothing: when allocation
         // gives its source and destination the same register, the value
-        // is already in place. Taking the low 128 bits of a 256-bit
-        // register is such a copy (`vmovaps xmm, xmm`).
+        // is already in place. Low XMM and YMM views are such copies.
+        // The 512-bit extraction family also includes high and permuted
+        // halves, whose concrete encodings still require instructions.
         MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 0,
             maximum_bytes: Some(_),
@@ -753,6 +754,7 @@ pub(super) fn validate_size_knowledge(
                 | MachineSemanticKind::PackedCopy512Reg
                 | MachineSemanticKind::PackedCopy256Reg
                 | MachineSemanticKind::PackedExtractLow128Of256Reg
+                | MachineSemanticKind::PackedExtract256Of512Reg
                 | MachineSemanticKind::Float64ToVector128
                 | MachineSemanticKind::Vector128ToFloat64
         ) => {}

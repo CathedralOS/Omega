@@ -396,17 +396,21 @@ fn spec(
             let &[source, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let instruction = Insn::ExtractI64x4 {
-                destination_ymm: resolve_ymm(physical, destination)?,
-                source_zmm: resolve_zmm(physical, source)?,
-                high,
-            };
-            let mut instructions = vec![instruction];
+            let destination_ymm = resolve_ymm(physical, destination)?;
+            let source_zmm = resolve_zmm(physical, source)?;
+            // The low half is already available through the aliasing YMM view.
+            let mut instructions = Vec::new();
+            if high || destination_ymm != source_zmm {
+                instructions.push(Insn::ExtractI64x4 {
+                    destination_ymm,
+                    source_zmm,
+                    high,
+                });
+            }
             if linear_pack {
-                let half = resolve_ymm(physical, destination)?;
                 instructions.push(Insn::VpermqYmm {
-                    destination_ymm: half,
-                    source_ymm: half,
+                    destination_ymm,
+                    source_ymm: destination_ymm,
                     imm: 0xd8,
                 });
             }

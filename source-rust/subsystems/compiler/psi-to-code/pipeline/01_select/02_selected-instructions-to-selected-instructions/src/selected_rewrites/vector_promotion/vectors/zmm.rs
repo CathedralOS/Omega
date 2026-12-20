@@ -13,6 +13,9 @@ use selected_instructions::{
 };
 use target::{CpuFeature, X86TargetFeature};
 
+#[path = "halves.rs"]
+mod halves;
+
 #[derive(Clone, Copy)]
 enum Operation {
     Binary(Binary),
@@ -30,6 +33,10 @@ fn operation(kind: Kind) -> Option<Operation> {
     Some(match kind {
         Kind::PackedMinU8x32Reg => Pair(Binary::MinUnsignedByte),
         Kind::PackedMaxU8x32Reg => Pair(Binary::MaxUnsignedByte),
+        Kind::PackedAddU8x32Reg => Pair(Binary::AddByte),
+        Kind::PackedSubU8x32Reg => Pair(Binary::SubByte),
+        Kind::PackedSaturatingAddU8x32Reg => Pair(Binary::AddUnsignedByteSaturating),
+        Kind::PackedSaturatingSubU8x32Reg => Pair(Binary::SubUnsignedByteSaturating),
         Kind::PackedMinI16x16Reg => Pair(Binary::MinSignedWord),
         Kind::PackedMaxI16x16Reg => Pair(Binary::MaxSignedWord),
         Kind::PackedMinI32x8Reg => Pair(Binary::MinSignedDword),
@@ -66,6 +73,59 @@ fn operation(kind: Kind) -> Option<Operation> {
         Kind::PackedWidenU8x16ToI16x16Reg => Widen,
         _ => return None,
     })
+}
+
+// The portable byte average is expressed as two XMM averages per YMM.
+// Follow both inputs back through matching low/high views. A pair of
+// unrelated inserts (or swapped halves) is not an average of the YMMs.
+fn average_inputs(rows: &[SelectedInstruction], end: usize) -> Option<[VirtualRegisterId; 2]> {
+    let [left_low, right_low, left_high, right_high, low, high, join] =
+        rows.get(end.checked_sub(6)?..=end)?
+    else {
+        return None;
+    };
+    if join.kind != Kind::PackedInsertHigh128Of256Reg
+        || low.kind != Kind::PackedAvgU8x16Reg
+        || high.kind != Kind::PackedAvgU8x16Reg
+        || !join.vreg_uses().eq(low.vreg_defs().chain(high.vreg_defs()))
+    {
+        return None;
+    }
+    let mut inputs = [VirtualRegisterId(0); 2];
+    let mut definitions = [VirtualRegisterId(0); 6];
+    for (index, row) in rows[end - 6..end].iter().enumerate() {
+        let output = row.vreg_defs().next()?;
+        if definitions[..index].contains(&output) {
+            return None;
+        }
+        definitions[index] = output;
+    }
+    for (index, (lower, upper)) in [(left_low, left_high), (right_low, right_high)]
+        .into_iter()
+        .enumerate()
+    {
+        let source = lower.vreg_uses().next()?;
+        if lower.kind != Kind::PackedExtractLow128Of256Reg
+            || upper.kind != Kind::PackedExtractHigh128Of256Reg
+            || upper.vreg_uses().next()? != source
+            || low.vreg_uses().nth(index)? != lower.vreg_defs().next()?
+            || high.vreg_uses().nth(index)? != upper.vreg_defs().next()?
+            || definitions.contains(&source)
+        {
+            return None;
+        }
+        inputs[index] = source;
+    }
+    Some(inputs)
+}
+
+fn candidate_at(rows: &[SelectedInstruction], position: usize) -> Option<Operation> {
+    let kind = rows[position].kind;
+    if kind == Kind::PackedInsertHigh128Of256Reg {
+        average_inputs(rows, position)?;
+        return Some(Operation::Binary(Binary::AverageUnsignedByte));
+    }
+    operation(kind)
 }
 
 // Only reorder full-width transfers between distinct, directly addressed
@@ -114,6 +174,9 @@ fn function_uses_512_bit_vectors(function: &SelectedFunction) -> bool {
             instruction.kind,
             Kind::PackedLoad512 { .. }
                 | Kind::PackedStore512 { .. }
+                | Kind::PackedLoadInteger512 { .. }
+                | Kind::PackedStoreInteger512 { .. }
+                | Kind::PackedBroadcastGpr512 { .. }
                 | Kind::PackedCopy512Reg
                 | Kind::PackedInsertHigh256Of512Reg
                 | Kind::PackedExtract256Of512Reg { .. }
@@ -155,12 +218,16 @@ pub(super) fn promote(
     for ((function, foundation), byte_word) in functions.iter_mut().zip(foundation).zip(byte_word) {
         if is_checked_assembly_function(Some(contracts), function.machine)
             || (!foundation && !function.instructions().any(probes))
-            || !function_uses_512_bit_vectors(function)
         {
             continue;
         }
         let facts = (!byte_word && function.instructions().any(probes))
             .then(|| analyze_feature_availability(function, policies));
+        let already_wide = function_uses_512_bit_vectors(function);
+        let has_wide_storage = halves::Copies::has_wide_storage(function);
+        if !already_wide && !has_wide_storage {
+            continue;
+        }
         let mut next = function
             .instructions_and_terminators()
             .map(|row| row.id.0)
@@ -168,6 +235,8 @@ pub(super) fn promote(
             .unwrap_or(0)
             + 1;
         let mut changed = false;
+        let mut folded_average = false;
+        let mut copies = None;
         for index in 0..function.blocks.len() {
             let block = &function.blocks[index];
             let available = |feature| {
@@ -181,10 +250,43 @@ pub(super) fn promote(
                 continue;
             }
             let has_bw = byte_word || available(Avx512bw);
+            let mut promoted_halves = false;
+            if has_wide_storage
+                && block.instructions.len() >= 32
+                && !function
+                    .boundary_settlements
+                    .iter()
+                    .any(|settlement| settlement.block == block.id)
+                && block.instructions.iter().any(|row| {
+                    matches!(
+                        row.kind,
+                        Kind::Load8Frame { .. }
+                            | Kind::Load16Frame { .. }
+                            | Kind::Load8 { .. }
+                            | Kind::Load16 { .. }
+                    )
+                })
+            {
+                let copies = copies.get_or_insert_with(|| halves::Copies::new(function));
+                let mut builder = Builder {
+                    environment,
+                    keys,
+                    next: &mut next,
+                    registers: &mut std::sync::Arc::make_mut(&mut function.contracts)
+                        .virtual_registers,
+                    prefix: Vec::new(),
+                };
+                promoted_halves =
+                    copies.rewrite(&mut function.blocks[index].instructions, &mut builder)?;
+                changed |= promoted_halves;
+            }
+            if !already_wide && !promoted_halves {
+                continue;
+            }
             let mut start = 0;
             while start < function.blocks[index].instructions.len() {
                 let rows = &function.blocks[index].instructions;
-                let Some(candidate) = operation(rows[start].kind) else {
+                let Some(candidate) = candidate_at(rows, start) else {
                     start += 1;
                     continue;
                 };
@@ -218,7 +320,9 @@ pub(super) fn promote(
                     {
                         break;
                     }
-                    if rows[position].kind == rows[start].kind {
+                    if rows[position].kind == rows[start].kind
+                        && candidate_at(rows, position).is_some()
+                    {
                         positions[found] = position;
                         found += 1;
                         if found == count {
@@ -236,13 +340,18 @@ pub(super) fn promote(
                 let mut late_load = None;
                 let mut independent = true;
                 for &position in &positions[1..] {
-                    for input in rows[position].vreg_uses() {
+                    let average = average_inputs(rows, position);
+                    let original = rows[position].vreg_uses().filter(|_| average.is_none());
+                    for input in original.chain(average.into_iter().flatten()) {
                         if let Some(offset) = rows[start..position]
                             .iter()
                             .rposition(|row| row.vreg_defs().any(|output| output == input))
                         {
                             let definition = start + offset;
-                            if late_load.is_some() || !can_advance_load(rows, start, definition) {
+                            if average.is_some()
+                                || late_load.is_some()
+                                || !can_advance_load(rows, start, definition)
+                            {
                                 independent = false;
                                 break;
                             }
@@ -298,10 +407,24 @@ pub(super) fn promote(
                     }
                 }
                 changed = true;
+                folded_average |=
+                    matches!(candidate, Operation::Binary(Binary::AverageUnsignedByte));
                 start += added + 1;
             }
         }
         if changed {
+            if let Some(copies) = copies {
+                copies.remap_accesses(function);
+            }
+            if folded_average {
+                run_baseline_dce(function);
+            }
+            if folded_average || has_wide_storage {
+                // DCE can remove address materializations as well as the
+                // XMM average tree. Retire their accesses before renumbering.
+                reconcile_memory_accesses_with(function, |_| None, |_| false);
+                prune_dead_metadata(function);
+            }
             renumber_function(function);
         }
     }
@@ -390,8 +513,13 @@ impl Builder<'_> {
     ) -> Result<(), StructuralRewriteError> {
         let original = rows[positions[0]].kind;
         let inputs = |operand: usize, first: usize| {
-            [first, first + 1]
-                .map(|index| rows[positions[index]].operands[operand].virtual_register)
+            [first, first + 1].map(|index| {
+                let position = positions[index];
+                average_inputs(rows, position).map_or_else(
+                    || rows[position].operands[operand].virtual_register,
+                    |inputs| inputs[operand],
+                )
+            })
         };
         let result = match operation {
             Operation::Binary(operation) => {

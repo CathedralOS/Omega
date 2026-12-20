@@ -1,0 +1,432 @@
+use super::*;
+use selected_instruction_analyses::rewriting::instruction;
+use selected_instructions::instructions::IntegerBinary512 as Binary;
+use selected_instructions::{
+    RegisterOperation, SelectedInstructionKind as Kind, SelectedSuccessor,
+};
+use target::{CpuFeature, X86FeatureSet, X86TargetFeature as Feature};
+
+fn promote(function: &mut SelectedFunction, feature: Feature) {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let plan = selected_instructions::test_support::placeholder_plan(1);
+    let contracts = (*plan.contracts)
+        .clone()
+        .with_x86_deployment_features(X86FeatureSet::from_feature(feature));
+    super::super::zmm::promote(
+        std::slice::from_mut(function),
+        &contracts,
+        &environment,
+        &environment.selected_keys(),
+    )
+    .unwrap();
+}
+
+fn halves(bytes: u32, projection: Option<bool>) -> SelectedFunction {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let slot = |slot_index| LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index,
+    };
+    let sizes = if projection.is_some() {
+        [64, 64, 32]
+    } else {
+        [32, 32, 64]
+    };
+    let slots = sizes
+        .into_iter()
+        .enumerate()
+        .map(|(index, byte_size)| SelectedLocalStorageSlot {
+            id: slot(index as u32),
+            byte_size,
+            alignment: bytes as u16,
+        })
+        .collect();
+    let count = sizes[2] / bytes;
+    let mut registers = Vec::new();
+    let mut rows = Vec::new();
+    for index in 0..count {
+        let offset = index * bytes;
+        let source =
+            FrameStorageSlotId::Local(slot(if projection.is_some() { 0 } else { offset / 32 }));
+        let byte_offset = offset % 32 + if projection == Some(true) { 32 } else { 0 };
+        let (kind, key) = if bytes == 1 {
+            (
+                Kind::Load8Frame {
+                    slot: source,
+                    byte_offset,
+                },
+                keys.load8_frame,
+            )
+        } else {
+            (
+                Kind::Load16Frame {
+                    slot: source,
+                    byte_offset,
+                },
+                keys.load16_frame,
+            )
+        };
+        let constraint = environment.constraint(key.unwrap()).unwrap();
+        let register = VirtualRegisterId(index);
+        registers.push(make_vreg(
+            register,
+            constraint.operands[0].class,
+            SelectedInstructionId(index),
+            0,
+        ));
+        rows.push(instruction(
+            SelectedInstructionId(index),
+            kind,
+            constraint,
+            &[register],
+        ));
+    }
+    for index in 0..count {
+        let destination = FrameStorageSlotId::Local(slot(2));
+        let byte_offset = index * bytes;
+        let (kind, key) = if bytes == 1 {
+            (
+                Kind::Store8Frame {
+                    slot: destination,
+                    byte_offset,
+                },
+                keys.store8_frame,
+            )
+        } else {
+            (
+                Kind::Store16Frame {
+                    slot: destination,
+                    byte_offset,
+                },
+                keys.store16_frame,
+            )
+        };
+        let constraint = environment.constraint(key.unwrap()).unwrap();
+        let scratch = VirtualRegisterId(index + count);
+        let id = SelectedInstructionId(index + count);
+        registers.push(make_vreg(scratch, constraint.operands[1].class, id, 1));
+        rows.push(instruction(
+            id,
+            kind,
+            constraint,
+            &[VirtualRegisterId(index), scratch],
+        ));
+    }
+    base_function(
+        slots,
+        registers,
+        rows,
+        SelectedInstructionId(count * 2),
+        keys.return_unit,
+    )
+}
+
+#[test]
+fn byte_and_word_halves_require_a_complete_ordered_copy_and_avx512f() {
+    for bytes in [1, 2] {
+        for projection in [None, Some(false), Some(true)] {
+            let original = halves(bytes, projection);
+            let mut baseline = original.clone();
+            promote(&mut baseline, Feature::Avx2);
+            assert_eq!(baseline, original);
+            let mut swapped = original.clone();
+            let rows = &mut swapped.blocks[0].instructions;
+            let last = rows.len() - 1;
+            rows.swap(last, last - 1);
+            let unchanged = swapped.clone();
+            promote(&mut swapped, Feature::Avx512bw);
+            assert_eq!(swapped, unchanged);
+            let mut function = original;
+            promote(&mut function, Feature::Avx512f);
+            let kinds: Vec<_> = function.instructions().map(|row| row.kind).collect();
+            assert!(
+                !kinds.iter().any(|kind| direct_frame_access(kind).is_some()),
+                "{kinds:?}"
+            );
+            let expected = match projection {
+                None => Kind::PackedInsertHigh256Of512Reg,
+                Some(true) => Kind::PackedExtract256Of512Reg {
+                    high: true,
+                    linear_pack: false,
+                },
+                Some(false) => Kind::PackedLoad256 { byte_offset: 0 },
+            };
+            assert_eq!(
+                kinds.iter().filter(|&&kind| kind == expected).count(),
+                1,
+                "{kinds:?}"
+            );
+        }
+    }
+}
+
+fn binary_pair(kind: Kind, wide: bool) -> SelectedFunction {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let mut rows = Vec::new();
+    let mut registers = Vec::new();
+    let mut emit =
+        |kind, key: Option<RegisterConstraintKey>, inputs: &[VirtualRegisterId], bits| {
+            let constraint = environment.constraint(key.unwrap()).unwrap();
+            let id = SelectedInstructionId(rows.len() as u32);
+            let mut operands = inputs.to_vec();
+            let result = VirtualRegisterId(registers.len() as u32);
+            if bits != 0 {
+                let mut register = make_vreg(
+                    result,
+                    constraint.operands[inputs.len()].class,
+                    id,
+                    inputs.len() as u16,
+                );
+                register.scalar_type =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
+                registers.push(register);
+                operands.push(result);
+            }
+            rows.push(instruction(id, kind, constraint, &operands));
+            result
+        };
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let pointer = emit(
+        Kind::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset: 0,
+        },
+        keys.frame_address,
+        &[],
+        64,
+    );
+    if wide {
+        let source = emit(
+            Kind::PackedLoad512 { byte_offset: 0 },
+            keys.packed_load_512,
+            &[pointer],
+            512,
+        );
+        emit(
+            Kind::PackedStore512 { byte_offset: 0 },
+            keys.packed_store_512,
+            &[pointer, source],
+            0,
+        );
+    }
+    let inputs = [0, 32].map(|byte_offset| {
+        emit(
+            Kind::PackedLoad256 { byte_offset },
+            keys.packed_load_256,
+            &[pointer],
+            256,
+        )
+    });
+    for byte_offset in [0, 32] {
+        let value = if kind == Kind::PackedAvgU8x16Reg {
+            let low = inputs.map(|source| {
+                emit(
+                    Kind::PackedExtractLow128Of256Reg,
+                    keys.packed_extract_128_of_256_reg,
+                    &[source],
+                    128,
+                )
+            });
+            let high = inputs.map(|source| {
+                emit(
+                    Kind::PackedExtractHigh128Of256Reg,
+                    keys.packed_extract_128_of_256_reg,
+                    &[source],
+                    128,
+                )
+            });
+            let results = [low, high].map(|pair| emit(kind, keys.packed_avg_u8x16_reg, &pair, 128));
+            emit(
+                Kind::PackedInsertHigh128Of256Reg,
+                keys.packed_insert_high_128_of_256_reg,
+                &results,
+                256,
+            )
+        } else {
+            emit(kind, keys.packed_add_f32x8_reg, &inputs, 256)
+        };
+        emit(
+            Kind::PackedStore256 { byte_offset },
+            keys.packed_store_256,
+            &[pointer, value],
+            0,
+        );
+    }
+    let end = SelectedInstructionId(rows.len() as u32);
+    base_function(
+        vec![SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 64,
+            alignment: 1,
+        }],
+        registers,
+        rows,
+        end,
+        keys.return_unit,
+    )
+}
+
+#[test]
+fn only_wide_byte_word_operations_with_bw_use_zmm() {
+    for (kind, operation) in [
+        (Kind::PackedMinU8x32Reg, Binary::MinUnsignedByte),
+        (Kind::PackedMaxU8x32Reg, Binary::MaxUnsignedByte),
+        (Kind::PackedMinI16x16Reg, Binary::MinSignedWord),
+        (Kind::PackedMaxI16x16Reg, Binary::MaxSignedWord),
+        (Kind::PackedAddU8x32Reg, Binary::AddByte),
+        (Kind::PackedSubU8x32Reg, Binary::SubByte),
+        (
+            Kind::PackedSaturatingAddU8x32Reg,
+            Binary::AddUnsignedByteSaturating,
+        ),
+        (
+            Kind::PackedSaturatingSubU8x32Reg,
+            Binary::SubUnsignedByteSaturating,
+        ),
+        (Kind::PackedAvgU8x16Reg, Binary::AverageUnsignedByte),
+    ] {
+        for (feature, wide) in [
+            (Feature::Avx512f, true),
+            (Feature::Avx512bw, false),
+            (Feature::Avx512bw, true),
+        ] {
+            let mut function = binary_pair(kind, wide);
+            let original = function.clone();
+            promote(&mut function, feature);
+            if !wide || feature != Feature::Avx512bw {
+                assert_eq!(function, original);
+                continue;
+            }
+            let kinds: Vec<_> = function.instructions().map(|row| row.kind).collect();
+            assert!(!kinds.contains(&kind), "{kinds:?}");
+            assert_eq!(
+                kinds
+                    .iter()
+                    .filter(|&&row| row == Kind::PackedIntegerBinary512 { operation })
+                    .count(),
+                1,
+                "{kinds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn average_cleanup_retires_unused_frame_address_accesses() {
+    use selected_instructions::{SelectedMemoryAccess, SelectedMemoryAccessOrigin};
+    let mut function = binary_pair(Kind::PackedAvgU8x16Reg, true);
+    let mut address = function.blocks[0].instructions[0].clone();
+    address.id = SelectedInstructionId(100);
+    let pointer = VirtualRegisterId(function.virtual_registers.len() as u32);
+    address.operands[0].virtual_register = pointer;
+    function
+        .virtual_registers
+        .push(make_vreg(pointer, address.operands[0].class, address.id, 0));
+    let slot = function.local_storage_slots[0].id;
+    function.memory_accesses.push(SelectedMemoryAccess {
+        instruction: address.id,
+        origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        byte_offset: 0,
+        byte_count: 64,
+        role: SelectedMemoryAccessRole::AddressLocal { slot },
+    });
+    function.blocks[0].instructions.push(address);
+    promote(&mut function, Feature::Avx512bw);
+    assert!(function.memory_accesses.is_empty());
+    assert!(function.ids_are_positions());
+}
+
+#[test]
+fn runtime_bw_probe_only_widens_the_true_edge() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let mut function = binary_pair(Kind::PackedMinU8x32Reg, true);
+    let probe = VirtualRegisterId(function.virtual_registers.len() as u32);
+    let row = |index, kind, key, operands: &[VirtualRegisterId]| {
+        instruction(
+            SelectedInstructionId(index),
+            kind,
+            environment.constraint(key).unwrap(),
+            operands,
+        )
+    };
+    let successor = |index| SelectedSuccessor {
+        block: SelectedBlockId(index),
+        source_target: BlockId::new(u64::from(index) + 1).unwrap(),
+        psi_edge: Some(EdgeId::new(1).unwrap()),
+        role: SelectedSuccessorRole::Semantic,
+        bindings: vec![],
+        structural_bindings: vec![],
+        structural_case: None,
+        work: vec![],
+    };
+    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    function
+        .virtual_registers
+        .push(make_vreg(probe, general, SelectedInstructionId(50), 0));
+    let mut guarded = function.blocks[0].clone();
+    guarded.id = SelectedBlockId(1);
+    guarded.origin = SelectedBlockOrigin::Source(BlockId::new(2).unwrap());
+    function.blocks[0].instructions = vec![
+        row(
+            50,
+            Kind::RegisterAccess {
+                operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(
+                    Feature::Avx512bw,
+                )),
+            },
+            keys.cpu_feature_probe.unwrap(),
+            &[probe],
+        ),
+        row(51, Kind::CompareI64Zero, keys.compare_i64_zero, &[probe]),
+    ];
+    function.blocks[0].terminator = SelectedTerminator::ConditionalBranch {
+        instruction: row(
+            52,
+            Kind::ConditionalBranchNonZero,
+            keys.conditional_branch,
+            &[],
+        ),
+        when_nonzero: successor(1),
+        when_zero: successor(2),
+    };
+    let mut fallback = guarded.clone();
+    fallback.id = SelectedBlockId(2);
+    fallback.origin = SelectedBlockOrigin::Source(BlockId::new(3).unwrap());
+    for instruction in &mut fallback.instructions {
+        instruction.id.0 += 100;
+    }
+    fallback.terminator = SelectedTerminator::Return {
+        instruction: row(150, Kind::ReturnUnit, keys.return_unit, &[]),
+        psi_return_edge: EdgeId::new(3).unwrap(),
+    };
+    function.blocks.push(guarded);
+    function.blocks.push(fallback);
+    promote(&mut function, Feature::Avx512f);
+    let has_min = |index: usize, kind| {
+        function.blocks[index]
+            .instructions
+            .iter()
+            .any(|row| row.kind == kind)
+    };
+    let wide = Kind::PackedIntegerBinary512 {
+        operation: Binary::MinUnsignedByte,
+    };
+    assert!(has_min(1, wide));
+    assert!(!has_min(2, wide));
+    assert!(has_min(2, Kind::PackedMinU8x32Reg));
+}
