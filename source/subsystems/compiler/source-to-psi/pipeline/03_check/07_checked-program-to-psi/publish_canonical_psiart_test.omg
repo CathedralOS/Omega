@@ -11233,3 +11233,158 @@ public machine test_copyable_record_slice_whole_record_write()
         }
     }
 }
+
+public machine test_nested_record_slice_projected_field_read_and_write()
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap {
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+
+    let inner_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
+    let field_x_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, inner_sym, "x");
+    let field_y_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, inner_sym, "y");
+    let outer_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Outer");
+    let field_inner_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, outer_sym, "inner");
+    let field_tag_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, outer_sym, "tag");
+    let fn_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "update_nested");
+    let param_xs_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, fn_sym, "xs");
+    let param_idx_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, fn_sym, "idx");
+
+    require_ok(inner_sym > 0u32 && (inner_sym as u64) <= resolved.multiplicity.length && (inner_sym as u64) <= typed.sym_types.length && (inner_sym as u64) <= program.records.length
+        && outer_sym > 0u32 && (outer_sym as u64) <= resolved.multiplicity.length && (outer_sym as u64) <= typed.sym_types.length && (outer_sym as u64) <= program.records.length
+        && field_x_sym > 0u32 && (field_x_sym as u64) <= typed.sym_types.length && field_y_sym > 0u32 && (field_y_sym as u64) <= typed.sym_types.length
+        && field_inner_sym > 0u32 && (field_inner_sym as u64) <= typed.sym_types.length && field_tag_sym > 0u32 && (field_tag_sym as u64) <= typed.sym_types.length
+        && fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length && param_xs_sym > 0u32 && (param_xs_sym as u64) <= typed.sym_types.length
+        && param_idx_sym > 0u32 && (param_idx_sym as u64) <= typed.sym_types.length);
+    resolved.multiplicity[(inner_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    resolved.multiplicity[(outer_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+
+    let inner_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+    let outer_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
+    let slice_outer_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, outer_ty, 0u32, 0u32);
+    let mut_view_ty: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        slice_outer_ty,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let shared_view_ty: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        slice_outer_ty,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let fn_args_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, mut_view_ty));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let fn_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, fn_args_start, 2u32, |typed_table|::TYPE_U32);
+
+    typed.sym_types[(inner_sym - 1u32) as u64] = inner_ty;
+    typed.sym_types[(field_x_sym - 1u32) as u64] = |typed_table|::TYPE_U8;
+    typed.sym_types[(field_y_sym - 1u32) as u64] = |typed_table|::TYPE_U32;
+    typed.sym_types[(outer_sym - 1u32) as u64] = outer_ty;
+    typed.sym_types[(field_inner_sym - 1u32) as u64] = inner_ty;
+    typed.sym_types[(field_tag_sym - 1u32) as u64] = |typed_table|::TYPE_U8;
+    typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
+    typed.sym_types[(param_xs_sym - 1u32) as u64] = mut_view_ty;
+    typed.sym_types[(param_idx_sym - 1u32) as u64] = |typed_table|::TYPE_U64;
+
+    program.records[(inner_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+    program.fields[0u64] = |lowered_ir|::SourceField { symbol: field_x_sym, type_id: |typed_table|::TYPE_U8, .. };
+    program.fields[1u64] = |lowered_ir|::SourceField { symbol: field_y_sym, type_id: |typed_table|::TYPE_U32, .. };
+    program.records[(outer_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Fields { first: 2u32, count: 2u32 };
+    program.fields[2u64] = |lowered_ir|::SourceField { symbol: field_inner_sym, type_id: inner_ty, .. };
+    program.fields[3u64] = |lowered_ir|::SourceField { symbol: field_tag_sym, type_id: |typed_table|::TYPE_U8, .. };
+    program.field_count = 4u64;
+
+    let xs_local: u32 = |lowered_ir|::append_local(@mutable program, param_xs_sym, mut_view_ty, true, false);
+    let idx_local: u32 = |lowered_ir|::append_local(@mutable program, param_idx_sym, |typed_table|::TYPE_U64, true, false);
+    let entry: u32 = |lowered_ir|::append_block(@mutable program);
+
+    // 1. xs[idx].inner.y = 77u32
+    let xs_param: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_PARAM, mut_view_ty, xs_local, 0u32, 0u64);
+    let idx_param: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, idx_local, 0u32, 0u64);
+    let elem_for_write: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_INDEX_READ, outer_ty, xs_param, idx_param, 0u64);
+    let inner_for_write: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_FIELD_READ, inner_ty, elem_for_write, 0u32, 0u64);
+    let val_77: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, 77u64);
+    _ = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_U32, inner_for_write, val_77, 1u64);
+
+    // 2. return xs[idx].inner.y
+    let elem_for_read: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_INDEX_READ, outer_ty, xs_param, idx_param, 0u64);
+    let inner_for_read: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_FIELD_READ, inner_ty, elem_for_read, 0u32, 0u64);
+    let read_y: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U32, inner_for_read, 1u32, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_RETURN, read_y, 0u32, 0u32, 0u32);
+
+    _ = |lowered_ir|::append_machine(
+        @mutable program,
+        |lowered_ir|::LoweredMachine {
+            sym_id: fn_sym,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            return_type: |typed_table|::TYPE_U32,
+            entry_block: entry,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 2u32
+        }
+    );
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = program.machine_count;
+    require_ok(idx_param > 0u32 && (idx_param as u64) <= verdict.ranges.length && val_77 > 0u32 && (val_77 as u64) <= verdict.ranges.length && elem_for_write > 0u32
+        && (elem_for_write as u64) <= verdict.index_minimum_length.length && elem_for_read > 0u32 && (elem_for_read as u64) <= verdict.index_minimum_length.length
+        && xs_local > 0u32 && (xs_local as u64) <= program.locals.length && xs_param > 0u32 && (xs_param as u64) <= program.insts.length && (val_77 as u64) <= program.insts.length);
+    verdict.ranges[(idx_param - 1u32) as u64] = |checked_verdict|::unsigned_interval(0u64, 0u64);
+    verdict.ranges[(val_77 - 1u32) as u64] = |checked_verdict|::unsigned_interval(77u64, 77u64);
+    verdict.index_minimum_length[(elem_for_write - 1u32) as u64] = 1u64;
+    verdict.index_minimum_length[(elem_for_read - 1u32) as u64] = 1u64;
+
+    let ok_pub: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_pub.ok && ok_pub.written > 0u64 && ok_pub.written <= bufs.out_bytes.length);
+    let write_op: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[1u64];
+    require_ok(write_op.op_tag == |structural|::OP_ELEMENT_VIEW_WRITE && write_op.count_a == 2u32);
+    let read_op: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[3u64];
+    require_ok(read_op.op_tag == |stores|::OP_ELEMENT_VIEW_READ_PROJECTED && read_op.count_b == 2u32);
+
+    // Round-trip the published canonical PSIART v4 module through closed-module
+    // verification (which flattens Outer -> Inner in describe_record_view and
+    // resolves the 2-segment field paths in scalar_machine_body).
+    let verified: |canonical_stage07|::CanonicalPsiClosedVerification = |canonical_stage07|::verify_canonical_psiart_closed_module(
+        @bufs.out_bytes[..ok_pub.written],
+        |closed_module|::default_load_limits(),
+        @mutable bufs.decoded_params[..],
+        @mutable bufs.decoded_ops[..]
+    );
+    require_ok(verified.ok && verified.machine_count == 1u64);
+
+    // Negative twin 1: writing nested field through shared @[Outer] fails closed.
+    program.locals[(xs_local - 1u32) as u64].type_id = shared_view_ty;
+    program.insts[(xs_param - 1u32) as u64].type_id = shared_view_ty;
+    typed.sym_types[(param_xs_sym - 1u32) as u64] = shared_view_ty;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Negative twin 2: mismatched scalar type (u8 into u32 field inner.y) fails closed.
+    program.locals[(xs_local - 1u32) as u64].type_id = mut_view_ty;
+    program.insts[(xs_param - 1u32) as u64].type_id = mut_view_ty;
+    typed.sym_types[(param_xs_sym - 1u32) as u64] = mut_view_ty;
+    program.insts[(val_77 - 1u32) as u64].type_id = |typed_table|::TYPE_U8;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}

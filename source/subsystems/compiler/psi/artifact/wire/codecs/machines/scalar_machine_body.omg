@@ -564,7 +564,7 @@ machine record_result(
                 _ -> {
                     match base == layout.fields.length {
                         true -> {
-                            fill(@mutable layout.fields[first..first + home.extent], scalar);
+                            fill(@mutable layout.fields[first..first + home.extent], scalar, 0u64);
                             layout.first[source - 1] = first as u8;
                             layout.field_count = first + home.extent;
                         },
@@ -581,13 +581,15 @@ machine record_result(
 
     machine fill(
         fields: @mutable [ScalarType],
-        scalar: ScalarType
+        scalar: ScalarType,
+        slot: u64
     )
-        terminates by fields.length {
-        transition fields.length > 0 {
+        requires slot <= fields.length
+        terminates by fields.length - slot {
+        transition slot < fields.length {
             true -> {
-                fields[0] = scalar;
-                fill(@mutable fields[1..], scalar)
+                fields[slot] = scalar;
+                fill(fields, scalar, slot + 1u64)
             },
             false -> {}
         }
@@ -1937,9 +1939,9 @@ public machine read_collection(
                     transition {
                         !home.byte_view || home.count != 2 || home.view_field_count == 0 || home.view_stride == 0 || home.view_stride > 512 -> false,
                         !path_ok || length.value == index.value -> false,
-                        element_path.len != 1 || element_path.segments[0].tag != |places|::SEG_FIELD -> false,
+                        element_path.len == 0 || element_path.len > |local_records|::VIEW_FIELD_MAX_DEPTH -> false,
                         _ -> {
-                            let field_slot: u64 = |local_records|::find_view_field_slot(locals, home, element_path.segments[0].field_index as u64);
+                            let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
                             transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
                                 false -> false,
                                 true -> {
@@ -2052,10 +2054,10 @@ public machine write_element_view(
                     false,
                 home.view_field_count > 0 -> {
                     transition {
-                        element_path.len != 1 || element_path.segments[0].tag != |places|::SEG_FIELD -> false,
+                        element_path.len == 0 || element_path.len > |local_records|::VIEW_FIELD_MAX_DEPTH -> false,
                         home.view_stride == 0 || home.view_stride > 512 -> false,
                         _ -> {
-                            let field_slot: u64 = |local_records|::find_view_field_slot(locals, home, element_path.segments[0].field_index as u64);
+                            let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
                             transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
                                 false -> false,
                                 true -> {
