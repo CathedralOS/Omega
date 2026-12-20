@@ -153,8 +153,27 @@ pub struct FsGrants {
     pub write_roots: Vec<FilesystemGrantRoot>, // Trees granted for read/write access.
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FilesystemLogicalHandleIdentity(u64); // Nonzero; `new(0)` returns `None`.
+
+impl record_storage::Record for FilesystemLogicalHandleIdentity {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| self.0.write(output))
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let value = u64::read(input)?;
+            Self::new(value)
+                .ok_or_else(|| input.error("filesystem logical handle identity must be nonzero"))
+        })
+    }
+}
 
 impl FilesystemLogicalHandleIdentity {
     #[doc(hidden)]
@@ -437,5 +456,32 @@ impl FilesystemMetadataLayout {
 impl Default for FilesystemMetadataLayout {
     fn default() -> Self {
         Self::host()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FilesystemLogicalHandleIdentity;
+    use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+
+    #[test]
+    fn logical_handle_identity_record_round_trips_nonzero_and_rejects_zero() {
+        let valid = FilesystemLogicalHandleIdentity::new(7).unwrap();
+        let mut writer = RecordWriter::new(RecordLimits::default());
+        valid.write(&mut writer).unwrap();
+        let bytes = writer.finish();
+        let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+        assert_eq!(
+            FilesystemLogicalHandleIdentity::read(&mut reader).unwrap(),
+            valid
+        );
+        reader.finish().unwrap();
+
+        let mut forged_writer = RecordWriter::new(RecordLimits::default());
+        0u64.write(&mut forged_writer).unwrap();
+        let forged_bytes = forged_writer.finish();
+        let mut forged_reader =
+            RecordReader::<()>::new(&forged_bytes, RecordLimits::default()).unwrap();
+        assert!(FilesystemLogicalHandleIdentity::read(&mut forged_reader).is_err());
     }
 }
