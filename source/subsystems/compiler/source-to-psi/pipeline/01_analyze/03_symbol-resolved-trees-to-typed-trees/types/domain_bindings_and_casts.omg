@@ -56,6 +56,7 @@ machine supplied_domain(
                             false -> 0
                         },
                     |exprs|::ExpressionNode::Call { value } -> {
+                        let policy_dom: u32 = policy_integer_domain(typed, slot);
                         let selected: u32 = typed.call_targets[slot];
                         let callee_idx: u64 = value.callee.arena_index as u64;
                         let callee_direct: u32 = match callee_idx > 0 && callee_idx <= resolved.expr_syms.length {
@@ -68,20 +69,45 @@ machine supplied_domain(
                             _ -> resolved.expr_syms[slot]
                         };
                         let row: u64 = (callee_sym -| 1) as u64;
-                        match callee_sym != 0 && row < typed.binding_domains.length {
-                            true -> typed.binding_domains[row],
-                            false -> 0
+                        match {
+                            policy_dom != 0 -> policy_dom,
+                            callee_sym != 0 && row < typed.binding_domains.length -> typed.binding_domains[row],
+                            _ -> 0
                         }
                     },
                     |exprs|::ExpressionNode::Binary { .. } -> {
+                        let policy_dom: u32 = policy_integer_domain(typed, slot);
                         let target: u64 = typed.call_targets[slot] as u64;
-                        match target > 0 && target <= typed.binding_domains.length {
-                            true -> typed.binding_domains[target -1],
-                            false -> 0
+                        match {
+                            policy_dom != 0 -> policy_dom,
+                            target > 0 && target <= typed.binding_domains.length -> typed.binding_domains[target -1],
+                            _ -> 0
                         }
                     },
-                    |exprs|::ExpressionNode::Indexed { expression } -> supplied_domain_depth(expressions, resolved, expression.collection, typed, remaining - 1),
+                    |exprs|::ExpressionNode::Indexed { expression } -> {
+                        let policy_dom: u32 = policy_integer_domain(typed, slot);
+                        match policy_dom != 0 {
+                            true -> policy_dom,
+                            false -> supplied_domain_depth(expressions, resolved, expression.collection, typed, remaining - 1)
+                        }
+                    },
                     _ -> 0
+                }
+            }
+        }
+    }
+
+    machine policy_integer_domain(
+        typed: @|tside|::TypedSyntaxSideTable,
+        slot: u64
+    ) -> u32 {
+        transition slot < typed.expr_types.length {
+            false -> 0,
+            true -> {
+                let expr_ty: u32 = typed.expr_types[slot];
+                match |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_POLICY_INTEGER {
+                    true -> |tside|::type_data_b(@typed.pool, expr_ty),
+                    false -> 0
                 }
             }
         }
