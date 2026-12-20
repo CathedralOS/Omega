@@ -157,3 +157,100 @@ fn validate_description_and_interrupt_stack_bounds() {
     assert_eq!(req.own_bytes(), None);
     assert_eq!(req.required_bytes(), None);
 }
+
+#[test]
+fn embedded_record_read_validates_description_target_and_provenance_bounds() {
+    let valid_row = InstallationEnvironmentAssumption::Bootstrap(BootstrapEnvironmentAssumption {
+        psi: TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([3; 32]),
+        },
+        profile: TargetProfile::LinuxX64,
+        entry: MachineId::new(1).unwrap(),
+        installation: OperationId::new(2).unwrap(),
+        interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
+        environment_description_sha256: [8; 32],
+        source_provenance: "published machine".into(),
+        caller_provenance: "caller review".into(),
+    });
+    let valid_bytes = record_storage::encode(&valid_row, RecordLimits::default()).unwrap();
+    assert_eq!(
+        record_storage::decode::<InstallationEnvironmentAssumption>(
+            &valid_bytes,
+            RecordLimits::default()
+        )
+        .unwrap(),
+        valid_row
+    );
+
+    let forged_rows = [
+        // Zero environment description digest.
+        InstallationEnvironmentAssumption::Bootstrap(BootstrapEnvironmentAssumption {
+            psi: valid_row.psi(),
+            profile: TargetProfile::LinuxX64,
+            entry: valid_row.entry(),
+            installation: valid_row.installation(),
+            interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
+            environment_description_sha256: [0; 32],
+            source_provenance: "published machine".into(),
+            caller_provenance: "caller review".into(),
+        }),
+        // Non-x86-64 profile for X86InterruptDeliveryAssumption.
+        InstallationEnvironmentAssumption::InterruptDelivery(X86InterruptDeliveryAssumption {
+            psi: valid_row.psi(),
+            profile: TargetProfile::LinuxArm64,
+            entry: valid_row.entry(),
+            installation: valid_row.installation(),
+            interval: InterruptDeliveryInterval::InstalledScopeLifetime,
+            delivery: X86InterruptDeliveryProfile::ArchitecturalExceptionsAndExternalIrqs,
+            environment_description_sha256: [8; 32],
+            source_provenance: "published machine".into(),
+            caller_provenance: "caller review".into(),
+        }),
+        // Empty provenance.
+        InstallationEnvironmentAssumption::Bootstrap(BootstrapEnvironmentAssumption {
+            psi: valid_row.psi(),
+            profile: TargetProfile::LinuxX64,
+            entry: valid_row.entry(),
+            installation: valid_row.installation(),
+            interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
+            environment_description_sha256: [8; 32],
+            source_provenance: String::new(),
+            caller_provenance: "caller review".into(),
+        }),
+        // Control character in provenance.
+        InstallationEnvironmentAssumption::Bootstrap(BootstrapEnvironmentAssumption {
+            psi: valid_row.psi(),
+            profile: TargetProfile::LinuxX64,
+            entry: valid_row.entry(),
+            installation: valid_row.installation(),
+            interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
+            environment_description_sha256: [8; 32],
+            source_provenance: "published\nmachine".into(),
+            caller_provenance: "caller review".into(),
+        }),
+        // Oversized provenance (>4096 bytes) rejected before reading bytes.
+        InstallationEnvironmentAssumption::Bootstrap(BootstrapEnvironmentAssumption {
+            psi: valid_row.psi(),
+            profile: TargetProfile::LinuxX64,
+            entry: valid_row.entry(),
+            installation: valid_row.installation(),
+            interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
+            environment_description_sha256: [8; 32],
+            source_provenance: "x".repeat(4097),
+            caller_provenance: "caller review".into(),
+        }),
+    ];
+
+    for forged in forged_rows {
+        let bytes = record_storage::encode(&forged, RecordLimits::default()).unwrap();
+        assert!(
+            record_storage::decode::<InstallationEnvironmentAssumption>(
+                &bytes,
+                RecordLimits::default()
+            )
+            .is_err(),
+            "forged embedded InstallationEnvironmentAssumption must be rejected on Record::read: {forged:?}"
+        );
+    }
+}
