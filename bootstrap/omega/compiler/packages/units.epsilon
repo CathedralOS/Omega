@@ -1888,8 +1888,7 @@ machine OmegaScalarCompiler::evaluate_request_build(
         }
     }
     machine product() {
-        self.build.group_provider_count = 0;
-        self.build.test_group_count = 0;
+        self.reset_test_groups();
         transition graph.owners[pkg].product_reached {
             1 -> collect()
             _ -> private_choices()

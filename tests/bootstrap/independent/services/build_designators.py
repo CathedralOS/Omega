@@ -39,6 +39,7 @@ def deployments():
     registration = b'_ = ' + group
     invalid = registration.replace(b'::exercise', b'::missing')
     named = b'let host_tests: TestGroup = ' + group
+    tag = b'TestGroup::tag(host_tests, "storage");'
     private = b'host_tests.inputs.private_filesystem = true;'
     missing = (1, b'|checks|::Checks::missing')
     unsupported = (2, imports)
@@ -51,6 +52,12 @@ def deployments():
             ('wrong-adapter', registration.replace(b'::exercise>', b'::exercise, |checks|::Checks>'),
              b'', (1, b'|checks|::Checks>')),
             ('named', named, b'', None),
+            ('tagged', named + tag, b'', None),
+            ('tag-inactive', b'', named + tag, None),
+            ('tag-nul', named + tag.replace(b'storage', b'x\\0'), b'', (1, b'"x\\0"')),
+            ('tag-invalid-utf8', named + tag.replace(b'storage', b'\\xff'), b'', (1, b'"\\xff"')),
+            ('tag-empty', named + tag.replace(b'storage', b''), b'', (1, b'""')),
+            ('tag-out-of-scope', named, tag, unsupported),
             ('private-filesystem', named + private, b'', None),
             ('private-filesystem-false', named + private.replace(b'true', b'false'), b'', None),
             ('private-filesystem-inactive', b'', named + private, None),

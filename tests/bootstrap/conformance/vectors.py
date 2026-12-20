@@ -1527,6 +1527,7 @@ def ocreq_multifile_cases():
     # The checks file is only imported by the Build in both requests.
     group = b"_ = builder.tests.group::<|checks|::Checks::run>();"
     named = group.replace(b"_ =", b"let tests: TestGroup =")
+    tag = b'TestGroup::tag(tests, "storage");'
     private = b"tests.inputs.private_filesystem = true;"
     clock = (b"public boundary trait Clock { machine now() -> u8 reaches Clock; } "
              b"public LocalClock satisfies Clock { machine now() -> u8 reaches Clock { 1 } }")
@@ -1558,6 +1559,15 @@ def ocreq_multifile_cases():
         ("refuse-local-build-dep-group-duplicate", b"run()", group * 2, b"", None),
         ("refuse-local-build-dep-group-parameter", b"run(value:u8)", group, b"", None),
         ("refuse-local-build-dep-group-return", b"run()->u8", group, b"", None),
+        ("local-build-dep-group-tags", b"run()", named + tag + tag.replace(b"storage", b"st\\x6frage") +
+         tag.replace(b"storage", "café".encode()) + private, b"", 42),
+        ("local-build-dep-group-tags-adapter", b"run(buf:@mutable Buffer)", adapted.replace(b"_ =", b"let tests: TestGroup =") + tag,
+         fixture, 42),
+        ("refuse-local-build-dep-group-tag-empty", b"run()", named + tag.replace(b"storage", b""), b"", None),
+        ("refuse-local-build-dep-group-tag-nul", b"run()", named + tag.replace(b"storage", b"a\\x00b"), b"", None),
+        ("refuse-local-build-dep-group-tag-utf8", b"run()", named + tag.replace(b"storage", b"\\xff"), b"", None),
+        ("refuse-local-build-dep-group-tag-unissued", b"run()", group + tag, b"", None),
+        ("refuse-local-build-dep-group-tag-kind", b"run()", named + tag.replace(b"tests,", b"builder,"), b"", None),
         ("local-build-dep-group-private", b"run()", named + private, b"", 42),
         ("local-build-dep-group-provider", b"run()", named + select, clock, 42),
         ("refuse-local-build-dep-group-unknown", b"run()", group + private, b"", None),

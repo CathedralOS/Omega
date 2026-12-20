@@ -79,7 +79,7 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         self.compiler.build.successor.end = 0;
         self.compiler.build.registration_count = 0;
         self.compiler.build.service_count = 0;
-        self.compiler.build.test_group_count = 0;
+        self.compiler.reset_test_groups();
         self.compiler.build.first_test_formation = -1;
         self.compiler.build.calls_active[first] = 0;
         self.compiler.reset_build_entries();

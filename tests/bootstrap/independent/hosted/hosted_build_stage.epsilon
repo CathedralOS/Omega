@@ -124,7 +124,7 @@ machine Main::observe_ground_body(@mutable self, source: @[u8], size: i32, group
     self.compiler.build.registration_count = 0;
     self.compiler.build.service_count = 0;
     self.compiler.reset_build_optimizations();
-    self.compiler.build.test_group_count = 0;
+    self.compiler.reset_test_groups();
     self.compiler.build.first_test_formation = -1;
     self.compiler.parser.sources.packages[0].name.start = size;
     self.compiler.parser.sources.packages[0].name.end = source.len;

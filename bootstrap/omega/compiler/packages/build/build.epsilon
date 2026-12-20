@@ -30,6 +30,20 @@ data GroundTestGroupRequest {
     private_filesystem: i32;
 }
 
+// Tag identity is the issued group and the decoded UTF-8 bytes. Spelling
+// and parser rows can disappear on the next Build demand retry.
+data GroundGroupTag {
+    group_index: i32;
+    name: OmegaRelativeSpan;
+}
+
+data GroundGroupTags {
+    rows: [GroundGroupTag; 4096];
+    count: i32;
+    bytes: [u8; 65536];
+    used: i32;
+}
+
 // A group selection never supplies the enclosing Product or another group.
 data GroundGroupProvider {
     group_index: i32;
@@ -108,6 +122,7 @@ data ConstructionBuildResult {
     registration_count: i32;
     test_groups: [GroundTestGroupRequest; 256];
     test_group_count: i32;
+    tags: GroundGroupTags;
     group_providers: [GroundGroupProvider; 256];
     group_provider_count: i32;
     first_test_formation: i32;
@@ -138,6 +153,15 @@ data ConstructionBuildResult {
     slot_definition: OmegaRelativeSpan;
     provider_definition: OmegaRelativeSpan;
     primitive_definition: OmegaRelativeSpan;
+}
+
+// A retry, a new activation or publication of the ordinary Product
+// ends the lifetime of the previous handles and their associated rows.
+machine OmegaScalarCompiler::reset_test_groups(@mutable self) {
+    self.build.test_group_count = 0;
+    self.build.tags.count = 0;
+    self.build.tags.used = 0;
+    self.build.group_provider_count = 0;
 }
 
 machine OmegaScalarCompiler::build_spelling(@mutable self, source: @[u8], span: OmegaRelativeSpan, text: @[u8]) -> i32 {
@@ -347,6 +371,14 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     machine receiver(first: OmegaRelativeSpan, name: OmegaRelativeSpan) {
         transition (self.build_spelling(source, first, "Build") == 1) && (self.read_query(source, first.start, name.end) == 2) {
             true -> builder(name, self.build_path_argument(call.first_argument, 1))
+            _ -> other(first, name)
+        }
+    }
+    machine other(first: OmegaRelativeSpan, name: OmegaRelativeSpan) {
+        transition (self.build_spelling(source, first, "TestGroup") == 1) && (self.read_query(source, first.start, name.end) == 2) &&
+            (self.build_spelling(source, name, "tag") == 1) && (call.machine_argument_count == 0) && (call.argument_count == 2) {
+            true -> self.tag_group(source, self.parser.machine_states[self.parser.machine_items[machine_id].first_state],
+                offset, call.first_argument, execute)
             _ -> self.check_build_optimization(source, handle, machine_id, call, first, name, execute)
         }
     }
@@ -876,8 +908,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.successor.end = 0;
     self.build.product_parse_failed = 0;
     self.build.terminal_failure_code = 0;
-    self.build.test_group_count = 0;
-    self.build.group_provider_count = 0;
+    self.reset_test_groups();
     self.build.pending_test_group = -1;
     self.build.invalid_test_group = -1;
     self.build.first_test_formation = -1;
@@ -1450,7 +1481,7 @@ machine OmegaScalarCompiler::import_fields(@mutable self, source: @[u8], row: Om
     machine coordinate(index: i32, seen: i32, bit: i32, value: OmegaExpressionSyntax) {
         transition (bit == 2) && (ordinal == 1) {
             true -> checked(index, seen, bit, self.native_number(source, value, 1))
-            _ -> checked(index, seen, bit, self.import_name(source, value, utf8))
+            _ -> checked(index, seen, bit, self.build_string(source, value, utf8))
         }
     }
     machine checked(index: i32, seen: i32, bit: i32, valid: i32) {
@@ -1645,7 +1676,7 @@ machine OmegaScalarCompiler::locator_field_type(@mutable self, source: @[u8], it
 
 // Check the decoded bytes, including hex escapes. Borrow the unallocated
 // tail of the constant image without publishing a constant or moving its end.
-machine OmegaScalarCompiler::import_name(@mutable self, source: @[u8], row: OmegaExpressionSyntax, utf8: i32) -> i32 {
+machine OmegaScalarCompiler::build_string(@mutable self, source: @[u8], row: OmegaExpressionSyntax, utf8: i32) -> i32 {
     transition row.kind { OmegaExpressionKind::String -> literal(self.constant_image.length) _ -> 0 }
     machine literal(start: i32) {
         transition (row.payload2 > 0) && (row.payload2 <= 16777212 - start) &&
@@ -2022,6 +2053,81 @@ machine OmegaScalarCompiler::prior_group(@mutable self, source: @[u8], body: Ome
             true -> index
             _ -> -1
         }
+    }
+}
+
+machine OmegaScalarCompiler::tag_group(@mutable self, source: @[u8], body: OmegaMachineStateSyntax,
+    offset: i32, argument: i32, execute: i32) -> i32 {
+    let member: i32 = self.build_path_argument(argument, 1);
+    transition true { true -> handle(self.prior_group(source, body, offset, member, execute)) }
+    machine handle(index: i32) {
+        transition index >= 0 {
+            true -> name(index, self.parser.expressions[self.parser.call_arguments[argument + 1]])
+            _ -> 0
+        }
+    }
+    machine name(index: i32, row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::String -> literal(index, row, self.constant_image.length)
+            _ -> 0
+        }
+    }
+    machine literal(index: i32, row: OmegaExpressionSyntax, start: i32) {
+        transition row.payload2 <= 16777212 - start {
+            true -> checked(index, row, start, self.build_string(source, row, 1))
+            _ -> 0
+        }
+    }
+    machine checked(index: i32, row: OmegaExpressionSyntax, start: i32, valid: i32) {
+        transition valid {
+            1 -> reached(index, start, row.payload2)
+            _ -> invalid(row.payload0)
+        }
+    }
+    machine invalid(site: i32) { self.build.invalid_test_group = site; return 0; }
+    machine reached(index: i32, start: i32, length: i32) {
+        transition execute {
+            1 -> self.build.tags.insert(index, self.constant_image.bytes[start..start + length])
+            _ -> 1
+        }
+    }
+}
+
+machine GroundGroupTags::insert(@mutable self, group: i32, name: @[u8]) -> i32 {
+    transition true { true -> lookup(0) }
+    machine lookup(slot: i32) {
+        transition slot < self.count {
+            true -> candidate(slot, self.rows[slot])
+            _ -> reserve(slot)
+        }
+    }
+    machine candidate(slot: i32, row: GroundGroupTag) {
+        transition (row.group_index == group) &&
+            (omega_span_equals_literal(self.bytes[0..self.used], row.name.start, row.name.end, name) == 1) {
+            true -> 1
+            _ -> lookup(slot + 1)
+        }
+    }
+    machine reserve(slot: i32) {
+        transition (slot < 4096) && (name.len <= 65536 - self.used) {
+            true -> store(slot, 0)
+            _ -> 0
+        }
+    }
+    machine store(slot: i32, offset: i32) {
+        transition offset < name.len { true -> write(slot, offset) _ -> commit(slot) }
+    }
+    machine write(slot: i32, offset: i32) {
+        self.bytes[self.used + offset] = name[offset];
+        transition true { true -> store(slot, offset + 1) }
+    }
+    machine commit(slot: i32) {
+        self.rows[slot].group_index = group;
+        self.rows[slot].name.start = self.used;
+        self.used = self.used + name.len;
+        self.rows[slot].name.end = self.used;
+        self.count = slot + 1;
+        return 1;
     }
 }
 
