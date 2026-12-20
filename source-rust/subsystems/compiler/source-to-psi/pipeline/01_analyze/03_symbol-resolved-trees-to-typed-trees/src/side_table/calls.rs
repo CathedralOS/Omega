@@ -649,7 +649,10 @@ impl<'input> SideTableTyper<'input> {
         if let [accessor_raw, value_raw] = explicit_args.as_slice()
             && let (Some(accessor_ty), Some(value_ty)) =
                 (TypeId::new(*accessor_raw), TypeId::new(*value_raw))
-            && matches!(callee_name.rsplit("::").next().unwrap_or(callee_name), "read" | "write" | "take" | "swap")
+            && matches!(
+                callee_name.rsplit("::").next().unwrap_or(callee_name),
+                "read" | "write" | "take" | "swap"
+            )
             && let Some(acc_row) = self.typed.type_pool.row(accessor_ty)
             && acc_row.kind == TypeKind::GenericInstance
             && acc_row.data_third == 1
@@ -3173,11 +3176,20 @@ impl<'input> SideTableTyper<'input> {
                 } else if self.is_generic_parameter_type(right_type) {
                     Some(right_type)
                 } else {
-                    self.record_refusal(
+                    let right_span = self.ast.expressions.source_span(right_handle);
+                    let message = self.refusal_message(
                         TypeRefusalKind::TypeMismatch,
-                        span,
                         Some(left_type),
                         Some(right_type),
+                        super::refusals::Destination::Value,
+                        Some(right_handle),
+                    );
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        right_span,
+                        Some(left_type),
+                        Some(right_type),
+                        message,
                     );
                     None
                 }

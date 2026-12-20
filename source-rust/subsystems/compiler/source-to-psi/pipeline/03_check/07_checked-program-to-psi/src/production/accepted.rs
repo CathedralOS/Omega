@@ -155,6 +155,7 @@ fn extract_build_companions(
                             selecting_machine,
                             operand_span,
                             path,
+                            operand: description_operand,
                         } => {
                             use crate::TerminalBuildQueryOperation as Query;
                             use crate::declaration_selection::{
@@ -203,14 +204,24 @@ fn extract_build_companions(
                                     "Build description changed its checked call site".into(),
                                 ));
                             }
+                            let published_operand =
+                                if let Some(lowered_operand) = description_operand {
+                                    let mut published =
+                                        crate::build::operands::publish(lowered_operand)
+                                            .map_err(refuse)?;
+                                    published.source_span = *operand_span;
+                                    published
+                                } else {
+                                    ProductDeclarationOperand {
+                                        path: path.clone(),
+                                        source_span: *operand_span,
+                                        application: None,
+                                    }
+                                };
                             let request = Arc::new(ProductDeclarationRequest {
                                 operation: *operation,
                                 source_span: *source_span,
-                                operands: Box::new([ProductDeclarationOperand {
-                                    path: path.clone(),
-                                    source_span: *operand_span,
-                                    application: None,
-                                }]),
+                                operands: Box::new([published_operand]),
                             });
                             let shape =
                                 super::shape::declaration_query_shape(&elaboration.module, decl)?;

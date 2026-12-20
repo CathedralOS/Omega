@@ -556,6 +556,66 @@ impl<'input> SideTableTyper<'input> {
                             }
                             return false;
                         }
+                        if let Some(sym) = callee_symbol
+                            && let Some(machine) =
+                                self.ast.roots.items.iter().copied().find_map(|item| {
+                                    if self.resolved.item_symbol(self.dense_index, item)
+                                        != Some(sym)
+                                    {
+                                        return None;
+                                    }
+                                    let Item::Machine(machine) = self.ast.items.item(item) else {
+                                        return None;
+                                    };
+                                    Some(machine)
+                                })
+                        {
+                            let reaches_runtime_service = !machine.service_reaches.is_empty()
+                                || machine.service_reach_is_installation_bound
+                                || !machine.invokes.is_empty()
+                                || machine.boundary;
+                            if reaches_runtime_service {
+                                let prefix = match (owner_name, param_name) {
+                                    (Some(owner), Some(param)) => {
+                                        format!("const argument for `{param}` of `{owner}`: ")
+                                    }
+                                    _ => String::new(),
+                                };
+                                self.record_diagnostic(
+                                    TypeRefusalKind::ContractMismatch,
+                                    span,
+                                    expected_type,
+                                    None,
+                                    format!(
+                                        "{prefix}source invocation requires selected target, scalar or external authority that is not supplied"
+                                    ),
+                                );
+                                return false;
+                            }
+                            if let Some(expected) = expected_type
+                                && !self.is_unsigned_integer_type(expected)
+                                && self.typed.type_pool.is_integer(expected)
+                                && let Some(signed_val) = self.eval_const_i128(expr, 0)
+                                && signed_val < 0
+                            {
+                                let prefix = match (owner_name, param_name) {
+                                    (Some(owner), Some(param)) => {
+                                        format!("const argument for `{param}` of `{owner}`: ")
+                                    }
+                                    _ => String::new(),
+                                };
+                                self.record_diagnostic(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    span,
+                                    expected_type,
+                                    None,
+                                    format!(
+                                        "{prefix}an applied array length is not a closed nonnegative integer"
+                                    ),
+                                );
+                                return false;
+                            }
+                        }
                     }
                     ExpressionNode::Match(_)
                     | ExpressionNode::Block(_)
@@ -1019,20 +1079,24 @@ impl<'input> SideTableTyper<'input> {
                         if let Some(value) = self.const_value_for_symbol(symbol) {
                             FixedArrayExtent::Literal(value)
                         } else {
-                            if let Some(ty) = self
+                            if let Some(entry) = self
                                 .generic_params
                                 .iter()
                                 .find(|entry| entry.is_const && entry.param_symbol == Some(symbol))
-                                .and_then(|entry| entry.const_type)
+                                && let Some(ty) = entry.const_type
                                 && !self.is_unsigned_integer_type(ty)
                             {
-                                self.record_refusal(
-                                    TypeRefusalKind::InvalidArrayExtent,
-                                    ident.source_span(),
-                                    None,
-                                    Some(ty),
-                                );
-                                return None;
+                                let owner_is_data =
+                                    self.data_names.contains_key(entry.owner_symbol);
+                                if !owner_is_data || !self.typed.type_pool.is_integer(ty) {
+                                    self.record_refusal(
+                                        TypeRefusalKind::InvalidArrayExtent,
+                                        ident.source_span(),
+                                        None,
+                                        Some(ty),
+                                    );
+                                    return None;
+                                }
                             }
                             FixedArrayExtent::ConstParameter {
                                 symbol_slot: symbol.raw(),

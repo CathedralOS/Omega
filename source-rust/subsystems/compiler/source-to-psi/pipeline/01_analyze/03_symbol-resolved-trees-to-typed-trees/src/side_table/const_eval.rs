@@ -345,6 +345,114 @@ impl<'input> SideTableTyper<'input> {
         self.fold_const_u64(handle, depth).ok().flatten()
     }
 
+    pub(super) fn eval_const_i128(&self, handle: ExpressionHandle, depth: usize) -> Option<i128> {
+        if !handle.is_valid() || depth >= 32 {
+            return None;
+        }
+        match self.ast.expressions.expression(handle) {
+            ExpressionNode::Integer(literal) => literal.value_u64().map(i128::from),
+            ExpressionNode::Binary(binary) => {
+                let left = self.eval_const_i128(binary.left, depth + 1)?;
+                let right = self.eval_const_i128(binary.right, depth + 1)?;
+                match binary.operator {
+                    BinaryOperator::Add => left.checked_add(right),
+                    BinaryOperator::Subtract => left.checked_sub(right),
+                    BinaryOperator::Multiply => left.checked_mul(right),
+                    BinaryOperator::Divide if right != 0 => left.checked_div(right),
+                    BinaryOperator::Modulo if right != 0 => left.checked_rem(right),
+                    BinaryOperator::And
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseOr
+                    | BinaryOperator::BitwiseXor
+                    | BinaryOperator::Divide
+                    | BinaryOperator::Equal
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::Modulo
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Or
+                    | BinaryOperator::ShiftLeft
+                    | BinaryOperator::ShiftRight => None,
+                }
+            }
+            ExpressionNode::Cast(cast) => self.eval_const_i128(cast.value, depth + 1),
+            ExpressionNode::Block(block) => {
+                if self.ast.items.statements(block.statements).is_empty() && block.tail.is_valid() {
+                    self.eval_const_i128(block.tail, depth + 1)
+                } else {
+                    None
+                }
+            }
+            ExpressionNode::Call(call) => {
+                if !call.callee.is_valid()
+                    || !self
+                        .ast
+                        .expressions
+                        .expression_handles(call.arguments)
+                        .is_empty()
+                {
+                    return None;
+                }
+                let callee_symbol = self
+                    .resolved
+                    .expression_symbol(self.dense_index, handle)
+                    .or_else(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, call.callee)
+                    })?;
+                let machine = self.ast.roots.items.iter().copied().find_map(|item| {
+                    if self.resolved.item_symbol(self.dense_index, item) != Some(callee_symbol) {
+                        return None;
+                    }
+                    let Item::Machine(machine) = self.ast.items.item(item) else {
+                        return None;
+                    };
+                    Some(machine)
+                })?;
+                let &entry_state = self.ast.items.state_handles(machine.states).first()?;
+                let stmts = self
+                    .ast
+                    .items
+                    .statements(self.ast.items.state(entry_state).statements);
+                let (&last, _) = stmts.split_last()?;
+                let StatementNode::Transition(transfer) = self.ast.statements.statement(last)
+                else {
+                    return None;
+                };
+                if !transfer.target.is_valid() {
+                    return None;
+                }
+                let TransitionTargetNode::Value(result_expr) =
+                    self.ast.statements.transition_target(transfer.target)
+                else {
+                    return None;
+                };
+                self.eval_const_i128(*result_expr, depth + 1)
+            }
+            ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Match(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::ZeroValue(_) => None,
+        }
+    }
+
     // A symbolic extent may be resolved by a later substitution. A known
     // overflow must survive folding even when nested in a larger expression.
     pub(super) fn fold_const_u64(

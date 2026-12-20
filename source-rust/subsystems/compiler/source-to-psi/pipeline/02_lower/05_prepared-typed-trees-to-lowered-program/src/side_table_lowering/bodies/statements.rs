@@ -882,11 +882,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         } else {
                             None
                         };
+                        let store_source = value.source;
                         out.push(Statement::Store {
                             slot_home,
                             destination: target_expr,
                             value,
-                            source: self.origin_for_expression(assignment.target),
+                            source: store_source,
                         });
                     } else {
                         out.push(Statement::Bind { slot, value });
@@ -1077,6 +1078,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 if subjects.len() == 1 {
                     let mut subject_expr = self.lower_suspension_root(subjects[0])?;
+                    let subject_is_waiting = matches!(
+                        self.context.syntax.expressions.expression(subjects[0]),
+                        ExpressionNode::Call(call)
+                            if call.operational_acknowledgement
+                                != language_core::CallOperationalAcknowledgement::default()
+                    );
+                    if subject_is_waiting
+                        && !matches!(subject_expr.kind, ExpressionKind::Slot(_))
+                        && let Some(subject_type) = subject_expr.result
+                    {
+                        let temp_slot = self.scope.push_local(
+                            subject_type,
+                            None,
+                            format!("__dispatch_subject_{}", self.scope.slots.len()),
+                        );
+                        out.push(Statement::Bind {
+                            slot: temp_slot,
+                            value: subject_expr,
+                        });
+                        subject_expr = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Slot(temp_slot),
+                            result: Some(subject_type),
+                            source: SourceOrigin::of(dispatch.source_span),
+                        };
+                    }
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
                         if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
                             let subject_type = subject_expr.result.expect("record result type");

@@ -601,6 +601,7 @@ pub enum LoweredBuildSelection {
         selecting_machine: source_text::SourceSpan,
         operand_span: source_text::SourceSpan,
         path: String,
+        operand: Option<LoweredBuildOperand>,
     },
     Entry {
         source_span: source_text::SourceSpan,

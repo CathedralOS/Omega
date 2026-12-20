@@ -418,6 +418,59 @@ fn check_prepared_machine(
         // of `Ok` on a return of `Err`, has no term there. When the facts
         // at that return are contradictory, no execution reaches it, and
         // the proof evidence of `Falsehood` discharges the guarantee there.
+        if let (
+            ObligationKind::CrashCoverage {
+                site: terminal_check_tables::obligations::CrashSite::Operation(operation),
+                cause: semantic_vocabulary::CrashCause::Trap,
+            },
+            Err(refused),
+        ) = (&row.kind, &formed_goal)
+            && matches!(refused.reason, RefusalReason::Unsupported)
+        {
+            let disabled_guards: Vec<Proposition> = tables
+                .cpu_obligations
+                .iter()
+                .filter_map(|&(site, feature, policy)| {
+                    (site == *operation
+                        && policy == language_core::cpu_features::CpuFeaturePolicy::Disabled)
+                        .then_some(Proposition::CpuSupports(feature))
+                })
+                .collect();
+            if !disabled_guards.is_empty() {
+                let guard_goal = if disabled_guards.len() == 1 {
+                    disabled_guards[0].clone()
+                } else {
+                    Proposition::Conjunction(disabled_guards)
+                };
+                if let Ok(proved_guard) = decide_indexed(
+                    &mut super::goals::DecisionContext {
+                        context,
+                        graph,
+                        tables,
+                        knowledge: &mut knowledge,
+                        id,
+                        activity,
+                    },
+                    super::goals::ObligationTarget {
+                        obligation,
+                        point: row.created_at,
+                        goal: guard_goal,
+                        unreached,
+                    },
+                    call_witnesses,
+                    None,
+                ) {
+                    decided[index] = Some(Ok(
+                        if keep_proof_evidence(retention, tables, obligation, &row.kind) {
+                            Discharged::ProofEvidence(Box::new(proved_guard))
+                        } else {
+                            Discharged::Verified
+                        },
+                    ));
+                    continue;
+                }
+            }
+        }
         if let (ObligationKind::NormalGuarantee { .. }, Err(refused)) = (&row.kind, &formed_goal)
             && matches!(refused.reason, RefusalReason::Unproved(_))
             && let Ok(unreachable) = decide_indexed(
