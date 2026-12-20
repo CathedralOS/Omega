@@ -1202,6 +1202,24 @@ impl<'input> SideTableTyper<'input> {
         )
     }
 
+    // A case binding may be a projection of a saved match subject. Preserve
+    // the selected declaration before distinct qualifiers share a pooled type.
+    fn record_generic_binding(
+        &mut self,
+        expression: ExpressionHandle,
+        ty: TypeId,
+        declared: TypeReferenceHandle,
+    ) {
+        let pool = &self.typed.type_pool;
+        if declared.is_valid()
+            && pool.kind(pool.peel_references(ty)) == Some(TypeKind::GenericInstance)
+            && let Some(slot) = self.dense_index.expression_slot(expression)
+            && let Some(reference) = self.dense_index.type_reference_slot(declared)
+        {
+            self.typed.record_generic_binding_reference(slot, reference);
+        }
+    }
+
     pub(super) fn type_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -1394,16 +1412,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 if let Some(binding) = self.lookup_local(resolved_symbol, name_text) {
                     let local_type = binding.type_id;
-                    let pool = &self.typed.type_pool;
-                    if binding.type_reference.is_valid()
-                        && pool.kind(pool.peel_references(local_type))
-                            == Some(TypeKind::GenericInstance)
-                        && let Some(slot) = self.dense_index.expression_slot(handle)
-                        && let Some(reference) =
-                            self.dense_index.type_reference_slot(binding.type_reference)
-                    {
-                        self.typed.record_generic_binding_reference(slot, reference);
-                    }
+                    self.record_generic_binding(handle, local_type, binding.type_reference);
                     Some(local_type)
                 } else if let Some(symbol) = resolved_symbol {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
@@ -1902,78 +1911,54 @@ impl<'input> SideTableTyper<'input> {
                 } else {
                     None
                 };
+                let member_name = member.member.as_str(self.ast);
+                let payload = |variant: &DataVariantEntry<'_>| {
+                    variant
+                        .fields
+                        .iter()
+                        .find(|field| match member.position {
+                            Some(position) => field.field_index == position,
+                            None => field.field_name == member_name,
+                        })
+                        .map(|field| (field.field_index, field.field_type, field.field_type_ref))
+                };
                 let field_lookup = if let Some((owner, name)) = selected_variant {
-                    let member_name = member.member.as_str(self.ast);
                     self.lookup_variant_by_owner_and_name(owner, name)
                         .filter(|_| owner == owner_symbol)
-                        .and_then(|variant| {
-                            variant.fields.iter().find(|pf| {
-                                if let Some(pos) = member.position {
-                                    pf.field_index == pos
-                                } else {
-                                    pf.field_name == member_name
-                                }
-                            })
-                        })
-                        .map(|pf| (pf.field_index, pf.field_type))
+                        .and_then(payload)
                 } else if let Some(origin) = &member.qualifier {
-                    self.operation_field(
-                        owner_symbol,
-                        member.member.as_str(self.ast),
-                        Some(origin.as_str(self.ast)),
-                    )
-                    .map(|signature| (0, signature))
-                } else if let Some(position) = member.position {
-                    self.lookup_data_field_by_position(owner_symbol, position)
-                        .or_else(|| {
-                            self.data_variants
-                                .iter()
-                                .filter(|variant| variant.owner_symbol == owner_symbol)
-                                .find_map(|variant| {
-                                    variant
-                                        .fields
-                                        .iter()
-                                        .find(|pf| pf.field_index == position)
-                                        .map(|pf| (pf.field_index, pf.field_type))
-                                })
-                        })
+                    self.operation_field(owner_symbol, member_name, Some(origin.as_str(self.ast)))
+                        .map(|signature| (0, signature, TypeReferenceHandle::invalid()))
                 } else {
-                    let member_name = member.member.as_str(self.ast);
-                    self.lookup_data_field_by_name(owner_symbol, member_name)
+                    self.data_field(owner_symbol, member_name, member.position)
+                        .map(|field| (field.field_index, field.field_type, field.field_type_ref))
                         .or_else(|| {
-                            self.active_match_variants
+                            if member.position.is_some() {
+                                return None;
+                            }
+                            let (_, variant) = self
+                                .active_match_variants
                                 .iter()
                                 .rev()
-                                .find(|(sym, _)| *sym == owner_symbol)
-                                .and_then(|(_, var_name)| {
-                                    self.lookup_variant_by_owner_and_name(owner_symbol, var_name)
-                                })
-                                .and_then(|variant| {
-                                    variant
-                                        .fields
-                                        .iter()
-                                        .find(|pf| pf.field_name == member_name)
-                                        .map(|pf| (pf.field_index, pf.field_type))
-                                })
+                                .find(|(symbol, _)| *symbol == owner_symbol)?;
+                            self.lookup_variant_by_owner_and_name(owner_symbol, variant)
+                                .and_then(payload)
                         })
                         .or_else(|| {
                             self.data_variants
                                 .iter()
                                 .filter(|variant| variant.owner_symbol == owner_symbol)
-                                .find_map(|variant| {
-                                    variant
-                                        .fields
-                                        .iter()
-                                        .find(|pf| pf.field_name == member_name)
-                                        .map(|pf| (pf.field_index, pf.field_type))
-                                })
+                                .find_map(payload)
                         })
                         .or_else(|| {
+                            if member.position.is_some() {
+                                return None;
+                            }
                             self.operation_field(owner_symbol, member_name, None)
-                                .map(|signature| (0u32, signature))
+                                .map(|signature| (0, signature, TypeReferenceHandle::invalid()))
                         })
                 };
-                let Some((field_index, raw_field_type)) = field_lookup else {
+                let Some((field_index, raw_field_type, field_reference)) = field_lookup else {
                     if let Some(data_name) = self.data_names.get(owner_symbol).copied() {
                         let member_name = member.member.as_str(self.ast);
                         let is_quotient = self.ast.roots.items.iter().any(|&item| {
@@ -2026,6 +2011,7 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(expression_slot) = self.dense_index.expression_slot(handle) {
                     self.typed.record_member_field(expression_slot, field_index);
                 }
+                self.record_generic_binding(handle, field_type, field_reference);
                 if carrier_row.kind == TypeKind::GenericInstance {
                     self.typed.record_field_application(FieldApplicationEntry {
                         receiver_type: carrier,

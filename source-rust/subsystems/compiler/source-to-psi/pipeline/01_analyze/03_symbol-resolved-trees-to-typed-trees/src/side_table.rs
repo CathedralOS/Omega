@@ -1079,24 +1079,26 @@ impl<'input> SideTableTyper<'input> {
     }
 
     #[inline]
+    fn data_field(
+        &self,
+        owner_symbol: u32,
+        field_name: &str,
+        position: Option<u32>,
+    ) -> Option<&DataFieldEntry<'input>> {
+        let &index = match position {
+            Some(position) => self.data_field_by_position.get((owner_symbol, position))?,
+            None => self.data_field_by_name.get(owner_symbol, field_name)?,
+        };
+        self.data_fields.get(index)
+    }
+
+    #[inline]
     fn lookup_data_field_by_name(
         &self,
         owner_symbol: u32,
         field_name: &str,
     ) -> Option<(u32, TypeId)> {
-        let &index = self.data_field_by_name.get(owner_symbol, field_name)?;
-        let field = self.data_fields.get(index)?;
-        Some((field.field_index, field.field_type))
-    }
-
-    #[inline]
-    fn lookup_data_field_by_position(
-        &self,
-        owner_symbol: u32,
-        position: u32,
-    ) -> Option<(u32, TypeId)> {
-        let &index = self.data_field_by_position.get((owner_symbol, position))?;
-        let field = self.data_fields.get(index)?;
+        let field = self.data_field(owner_symbol, field_name, None)?;
         Some((field.field_index, field.field_type))
     }
 

@@ -163,38 +163,14 @@ pub(super) fn infer_generic_boundary_type_args(
 // inferred argument too, so e.g. borrowing a Run retains its placement.
 fn boundary_argument_reference(
     context: &SideTableContext<'_>,
-    spec: Option<SpecId>,
     mut expression: syntax_trees::expression::ExpressionHandle,
 ) -> Option<TypeReferenceHandle> {
     use syntax_trees::expression::ExpressionNode;
-    let items = &context.syntax.items;
     loop {
         match context.syntax.expressions.expression(expression) {
             ExpressionNode::Borrow(borrow) => expression = borrow.target,
             ExpressionNode::Unary(unary) => expression = unary.operand,
-            ExpressionNode::Member(member) => {
-                let receiver = context.effective_expression_type(spec, member.receiver)?;
-                let ty = unwrap_reference_type_id(context.typed, receiver);
-                let row = context.typed.type_pool.row(ty)?;
-                if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
-                    return None;
-                }
-                let Item::Data(definition) = items.item(context.item_for_symbol(row.data_first)?)
-                else {
-                    return None;
-                };
-                return items
-                    .data_members(definition.members)
-                    .iter()
-                    .find_map(|field| {
-                        let syntax_trees::item::DataMember::Field(field) = field else {
-                            return None;
-                        };
-                        (field.name.as_str(context.syntax) == member.member.as_str(context.syntax))
-                            .then_some(field.type_reference)
-                    });
-            }
-            ExpressionNode::Name { .. } => {
+            ExpressionNode::Member(_) | ExpressionNode::Name { .. } => {
                 let slot = context.dense_index.expression_slot(expression)?;
                 let reference = context.typed.generic_binding_reference(slot)?;
                 return context
@@ -776,8 +752,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         .type_pool
                         .kind(unwrap_reference_type_id(context.typed, param_ty))
                         == Some(TypeKind::GenericInstance)
-                    && let Some(reference) =
-                        boundary_argument_reference(context, spec_opt, actual_expr)
+                    && let Some(reference) = boundary_argument_reference(context, actual_expr)
                 {
                     infer_boundary_argument_refs(
                         context,

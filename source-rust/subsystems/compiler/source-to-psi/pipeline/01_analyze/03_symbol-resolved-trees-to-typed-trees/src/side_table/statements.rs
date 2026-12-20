@@ -2640,12 +2640,8 @@ impl<'input> SideTableTyper<'input> {
                         })
                         .map(|payload| (payload.field_type, payload.field_type_ref));
                 }
-                let &index = if field_name.is_empty() {
-                    self.data_field_by_position.get((owner, position as u32))?
-                } else {
-                    self.data_field_by_name.get(owner, field_name)?
-                };
-                let declaration = self.data_fields.get(index)?;
+                let position = field_name.is_empty().then_some(position as u32);
+                let declaration = self.data_field(owner, field_name, position)?;
                 Some((declaration.field_type, declaration.field_type_ref))
             });
             let field_reference = field_declaration
