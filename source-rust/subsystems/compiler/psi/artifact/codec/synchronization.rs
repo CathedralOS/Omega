@@ -495,6 +495,7 @@ fn local_provider_choice(
 enum Admission {
     Native,
     Publication,
+    Cohort,
     Preparation,
 }
 
@@ -531,9 +532,14 @@ fn first_unreviewed_hardware_row(
                 || (module.activation_operation(id).is_some() && *portable)
         },
         interrupts,
-        callbacks,
-        admission != Admission::Publication,
+        CallbackReview::Inventory(callbacks),
+        matches!(admission, Admission::Native | Admission::Preparation),
     )
+}
+
+enum CallbackReview {
+    Inventory(bool),
+    SerialEntry,
 }
 
 fn first_unreviewed_with(
@@ -542,14 +548,15 @@ fn first_unreviewed_with(
     admit_row: impl Fn(SynchronizationRow) -> bool,
     pending_provider: impl Fn(BoundaryMachineId) -> bool,
     interrupts: bool,
-    checked_callbacks: bool,
+    callbacks: CallbackReview,
     checked_fences: bool,
 ) -> Option<(u64, u8)> {
     let caller = std::cell::LazyCell::new(
         || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
     );
     let mut rejected = None;
-    visit_at(module, root, |machine, row| {
+    let serial = matches!(callbacks, CallbackReview::SerialEntry);
+    visit_inventory(module, root, serial, |machine, row| {
         if rejected.is_some() {
             return;
         }
@@ -560,7 +567,11 @@ fn first_unreviewed_with(
                     || pending_provider(id)
                     || (module.activation_operation(id).is_some() && *caller)
             }
-            SynchronizationRow::Other(152) if interrupts || checked_callbacks => true,
+            SynchronizationRow::Other(152)
+                if interrupts || matches!(callbacks, CallbackReview::Inventory(true)) =>
+            {
+                true
+            }
             SynchronizationRow::Other(153) if interrupts => true,
             // A fence has no resident access event. Require the enclosing
             // checked callable and its matching operational envelope. Raw
@@ -654,7 +665,7 @@ pub fn first_unreviewed_row(
         },
         |boundary| checked_synchronous_providers(module, boundary).is_some(),
         false,
-        false,
+        CallbackReview::SerialEntry,
         true,
     )
 }
@@ -676,6 +687,12 @@ pub fn first_unreviewed_publication_row(
 /// must independently admit the actual root and its provider installation.
 pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
     admit_program(module, Admission::Publication)
+}
+
+/// A registered test cohort can contain checked registrars outside a test's
+/// closure. Each installed root must independently prove them dormant.
+pub fn admit_psi_cohort(module: &TerminalModule) -> Result<(), String> {
+    admit_program(module, Admission::Cohort)
 }
 
 /// Check a compiler-produced in-memory program before host selection.
@@ -926,7 +943,7 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
         inventory_row,
         pending,
         false,
-        false,
+        CallbackReview::Inventory(false),
         has_fence && *prepared,
     ) {
         return Err(format!(
@@ -1093,17 +1110,124 @@ pub fn visit(
     module: &TerminalModule,
     record: impl FnMut(Option<&terminal_psi::TerminalMachine>, SynchronizationRow),
 ) {
-    visit_at(module, module.entry, record);
+    visit_inventory(module, module.entry, false, record);
 }
 
-/// A shared test image may have no default entry. Re-evaluate the entry
-/// obligation at the installed root, preserving every other global and
-/// body observation. This does not authorize the choice of entry.
+/// An installed serial entry cannot execute a registrar. Check the whole
+/// registration inventory first, then close the entry over every possible
+/// local target, including cleanup, descriptor and provider calls.
+fn serial_closure(
+    module: &TerminalModule,
+    entry: Option<TargetMachineCallable>,
+) -> Option<Vec<bool>> {
+    let Some(TargetMachineCallable::Machine(root)) = entry else {
+        return None;
+    };
+    let applications = &module.interfaces.callback_applications;
+    if declared_policies(module).any(|policy| policy == root)
+        || !module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+        || review_registrations(module).is_err()
+    {
+        return None;
+    }
+    let live = installation_closure(module, root)?;
+    for application in applications {
+        if live[module.machine_position(application.registrar_machine)?] {
+            return None;
+        }
+    }
+    Some(live)
+}
+
+/// Follow every possible local callee. An absent target or unmodeled
+/// activation cannot establish dormancy.
+fn installation_closure(
+    module: &TerminalModule,
+    root: semantic_vocabulary::MachineId,
+) -> Option<Vec<bool>> {
+    use terminal_psi::TerminalAffineCleanupAction as Cleanup;
+    let mut seen = vec![false; module.machines.len()];
+    let mut pending = vec![root];
+    let mut catalog = false;
+    while let Some(id) = pending.pop() {
+        let index = module.machine_position(id)?;
+        if std::mem::replace(&mut seen[index], true) {
+            continue;
+        }
+        let body = &module.machines[index];
+        pending.extend(body.module_invocations().map(|call| call.inputs.callee));
+        for call in body.boundary_invocations() {
+            if module
+                .boundary_machine(call.boundary)
+                .is_none_or(|boundary| {
+                    matches!(
+                        boundary.declaration.as_ref().map(|decl| decl.execution),
+                        Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
+                    )
+                })
+            {
+                return None;
+            }
+            pending.extend(
+                module
+                    .interfaces
+                    .provider_candidates
+                    .iter()
+                    .filter(|candidate| candidate.boundary == call.boundary)
+                    .map(|candidate| candidate.candidate),
+            );
+        }
+        if !catalog
+            && body
+                .operations()
+                .any(|op| op.kind.callable_invocation().is_some())
+        {
+            catalog = true;
+            pending.extend(
+                module
+                    .execution
+                    .callables
+                    .descriptors
+                    .iter()
+                    .map(|descriptor| descriptor.machine),
+            );
+        }
+        for block in &body.blocks {
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    match action {
+                        Cleanup::InvokeOwned(call) => pending.push(call.cleanup_machine),
+                        Cleanup::RetireHome(_)
+                        | Cleanup::DiscardRoot(_)
+                        | Cleanup::DiscardResidual(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    Some(seen)
+}
+
+/// Recheck dormancy at the actual installed root. Publication and artifact
+/// projections retain the global registration obligation.
 pub fn visit_at(
     module: &TerminalModule,
     entry: Option<TargetMachineCallable>,
+    record: impl FnMut(Option<&terminal_psi::TerminalMachine>, SynchronizationRow),
+) {
+    visit_inventory(module, entry, true, record);
+}
+
+fn visit_inventory(
+    module: &TerminalModule,
+    entry: Option<TargetMachineCallable>,
+    serial: bool,
     mut record: impl FnMut(Option<&terminal_psi::TerminalMachine>, SynchronizationRow),
 ) {
+    let closure = std::cell::LazyCell::new(|| serial_closure(module, entry));
     let mut emit = |row| record(None, row);
     use SynchronizationRow::*;
     let execution = &module.execution;
@@ -1126,7 +1250,9 @@ pub fn visit_at(
     {
         emit(Other(121));
     }
-    if !interfaces.callback_applications.is_empty() || has_registrar(module) {
+    if (!interfaces.callback_applications.is_empty() || has_registrar(module))
+        && (!serial || closure.is_none())
+    {
         emit(Other(152));
     }
     if !interfaces.installed_interrupt_registrations.is_empty() {
@@ -1143,7 +1269,7 @@ pub fn visit_at(
                 .iter()
                 .all(|d| ids.binary_search(&d.machine).is_ok())
     });
-    for machine in &module.machines {
+    for (index, machine) in module.machines.iter().enumerate() {
         let mut emit = |row| record(Some(machine), row);
         if machine.blocks.is_empty() {
             emit(Other(255));
@@ -1151,6 +1277,23 @@ pub fn visit_at(
         for block in &machine.blocks {
             for op in &block.operations {
                 let row = match operation(&op.kind) {
+                    // Psi treats pause and prefetch as unit-valued hints. Only
+                    // discharge dormant hints, never a reached hardware row.
+                    Other(141)
+                        if serial
+                            && matches!(
+                                op.kind,
+                                OperationKind::RegisterAccess {
+                                    service: None,
+                                    event: terminal_psi::RegisterAccessEvent::CpuPause
+                                        | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
+                                }
+                            )
+                            && op.result == terminal_psi::OperationResult::Unit
+                            && closure.as_ref().is_some_and(|seen| !seen[index]) =>
+                    {
+                        Other(0)
+                    }
                     Other(77) if borrow_reach_matches(module, machine, op) => AddressBorrow,
                     Other(78) if borrow_reach_matches(module, machine, op) => MutabilityUpgrade,
                     row @ (Other(_) | AddressBorrow | MutabilityUpgrade | MayBlock
@@ -1503,6 +1646,44 @@ mod tests {
             body,
         }];
         module
+    }
+
+    #[test]
+    fn serial_entry_must_prove_reviewed_registrars_are_dormant() {
+        let mut module = callback_inventory();
+        let registrar = module.machines[0].id;
+        let mut entry = module.machines[0].clone();
+        entry.id = semantic_vocabulary::MachineId::new(3).unwrap();
+        let root = Some(TargetMachineCallable::Machine(entry.id));
+        entry.blocks[0].operations.clear();
+        module.machines.push(entry);
+        assert_eq!(first_unreviewed_row(&module, root), None);
+        let registration_visible = |module: &TerminalModule| {
+            let mut visible = false;
+            visit_at(module, root, |_, row| {
+                visible |= row == SynchronizationRow::Other(152)
+            });
+            visible
+        };
+        assert!(!registration_visible(&module));
+        module.interfaces.callback_applications[0].entry_admitted = false;
+        assert!(registration_visible(&module));
+        assert_eq!(first_unreviewed_row(&module, root), Some((0, 152)));
+        module.interfaces.callback_applications[0].entry_admitted = true;
+        let mut call = module.machines[0].blocks[0].operations[0].clone();
+        call.kind = OperationKind::CallUnit {
+            callee: registrar,
+            arguments: vec![],
+            erased_arguments: vec![],
+            erased_proof_arguments: vec![],
+            structural_arguments: vec![],
+            claim_transfers: vec![],
+            requirement_obligations: vec![],
+            crash_continuations: vec![],
+        };
+        module.machines[2].blocks[0].operations.push(call);
+        assert!(registration_visible(&module));
+        assert_eq!(first_unreviewed_row(&module, root), Some((0, 152)));
     }
 
     #[test]

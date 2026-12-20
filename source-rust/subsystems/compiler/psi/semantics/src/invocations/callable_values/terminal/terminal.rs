@@ -104,13 +104,33 @@ pub fn boundary_call_reach_in<'p>(
     values: impl Into<CallableValueView<'p>>,
     entry: MachineId,
 ) -> Result<ReachedBoundaryCalls, String> {
-    let reached = reachable_callable_invocations(values, [entry])?;
+    let values = values.into();
+    let mut roots = vec![entry];
+    // A step enters its worker with the arguments retained by preparation.
+    // Keep these roots separate from ordinary calls with immediate actuals.
+    let reached = loop {
+        let reached = reachable_callable_invocations(values, roots.iter().copied())?;
+        let previous = roots.len();
+        for row in &reached.invocations {
+            let Some(id) = row.invocation.boundary else {
+                continue;
+            };
+            let declaration = module
+                .boundary_machine(id)
+                .ok_or("reached invocation has no exact boundary declaration")?;
+            if let Some(worker) = crate::calls::owned_activation::step_worker(module, declaration)?
+                && !roots.contains(&worker)
+            {
+                roots.push(worker);
+            }
+        }
+        if roots.len() == previous {
+            break reached;
+        }
+    };
     let mut boundaries = Vec::new();
     for row in &reached.invocations {
         if let Some(boundary) = row.invocation.boundary {
-            module
-                .boundary_machine(boundary)
-                .ok_or("reached invocation has no exact boundary declaration")?;
             boundaries.push(boundary);
         }
         match &row.target {

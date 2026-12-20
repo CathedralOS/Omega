@@ -2,57 +2,17 @@
 // acquisition, compare-exchange wait/wakeup, helper-mapped outcomes, and
 // missing-release deadlock rejections.
 
-use super::program;
+use super::{assert_unranked_retry, program};
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
-    let source = r#"
-        data Flag { held: AtomicU32; }
-        data Pair { first: Flag; second: Flag; }
-
-        machine acquire(flag: @Flag) terminates? {
-            let prior: u32 = flag.held.swap(1, ReceivePublish);
-            transition prior == 1 {
-                true -> acquire(flag),
-                _ -> acquired()
-            }
-            machine acquired() {}
-        }
-
-        machine release(flag: @Flag) {
-            flag.held.store(0, Publish);
-        }
-
-        machine enter_ordered(pair: @Pair) terminates? {
-            acquire(@pair.first);
-            acquire(@pair.second);
-            release(@pair.second);
-            release(@pair.first);
-        }
-
-        machine main() terminates? crashes? Trap {
-            mutable pair: Pair;
-            enter_ordered(@pair);
-            enter_ordered(@pair);
-            let first: u32 = pair.first.held.load(Receive);
-            let second: u32 = pair.second.held.load(Receive);
-            transition first == 0 && second == 0 {
-                true -> done(),
-                _ -> wrong()
-            }
-            machine done() {}
-            machine wrong() crashes Trap { crash Trap; }
-        }
-    "#;
-    program::assert_silent_return(source);
-
-    // Negative twin: omitting release of the first lock deadlocks on reentry.
-    let missing_release = source.replace("            release(@pair.first);\n", "");
-    let (outcome, diagnostic) = program::invoke(&missing_release, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
+    use super::atomic_guard::{ENTER, SOURCE, check};
+    let ordered = SOURCE.replace(ENTER, &format!("{ENTER}\n    {ENTER}"));
+    check(&ordered, None);
+    check(
+        &ordered.replace("|synchronization|::release::<u64>(move inner);", ""),
+        Some("linear value is still held"),
     );
 }
 
@@ -112,12 +72,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
         "            // Release wakes the waiting claimant; acquire then claims and transitions 0 -> 1.\n            cell.state.store(0, Publish);\n",
         "",
     );
-    let (outcome, diagnostic) = program::invoke(&no_wakeup, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&no_wakeup);
 }
 
 #[test]
@@ -159,12 +114,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
     "#;
     program::assert_silent_return(scalar_helper);
     let scalar_deadlock = scalar_helper.replace("            cell.state.store(0, Publish);\n", "");
-    let (outcome, diagnostic) = program::invoke(&scalar_deadlock, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&scalar_deadlock);
 
     // Helper maps AtomicCompareExchangeOutcome<u32> -> bool (true on Exchanged, false on Mismatched).
     let bool_helper = r#"
@@ -201,10 +151,5 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
     "#;
     program::assert_silent_return(bool_helper);
     let bool_deadlock = bool_helper.replace("            cell.state.store(0, Publish);\n", "");
-    let (outcome, diagnostic) = program::invoke(&bool_deadlock, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&bool_deadlock);
 }

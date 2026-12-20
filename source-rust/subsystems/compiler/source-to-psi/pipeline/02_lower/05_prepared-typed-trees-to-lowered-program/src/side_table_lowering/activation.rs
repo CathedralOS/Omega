@@ -13,7 +13,7 @@ use language_core::{
     bundled_files::{BundledFile, core_revision},
     sealed_intrinsics::ActivationOperation,
 };
-use semantic_vocabulary::{BoundaryMachineId, StructuralTypeId};
+use semantic_vocabulary::{BoundaryMachineId, MachineId, StructuralTypeId};
 use terminal_psi::{
     BoundaryMachineResult, BoundaryParameterKind, CheckedBoundaryExecution,
     CheckedMachineSpecialization, ClosedReachArgument as Argument, NominalDeclarationIdentity,
@@ -582,6 +582,7 @@ fn set_boundary_specialization(
 }
 
 struct WorkerSignature {
+    machine: MachineId,
     argument_carrier: String,
     output_carrier: String,
     declared_argument: String,
@@ -668,6 +669,7 @@ fn extract_worker(
         ],
     );
     Ok(WorkerSignature {
+        machine: worker_id,
         argument_carrier,
         output_carrier,
         declared_argument,
@@ -695,9 +697,10 @@ fn rebind_worker(
 pub(super) fn publish(
     context: &SideTableContext<'_>,
     module: &mut TerminalModule,
-) -> Result<(), &'static str> {
+) -> Result<Vec<(BoundaryMachineId, MachineId)>, &'static str> {
+    let mut steps = Vec::new();
     if context.activation_applications.is_empty() {
-        return Ok(());
+        return Ok(steps);
     }
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     for (boundary_id, arguments) in &context.activation_applications {
@@ -770,6 +773,9 @@ pub(super) fn publish(
                     },
                 ];
                 let preparing = operation == ActivationOperation::Prepare;
+                if !preparing {
+                    steps.push((*boundary_id, worker.machine));
+                }
                 if preparing {
                     commitment.const_argument(&value)?;
                     operands.push(Argument::Const(
@@ -1638,7 +1644,7 @@ pub(super) fn publish(
         }
     }
     module.identities = identities.build();
-    Ok(())
+    Ok(steps)
 }
 
 #[test]

@@ -184,10 +184,13 @@ impl<'module> SynchronousCallGraph<'module> {
         &self,
         boundary: BoundaryMachineId,
     ) -> Result<Option<MachineId>, String> {
-        if self.module.boundary_machine(boundary).is_none() {
-            return Err(format!(
-                "synchronous call names absent boundary {boundary:?}"
-            ));
+        let declaration = self
+            .module
+            .boundary_machine(boundary)
+            .ok_or_else(|| format!("synchronous call names absent boundary {boundary:?}"))?;
+        if let Some(worker) = crate::calls::owned_activation::step_worker(self.module, declaration)?
+        {
+            return Ok(Some(worker));
         }
         if let Some((_, entry)) = self.entry_bridge.filter(|(head, _)| *head == boundary) {
             return Ok(Some(entry));

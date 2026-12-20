@@ -4961,7 +4961,7 @@ fn lower_from_side_tables_internal(
             );
         }
     }
-    activation::publish(&context, &mut elaboration.module)
+    let activation_steps = activation::publish(&context, &mut elaboration.module)
         .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Machine(reason)))?;
     if !context.disambiguated_boundaries.is_empty() {
         use application_identity::conformance_identity::{
@@ -6157,8 +6157,24 @@ fn lower_from_side_tables_internal(
     // published `BoundaryMachineDeclaration` so Stage 06 enforces caller ceilings.
     let mut updated_boundary_reach = false;
     for (boundary_id, boundary_source) in context.boundaries.rows.iter() {
-        if let crate::body::Ceiling::Authored(reaches) = &boundary_source.signature.reaches
-            && !reaches.is_empty()
+        // A sealed step executes exactly its specialization's worker. Publish
+        // those effects on the step, never on the non-executing preparation.
+        let worker = activation_steps
+            .iter()
+            .find(|(step, _)| *step == boundary_id)
+            .map(|(_, worker)| {
+                elaboration
+                    .module
+                    .machine_position(*worker)
+                    .expect("activation publication resolved the selected body")
+            })
+            .map(|index| &elaboration.module.machines[index]);
+        let reaches = match (&boundary_source.signature.reaches, worker) {
+            (_, Some(body)) => body.published_service_ceiling.as_slice(),
+            (crate::body::Ceiling::Authored(services), None) => services.as_slice(),
+            (crate::body::Ceiling::Inferred, None) => &[],
+        };
+        if !reaches.is_empty()
             && let Some(published) = elaboration
                 .module
                 .interfaces
@@ -6192,8 +6208,12 @@ fn lower_from_side_tables_internal(
                 boundary_env.envelope.service_reach = published.published_service_ceiling.clone();
             }
         }
-        if let crate::body::Ceiling::Authored(invokes) = &boundary_source.signature.invokes
-            && !invokes.is_empty()
+        let invokes = match (&boundary_source.signature.invokes, worker) {
+            (_, Some(body)) => body.published_synchronous_entries.as_slice(),
+            (crate::body::Ceiling::Authored(entries), None) => entries.as_slice(),
+            (crate::body::Ceiling::Inferred, None) => &[],
+        };
+        if !invokes.is_empty()
             && let Some(published) = elaboration
                 .module
                 .interfaces

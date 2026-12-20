@@ -132,9 +132,29 @@ fn root(index: usize) -> PlacePath {
 struct State {
     live: Vec<(PlaceId, Held)>,
     origins: Vec<(PlaceId, PlacePath)>,
+    fields: Vec<(PlacePath, PlacePath)>,
 }
 
 impl State {
+    fn bind_field(&mut self, path: PlacePath, origin: PlacePath) {
+        self.fields.retain(|(key, _)| key != &path);
+        self.fields.push((path, origin));
+    }
+
+    fn resolve_field(&self, mut path: PlacePath) -> PlacePath {
+        // Record initializers capture their inputs before the owned record moves.
+        for (field, target) in self.fields.iter().rev() {
+            if field.root == path.root && path.path.starts_with(&field.path) {
+                let mut resolved = target.clone();
+                resolved
+                    .path
+                    .extend_from_slice(&path.path[field.path.len()..]);
+                path = resolved;
+            }
+        }
+        path
+    }
+
     fn bind(&mut self, place: PlaceId, origin: PlacePath) {
         self.origins.retain(|(previous, _)| *previous != place);
         self.origins.push((place, origin));
@@ -150,6 +170,23 @@ impl State {
                 }
             } else {
                 self.origins.push((*place, origin.clone()));
+                changed = true;
+            }
+        }
+        for (field, _) in &other.fields {
+            if !self.fields.iter().any(|(key, _)| key == field) {
+                self.fields.push((field.clone(), unknown()));
+                changed = true;
+            }
+        }
+        for (field, prior) in &mut self.fields {
+            if prior.root.is_some()
+                && !other
+                    .fields
+                    .iter()
+                    .any(|(key, value)| key == field && value == prior)
+            {
+                *prior = unknown();
                 changed = true;
             }
         }
@@ -412,6 +449,30 @@ impl Analysis<'_> {
                 let mut origin = None;
                 if let Some(call) = operation.declared_invocation() {
                     let actuals = self.arguments(machine, &state, call.structural_arguments);
+                    if let Target::Boundary(slot) = call.callee
+                        && let Some(boundary) = self.module.boundary_machine(slot)
+                        && let Some(result) = result
+                        && let Some(arguments) = actuals.first()
+                        && matches!(
+                            boundary.declaration.as_ref().map(|decl| decl.execution),
+                            Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                language_core::sealed_intrinsics::ActivationOperation::Prepare
+                            ))
+                        )
+                        && let Ok(prepared) =
+                            crate::calls::owned_activation::prepare_shape(self.module, boundary)
+                    {
+                        let mut key = self.project(machine, &state, result.place, &[]);
+                        key.path
+                            .push(terminal_psi::ResolvedStructuralPathSegment::Case(
+                                prepared.ready,
+                            ));
+                        key.path
+                            .push(terminal_psi::ResolvedStructuralPathSegment::Field(
+                                prepared.owner,
+                            ));
+                        state.bind_field(key, arguments.clone());
+                    }
                     let result_kind =
                         result.and_then(|output| kind(self.module, output.structural_type));
                     let input = call.structural_arguments.first().and_then(|arg| {
@@ -458,6 +519,7 @@ impl Analysis<'_> {
                         ));
                     }
                     self.call(
+                        &state,
                         &mut summary,
                         state.snapshot(machine.id, at, Action::Local),
                         call.callee,
@@ -488,6 +550,7 @@ impl Analysis<'_> {
                         for callback in callbacks {
                             let first = summary.sites.len();
                             self.call(
+                                &state,
                                 &mut summary,
                                 state.snapshot(machine.id, at, Action::Local),
                                 Target::Machine(callback),
@@ -567,6 +630,21 @@ impl Analysis<'_> {
                             state.live.push((*destination, Held { kind, resource }));
                         }
                     }
+                } else if let OperationKind::EstablishRecord { fields } = &operation.kind
+                    && let Some(record) = result
+                {
+                    for field in fields {
+                        if let Some(argument) = field.value.as_structural() {
+                            let mut key = self.project(machine, &state, record.place, &[]);
+                            key.path
+                                .push(terminal_psi::ResolvedStructuralPathSegment::Field(
+                                    field.field,
+                                ));
+                            let value =
+                                self.project(machine, &state, argument.place, &argument.path);
+                            state.bind_field(key, value);
+                        }
+                    }
                 } else if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
                     summary
                         .sites
@@ -594,6 +672,7 @@ impl Analysis<'_> {
             }
             if let Some((_, call)) = block.terminator.declared_invocation() {
                 self.call(
+                    &state,
                     &mut summary,
                     state.snapshot(machine.id, at, Action::Local),
                     call.callee,
@@ -618,6 +697,7 @@ impl Analysis<'_> {
                             action
                         {
                             self.call(
+                                &state,
                                 summary,
                                 state.snapshot(machine.id, at, Action::Local),
                                 Target::Machine(invocation.cleanup_machine),
@@ -682,8 +762,27 @@ impl Analysis<'_> {
         summary
     }
 
+    fn callees(&self, slot: BoundaryMachineId) -> Result<Vec<MachineId>, &'static str> {
+        let boundary = self
+            .module
+            .boundary_machine(slot)
+            .ok_or("missing synchronization boundary")?;
+        if let Some(worker) = crate::calls::owned_activation::step_worker(self.module, boundary)? {
+            return Ok(vec![worker]);
+        }
+        Ok(match (self.resolve)(slot) {
+            Some(TokenCall::Local(machine)) => vec![machine],
+            Some(TokenCall::PendingProvider) => {
+                crate::descriptor_results::selected_checked_provider_bodies(self.module, boundary)
+                    .unwrap_or_default()
+            }
+            None | Some(TokenCall::Imported(_) | TokenCall::UnresolvedImport) => Vec::new(),
+        })
+    }
+
     fn call(
         &self,
+        state: &State,
         output: &mut TokenSummary,
         mut caller: Snapshot,
         target: Target,
@@ -752,6 +851,24 @@ impl Analysis<'_> {
                 {
                     record(Action::Crash);
                 }
+                // The selected body contributes its waits in addition to the
+                // boundary's declared blocking, suspension and crash effects.
+                let Ok(bodies) = self.callees(slot) else {
+                    record(Action::Unknown);
+                    return;
+                };
+                if !bodies.is_empty() {
+                    for body in bodies {
+                        self.call(
+                            state,
+                            output,
+                            caller.clone(),
+                            Target::Machine(body),
+                            actuals,
+                        );
+                    }
+                    return;
+                }
                 if selection.is_none()
                     && boundary.structural_parameters.iter().any(|input| {
                         carries_token(self.module, input.structural_type)
@@ -800,7 +917,7 @@ impl Analysis<'_> {
                 {
                     path.path.extend_from_slice(&resource.path);
                 }
-                path
+                state.resolve_field(path)
             });
             if imported {
                 nested.machine = caller.machine;
@@ -871,8 +988,9 @@ impl Analysis<'_> {
                         .map(|callee| (callee, false)),
                 );
                 for call in machine.boundary_invocations() {
-                    if let Some(TokenCall::Local(callee)) = (self.resolve)(call.boundary) {
-                        pending.push((callee, false));
+                    // Failed resolution is reported at the exact site in call().
+                    if let Ok(bodies) = self.callees(call.boundary) {
+                        pending.extend(bodies.into_iter().map(|callee| (callee, false)));
                     }
                 }
             }

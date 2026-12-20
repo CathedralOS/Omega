@@ -32,10 +32,10 @@ mod observation;
 mod synchronization;
 pub use closed_module::{BuildTransfer, ClosedTerminalModule};
 pub use synchronization::{
-    SynchronizationReport, SynchronizationRow, admit_psi_preparation, admit_psi_publication,
-    checked_synchronous_provider, checked_synchronous_providers, dormant_portable_provider_calls,
-    first_unreviewed_publication_row, first_unreviewed_row, visit as visit_synchronization_rows,
-    visit_at as visit_synchronization_rows_at,
+    SynchronizationReport, SynchronizationRow, admit_psi_cohort, admit_psi_preparation,
+    admit_psi_publication, checked_synchronous_provider, checked_synchronous_providers,
+    dormant_portable_provider_calls, first_unreviewed_publication_row, first_unreviewed_row,
+    visit as visit_synchronization_rows, visit_at as visit_synchronization_rows_at,
 };
 #[path = "entry_receipt/entry_receipt.rs"]
 pub mod entry_receipt;

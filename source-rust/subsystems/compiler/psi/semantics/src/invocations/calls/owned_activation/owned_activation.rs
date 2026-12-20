@@ -482,6 +482,30 @@ pub fn prepare_shape(
     preparation::result_shape(module, boundary, selected)
 }
 
+/// Only a step runs the selected worker. Preparation alone transfers custody.
+pub fn step_worker(
+    module: &TerminalModule,
+    boundary: &BoundaryMachineDeclaration,
+) -> Result<Option<semantic_vocabulary::MachineId>, &'static str> {
+    if !matches!(
+        boundary.declaration.as_ref().map(|decl| decl.execution),
+        Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+            ActivationOperation::StepFixed
+                | ActivationOperation::StepFixedProgress
+                | ActivationOperation::StepSplit
+                | ActivationOperation::StepSplitProgress
+        ))
+    ) {
+        return Ok(None);
+    }
+    let preparation = preparation_for(module, boundary)?;
+    Ok(Some(
+        step_shape(module, boundary, preparation)?
+            .selected
+            .entry_machine,
+    ))
+}
+
 /// Recover the single published preparation for an operation received without a
 /// live owner. Runtime calls additionally check the preparation held by that owner.
 pub fn preparation_for(

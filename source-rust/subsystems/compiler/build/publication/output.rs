@@ -84,7 +84,7 @@ impl RetainedPsiProgram {
     // A cohort can be supplied independently of the source compiler.
     // Check the root and every component before authorizing or spilling any.
     fn admit_publication(&self) -> Result<(), String> {
-        terminal_codec::admit_psi_publication(self.artifact.semantic_module())?;
+        terminal_codec::admit_psi_cohort(self.artifact.semantic_module())?;
         if let Some(execution) = &self.execution_provisions {
             // A separately supplied plan must name this complete publication.
             // The same executable module can occur in different manifests.

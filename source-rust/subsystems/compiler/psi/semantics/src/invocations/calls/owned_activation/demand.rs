@@ -131,13 +131,31 @@ fn child(
     match callee {
         TargetMachineCallable::Machine(id) => children.push(id),
         TargetMachineCallable::Boundary(id) => {
-            let call = module
+            let boundary = module
                 .boundary_machine(id)
-                .and_then(|b| b.declaration.as_ref())
+                .ok_or("prepared frame has an absent boundary")?;
+            let call = boundary
+                .declaration
+                .as_ref()
                 .ok_or("prepared frame has an undeclared boundary call")?;
-            if !matches!(call.execution, CheckedBoundaryExecution::OwnedActivation(_)) {
-                return Err("prepared frame calls a boundary with no retained execution plan");
+            if matches!(call.execution, CheckedBoundaryExecution::OwnedActivation(_)) {
+                return Ok(());
             }
+            // Every selected local alternative consumes retained frame storage.
+            // Opaque providers and provider suspension need an independent plan.
+            let bodies =
+                crate::descriptor_results::selected_checked_provider_bodies(module, boundary)
+                    .filter(|bodies| {
+                        !bodies.is_empty()
+                            && !call.source.published_may_suspend
+                            && bodies.iter().all(|&body| {
+                                module
+                                    .machine(body)
+                                    .is_some_and(|body| !body.published_may_suspend)
+                            })
+                    })
+                    .ok_or("prepared frame calls a boundary with no retained execution plan")?;
+            children.extend(bodies);
         }
     }
     Ok(())
