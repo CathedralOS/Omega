@@ -399,3 +399,20 @@ public machine test_binder_contract_dependencies_and_result_relations()
     assert_true(|cb|::validate_callback_result_relation_access(true, true, true) == |cb|::RESULT_REL_EXPIRED_BY_OVERWRITE);
     assert_true(|cb|::validate_callback_result_relation_access(true, false, false) == |cb|::RESULT_REL_OUT_OF_BOUNDS_BORROW);
 }
+
+// #24236: nested generic reflection queries and package witness callables.
+public machine test_package_witness_callables_and_reflection_args()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap {
+    assert_true(|cb|::preserve_machine_signature_over_package_witness(true, true, false, false));
+    assert_true(|cb|::preserve_machine_signature_over_package_witness(true, false, true, false));
+    assert_true(|cb|::preserve_machine_signature_over_package_witness(true, false, false, true));
+    assert_true(!|cb|::preserve_machine_signature_over_package_witness(false, true, true, true));
+    assert_true(!|cb|::preserve_machine_signature_over_package_witness(true, false, false, false));
+
+    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, true, true, false) == |cb|::REFLECTION_ARG_OK);
+    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, false, false, true) == |cb|::REFLECTION_ARG_OK);
+    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, true, false, false) == |cb|::REFLECTION_ARG_UNRESOLVED);
+    assert_true(|cb|::resolve_nested_generic_reflection_arg(8u64, 8u64, true, true, false) == |cb|::REFLECTION_ARG_DEPTH_EXCEEDED);
+    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, false, false, false) == |cb|::REFLECTION_ARG_UNRESOLVED);
+}
