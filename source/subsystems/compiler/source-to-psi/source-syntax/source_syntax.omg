@@ -37,6 +37,30 @@ public machine parse_page(
     crashes? Trap {
     |parser|::clear(@mutable parsed.roots);
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
+    finish_page(text, source_id, generation, parsed, lexed)
+}
+
+// The Alpha request driver uses this entry for the root and every import.
+public machine parse_scalar_page(
+    text: @[u8],
+    source_id: u32,
+    generation: u32,
+    parsed: @mutable ParsedText
+) -> ParseResult
+    crashes? Trap {
+    |parser|::clear(@mutable parsed.roots);
+    let lexed: |lexer|::LexResult = |lexer|::lex_unit_scalar(text, @mutable parsed.tokens);
+    finish_page(text, source_id, generation, parsed, lexed)
+}
+
+machine finish_page(
+    text: @[u8],
+    source_id: u32,
+    generation: u32,
+    parsed: @mutable ParsedText,
+    lexed: |lexer|::LexResult
+) -> ParseResult
+    crashes? Trap {
     transition lexed.status {
         |lexer|::OK -> {
             transition |parser|::parse_into(text, @parsed.tokens, source_id, generation, @mutable parsed.roots) {

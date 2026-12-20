@@ -25,6 +25,81 @@ public data LexResult [copy] {
     span_end: u64;
 }
 
+// Match ByteScanner::new. Skip one UTF-8 signature at byte zero while
+// keeping all token starts, refusals and EOF relative to the full file.
+machine first_token_offset(
+    source: @[u8]
+) -> u64
+    ensures result <= source.length {
+    match source.length >= 3 && source[0] == 0xEF && source[1] == 0xBB && source[2] == 0xBF {
+        true -> 3,
+        false -> 0
+    }
+}
+
+machine finish_lexing(
+    tokens: @mutable |tokens_ir|::CompactTokenStream,
+    result: LexResult
+) -> LexResult {
+    match result.status == OK {
+        true -> {
+            |tokens_ir|::stream_finish(tokens);
+        },
+        false -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+        }
+    };
+    result
+}
+
+// Alpha has no vector instructions. Scan one token at a time using the
+// same spelling, decoding, publication and error paths as the hosted lexer.
+public machine lex_unit_scalar(
+    source: @[u8],
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult {
+    transition source.length > 4294967295u64 {
+        true -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+            LexResult {
+                status: OUTSIDE_LEXICAL_PROFILE,
+                span_start: 0u64,
+                span_end: 0u64
+            }
+        },
+        false -> {
+            |tokens_ir|::stream_init(tokens, source.length as u32);
+            let result: LexResult = fill(source, first_token_offset(source), tokens);
+            finish_lexing(tokens, result)
+        }
+    }
+
+    machine fill(
+        source: @[u8],
+        position: u64,
+        tokens: @mutable |tokens_ir|::CompactTokenStream
+    ) -> LexResult
+        requires position <= source.length, source.length <= 4294967295u64
+        terminates by source.length - position {
+        transition position < source.length {
+            false -> LexResult { status: OK, span_start: 0u64, span_end: position },
+            true -> {
+                let step: LexResult = scalar_token(source, position, tokens);
+                let after: u64 = step.span_end;
+                transition {
+                    step.status != OK -> step,
+                    after > position && after <= source.length -> fill(source, after, tokens),
+                    _ -> LexResult {
+                            status: OUTSIDE_LEXICAL_PROFILE,
+                            span_start: position,
+                            span_end: position + 1u64
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine lex_unit_reusing(
     source: @[u8],
     tokens: @mutable |tokens_ir|::CompactTokenStream
@@ -41,27 +116,7 @@ public machine lex_unit_reusing(
         false -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
             let result: LexResult = fill_tokens(source, first_token_offset(source), tokens, 0u64, 0u64);
-            match result.status == OK {
-                true -> {
-                    |tokens_ir|::stream_finish(tokens);
-                },
-                false -> {
-                    |tokens_ir|::stream_init(tokens, 0u32);
-                }
-            };
-            result
-        }
-    }
-
-    // Match ByteScanner::new. Skip one UTF-8 signature at byte zero while
-    // keeping all token starts, refusals and EOF relative to the full file.
-    machine first_token_offset(
-        source: @[u8]
-    ) -> u64
-        ensures result <= source.length {
-        match source.length >= 3 && source[0] == 0xEF && source[1] == 0xBB && source[2] == 0xBF {
-            true -> 3,
-            false -> 0
+            finish_lexing(tokens, result)
         }
     }
 
@@ -4852,6 +4907,73 @@ machine scan_token(
 ) -> LexResult
     requires start < source.length, source.length <= 4294967295u64 {
     let first: u8 = source[start];
+    let position: u64 = start + 1u64;
+    transition {
+        first == 47u8 && position < source.length && source[position] == 47u8 ->
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan|::find_nl_simd(source, position + 1u64, source.length)),
+        first == 47u8 && position < source.length && source[position] == 42u8 -> {
+            let after: u64 = block_comment_end(source, position + 1u64);
+            push_block(tokens, start, after, source.length)
+        },
+        _ -> ordinary_token(source, start, tokens)
+    }
+}
+
+machine scalar_token(
+    source: @[u8],
+    start: u64,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    requires start < source.length, source.length <= 4294967295u64 {
+    let first: u8 = source[start];
+    let position: u64 = start + 1u64;
+    transition {
+        first == 47u8 && position < source.length && source[position] == 47u8 ->
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, line_end(source, position + 1u64)),
+        first == 47u8 && position < source.length && source[position] == 42u8 -> {
+            let after: u64 = nested_comment_end(source, position + 1u64, 1u64);
+            push_block(tokens, start, after, source.length)
+        },
+        _ -> ordinary_token(source, start, tokens)
+    }
+
+    machine line_end(
+        source: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= source.length
+        terminates by source.length - position {
+        transition position < source.length && source[position] != 10u8 {
+            true -> line_end(source, position + 1u64),
+            false -> position
+        }
+    }
+}
+
+machine push_block(
+    tokens: @mutable |tokens_ir|::CompactTokenStream,
+    start: u64,
+    after: u64,
+    length: u64
+) -> LexResult
+    requires start <= 4294967295u64 {
+    transition after == 0u64 {
+        true -> LexResult {
+                status: UNTERMINATED_BLOCK_COMMENT,
+                span_start: start,
+                span_end: length
+            },
+        false -> push(tokens, |tokens_ir|::KIND_COMMENT_BLOCK, start, after)
+    }
+}
+
+machine ordinary_token(
+    source: @[u8],
+    start: u64,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    requires start < source.length, source.length <= 4294967295u64 {
+    let first: u8 = source[start];
     let byte_class: u8 = |tables|::BYTE_CLASS[first as u64];
     let position: u64 = start + 1u64;
     transition {
@@ -4879,19 +5001,6 @@ machine scan_token(
             }
         },
         byte_class == 2u8 -> push(tokens, |tokens_ir|::KIND_WHITESPACE, start, whitespace_end(source, position)),
-        first == 47u8 && position < source.length && source[position] == 47u8 ->
-            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan|::find_nl_simd(source, position + 1u64, source.length)),
-        first == 47u8 && position < source.length && source[position] == 42u8 -> {
-            let after: u64 = block_comment_end(source, position + 1u64);
-            transition after == 0u64 {
-                true -> LexResult {
-                        status: UNTERMINATED_BLOCK_COMMENT,
-                        span_start: start,
-                        span_end: source.length
-                    },
-                false -> push(tokens, |tokens_ir|::KIND_COMMENT_BLOCK, start, after)
-            }
-        },
         byte_class == 0u8 -> {
             let raw: u64 = match first == 114u8 {
                 true -> raw_quote_end(source, position),
@@ -4971,35 +5080,28 @@ public machine block_comment_end(
     position: u64
 ) -> u64
     requires position >= 2u64, position <= source.length {
-    nested(source, position, 1u64)
+    let hit: u64 = |scan|::find_blk_cmt_stop_simd(source, position, source.length);
+    nested_comment_end(source, hit, 1u64)
+}
 
-    machine nested(
-        source: @[u8],
-        position: u64,
-        depth: u64
-    ) -> u64
-        requires position <= source.length, depth <= position, depth > 0u64
-        terminates by source.length - position {
-        let hit: u64 = |scan|::find_blk_cmt_stop_simd(source, position, source.length);
-        transition hit < source.length && hit + 1u64 < source.length {
-            false -> 0u64,
-            true -> {
-                let opens: bool = source[hit] == 47u8 && source[hit + 1u64] == 42u8;
-                let closes: bool = source[hit] == 42u8 && source[hit + 1u64] == 47u8;
-                let next: u64 = match opens || closes {
-                    true -> hit + 2u64,
-                    false -> hit + 1u64
-                };
-                let level: u64 = match {
-                    opens -> depth + 1u64,
-                    closes -> depth - 1u64,
-                    _ -> depth
-                };
-                transition {
-                    level == 0u64 -> next,
-                    level <= next && next <= source.length && source.length - next < source.length - position -> nested(source, next, level),
-                    _ -> 0u64
-                }
+// A delimiter consumes two bytes even if the next pair overlaps it.
+machine nested_comment_end(
+    source: @[u8],
+    position: u64,
+    depth: u64
+) -> u64
+    requires position <= source.length, depth <= position, depth > 0u64
+    terminates by source.length - position {
+    transition position < source.length && position + 1u64 < source.length {
+        false -> 0u64,
+        true -> {
+            let opens: bool = source[position] == 47u8 && source[position + 1u64] == 42u8;
+            let closes: bool = source[position] == 42u8 && source[position + 1u64] == 47u8;
+            transition {
+                opens -> nested_comment_end(source, position + 2u64, depth + 1u64),
+                closes && depth == 1u64 -> position + 2u64,
+                closes && depth > 1u64 -> nested_comment_end(source, position + 2u64, depth - 1u64),
+                _ -> nested_comment_end(source, position + 1u64, depth)
             }
         }
     }
