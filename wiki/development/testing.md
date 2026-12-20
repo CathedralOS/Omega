@@ -390,7 +390,7 @@ crates linkable only by that stage and its representation (even in tests).
 Package dependency editing has a scoped Build-text-reader allowance, and
 `mbx xtask check-boundary --ownership` isolates package/Build routing. Because
 crates only reach each other via `Cargo.toml`, dependency edges enforce the
-firewall without item-level audits ([dependency rules](../../tools/xtask/src/boundary.rs)
+firewall without item-level audits ([dependency rules](../../tools/xtask/src/boundary/dependencies.rs)
 · [transitive graph checks](../../tools/xtask/src/boundary/linear_pipeline.rs)).
 
 Both modes also parse the Omega files under `source/subsystems/` and report
