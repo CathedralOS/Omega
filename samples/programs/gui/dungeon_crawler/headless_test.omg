@@ -21,8 +21,7 @@ const DARK_FLOOR_COLOR: i32 = 1979180;
 public machine test_initial_frame_contains_hero_and_hud()
     satisfies HeadlessTests::run
     crashes? Trap
-    terminates?
-{
+    terminates? {
     mutable state: |app|::Main;
     let ready: bool = |app|::prepare(@mutable state);
     require_true(ready);
@@ -37,8 +36,7 @@ public machine test_initial_frame_contains_hero_and_hud()
 public machine test_east_input_moves_rendered_hero()
     satisfies HeadlessTests::run
     crashes? Trap
-    terminates?
-{
+    terminates? {
     mutable state: |app|::Main;
     let ready: bool = |app|::prepare(@mutable state);
     require_true(ready);
@@ -63,24 +61,24 @@ machine hold_east(
     state: @mutable |app|::Main,
     ticks: u32
 )
-    terminates by ticks -> Nat::Descending
-{
+    terminates by ticks -> Nat::Descending {
     transition ticks > 0 {
         true -> step(state, ticks),
         _ -> done()
     }
+
     machine step(
         state: @mutable |app|::Main,
         ticks: u32
     )
-        requires ticks > 0
-    {
+        requires ticks > 0 {
         |app|::update_controls(state, false, true, false, false, false);
         |app|::tick_game(state);
         transition {
             _ -> hold_east(state, ticks - 1)
         }
     }
+
     machine done() {
     }
 }
@@ -88,11 +86,9 @@ machine hold_east(
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }

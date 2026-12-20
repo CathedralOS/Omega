@@ -3,16 +3,16 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "bit_shift" };
     let allowed: [BoundaryServiceReference; 3] = [
         Build::service::<|streams|::StandardInput>(builder),
         Build::service::<|streams|::StandardOutput>(builder),
         Build::service::<|process|::ProcessExit>(builder)
     ];
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled {
-        name: "system"
-    });
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);

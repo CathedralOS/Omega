@@ -1,5 +1,10 @@
-public data Flag [copy] { kept: bool; other: bool; }
+public data Flag [copy] {
+    kept: bool;
+    other: bool;
+}
 
-public machine project(kept: bool) -> Flag {
+public machine project(
+    kept: bool
+) -> Flag {
     Flag { kept: kept, other: true }
 }

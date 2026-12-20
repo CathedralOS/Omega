@@ -1,15 +1,22 @@
 // amount <= 320 - counter.total makes exact counter.total + amount preserve counter.total <= 320.
 // Place: local.
 // Expected exit: 0
-data Counter requires total <= 320 { total: u64; }
-machine advance(counter: @mutable Counter, amount: u64)
-requires amount <= 320 - counter.total
-{
+data Counter
+    requires total <= 320 {
+    total: u64;
+}
+
+machine advance(
+    counter: @mutable Counter,
+    amount: u64
+)
+    requires amount <= 320 - counter.total {
     let delivered: u64 = amount;
     counter.total = counter.total + delivered;
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable interior: Counter = Counter { total: 30 };
     mutable endpoint: Counter = Counter { total: 300 };
     mutable unchanged: Counter = Counter { total: 320 };
@@ -18,11 +25,16 @@ machine main() crashes? Trap {
     advance(@mutable endpoint, 20);
     advance(@mutable unchanged, 0);
     advance(@mutable full, 320);
-    transition interior.total == 70 && endpoint.total == 320
-        && unchanged.total == 320 && full.total == 320 {
+    transition interior.total == 70 && endpoint.total == 320 && unchanged.total == 320 && full.total == 320 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -1,33 +1,43 @@
 // Scheduler::grant issues WeakFair scheduler handles. The source check also
 // verifies that run_main declares the reach required by Scheduler::notify.
 
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-public data SchedulerHandle [copy] { identity: u64; }
-
-public domain SchedulerHandle::WeakFair
-satisfies ProgressProfile
-access |layout|::IssuedBy<|reflect|::callable(Scheduler::grant)>;
-
-public boundary trait Scheduler {
-    machine notify(provider: @SchedulerProvider, value: i32)
-    reaches none
-;
-
-    machine grant(provider: @SchedulerProvider, handle: SchedulerHandle) -> SchedulerHandle in WeakFair reaches none;
+public data SchedulerHandle [copy] {
+    identity: u64;
 }
 
-public data SchedulerProvider { grant: address; notify: address; }
+public domain SchedulerHandle::WeakFair satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(Scheduler::grant)>;
+
+public boundary trait Scheduler {
+    machine notify(
+        provider: @SchedulerProvider,
+        value: i32
+    )
+        reaches none;
+
+    machine grant(
+        provider: @SchedulerProvider,
+        handle: SchedulerHandle
+    ) -> SchedulerHandle in WeakFair
+        reaches none;
+}
+
+public data SchedulerProvider {
+    grant: address;
+    notify: address;
+}
 
 data Main {
     provider: SchedulerProvider;
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine run_main(main: @mutable Main)
-reaches Scheduler
-{
+machine run_main(
+    main: @mutable Main
+)
+    reaches Scheduler {
     main.hits = 1i32 as + |numeric_policy|::Wrapping;
     Scheduler::notify(@main.provider, 65);
 }
@@ -35,8 +45,7 @@ reaches Scheduler
 // This local table has no foreign issuer. Native admission must reject
 // dispatch through its notify field.
 public machine entry_start()
-reaches Scheduler
-{
+    reaches Scheduler {
     mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

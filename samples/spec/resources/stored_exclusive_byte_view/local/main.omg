@@ -1,7 +1,8 @@
 // An exclusive byte view stored in a fixed array preserves its one-byte extent and byte 19 through owned transport.
 // Place: local.
 // Expected exit: 0
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[..]];
     let selected: [@mutable [u8]; 1] = windows;
@@ -11,6 +12,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

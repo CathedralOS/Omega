@@ -1,5 +1,8 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "authored_default_overridden_inert" };
     Build::select_provider::<|app|::ReadValue, |app|::OverrideRead>(builder, macos_arm64);
     Build::select_provider::<|app|::ReadValue, |app|::DefaultRead>(builder, windows_x86_64);

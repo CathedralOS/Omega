@@ -6,40 +6,72 @@
 domain<T, const I: u64> T::Indexed<I>;
 
 trait IndexSemiring {
-    machine + add(a: u64, b: u64) -> u64 reaches none;
-    machine * multiply(a: u64, b: u64) -> u64 reaches none;
-    machine distribute(a: u64, b: u64, c: u64) reaches none
-    ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c));
+    machine + add(
+        a: u64,
+        b: u64
+    ) -> u64
+        reaches none;
+
+    machine * multiply(
+        a: u64,
+        b: u64
+    ) -> u64
+        reaches none;
+
+    machine distribute(
+        a: u64,
+        b: u64,
+        c: u64
+    )
+        reaches none
+        ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c));
 }
 
 // Both selected operations are constant three: normalization consumes the laws the
 // conformance proves, not integer arithmetic.
-machine plus_index(a: u64, b: u64) -> u64
-ensures result == 3
-{
-    transition { _ -> 3 }
+machine plus_index(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result == 3 {
+    transition {
+        _ -> 3
+    }
 }
 
-machine times_index(a: u64, b: u64) -> u64
-ensures result == 3
-{
-    transition { _ -> 3 }
+machine times_index(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result == 3 {
+    transition {
+        _ -> 3
+    }
 }
 
-Canonical satisfies IndexSemiring
-{
-    machine add(a: u64, b: u64) -> u64
-    ensures result == 3
-    {
+Canonical satisfies IndexSemiring {
+    machine add(
+        a: u64,
+        b: u64
+    ) -> u64
+        ensures result == 3 {
         plus_index(a, b)
     }
-    machine multiply(a: u64, b: u64) -> u64
-    ensures result == 3
-    {
+
+    machine multiply(
+        a: u64,
+        b: u64
+    ) -> u64
+        ensures result == 3 {
         times_index(a, b)
     }
-    machine distribute(a: u64, b: u64, c: u64)
-    ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)) {
+
+    machine distribute(
+        a: u64,
+        b: u64,
+        c: u64
+    )
+        ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)) {
         let sum: u64 = add(b, c);
         let left: u64 = multiply(a, sum);
         let ab: u64 = multiply(a, b);
@@ -53,18 +85,25 @@ Canonical satisfies IndexSemiring
 machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(
     raw: i64
 ) -> i64 {
-    let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>;
+    let source: i64 in Indexed<A * (B + C)> = raw as + Indexed<A * (B + C)>;
     let moved: i64 in Indexed<A * B + A * C> = source;
-    moved as -Indexed<A * B + A * C>
+    moved as - Indexed<A * B + A * C>
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let raw: i64 = 41;
     let moved: i64 = rearrange::<2, 3, 4, Canonical>(raw);
     transition moved == 41 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

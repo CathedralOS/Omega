@@ -12,8 +12,7 @@ use {system}/console/console.omg;
 // Expected exit: 0
 
 data PacketSlot [copy]
-    requires self.payload_length <= 16u64
-{
+    requires self.payload_length <= 16u64 {
     tag: u32;
     payload_length: u64;
     payload: [u8; 16];
@@ -47,8 +46,7 @@ public ActualFrameDigest satisfies FrameDigest {
         accumulator: u64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping
         requires cursor <= bytes.length
-        terminates by (cursor, bytes.length) -> Nat::BoundedDistance
-    {
+        terminates by (cursor, bytes.length) -> Nat::BoundedDistance {
         transition cursor < bytes.length {
             true -> step(bytes, cursor, accumulator),
             false -> accumulator
@@ -61,8 +59,7 @@ public ActualFrameDigest satisfies FrameDigest {
         accumulator: u64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping
         requires cursor < bytes.length
-        terminates by (cursor, bytes.length) -> Nat::BoundedDistance
-    {
+        terminates by (cursor, bytes.length) -> Nat::BoundedDistance {
         let byte_value: u64 in |numeric_policy|::Wrapping = bytes[cursor] as u64 + |numeric_policy|::Wrapping;
         let position_weight: u64 in |numeric_policy|::Wrapping = (cursor as u64 + |numeric_policy|::Wrapping) + 1u64;
         let next_accumulator: u64 in |numeric_policy|::Wrapping = (accumulator * 33u64) + (byte_value * position_weight);
@@ -71,13 +68,12 @@ public ActualFrameDigest satisfies FrameDigest {
 }
 
 machine select_slot<'table>(
-    slots: @'table[PacketSlot; 4],
+    slots: @'table [PacketSlot; 4],
     primary_index: u64,
     fallback_index: u64,
     use_primary: bool
 ) -> @'table PacketSlot
-    requires primary_index < 4u64 && fallback_index < 4u64
-{
+    requires primary_index < 4u64 && fallback_index < 4u64 {
     transition use_primary {
         true -> @slots[primary_index],
         false -> @slots[fallback_index]
@@ -88,17 +84,15 @@ machine project_window<'slot>(
     slot: @'slot PacketSlot,
     start_offset: u64,
     end_offset: u64
-) -> @'slot[u8]
-    requires start_offset <= end_offset && end_offset <= 16u64
-{
+) -> @'slot [u8]
+    requires start_offset <= end_offset && end_offset <= 16u64 {
     @slot.payload[start_offset..end_offset]
 }
 
 machine hex_digit(
     nibble: u64
 ) -> u8
-    requires nibble < 16u64
-{
+    requires nibble < 16u64 {
     transition nibble < 10u64 {
         true -> (48u64 + nibble) as u8,
         false -> (87u64 + nibble) as u8
@@ -108,8 +102,7 @@ machine hex_digit(
 machine write_hex_u64(
     value: u64 in |numeric_policy|::Wrapping
 )
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     mutable digits: [u8; 16];
     let raw: u64 = value as u64;
     fill_digits(@mutable digits, raw, 0u64);
@@ -121,8 +114,7 @@ machine write_hex_u64(
         position: u64
     )
         requires position <= 16u64
-        terminates by position -> Nat::IncreasingTo(16)
-    {
+        terminates by position -> Nat::IncreasingTo(16) {
         transition position < 16u64 {
             true -> write_one(digits, raw, position),
             false -> done()
@@ -135,8 +127,7 @@ machine write_hex_u64(
         position: u64
     )
         requires position < 16u64
-        terminates by position -> Nat::IncreasingTo(16)
-    {
+        terminates by position -> Nat::IncreasingTo(16) {
         let shift: u64 = (15u64 - position) * 4u64;
         let nibble: u64 = (raw >> shift) & 15u64;
         digits[position] = hex_digit(nibble);
@@ -156,8 +147,7 @@ machine process_request(
     end_offset: u64
 )
     requires primary_index < 4u64 && fallback_index < 4u64 && start_offset <= end_offset && end_offset <= 16u64
-    reaches FrameDigest
-{
+    reaches FrameDigest {
     let chosen_slot: @PacketSlot = select_slot(@table.slots, primary_index, fallback_index, use_primary);
     let payload_window: @[u8] = project_window(chosen_slot, start_offset, end_offset);
     // Disjoint sibling-field write while chosen_slot and payload_window remain live.
@@ -255,8 +245,7 @@ machine initialize_table(
 }
 
 machine entry_start()
-    reaches FrameDigest + |process_authority|::StandardOutput
-{
+    reaches FrameDigest + |process_authority|::StandardOutput {
     mutable table: PacketTable;
     initialize_table(@mutable table);
     process_request(@mutable table, 1u64, 2u64, true, 2u64, 8u64);

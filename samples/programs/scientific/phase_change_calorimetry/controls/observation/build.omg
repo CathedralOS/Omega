@@ -1,6 +1,8 @@
 use main.omg as app;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "phase_change_observation_invalid" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);

@@ -38,13 +38,13 @@ machine append(
         true -> insert(tree, node, count + 1),
         _ -> 0
     }
+
     machine insert(
         tree: @mutable Tree,
         node: Node,
         index: u64
     ) -> u64
-        requires index < 32
-    {
+        requires index < 32 {
         tree.nodes[index] = node;
         tree.count = index;
         index
@@ -70,6 +70,7 @@ machine finish(
         true -> checked(frame, branch),
         _ -> append(tree, Node::Choice { left: frame.current.alternatives, right: branch })
     }
+
     machine checked(
         frame: @Context,
         branch: u64
@@ -109,6 +110,7 @@ machine token(
         124 -> choice(tree, frame),
         _ -> literal(tree, frame, byte)
     }
+
     machine literal(
         tree: @mutable Tree,
         frame: @mutable Context,
@@ -117,6 +119,7 @@ machine token(
         let atom: u64 = append(tree, Node::Literal { byte: byte });
         push(tree, frame, atom)
     }
+
     machine opening(
         tree: @mutable Tree,
         frame: @mutable Context,
@@ -128,14 +131,14 @@ machine token(
             _ -> (false)
         }
     }
+
     machine save(
         tree: @mutable Tree,
         frame: @mutable Context,
         depth: u64,
         groups: u64
     ) -> bool
-        requires depth < 2, groups < 2
-    {
+        requires depth < 2, groups < 2 {
         tree.saved[depth] = frame.current;
         tree.depth = depth + 1;
         tree.groups = groups + 1;
@@ -148,6 +151,7 @@ machine token(
         };
         true
     }
+
     machine closing(
         tree: @mutable Tree,
         frame: @mutable Context,
@@ -158,13 +162,13 @@ machine token(
             _ -> (false)
         }
     }
+
     machine restore(
         tree: @mutable Tree,
         frame: @mutable Context,
         index: u64
     ) -> bool
-        requires index < 2
-    {
+        requires index < 2 {
         let child: u64 = finish(tree, frame);
         let group: u64 = append(tree, Node::Group { child: child, number: frame.current.number });
         frame.current = tree.saved[index];
@@ -172,6 +176,7 @@ machine token(
         let accepted: bool = push(tree, frame, group);
         child != 0 && accepted
     }
+
     machine star(
         tree: @mutable Tree,
         frame: @mutable Context
@@ -181,6 +186,7 @@ machine token(
         frame.current.starred = true;
         valid && frame.current.atom != 0
     }
+
     machine choice(
         tree: @mutable Tree,
         frame: @mutable Context
@@ -197,8 +203,7 @@ public machine parse(
     tree: @mutable Tree,
     pattern: @[u8]
 ) -> u64
-    terminates?
-{
+    terminates? {
     mutable frame: Context;
     scan(tree, @mutable frame, pattern)
 }
@@ -208,26 +213,26 @@ machine scan(
     frame: @mutable Context,
     pattern: @[u8]
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition pattern.length > 0 {
         true -> read(tree, frame, pattern),
         _ -> end(tree, frame)
     }
+
     machine read(
         tree: @mutable Tree,
         frame: @mutable Context,
         pattern: @[u8]
     ) -> u64
         requires pattern.length > 0
-        terminates?
-    {
+        terminates? {
         let accepted: bool = token(tree, frame, pattern[0]);
         transition accepted {
             true -> scan(tree, frame, pattern[1..]),
             _ -> 0
         }
     }
+
     machine end(
         tree: @mutable Tree,
         frame: @mutable Context

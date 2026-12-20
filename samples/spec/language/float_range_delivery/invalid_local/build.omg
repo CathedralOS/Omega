@@ -1,1 +1,5 @@
-machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "float_delivery_invalid" }; }
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "float_delivery_invalid" };
+}

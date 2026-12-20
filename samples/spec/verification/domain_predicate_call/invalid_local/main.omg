@@ -2,25 +2,34 @@
 // subject. The predicate records that result, and the caller reads the record.
 // Place: local.
 // Expected exit: 0
-machine premise(kept: bool) -> bool {
+machine premise(
+    kept: bool
+) -> bool {
     false
 }
 
-domain bool::Held
-requires premise(self);
+domain bool::Held requires premise(self);
 
-machine hold(direct: bool) -> bool
-requires direct == true
-{
+machine hold(
+    direct: bool
+) -> bool
+    requires direct == true {
     direct
 }
 
-machine main() crashes? Trap {
-    let kept: bool in Held = true as +Held;
-    transition hold(kept as -Held) {
+machine main()
+    crashes? Trap {
+    let kept: bool in Held = true as + Held;
+    transition hold(kept as - Held) {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

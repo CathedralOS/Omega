@@ -4,6 +4,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {system}/console/console.omg;
+
 // Expected exit: 0.
 // An intermediate diagonal beats the active gap locally. Following only
 // the best direction at each visited cell would split this five-base gap.
@@ -11,8 +12,7 @@ machine extension(
 ) -> bool
     terminates?
     reaches |process_authority|::StandardOutput
-    invokes |console|::Console
-{
+    invokes |console|::Console {
     mutable path: |alignment|::Alignment;
     let valid: bool = |alignment|::align("AGAAAGAGCAATTGT", "AGAAAATTGT", @mutable path);
     transition valid && path.score == 22 && path.query_start == 0 && path.reference_start == 0 && path.query_end == 15 && path.reference_end == 10
@@ -27,20 +27,19 @@ machine same(
     decoded: @[u8],
     index: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition index < original.length && index < decoded.length {
         true -> compare(original, decoded, index),
         _ -> (original.length == decoded.length)
     }
+
     machine compare(
         original: @[u8],
         decoded: @[u8],
         index: u64
     ) -> bool
         terminates?
-        requires index < original.length && index < decoded.length
-    {
+        requires index < original.length && index < decoded.length {
         transition original[index] == decoded[index] {
             true -> same(original, decoded, index + 1),
             _ -> false
@@ -53,8 +52,7 @@ machine round_trip(
     expected: u64,
     decoded: @mutable [u8; 32]
 ) -> bool
-    terminates?
-{
+    terminates? {
     mutable packed: |packing|::Packed;
     let valid: bool = |packing|::encode(sequence, @mutable packed);
     let restored: bool = |packing|::decode(@packed, decoded);
@@ -69,19 +67,18 @@ machine report(
     label: @[u8]
 ) -> bool
     reaches |process_authority|::StandardOutput
-    invokes |console|::Console
-{
+    invokes |console|::Console {
     transition path.offset <= 64 {
         true -> rows(path, label, path.offset),
         _ -> false
     }
+
     machine rows(
         path: @|alignment|::Alignment,
         label: @[u8],
         offset: u64
     ) -> bool
-        requires offset <= 64
-    {
+        requires offset <= 64 {
         |console|::Console::write_line(label);
         |console|::Console::write_line(@path.query_row[offset..64]);
         |console|::Console::write_line(@path.reference_row[offset..64]);
@@ -97,8 +94,7 @@ machine gapped(
 ) -> bool
     terminates?
     reaches |process_authority|::StandardOutput
-    invokes |console|::Console
-{
+    invokes |console|::Console {
     mutable path: |alignment|::Alignment;
     let valid: bool = |alignment|::align(query, reference, @mutable path);
     transition valid && path.score == 24 && path.query_start == 2 && path.reference_start == 2 && path.query_end == query_end && path.reference_end == reference_end
@@ -112,8 +108,7 @@ machine controls(
 ) -> bool
     terminates?
     reaches |process_authority|::StandardOutput
-    invokes |console|::Console
-{
+    invokes |console|::Console {
     mutable path: |alignment|::Alignment;
     let mismatch: bool = |alignment|::align("ACGTTAC", "ACGCTAC", @mutable path);
     transition mismatch && path.score == 16 && path.query_start == 0 && path.reference_start == 0 && path.query_end == 7 && path.reference_end == 7
@@ -121,11 +116,11 @@ machine controls(
         true -> show(@mutable path),
         _ -> false
     }
+
     machine show(
         path: @mutable |alignment|::Alignment
     ) -> bool
-        terminates?
-    {
+        terminates? {
         let shown: bool = report(path, "substitution score=16");
         let disjoint: bool = |alignment|::align("AAAA", "CCCC", path);
         shown && disjoint && path.score == 0 && path.query_start == 0 && path.query_end == 0 && path.reference_start == 0 && path.reference_end == 0
@@ -135,8 +130,7 @@ machine controls(
 
 machine entry_start()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     mutable query: [u8; 32];
     mutable reference: [u8; 32];
     mutable invalid: |packing|::Packed;
@@ -150,12 +144,12 @@ machine entry_start()
         true -> run(@query[0..16], @reference[0..13]),
         _ -> failed()
     }
+
     machine run(
         query: @[u8],
         reference: @[u8]
     )
-        terminates?
-    {
+        terminates? {
         let insertion: bool = gapped(query, reference, 15, 12);
         let deletion: bool = gapped(reference, query, 12, 15);
         let extended: bool = extension();
@@ -165,10 +159,12 @@ machine entry_start()
             _ -> failed()
         }
     }
+
     machine passed() {
         |console|::Console::write_line("disjoint score=0");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine failed() {
         |process_exit|::ProcessExit::exit_process(1);
     }

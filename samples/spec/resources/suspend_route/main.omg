@@ -3,27 +3,36 @@
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 public boundary trait Sleeper {
-    machine park(token: i32) reaches none suspends?;
+    machine park(
+        token: i32
+    )
+        reaches none
+        suspends?;
 }
 
-public domain Token::AcrossSuspend
-requires
-    self.id > 0;
+public domain Token::AcrossSuspend requires self.id > 0;
 
 public data Token {
     id: u64;
 }
 
-machine run(token: Token in AcrossSuspend) -> Token
-reaches Sleeper invokes Sleeper suspends?
-{
+machine run(
+    token: Token in AcrossSuspend
+) -> Token
+    reaches Sleeper
+    invokes Sleeper
+    suspends? {
     suspends? Sleeper::park(7);
-    token as -AcrossSuspend
+    token as - AcrossSuspend
 }
 
-data Main { hits: i32 in |numeric_policy|::Wrapping; }
+data Main {
+    hits: i32 in |numeric_policy|::Wrapping;
+}
 
-machine mark(main: @mutable Main) {
+machine mark(
+    main: @mutable Main
+) {
     main.hits = 1i32 as + |numeric_policy|::Wrapping;
 }
 

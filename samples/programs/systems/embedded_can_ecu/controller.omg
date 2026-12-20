@@ -50,8 +50,7 @@ machine correct(
         noise: i32 in |policy|::Wrapping,
         denominator: i32 in |policy|::Wrapping
     )
-        requires denominator > 0
-    {
+        requires denominator > 0 {
         controller.estimate = controller.estimate + prior * (speed - controller.estimate) / denominator;
         controller.variance = prior * noise / denominator;
     }

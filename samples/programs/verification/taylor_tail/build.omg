@@ -8,6 +8,7 @@ machine build(
 ) {
     publish(builder);
 }
+
 machine publish(
     builder: @mutable BuildPlan
 ) {

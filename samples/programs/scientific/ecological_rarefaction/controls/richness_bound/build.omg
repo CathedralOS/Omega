@@ -1,1 +1,5 @@
-machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "invalid_richness_bin" }; }
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "invalid_richness_bin" };
+}

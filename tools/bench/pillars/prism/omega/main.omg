@@ -11,7 +11,6 @@
 // `<op>\t<total_raw_bytes>\t<elapsed_ns>\t<out_bytes>\t<fnv1a_checksum>`.
 // Exit codes: 2 = bad arguments, 3 = VM allocation failed, 4 = input read
 // failed or empty, 5 = codec error, 6 = output write failed.
-
 // Scope boundary: this binary only benchmarks fixed-profile inputs — `png_enc`
 // assumes 1920x1080 8-bit RGBA (color type 6), `flac_enc` assumes 16-bit
 // 48 kHz stereo with fixed predictor order 4, and all buffers cap at 16 MiB
@@ -61,8 +60,7 @@ machine fnv1a_bytes(
     n: u64
 ) -> u64
     requires n <= buf.length
-    terminates?
-{
+    terminates? {
     walk(buf, 0u64, n, FNV_OFFSET)
 
     machine walk(
@@ -72,8 +70,7 @@ machine fnv1a_bytes(
         h: u64
     ) -> u64
         requires i <= n && n <= buf.length
-        terminates?
-    {
+        terminates? {
         transition i < n {
             true -> step(buf, i, n, h),
             false -> h
@@ -87,8 +84,7 @@ machine fnv1a_bytes(
         h: u64
     ) -> u64
         requires i < n && n <= buf.length
-        terminates?
-    {
+        terminates? {
         let x: u64 = h ^ (buf[i] as u64);
         let p: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (FNV_PRIME as + |numeric_policy|::Wrapping);
         walk(buf, i + 1u64, n, p as - |numeric_policy|::Wrapping)
@@ -99,20 +95,19 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
         false -> false
     }
+
     machine walk(
         a: @[u8],
         b: @[u8],
         i: u64
     ) -> bool
         requires a.length == b.length && i <= a.length
-        terminates?
-    {
+        terminates? {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {
@@ -127,8 +122,7 @@ machine bytes_eq(
 machine parse_op(
     s: @[u8]
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition {
         bytes_eq(s, "png_enc") -> OP_PNG_ENC,
         bytes_eq(s, "png_dec") -> OP_PNG_DEC,
@@ -142,8 +136,7 @@ machine parse_op(
 machine op_name(
     op: u64
 ) -> @[u8]
-    terminates?
-{
+    terminates? {
     transition op {
         1u64 -> "png_enc",
         2u64 -> "png_dec",
@@ -159,8 +152,7 @@ machine free_vm_run(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run(move r);
     |vm|::VirtualMemoryHost::deallocate(move retired);
 }
@@ -171,8 +163,7 @@ machine read_file_into(
 ) -> u64
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates?
-{
+    terminates? {
     transition |byte_obs|::no_nul(path) {
         true -> blocks? do_open(path, dst),
         false -> 0u64
@@ -185,8 +176,7 @@ machine read_file_into(
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         let r: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
         match r {
             |fs|::OpenResult::Ok { file } -> {
@@ -206,8 +196,7 @@ machine read_file_into(
         requires pos <= dst.length
         blocks?
         reaches |fs_auth|::FilesystemContentRead
-        terminates?
-    {
+        terminates? {
         transition pos < dst.length {
             true -> blocks? read_more(file, dst, pos),
             false -> pos
@@ -222,8 +211,7 @@ machine read_file_into(
         requires pos < dst.length
         blocks?
         reaches |fs_auth|::FilesystemContentRead
-        terminates?
-    {
+        terminates? {
         let cap: u64 = dst.length;
         let rem: u64 = cap - pos;
         let res: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable dst[pos..cap], rem);
@@ -252,8 +240,7 @@ machine write_file_from(
     requires len <= src.length
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates?
-{
+    terminates? {
     transition |byte_obs|::no_nul(path) {
         true -> blocks? do_create(path, src, len),
         false -> false
@@ -267,8 +254,7 @@ machine write_file_from(
         requires |byte_obs|::no_nul(path) && len <= src.length
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         let r: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
         match r {
             |fs|::OpenResult::Ok { file } -> {
@@ -289,8 +275,7 @@ machine write_file_from(
         requires pos <= len && len <= src.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
-        terminates?
-    {
+        terminates? {
         transition pos < len {
             true -> blocks? write_more(file, src, pos, len),
             false -> true
@@ -306,8 +291,7 @@ machine write_file_from(
         requires pos < len && len <= src.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
-        terminates?
-    {
+        terminates? {
         let rem: u64 = len - pos;
         let res: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @src[pos..len]);
         match res {
@@ -335,8 +319,7 @@ machine run_codec_once(
         && out.length <= 1073741824u64
         && scratch_a.length <= 1073741824u64
         && scratch_b.length <= 1073741824u64
-    terminates?
-{
+    terminates? {
     let lim: |layout|::Limits = |layout|::Limits {
         max_width: 4096u32,
         max_height: 4096u32,
@@ -383,8 +366,7 @@ machine run_flac_enc(
     out: @mutable [u8]
 ) -> u64
     requires in_slice.length <= 1073741824u64 && out.length <= 1073741824u64
-    terminates?
-{
+    terminates? {
     mutable planes: [i64; 8192];
     mutable work: [i64; 8192];
     mutable residual: [i64; 4096];
@@ -409,8 +391,7 @@ machine run_iters(
         && out.length <= 1073741824u64
         && scratch_a.length <= 1073741824u64
         && scratch_b.length <= 1073741824u64
-    terminates?
-{
+    terminates? {
     loop_i(op, 0u64, iters, 0u64, src, src_len, out, scratch_a, scratch_b)
 
     machine loop_i(
@@ -429,8 +410,7 @@ machine run_iters(
             && out.length <= 1073741824u64
             && scratch_a.length <= 1073741824u64
             && scratch_b.length <= 1073741824u64
-        terminates?
-    {
+        terminates? {
         transition i < iters {
             true -> {
                 let n: u64 = run_codec_once(op, src, src_len, out, scratch_a, scratch_b);
@@ -449,8 +429,7 @@ public machine main()
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw_cmd[..]);
     mutable args: |h|::ArgList;
@@ -465,8 +444,7 @@ public machine main()
     machine fail_exit(
         code: i32
     )
-        reaches |proc_exit|::ProcessExit
-    {
+        reaches |proc_exit|::ProcessExit {
         |proc_exit|::ProcessExit::exit_process(code);
     }
 
@@ -478,8 +456,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         let op_tok: |h|::ArgToken = args.items[1u64];
         let in_tok: |h|::ArgToken = args.items[3u64];
         let out_tok: |h|::ArgToken = args.items[4u64];
@@ -505,8 +482,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         transition |vm|::VirtualMemoryHost::try_allocate(ARENA_BYTES) {
             |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_src(op, iters, in_path, out_path, move extent),
             |vm|::VirtualMemoryResult::Failed { code } -> fail_exit(3i32)
@@ -524,8 +500,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         mutable src_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move src_ext);
         let src_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable src_run);
         let src_len: u64 = blocks? read_file_into(in_path, src_slice);
@@ -549,8 +524,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         transition |vm|::VirtualMemoryHost::try_allocate(ARENA_BYTES) {
             |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_dst(op, iters, out_path, src, src_len, move extent),
             |vm|::VirtualMemoryResult::Failed { code } -> 3i32
@@ -570,8 +544,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         mutable dst_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move dst_ext);
         let dst_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable dst_run);
         let rc: i32 = match dst_slice.length <= 1073741824u64 {
@@ -595,8 +568,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         transition |vm|::VirtualMemoryHost::try_allocate(SCRATCH_BYTES) {
             |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_sa(op, iters, out_path, src, src_len, out, move extent),
             |vm|::VirtualMemoryResult::Failed { code } -> 3i32
@@ -617,8 +589,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         mutable sa_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move sa_ext);
         let sa_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable sa_run);
         let rc: i32 = match sa_slice.length <= 1073741824u64 {
@@ -643,8 +614,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         transition |vm|::VirtualMemoryHost::try_allocate(SCRATCH_BYTES) {
             |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_sb(op, iters, out_path, src, src_len, out, sa, move extent),
             |vm|::VirtualMemoryResult::Failed { code } -> 3i32
@@ -666,8 +636,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates?
-    {
+        terminates? {
         mutable sb_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move sb_ext);
         let sb_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable sb_run);
         let rc: i32 = match sb_slice.length <= 1073741824u64 {
@@ -691,8 +660,7 @@ public machine main()
         requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64 && sb.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         // 1 untimed warmup pass so VM pages are faulted in before timing.
         let warm_n: u64 = run_codec_once(op, src, src_len, out, sa, sb);
         transition warm_n > 0u64 {

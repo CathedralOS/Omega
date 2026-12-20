@@ -11,8 +11,7 @@ public machine product_validity(
     second: |nat|::Nat
 )
     requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right)
-    ensures |real|::Positive(|sequences|::source(|products|::multiplied(pair))), |real|::Regularity(|sequences|::source(|products|::multiplied(pair)))
-{
+    ensures |real|::Positive(|sequences|::source(|products|::multiplied(pair))), |real|::Regularity(|sequences|::source(|products|::multiplied(pair))) {
     |products|::valid(pair, first, second);
 }
 
@@ -22,8 +21,7 @@ public machine related(
     index: |nat|::Nat
 )
     requires |real|::Positive(first.left), |real|::Positive(first.right), |real|::Positive(second.left), |real|::Positive(second.right), |real|::Regularity(first.left), |real|::Regularity(first.right), |real|::Regularity(second.left), |real|::Regularity(second.right), |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(first.left, second.left, |products|::common(first, second, index)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(first.right, second.right, |products|::common(first, second, index)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(|sequences|::source(|products|::multiplied(first)), |sequences|::source(|products|::multiplied(second)), |nat|::Nat::Succ { prev: index }), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(|sequences|::source(|products|::multiplied(first)), |sequences|::source(|products|::multiplied(second)), |nat|::Nat::Succ { prev: index }), |nat|::Nat::Zero) {
     |products|::related(first, second, index);
 }
 
@@ -31,8 +29,7 @@ public machine product(
     pair: |sequences|::PackedPair,
     output: |cauchy|::Samples
 ) -> |real|::Real
-    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right), |proof|::Identity::<|cauchy|::Samples>(output, |sequences|::source(|products|::multiplied(pair)))
-{
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right), |proof|::Identity::<|cauchy|::Samples>(output, |sequences|::source(|products|::multiplied(pair))) {
     transition {
         _ -> (|products|::product(pair, output))
     }

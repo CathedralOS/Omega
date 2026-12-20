@@ -11,7 +11,10 @@ data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine exercise(main: @mutable Main) crashes? Trap {
+machine exercise(
+    main: @mutable Main
+)
+    crashes? Trap {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.entries = [10, 20, 30, 40];
     let items: @mutable [i32] = @mutable main.entries[..];
@@ -19,18 +22,28 @@ machine exercise(main: @mutable Main) crashes? Trap {
     let b: @mutable [i32] = @mutable items[2..4];
     a[0] = 11;
     b[1] = 41;
-    transition a.length == 2 && b.length == 2 && main.entries[0] == 11
-        && main.entries[3] == 41 {
+    transition a.length == 2 && b.length == 2 && main.entries[0] == 11 && main.entries[3] == 41 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) crashes Trap { crash Trap; }
+
+    machine pass(
+        main: @mutable Main
+    ) {
+        main.hits = (1i32) as + |numeric_policy|::Wrapping;
+    }
+
+    machine fail(
+        main: @mutable Main
+    )
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes? Trap {
+machine entry_start()
+    crashes? Trap {
     mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

@@ -7,11 +7,11 @@ public machine depth(
     price: u64
 ) -> u64
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         _ -> scan(ledger, buy, price, 0, 0)
     }
+
     machine scan(
         ledger: @|book|::Book,
         buy: bool,
@@ -20,13 +20,13 @@ public machine depth(
         total: u64
     ) -> u64
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition slot < 12 {
             true -> level(ledger, buy, price, slot, total),
             _ -> total
         }
     }
+
     machine level(
         ledger: @|book|::Book,
         buy: bool,
@@ -36,8 +36,7 @@ public machine depth(
     ) -> u64
         requires slot < 12
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let order: |book|::Order = ledger.orders[slot];
         let units: u64 = match order.buy == buy && order.price == price {
             true -> order.open_units,
@@ -65,8 +64,7 @@ public machine balanced(
     outstanding: u64
 ) -> bool
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let expected: Totals = Totals {
         bought: volume,
         sold: volume,
@@ -78,6 +76,7 @@ public machine balanced(
     transition {
         _ -> scan(ledger, expected, 0, initial)
     }
+
     machine scan(
         ledger: @|book|::Book,
         expected: Totals,
@@ -85,13 +84,13 @@ public machine balanced(
         sums: Totals
     ) -> bool
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition slot < 12 {
             true -> check(ledger, expected, slot, sums),
             _ -> finish(expected, sums)
         }
     }
+
     machine check(
         ledger: @|book|::Book,
         expected: Totals,
@@ -100,8 +99,7 @@ public machine balanced(
     ) -> bool
         requires slot < 12
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let order: |book|::Order = ledger.orders[slot];
         let closed: u64 = |book|::add(order.filled, order.removed);
         let accounted: u64 = |book|::add(closed, order.open_units);
@@ -129,6 +127,7 @@ public machine balanced(
             _ -> false
         }
     }
+
     machine finish(
         expected: Totals,
         sums: Totals

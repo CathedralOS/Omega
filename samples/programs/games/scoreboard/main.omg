@@ -12,8 +12,8 @@ use {system}/console/console.omg;
 // exercised elsewhere; this sample uses constant indices.)
 // Expected exit: 70.
 
-
-data Player requires 0 <= score, score <= 100 {
+data Player
+    requires 0 <= score, score <= 100 {
     id: i32;
     score: i32;
 }
@@ -24,7 +24,12 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("scoreboard: sums three player records stored in an array of structs");
     main.players[0].id = 1;
     main.players[0].score = 30;
@@ -35,9 +40,15 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
     main.total = main.players[0].score + main.players[1].score + main.players[2].score;
 
-    transition { _ -> blocks? done(main) }
+    transition {
+        _ -> blocks? done(main)
+    }
 
-    machine done(main: @mutable Main) terminates? blocks? {
+    machine done(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: scores 30+25+15 total 70 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -46,7 +57,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

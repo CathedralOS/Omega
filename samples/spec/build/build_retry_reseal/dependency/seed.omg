@@ -1,3 +1,4 @@
-public machine seed() -> i32 {
+public machine seed(
+) -> i32 {
     7
 }

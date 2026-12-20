@@ -22,8 +22,7 @@ machine summarize_response(
 machine hex_digit(
     nibble: u64
 ) -> u8
-    requires nibble < 16u64
-{
+    requires nibble < 16u64 {
     transition nibble < 10u64 {
         true -> (48u64 + nibble) as u8,
         false -> (87u64 + nibble) as u8
@@ -33,8 +32,7 @@ machine hex_digit(
 machine write_hex_u64(
     value: u64 in |numeric_policy|::Wrapping
 )
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     mutable digits: [u8; 16];
     let raw: u64 = value as u64;
     fill_digits(@mutable digits, raw, 0u64);
@@ -46,8 +44,7 @@ machine write_hex_u64(
         position: u64
     )
         requires position <= 16u64
-        terminates by position -> Nat::IncreasingTo(16)
-    {
+        terminates by position -> Nat::IncreasingTo(16) {
         transition position < 16u64 {
             true -> write_one(digits, raw, position),
             false -> done()
@@ -60,8 +57,7 @@ machine write_hex_u64(
         position: u64
     )
         requires position < 16u64
-        terminates by position -> Nat::IncreasingTo(16)
-    {
+        terminates by position -> Nat::IncreasingTo(16) {
         let shift: u64 = (15u64 - position) * 4u64;
         let nibble: u64 = (raw >> shift) & 15u64;
         digits[position] = hex_digit(nibble);
@@ -73,8 +69,7 @@ machine write_hex_u64(
 }
 
 machine entry_start()
-    reaches |protocol|::CommandExecutor + |process_authority|::StandardOutput
-{
+    reaches |protocol|::CommandExecutor + |process_authority|::StandardOutput {
     let scan_response: |protocol|::CommandResponse = |executor|::dispatch_command(
         |protocol|::CommandKind::Scan,
         101u64 as + |numeric_policy|::Wrapping,

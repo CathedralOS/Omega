@@ -7,19 +7,27 @@ data PaddedFrame {
     tail: [u64; 9];
 }
 
-machine compute_geometry() -> u64 {
+machine compute_geometry(
+) -> u64 {
     let s: u64 = size_of::<PaddedFrame>();
     let a: u64 = align_of::<PaddedFrame>();
     let extra: u64 = align_of::<u32>();
     (s + a + extra) - 100u64
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let diff: u64 = compute_geometry();
     transition diff == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

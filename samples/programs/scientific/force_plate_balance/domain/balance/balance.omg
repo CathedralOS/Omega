@@ -2,7 +2,9 @@
 // loads at 1000 N. These bounds keep every product below 2^63, so Wrapping
 // operations agree with mathematical integers. CoP remains an exact ratio.
 use {omega}/language/core/numeric/numeric_policy.omg;
-public data Frame { values: [i64; 7]; }
+public data Frame {
+    values: [i64; 7];
+}
 // These are first moments Qx,Qy (N mm), not torque-axis components.
 public data Balance {
     force: i64 in |numeric_policy|::Wrapping;
@@ -13,7 +15,10 @@ public data Balance {
     y_residual: i64 in |numeric_policy|::Wrapping;
     status: i32;
 }
-public machine reconcile(frame: @Frame) -> Balance {
+
+public machine reconcile(
+    frame: @Frame
+) -> Balance {
     mutable result: Balance;
     let a: i64 in |numeric_policy|::Wrapping = frame.values[0] as i64 + |numeric_policy|::Wrapping;
     let b: i64 in |numeric_policy|::Wrapping = frame.values[1] as i64 + |numeric_policy|::Wrapping;
@@ -30,10 +35,15 @@ public machine reconcile(frame: @Frame) -> Balance {
         a > 1000 || b > 1000 || c > 1000 || d > 1000 -> invalid(result, 2),
         result.force == 0 -> invalid(result, 3),
         result.force_residual != 0 || result.x_residual != 0 || result.y_residual != 0 -> invalid(result, 4),
-        result.moment_x < 0 - result.force * 150 || result.moment_x > result.force * 150 || result.moment_y < 0 - result.force * 75 || result.moment_y > result.force * 75 -> invalid(result, 5),
+        result.moment_x < 0 - result.force * 150 || result.moment_x > result.force * 150 || result.moment_y < 0 - result.force * 75 || result.moment_y > result.force * 75 ->
+            invalid(result, 5),
         _ -> invalid(result, 0)
     }
-    machine invalid(result: Balance, status: i32) -> Balance {
+
+    machine invalid(
+        result: Balance,
+        status: i32
+    ) -> Balance {
         mutable completed: Balance = result;
         completed.status = status;
         completed

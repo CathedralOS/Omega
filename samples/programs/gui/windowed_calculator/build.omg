@@ -11,7 +11,9 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "windowed_calculator" };
     builder.identifier = "com.omega.windowed-calculator";
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
@@ -51,11 +53,19 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Input, |providers|::WindowsCalcInputProvider>(builder, windows_arm64);
     Build::select_provider::<|app|::Clock, |providers|::MacosCalcClockProvider>(builder, macos_arm64);
     Build::select_provider::<|app|::Clock, |providers|::MacosCalcClockProvider>(builder, macos_x86_64);
-    Build::bind_native::<|app|::Clock::sleep>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
-        import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
-    });
-    Build::bind_native::<|app|::Clock::sleep>(builder, windows_arm64, |native|::ForeignBinding::DllImport {
-        import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
-    });
+    Build::bind_native::<|app|::Clock::sleep>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+        }
+    );
+    Build::bind_native::<|app|::Clock::sleep>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+        }
+    );
     builder.subsystem = Subsystem::Gui;
 }

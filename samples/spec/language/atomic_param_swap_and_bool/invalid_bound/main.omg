@@ -1,7 +1,12 @@
 domain bool::FalseOnly requires self == false;
-data Cells { flag: Atomic<bool in FalseOnly>; }
+data Cells {
+    flag: Atomic<bool in FalseOnly>;
+}
 
-machine write_flag(flag: @Atomic<bool in FalseOnly>, value: bool) {
+machine write_flag(
+    flag: @Atomic<bool in FalseOnly>,
+    value: bool
+) {
     flag.store(value, NoOrdering);
 }
 

@@ -1,23 +1,43 @@
 const Input: f32 = 1.0f32;
 
-machine maybe_nonzero(value: f32) -> f32
-crashes? Trap value != 0.0
-{
-    transition value != 0.0 { true -> bad(), false -> (value) }
-    machine bad() -> f32 crashes Trap { crash Trap; }
+machine maybe_nonzero(
+    value: f32
+) -> f32
+    crashes? Trap value != 0.0 {
+    transition value != 0.0 {
+        true -> bad(),
+        false -> (value)
+    }
+
+    machine bad(
+    ) -> f32
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-public machine read_zero(value: f32) -> f32
-requires value == Input
-{
+public machine read_zero(
+    value: f32
+) -> f32
+    requires value == Input {
     let observed: f32 = value;
     maybe_nonzero(observed)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let observed: f32 = read_zero(Input);
     let bits: @u32 = @observed as @u32;
-    transition observed == 0.0 && $bits == 0x8000_0000u32 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition observed == 0.0 && $bits == 0x8000_0000u32 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

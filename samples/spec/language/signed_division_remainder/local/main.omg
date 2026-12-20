@@ -2,9 +2,11 @@
 // Place: local. The dividend and divisor are held in local variables before computing remainder and indexing.
 // Expected exit: 0
 
-machine compute_local(dividend: i64, divisor: i64) -> u8
-requires dividend >= 0i64 && divisor == 4i64
-{
+machine compute_local(
+    dividend: i64,
+    divisor: i64
+) -> u8
+    requires dividend >= 0i64 && divisor == 4i64 {
     let local_dividend: i64 = dividend;
     let local_divisor: i64 = divisor;
     let rem: i64 = local_dividend % local_divisor;
@@ -13,15 +15,23 @@ requires dividend >= 0i64 && divisor == 4i64
     arr[idx]
 }
 
-machine probe() -> u8 {
+machine probe(
+) -> u8 {
     compute_local(14i64, 4i64)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 30 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

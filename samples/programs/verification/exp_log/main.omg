@@ -5,8 +5,7 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 
 machine main()
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     check_exp(-9223372036854775808, -13306513098, 1113944618219412280, 1113944618219412407);
     check_exp(-24000000000, -35, 1297126352454287036, 1297126352454287163);
     check_exp(-1000000000, -2, 1471517764685769223, 1471517764685769350);
@@ -55,8 +54,7 @@ machine check_exp(
     lower: u64,
     upper: u64
 )
-    reaches |process_exit|::ProcessExit
-{
+    reaches |process_exit|::ProcessExit {
     let value: |exp_log|::Scaled = |exp_log|::exp_billionths(argument);
     transition {
         value.power != power -> fail(),
@@ -71,8 +69,7 @@ machine check_log(
     expected: i64
 )
     requires value > 0
-    reaches |process_exit|::ProcessExit
-{
+    reaches |process_exit|::ProcessExit {
     let actual: i64 = |exp_log|::ln_billionths(value);
     transition {
         actual != expected -> fail(),
@@ -82,9 +79,9 @@ machine check_log(
 
 machine done() {
 }
+
 machine fail()
-    reaches |process_exit|::ProcessExit
-{
+    reaches |process_exit|::ProcessExit {
     |process_exit|::ProcessExit::exit_process(1);
 }
 
@@ -93,8 +90,7 @@ machine check_grid(
 )
     requires index <= 512
     terminates by index
-    reaches |process_exit|::ProcessExit
-{
+    reaches |process_exit|::ProcessExit {
     check_rounded((index * 3906250) as i64, |exponential|::exp_q8_billionths(index));
     transition {
         index == 0 -> done(),
@@ -106,19 +102,18 @@ machine check_rounded(
     argument: i64,
     expected: u64
 )
-    reaches |process_exit|::ProcessExit
-{
+    reaches |process_exit|::ProcessExit {
     let rounded: |exp_log|::Billionths = |exp_log|::exp_rounded(argument);
     transition rounded {
         |exp_log|::Billionths::Rounded { value } -> compare(value, expected),
         _ -> fail()
     }
+
     machine compare(
         actual: u64,
         reference: u64
     )
-        reaches |process_exit|::ProcessExit
-    {
+        reaches |process_exit|::ProcessExit {
         transition {
             actual == reference -> done(),
             _ -> fail()
@@ -130,20 +125,19 @@ machine check_between(
     argument: i64,
     expected: u64
 )
-    reaches |process_exit|::ProcessExit
-{
+    reaches |process_exit|::ProcessExit {
     let rounded: |exp_log|::Billionths = |exp_log|::exp_rounded(argument);
     transition rounded {
         |exp_log|::Billionths::Between { lower, upper } -> contains (lower, upper, expected),
         _ -> fail()
     }
+
     machine contains(
         left: u64,
         right: u64,
         reference: u64
     )
-        reaches |process_exit|::ProcessExit
-    {
+        reaches |process_exit|::ProcessExit {
         transition {
             left <= reference && reference <= right && left < right -> done(),
             _ -> fail()
@@ -154,8 +148,7 @@ machine check_between(
 machine check_overflow(
     argument: i64
 )
-    reaches |process_exit|::ProcessExit
-{
+    reaches |process_exit|::ProcessExit {
     let rounded: |exp_log|::Billionths = |exp_log|::exp_rounded(argument);
     transition rounded {
         |exp_log|::Billionths::OutOfRange -> done(),

@@ -66,6 +66,7 @@ machine fragment(
         true -> illuminate(column, row, depth, horizontal, vertical, front, triangle.channel),
         _ -> Fragment { depth: previous, color: 0 }
     }
+
     machine illuminate(
         column: f32,
         row: f32,
@@ -93,13 +94,13 @@ public machine draw(
     depths: @mutable [f32]
 )
     requires pixels.length == 64, depths.length == 64
-    terminates?
-{
+    terminates? {
     let area: f32 = edge(triangle.left.column, triangle.left.row, triangle.right.column, triangle.right.row, triangle.top.column, triangle.top.row);
     transition area > 0.0 {
         true -> scan(triangle, pixels, depths, area, 0),
         _ -> {}
     }
+
     machine scan(
         triangle: @Triangle,
         pixels: @mutable [u32],
@@ -108,13 +109,13 @@ public machine draw(
         index: u64
     )
         requires pixels.length == 64, depths.length == 64
-        terminates?
-    {
+        terminates? {
         transition index < 64 {
             true -> test_depth(triangle, pixels, depths, area, index),
             _ -> {}
         }
     }
+
     machine test_depth(
         triangle: @Triangle,
         pixels: @mutable [u32],
@@ -123,8 +124,7 @@ public machine draw(
         index: u64
     )
         requires pixels.length == 64, depths.length == 64, index < 64
-        terminates?
-    {
+        terminates? {
         let column: f32 = |float_operations|::F32::from_u64(index % 8) + 0.5;
         let row: f32 = |float_operations|::F32::from_u64(index / 8) + 0.5;
         let result: Fragment = fragment(triangle, column, row, area, depths[index]);
@@ -133,6 +133,7 @@ public machine draw(
             _ -> scan(triangle, pixels, depths, area, index + 1)
         }
     }
+
     machine store(
         triangle: @Triangle,
         pixels: @mutable [u32],
@@ -142,8 +143,7 @@ public machine draw(
         pixel: Fragment
     )
         requires pixels.length == 64, depths.length == 64, index < 64
-        terminates?
-    {
+        terminates? {
         pixels[index] = pixel.color;
         depths[index] = pixel.depth;
         transition {

@@ -1,30 +1,48 @@
 // A completed result's readiness guarantee satisfies its normal cleanup prerequisite.
 // Expected exit: 0
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Token dropped by drop_token { ready: bool; value: u64; }
+data Token dropped by drop_token {
+    ready: bool;
+    value: u64;
+}
 
-machine drop_token(token: Token)
-requires token.ready {
+machine drop_token(
+    token: Token
+)
+    requires token.ready {
     mutable updated_token: Token = token;
     updated_token.ready = false;
     let Token { ready as _, value as _ } = move updated_token;
 }
 
-machine make_token(count: @mutable u64) -> Token
-ensures result.ready == true {
+machine make_token(
+    count: @mutable u64
+) -> Token
+    ensures result.ready == true {
     $count = (($count as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     Token { ready: true, value: 7 }
 }
 
-machine read(token: @Token) -> u64 { token.value }
+machine read(
+    token: @Token
+) -> u64 {
+    token.value
+}
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable count: u64 = 0;
     let answer: u64 = read(@make_token(@mutable count));
     transition answer == 7 && count == 1 {
         true -> done(),
         false -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

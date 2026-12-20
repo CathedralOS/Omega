@@ -12,23 +12,22 @@ data State {
 
 machine required_bytes(
 ) -> u64
-    ensures result == 224
-{
+    ensures result == 224 {
     size_of::<State>()
 }
 
 machine main()
-    crashes? Trap
-{
+    crashes? Trap {
     transition required_bytes() == 224 {
         true -> done(),
         _ -> wrong()
     }
+
     machine done() {
     }
+
     machine wrong()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }

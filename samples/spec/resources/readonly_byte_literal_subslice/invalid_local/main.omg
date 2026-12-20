@@ -2,7 +2,8 @@
 // Place: local (invalid twin).
 // Expected diagnostic: exact subtraction underflow
 
-machine probe() -> u64 {
+machine probe(
+) -> u64 {
     let bytes: @[u8] = "0123456789ABCD";
     let window: @[u8] = bytes[2u64..11u64];
     let window_len: u64 = window.length;
@@ -10,11 +11,18 @@ machine probe() -> u64 {
     total - 100u64
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

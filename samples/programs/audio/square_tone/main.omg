@@ -18,44 +18,48 @@ use {system}/filesystem/filesystem_host.omg as paths;
 use {wav_output}/wav_output/wav_output.omg as output;
 
 data Main
-requires self.i >= 0 && self.i <= 8000
-{
+    requires self.i >= 0 && self.i <= 8000 {
     n: i64;
     rc: i32;
     magnitude: i64;
     digit: i32;
     buffer: [u8; 8044];
-    i: i32;    // sample index 0..8000
+    i: i32; // sample index 0..8000
     byte: u8;
 }
 
-machine render(main: @mutable Main) terminates? blocks? reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
+machine render(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
     |console|::Console::write_line("square_tone: 444 Hz square wave, 8-bit unsigned mono PCM at 8000 Hz, 1 s");
 
     // Canonical 44-byte WAV header, little-endian fields.
-    main.buffer[0] = 82;  // R
-    main.buffer[1] = 73;  // I
-    main.buffer[2] = 70;  // F
-    main.buffer[3] = 70;  // F
+    main.buffer[0] = 82; // R
+    main.buffer[1] = 73; // I
+    main.buffer[2] = 70; // F
+    main.buffer[3] = 70; // F
     main.buffer[4] = 100; // 36 + 8000 = 8036 little-endian
     main.buffer[5] = 31;
     main.buffer[6] = 0;
     main.buffer[7] = 0;
-    main.buffer[8] = 87;  // W
-    main.buffer[9] = 65;  // A
+    main.buffer[8] = 87; // W
+    main.buffer[9] = 65; // A
     main.buffer[10] = 86; // V
     main.buffer[11] = 69; // E
     main.buffer[12] = 102; // f
     main.buffer[13] = 109; // m
     main.buffer[14] = 116; // t
-    main.buffer[15] = 32;  // <space>
+    main.buffer[15] = 32; // <space>
     main.buffer[16] = 16; // fmt chunk size 16
     main.buffer[17] = 0;
     main.buffer[18] = 0;
     main.buffer[19] = 0;
-    main.buffer[20] = 1;  // PCM format
+    main.buffer[20] = 1; // PCM format
     main.buffer[21] = 0;
-    main.buffer[22] = 1;  // mono
+    main.buffer[22] = 1; // mono
     main.buffer[23] = 0;
     main.buffer[24] = 64; // sample rate 8000 little-endian
     main.buffer[25] = 31;
@@ -65,77 +69,148 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
     main.buffer[29] = 31;
     main.buffer[30] = 0;
     main.buffer[31] = 0;
-    main.buffer[32] = 1;  // block align
+    main.buffer[32] = 1; // block align
     main.buffer[33] = 0;
-    main.buffer[34] = 8;  // bits per sample
+    main.buffer[34] = 8; // bits per sample
     main.buffer[35] = 0;
     main.buffer[36] = 100; // d
-    main.buffer[37] = 97;  // a
+    main.buffer[37] = 97; // a
     main.buffer[38] = 116; // t
-    main.buffer[39] = 97;  // a
+    main.buffer[39] = 97; // a
     main.buffer[40] = 64; // data size 8000 little-endian
     main.buffer[41] = 31;
     main.buffer[42] = 0;
     main.buffer[43] = 0;
 
     main.i = 0;
-    transition { _ -> blocks? fill(main) }
-
-    machine fill(main: @mutable Main) terminates? blocks? {
-        transition main.i >= 0 && main.i < 8000 { true -> blocks? sample(main), _ -> blocks? write_file(main) }
+    transition {
+        _ -> blocks? fill(main)
     }
-    machine sample(main: @mutable Main) requires main.i >= 0 && main.i < 8000 terminates? blocks? {
-        main.byte = match (main.i % 18) < 9 { true -> 192, _ -> 64 };
+
+    machine fill(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.i >= 0 && main.i < 8000 {
+            true -> blocks? sample(main),
+            _ -> blocks? write_file(main)
+        }
+    }
+
+    machine sample(
+        main: @mutable Main
+    )
+        requires main.i >= 0 && main.i < 8000
+        terminates?
+        blocks? {
+        main.byte = match (main.i % 18) < 9 {
+            true -> 192,
+            _ -> 64
+        };
         main.buffer[main.i + 44] = main.byte;
         main.i = main.i + 1;
-        transition { _ -> blocks? fill(main) }
+        transition {
+            _ -> blocks? fill(main)
+        }
     }
 
-    machine write_file(main: @mutable Main) terminates? blocks? {
+    machine write_file(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.n = blocks? |output|::WavOutput::write_wav("square_tone.wav" as + |paths|::Path, @main.buffer[..]);
-        transition main.n == 8044 { true -> blocks? play_it(main), _ -> bad(main) }
+        transition main.n == 8044 {
+            true -> blocks? play_it(main),
+            _ -> bad(main)
+        }
     }
-    machine play_it(main: @mutable Main) terminates? blocks? {
+
+    machine play_it(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.rc = blocks? |audio_playback|::AudioPlayback::play(@main.buffer[0], 8044, @main.buffer[44], 8000);
-        transition main.rc == 0 { true -> good(main), _ -> play_failed(main) }
+        transition main.rc == 0 {
+            true -> good(main),
+            _ -> play_failed(main)
+        }
     }
-    machine good(main: @mutable Main) {
+
+    machine good(
+        main: @mutable Main
+    ) {
         |console|::Console::write_line("square_tone: wrote square_tone.wav (8000 frames)");
         |console|::Console::write_line("square_tone: played square_tone.wav");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) {
+
+    machine bad(
+        main: @mutable Main
+    ) {
         |console|::Console::write_line("square_tone: write failed");
         |process_exit|::ProcessExit::exit_process(1);
     }
+
     // Bounded decimal printer for small negative provider codes (< 1000 in
     // magnitude): prints `playback failed (-NN)` then exits 2. The negate
     // and digits run in widened i64 so i32::MIN cannot overflow.
-    machine play_failed(main: @mutable Main) {
+    machine play_failed(
+        main: @mutable Main
+    ) {
         |console|::Console::write("square_tone: playback failed (-");
         main.magnitude = 0 - |numeric_conversion|::widen_i32_to_i64(main.rc);
-        transition main.magnitude >= 100 { true -> hundreds(main), _ -> tens(main) }
+        transition main.magnitude >= 100 {
+            true -> hundreds(main),
+            _ -> tens(main)
+        }
     }
-    machine hundreds(main: @mutable Main) {
+
+    machine hundreds(
+        main: @mutable Main
+    ) {
         main.digit = |numeric_conversion|::narrow_i64_to_i32_wrapping(48 + main.magnitude / 100);
         |console|::Console::write_byte(main.digit);
         main.magnitude = main.magnitude % 100;
-        transition { _ -> tens_after_hundreds(main) }
+        transition {
+            _ -> tens_after_hundreds(main)
+        }
     }
-    machine tens_after_hundreds(main: @mutable Main) {
+
+    machine tens_after_hundreds(
+        main: @mutable Main
+    ) {
         main.digit = |numeric_conversion|::narrow_i64_to_i32_wrapping(48 + main.magnitude / 10);
         |console|::Console::write_byte(main.digit);
-        transition { _ -> ones(main) }
+        transition {
+            _ -> ones(main)
+        }
     }
-    machine tens(main: @mutable Main) {
-        transition main.magnitude >= 10 { true -> tens_print(main), _ -> ones(main) }
+
+    machine tens(
+        main: @mutable Main
+    ) {
+        transition main.magnitude >= 10 {
+            true -> tens_print(main),
+            _ -> ones(main)
+        }
     }
-    machine tens_print(main: @mutable Main) {
+
+    machine tens_print(
+        main: @mutable Main
+    ) {
         main.digit = |numeric_conversion|::narrow_i64_to_i32_wrapping(48 + main.magnitude / 10);
         |console|::Console::write_byte(main.digit);
-        transition { _ -> ones(main) }
+        transition {
+            _ -> ones(main)
+        }
     }
-    machine ones(main: @mutable Main) {
+
+    machine ones(
+        main: @mutable Main
+    ) {
         main.digit = |numeric_conversion|::narrow_i64_to_i32_wrapping(48 + main.magnitude % 10);
         |console|::Console::write_byte(main.digit);
         |console|::Console::write_line(")");
@@ -144,7 +219,10 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
     mutable entry_storage: Main;
     blocks? render(@mutable entry_storage);
 }

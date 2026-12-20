@@ -1,15 +1,33 @@
 // Expected exit: 0
 // Fact: a write-only representation view writes 73 to the original record without granting observation.
-data Original { value: u32; }
-data Viewed { value: u32; }
-machine overwrite(storage: @write Original) {
+data Original {
+    value: u32;
+}
+data Viewed {
+    value: u32;
+}
+
+machine overwrite(
+    storage: @write Original
+) {
     let view: @write Viewed = storage as @write Viewed;
     view.value = 73;
 }
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     mutable original: Original = Original { value: 0 };
     overwrite(@write original);
-    transition original.value == 73 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition original.value == 73 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

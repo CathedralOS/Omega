@@ -1,15 +1,19 @@
 // Exhaustively matching a three-variant case value where every arm establishes joined >= 20u64 && joined <= 60u64 preserves the joined interval bound across all nine places, discharging exact subtraction 60u64 - joined and joined - 20u64.
 // Expected exit: 0
 
-data Mode [copy] 
-    requires ((self in Mode::Low) && (self.val >= 20 && self.val <= 60)) || ((self in Mode::Mid) && (self.val >= 20 && self.val <= 60)) || ((self in Mode::High) && (self.val >= 20 && self.val <= 60))
-{
+data Mode [copy]
+    requires ((self in Mode::Low) && (self.val >= 20 && self.val <= 60))
+        || ((self in Mode::Mid) && (self.val >= 20 && self.val <= 60))
+        || ((self in Mode::High) && (self.val >= 20 && self.val <= 60)) {
     case Low(val: u64);
     case Mid(val: u64);
     case High(val: u64);
 }
 
-machine evaluate(mode: Mode) -> u64 ensures result >= 20u64 && result <= 60u64 {
+machine evaluate(
+    mode: Mode
+) -> u64
+    ensures result >= 20u64 && result <= 60u64 {
     transition mode {
         Mode::Low { val } -> val,
         Mode::Mid { val } -> val,
@@ -17,7 +21,8 @@ machine evaluate(mode: Mode) -> u64 ensures result >= 20u64 && result <= 60u64 {
     }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let m: Mode = Mode::Mid { val: 40 };
     let joined: u64 = evaluate(m);
     let diff1: u64 = 60u64 - joined;
@@ -26,6 +31,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -5,21 +5,24 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 70
 // Checked quotient operations over custody-free copy representatives.
 
-
-data Representative [copy] { value: i32; }
+data Representative [copy] {
+    value: i32;
+}
 
 let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
-machine equivalent_reflexive(a: Representative)
-ensures |proof|::Identity::<Representative>(a, a)
-{
+machine equivalent_reflexive(
+    a: Representative
+)
+    ensures |proof|::Identity::<Representative>(a, a) {
 }
 
-machine equivalent_symmetric(a: Representative, b: Representative)
-requires
-    |proof|::Identity::<Representative>(a, b)
-ensures |proof|::Identity::<Representative>(b, a)
-{
+machine equivalent_symmetric(
+    a: Representative,
+    b: Representative
+)
+    requires |proof|::Identity::<Representative>(a, b)
+    ensures |proof|::Identity::<Representative>(b, a) {
 }
 
 machine equivalent_transitive(
@@ -27,74 +30,130 @@ machine equivalent_transitive(
     b: Representative,
     c: Representative
 )
-requires
-    |proof|::Identity::<Representative>(a, b),
-    |proof|::Identity::<Representative>(b, c)
-ensures |proof|::Identity::<Representative>(a, c)
-{
+    requires |proof|::Identity::<Representative>(a, b), |proof|::Identity::<Representative>(b, c)
+    ensures |proof|::Identity::<Representative>(a, c) {
 }
 
 RepresentativeEquivalence satisfies |relation|::MereEquivalence<Representative, equivalent> {
-    machine reflexive(value: Representative) ensures equivalent(value, value) { equivalent_reflexive(value) }
-    machine symmetric(left: Representative, right: Representative) requires equivalent(left, right) ensures equivalent(right, left) { equivalent_symmetric(left, right) }
-    machine transitive(left: Representative, middle: Representative, right: Representative) requires equivalent(left, middle), equivalent(middle, right) ensures equivalent(left, right) { equivalent_transitive(left, middle, right) }
-    machine proofs_agree(a: Representative, b: Representative)
-    ensures |relation|::IsMere(equivalent(a, b)) { }
+    machine reflexive(
+        value: Representative
+    )
+        ensures equivalent(value, value) {
+        equivalent_reflexive(value)
+    }
+
+    machine symmetric(
+        left: Representative,
+        right: Representative
+    )
+        requires equivalent(left, right)
+        ensures equivalent(right, left) {
+        equivalent_symmetric(left, right)
+    }
+
+    machine transitive(
+        left: Representative,
+        middle: Representative,
+        right: Representative
+    )
+        requires equivalent(left, middle), equivalent(middle, right)
+        ensures equivalent(left, right) {
+        equivalent_transitive(left, middle, right)
+    }
+
+    machine proofs_agree(
+        a: Representative,
+        b: Representative
+    )
+        ensures |relation|::IsMere(equivalent(a, b)) {
+    }
 }
 
-data EquivalenceClass [copy] = Representative % equivalent
-requires equivalent satisfies
-    |relation|::MereEquivalence<Representative, equivalent>
-    as RepresentativeEquivalence;
+data EquivalenceClass [copy] = Representative % equivalent requires equivalent satisfies |relation|::MereEquivalence<Representative, equivalent> as RepresentativeEquivalence;
 
-machine representative(value: Representative) -> Representative {
+machine representative(
+    value: Representative
+) -> Representative {
     value
 }
 
-machine representative_respects(left: Representative, right: Representative)
-requires equivalent(left, right)
-ensures equivalent(representative(left), representative(right))
-{
+machine representative_respects(
+    left: Representative,
+    right: Representative
+)
+    requires equivalent(left, right)
+    ensures equivalent(representative(left), representative(right)) {
 }
 
-machine admitted(value: EquivalenceClass) -> EquivalenceClass {
+machine admitted(
+    value: EquivalenceClass
+) -> EquivalenceClass {
     Quotient::define::<representative, representative_respects>(value)
 }
 
-machine representative_value(value: Representative) -> i32 { value.value }
-
-machine value_respects(left: Representative, right: Representative)
-requires equivalent(left, right)
-ensures representative_value(left) == representative_value(right)
-{
+machine representative_value(
+    value: Representative
+) -> i32 {
+    value.value
 }
 
-machine observe(value: EquivalenceClass) -> i32 {
+machine value_respects(
+    left: Representative,
+    right: Representative
+)
+    requires equivalent(left, right)
+    ensures representative_value(left) == representative_value(right) {
+}
+
+machine observe(
+    value: EquivalenceClass
+) -> i32 {
     Quotient::define::<representative_value, value_respects>(value)
 }
 
-machine representative_transports(left: Representative, right: Representative) {
+machine representative_transports(
+    left: Representative,
+    right: Representative
+) {
 }
 
-machine lifted(value: EquivalenceClass) -> EquivalenceClass {
+machine lifted(
+    value: EquivalenceClass
+) -> EquivalenceClass {
     Quotient::lift::<representative, representative_respects, representative_transports>(value)
 }
 
-data Holder [copy] { item: EquivalenceClass; }
+data Holder [copy] {
+    item: EquivalenceClass;
+}
 
-machine forwarded(value: EquivalenceClass) -> i32 { observe(admitted(value)) }
-machine constructed(value: i32) -> EquivalenceClass { Representative { value: value } as EquivalenceClass }
+machine forwarded(
+    value: EquivalenceClass
+) -> i32 {
+    observe(admitted(value))
+}
 
-machine computed_result() -> i32 in |numeric_policy|::Trapping crashes? Trap {
+machine constructed(
+    value: i32
+) -> EquivalenceClass {
+    Representative { value: value } as EquivalenceClass
+}
+
+machine computed_result(
+) -> i32 in |numeric_policy|::Trapping
+    crashes? Trap {
     let local: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
     let field: Holder = Holder { item: Representative { value: 13 } as EquivalenceClass };
     (observe(admitted(local)) as i32 + |numeric_policy|::Trapping) + (observe(lifted(field.item)) as i32 + |numeric_policy|::Trapping) + (forwarded(constructed(17)) as i32 + |numeric_policy|::Trapping) + (observe(constructed(29)) as i32 + |numeric_policy|::Trapping)
 }
 
+data Main {}
 
-data Main { }
-
-machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit crashes? Trap {
+machine exercise(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit
+    crashes? Trap {
     let local: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
     let field: Holder = Holder { item: Representative { value: 13 } as EquivalenceClass };
     let local_result: i32 = observe(admitted(local));
@@ -106,12 +165,24 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit crashe
         true -> matched(main),
         false -> mismatched(main)
     }
-    machine matched(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
-    machine mismatched(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(71); }
+
+    machine matched(
+        main: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(70);
+    }
+
+    machine mismatched(
+        main: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(71);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit crashes? Trap {
+machine entry_start()
+    reaches |process_exit|::ProcessExit
+    crashes? Trap {
     mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

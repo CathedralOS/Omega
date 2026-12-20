@@ -1,5 +1,8 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     Build::select_provider::<|app|::Countdown, |app|::CountdownCode>(builder, windows_x86_64);
     Build::select_provider::<|app|::Countdown, |app|::CountdownCode>(builder, linux_x86_64);
     Build::select_provider::<|app|::Countdown, |app|::CountdownCode>(builder, macos_arm64);

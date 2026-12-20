@@ -18,8 +18,7 @@ machine verify(
     bad_tag: @mutable u64,
     frame: @[u8]
 )
-    requires frame.length >= 18
-{
+    requires frame.length >= 18 {
     let body_end: u64 = frame.length - 12;
     let tag_start: u64 = frame.length - 8;
     transition {
@@ -77,14 +76,14 @@ public machine feed(
     transition {
         _ -> consume(receiver, chunk, 0)
     }
+
     machine consume(
         receiver: @mutable Receiver,
         chunk: @[u8],
         index: u64
     )
         requires index <= chunk.length
-        terminates by chunk.length - index
-    {
+        terminates by chunk.length - index {
         transition index < chunk.length && !receiver.failed {
             true -> {
                 accept(receiver, chunk[index]);

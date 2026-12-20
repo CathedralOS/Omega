@@ -2,14 +2,40 @@
 // curves in the plane. Start=0, goal=1; node order resolves equal-cost ties.
 use {omega}/language/core/numeric/numeric_policy.omg;
 public data Scene {
-    x: [i64 in |numeric_policy|::Wrapping; 6]; y: [i64 in |numeric_policy|::Wrapping; 6];
-    obstacle_x: [i64 in |numeric_policy|::Wrapping; 2]; obstacle_y: [i64 in |numeric_policy|::Wrapping; 2];
+    x: [i64 in |numeric_policy|::Wrapping; 6];
+    y: [i64 in |numeric_policy|::Wrapping; 6];
+    obstacle_x: [i64 in |numeric_policy|::Wrapping; 2];
+    obstacle_y: [i64 in |numeric_policy|::Wrapping; 2];
     obstacle_count: i32 in |numeric_policy|::Wrapping;
 }
-public machine load(scene: @mutable Scene, variant: i32 in |numeric_policy|::Wrapping) {
-    scene.x = [0 as + |numeric_policy|::Wrapping, 10 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 7 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 7 as + |numeric_policy|::Wrapping];
-    scene.y = [5 as + |numeric_policy|::Wrapping, 5 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 9 as + |numeric_policy|::Wrapping, 9 as + |numeric_policy|::Wrapping];
-    scene.obstacle_x = [5 as + |numeric_policy|::Wrapping, 5 as + |numeric_policy|::Wrapping];
-    scene.obstacle_y = [5 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping];
+
+public machine load(
+    scene: @mutable Scene,
+    variant: i32 in |numeric_policy|::Wrapping
+) {
+    scene.x = [
+        0 as + |numeric_policy|::Wrapping,
+        10 as + |numeric_policy|::Wrapping,
+        3 as + |numeric_policy|::Wrapping,
+        7 as + |numeric_policy|::Wrapping,
+        3 as + |numeric_policy|::Wrapping,
+        7 as + |numeric_policy|::Wrapping
+    ];
+    scene.y = [
+        5 as + |numeric_policy|::Wrapping,
+        5 as + |numeric_policy|::Wrapping,
+        1 as + |numeric_policy|::Wrapping,
+        1 as + |numeric_policy|::Wrapping,
+        9 as + |numeric_policy|::Wrapping,
+        9 as + |numeric_policy|::Wrapping
+    ];
+    scene.obstacle_x = [
+        5 as + |numeric_policy|::Wrapping,
+        5 as + |numeric_policy|::Wrapping
+    ];
+    scene.obstacle_y = [
+        5 as + |numeric_policy|::Wrapping,
+        1 as + |numeric_policy|::Wrapping
+    ];
     scene.obstacle_count = variant + 1;
 }

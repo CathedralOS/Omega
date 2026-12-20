@@ -23,8 +23,7 @@ PosixWavOutput satisfies WavOutput {
         path: @[u8] in |paths|::Path,
         bytes: @[u8]
     ) -> i64
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
         let fd: i32 = |posix|::PosixFilesystemHost::create(path, 420);
         transition fd >= 0 {
             true -> write(fd, bytes),
@@ -52,8 +51,7 @@ WindowsWavOutput satisfies WavOutput {
         bytes: @[u8]
     ) -> i64
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-        blocks?
-    {
+        blocks? {
         let handle: u64 = blocks? |windows|::WindowsFilesystemHost::create_file(path, 1073741824, 0, 2, 128);
         transition handle != 0 {
             true -> blocks? write(handle, bytes),
@@ -64,14 +62,14 @@ WindowsWavOutput satisfies WavOutput {
             handle: u64,
             bytes: @[u8]
         ) -> i64
-            blocks?
-        {
+            blocks? {
             let n: i64 = blocks? |windows|::WindowsFilesystemHost::write_file(handle, bytes);
             let rc: i32 = blocks? |windows|::WindowsFilesystemHost::close_handle(handle);
             transition {
                 _ -> (n)
             }
         }
+
         machine failed(
         ) -> i64 {
             let code: u32 = |windows|::WindowsFilesystemHost::last_error();

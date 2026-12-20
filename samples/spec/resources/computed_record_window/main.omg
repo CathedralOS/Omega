@@ -10,27 +10,36 @@
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-data Held<'samples> { values: @'samples mutable [f64]; }
-data Holder { which: i64; samples: [f64; 4]; }
+data Held<'samples> {
+    values: @'samples mutable [f64];
+}
+data Holder {
+    which: i64;
+    samples: [f64; 4];
+}
 
-machine endpoint() -> i64
-ensures result == 2
-{
+machine endpoint(
+) -> i64
+    ensures result == 2 {
     2
 }
 
-machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64]
-ensures result.length == 2
-{
+machine window<'samples>(
+    samples: @'samples mutable [f64; 4],
+    which: i64
+) -> @'samples mutable [f64]
+    ensures result.length == 2 {
     match which {
         0 -> @mutable samples[0..which + 2],
         _ -> @mutable samples[2..4]
     }
 }
 
-machine window_local<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64]
-ensures result.length == 2
-{
+machine window_local<'samples>(
+    samples: @'samples mutable [f64; 4],
+    which: i64
+) -> @'samples mutable [f64]
+    ensures result.length == 2 {
     let index: i64 = which;
     match index {
         0 -> @mutable samples[0..index + 2],
@@ -38,38 +47,45 @@ ensures result.length == 2
     }
 }
 
-machine window_field<'row>(holder: @'row mutable Holder) -> @'row mutable [f64]
-ensures result.length == 2
-{
+machine window_field<'row>(
+    holder: @'row mutable Holder
+) -> @'row mutable [f64]
+    ensures result.length == 2 {
     match holder.which {
         0 -> @mutable holder.samples[0..holder.which + 2],
         _ -> @mutable holder.samples[2..4]
     }
 }
 
-machine window_call<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64]
-ensures result.length == 2
-{
+machine window_call<'samples>(
+    samples: @'samples mutable [f64; 4],
+    which: i64
+) -> @'samples mutable [f64]
+    ensures result.length == 2 {
     match which {
         0 -> @mutable samples[0..endpoint()],
         _ -> @mutable samples[2..4]
     }
 }
 
-machine hold<'samples>(samples: @'samples mutable [f64]) -> Held<'samples>
-requires samples.length == 2
-ensures result.values.length == 2
-{
+machine hold<'samples>(
+    samples: @'samples mutable [f64]
+) -> Held<'samples>
+    requires samples.length == 2
+    ensures result.values.length == 2 {
     Held { values: samples }
 }
 
-machine write_pair(window: @mutable [f64])
-requires window.length >= 2 {
+machine write_pair(
+    window: @mutable [f64]
+)
+    requires window.length >= 2 {
     window[0] = 0.0;
     window[1] = 1.0;
 }
 
-machine exercise_local() crashes? Trap {
+machine exercise_local()
+    crashes? Trap {
     mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
     let view: @mutable [f64] = window_local(@mutable samples, 0);
     let leading: Held = hold(view);
@@ -77,7 +93,11 @@ machine exercise_local() crashes? Trap {
     transition {
         _ -> check(@mutable samples)
     }
-    machine check(samples: @mutable [f64; 4]) crashes? Trap {
+
+    machine check(
+        samples: @mutable [f64; 4]
+    )
+        crashes? Trap {
         let first: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(samples[0]);
         let second: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(samples[1]);
         let third: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(samples[2]);
@@ -86,11 +106,18 @@ machine exercise_local() crashes? Trap {
             false -> bad()
         }
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-machine exercise_field() crashes? Trap {
+machine exercise_field()
+    crashes? Trap {
     mutable holder: Holder = Holder { which: 0, samples: [9.0, 9.0, 9.0, 9.0] };
     let view: @mutable [f64] = window_field(@mutable holder);
     let leading: Held = hold(view);
@@ -98,7 +125,11 @@ machine exercise_field() crashes? Trap {
     transition {
         _ -> check(@mutable holder)
     }
-    machine check(holder: @mutable Holder) crashes? Trap {
+
+    machine check(
+        holder: @mutable Holder
+    )
+        crashes? Trap {
         let first: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(holder.samples[0]);
         let second: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(holder.samples[1]);
         let third: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(holder.samples[2]);
@@ -107,11 +138,18 @@ machine exercise_field() crashes? Trap {
             false -> bad()
         }
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-machine exercise_call() crashes? Trap {
+machine exercise_call()
+    crashes? Trap {
     mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
     let view: @mutable [f64] = window_call(@mutable samples, 0);
     let leading: Held = hold(view);
@@ -119,7 +157,11 @@ machine exercise_call() crashes? Trap {
     transition {
         _ -> check(@mutable samples)
     }
-    machine check(samples: @mutable [f64; 4]) crashes? Trap {
+
+    machine check(
+        samples: @mutable [f64; 4]
+    )
+        crashes? Trap {
         let first: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(samples[0]);
         let second: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(samples[1]);
         let third: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(samples[2]);
@@ -128,11 +170,18 @@ machine exercise_call() crashes? Trap {
             false -> bad()
         }
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     exercise_local();
     exercise_field();
     exercise_call();
@@ -145,7 +194,11 @@ machine main() crashes? Trap {
         true -> tail(@mutable trace),
         false -> bad()
     }
-    machine tail(trace: @mutable [f64; 4]) crashes? Trap {
+
+    machine tail(
+        trace: @mutable [f64; 4]
+    )
+        crashes? Trap {
         let selected: @mutable [f64] = window(trace, 1);
         let trailing: Held = hold(selected);
         write_pair(trailing.values);
@@ -158,6 +211,12 @@ machine main() crashes? Trap {
             false -> bad()
         }
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

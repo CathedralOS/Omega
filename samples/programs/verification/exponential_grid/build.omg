@@ -14,9 +14,11 @@ machine build(
         true -> publish(builder),
         _ -> refuse()
     }
+
     machine refuse() {
     }
 }
+
 machine publish(
     builder: @mutable BuildPlan
 ) {

@@ -1,6 +1,7 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
+
 // Modular exponentiation by repeated squaring: compute (base ^ exponent) mod m.
 // This is the workhorse of public-key crypto (RSA, Diffie-Hellman); doing it by
 // squaring keeps every intermediate small instead of forming the astronomically
@@ -11,13 +12,14 @@ use {system}/console/console.omg;
 // 100 and 2 are nonzero; the parity branch tests the exponent's low bit.
 // Expected exit: 87.
 
-
 // Each constant divisor is provably nonzero. The changing algorithm values
 // are explicit state inputs; no application object retains scratch storage.
-machine modular_power(base: i32, exponent: i32) -> i32
-requires base >= 0
-ensures result >= 0 && result <= 99
-{
+machine modular_power(
+    base: i32,
+    exponent: i32
+) -> i32
+    requires base >= 0
+    ensures result >= 0 && result <= 99 {
     // Each division by two discards one bit. Even i32::MIN reaches zero
     // after 32 divisions, so this count covers every signed input.
     transition {
@@ -25,12 +27,16 @@ ensures result >= 0 && result <= 99
     }
 
     // Process the exponent bit by bit, lowest first; stop once it is exhausted.
-    machine step(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
-    requires accumulator >= 0 && accumulator <= 99
-    requires base >= 0 && base <= 99
-    terminates by remaining
-    ensures result >= 0 && result <= 99
-    {
+    machine step(
+        accumulator: i32,
+        base: i32,
+        exponent: i32,
+        remaining: u64
+    ) -> i32
+        requires accumulator >= 0 && accumulator <= 99
+        requires base >= 0 && base <= 99
+        terminates by remaining
+        ensures result >= 0 && result <= 99 {
         transition remaining == 0 || exponent == 0 {
             true -> (accumulator),
             _ -> classify(accumulator, base, exponent, remaining)
@@ -38,13 +44,17 @@ ensures result >= 0 && result <= 99
     }
 
     // Fold the current squared base into the result only when this bit is set.
-    machine classify(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
-    requires accumulator >= 0 && accumulator <= 99
-    requires base >= 0 && base <= 99
-    requires remaining > 0
-    terminates by remaining
-    ensures result >= 0 && result <= 99
-    {
+    machine classify(
+        accumulator: i32,
+        base: i32,
+        exponent: i32,
+        remaining: u64
+    ) -> i32
+        requires accumulator >= 0 && accumulator <= 99
+        requires base >= 0 && base <= 99
+        requires remaining > 0
+        terminates by remaining
+        ensures result >= 0 && result <= 99 {
         let bit: i32 = exponent % 2;
         transition bit == 1 {
             true -> accumulate(accumulator, base, exponent, remaining),
@@ -52,13 +62,17 @@ ensures result >= 0 && result <= 99
         }
     }
 
-    machine accumulate(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
-    requires accumulator >= 0 && accumulator <= 99
-    requires base >= 0 && base <= 99
-    requires remaining > 0
-    terminates by remaining
-    ensures result >= 0 && result <= 99
-    {
+    machine accumulate(
+        accumulator: i32,
+        base: i32,
+        exponent: i32,
+        remaining: u64
+    ) -> i32
+        requires accumulator >= 0 && accumulator <= 99
+        requires base >= 0 && base <= 99
+        requires remaining > 0
+        terminates by remaining
+        ensures result >= 0 && result <= 99 {
         let next_accumulator: i32 = (accumulator * base) % 100;
         transition {
             _ -> square(next_accumulator, base, exponent, remaining)
@@ -66,24 +80,33 @@ ensures result >= 0 && result <= 99
     }
 
     // Square the base and halve the exponent for the next bit.
-    machine square(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
-    requires accumulator >= 0 && accumulator <= 99
-    requires base >= 0 && base <= 99
-    requires remaining > 0
-    terminates by remaining
-    ensures result >= 0 && result <= 99
-    {
+    machine square(
+        accumulator: i32,
+        base: i32,
+        exponent: i32,
+        remaining: u64
+    ) -> i32
+        requires accumulator >= 0 && accumulator <= 99
+        requires base >= 0 && base <= 99
+        requires remaining > 0
+        terminates by remaining
+        ensures result >= 0 && result <= 99 {
         let next_base: i32 = (base * base) % 100;
         let next_exponent: i32 = exponent / 2;
         transition {
             _ -> step(accumulator, next_base, next_exponent, remaining - 1)
         }
     }
-
 }
 
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("modular_exponentiation: 3^7 mod 100 by repeated squaring, fully exact");
     let result: i32 = modular_power(3, 7);
     |console|::Console::write_line("result: 3^7 mod 100 = 87 (the exit code)");
@@ -94,7 +117,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -10,7 +10,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // process exit code. 20 C -> 20*1.8 + 32 = 68 F.
 // Expected exit: 68.
 
-
 data Main {
     celsius: f64;
     fahrenheit: f64;
@@ -18,7 +17,12 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("temperature_convert: 20 C to Fahrenheit with f64 arithmetic");
     main.celsius = 20.0;
     main.fahrenheit = main.celsius * 1.8 + 32.0;
@@ -26,9 +30,15 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(main.fahrenheit);
     main.result = converted as - |numeric_policy|::Saturating;
 
-    transition { _ -> blocks? done(main) }
+    transition {
+        _ -> blocks? done(main)
+    }
 
-    machine done(main: @mutable Main) terminates? blocks? {
+    machine done(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("result: the Fahrenheit value truncated, 68 for 20 C (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -37,7 +47,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

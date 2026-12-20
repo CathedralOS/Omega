@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+
 machine build(
     plan: @mutable BuildPlan
 ) {

@@ -2,24 +2,34 @@
 // Invalid: operand is bounded to 24u64, so 24 << 2 is 96, underflowing subtraction by 100u64. Place: local.
 // Expected exit: 0
 
-machine shift_local(val: u64, shift: u32) -> u64
-requires val >= 24 && val <= 24 && shift == 2
-{
+machine shift_local(
+    val: u64,
+    shift: u32
+) -> u64
+    requires val >= 24 && val <= 24 && shift == 2 {
     let local_val: u64 = val;
     let local_shift: u32 = shift;
     let shifted: u64 = local_val << local_shift;
     shifted - 100u64
 }
 
-machine probe() -> u64 {
+machine probe(
+) -> u64 {
     shift_local(24u64, 2)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

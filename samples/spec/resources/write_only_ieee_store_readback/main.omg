@@ -1,11 +1,14 @@
 // Fact: a computed IEEE f64 stored through a write-only borrow (@write) preserves its exact bit pattern on readback, satisfying the 0.75 comparison across all nine places.
 // Expected exit: 0
 
-machine store(r: @write f64) {
+machine store(
+    r: @write f64
+) {
     $r = 6.0 / 8.0;
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable slot: f64;
     store(@write slot);
     let v: f64 = slot;
@@ -13,6 +16,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

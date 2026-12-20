@@ -1,10 +1,9 @@
 use actual.omg;
+
 public machine main()
-    crashes? Trap
-{
+    crashes? Trap {
     transition |actual|::read() == 73 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }

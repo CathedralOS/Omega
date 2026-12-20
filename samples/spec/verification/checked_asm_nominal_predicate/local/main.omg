@@ -1,27 +1,53 @@
 // Expected exit: 0.
 // An admitted nominal length predicate fixes the selected value at seven and proves the assembly move stores seven.
-data Counted [copy] requires length == 7 { length: u64; }
-machine snapshot(start: u64, end: u64) -> Counted
-requires start <= end && end - start == 7 { Counted { length: end - start } }
-machine reset(cursor: @mutable u64) -> u64
-ensures $cursor == 0 && result == 0 { $cursor = 0; 0 }
-machine finished() {}
-machine failed() crashes? Trap { crash Trap; }
-machine main() crashes? Trap {
+data Counted [copy]
+    requires length == 7 {
+    length: u64;
+}
+
+machine snapshot(
+    start: u64,
+    end: u64
+) -> Counted
+    requires start <= end && end - start == 7 {
+    Counted { length: end - start }
+}
+
+machine reset(
+    cursor: @mutable u64
+) -> u64
+    ensures $cursor == 0 && result == 0 {
+    $cursor = 0;
+    0
+}
+
+machine finished() {
+}
+
+machine failed()
+    crashes? Trap {
+    crash Trap;
+}
+
+machine main()
+    crashes? Trap {
     mutable cursor: u64 = 2;
     let selected: Counted = snapshot(cursor, 9);
     let ignored: u64 = reset(@mutable cursor);
     mutable output: u64 = 99;
     read_length(@mutable output, selected);
-    transition output == 7 && cursor == 0 { true -> finished(), false -> failed() }
+    transition output == 7 && cursor == 0 {
+        true -> finished(),
+        false -> failed()
+    }
 }
 
-asm machine read_length(output: @mutable u64, selected: Counted)
-    ensures $output == 7
-{
+asm machine read_length(
+    output: @mutable u64,
+    selected: Counted
+)
+    ensures $output == 7 {
     mov $output, selected.length;
     transition -> done;
-    asm machine done requires $output == 7 ensures $output == selected.length && $output == 7 {
-        ret;
-    }
+    asm machine done requires $output == 7 ensures $output == selected.length && $output == 7 { ret; }
 }

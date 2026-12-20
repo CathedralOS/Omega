@@ -1,8 +1,7 @@
 // Expected rejection: a boundary requirement omitting crashes? Abort must refuse a provider that declares crashes? Abort.
 machine halt(
 ) -> u32
-    crashes Abort
-{
+    crashes Abort {
     crash Abort;
 }
 
@@ -17,12 +16,12 @@ StrictGate satisfies AbortGate {
     machine verify(
         ready: bool
     ) -> u32
-        crashes? Abort
-    {
+        crashes? Abort {
         transition ready {
             true -> pass(),
             false -> halt()
         }
+
         machine pass(
         ) -> u32 {
             42
@@ -32,18 +31,18 @@ StrictGate satisfies AbortGate {
 
 machine main()
     crashes? Abort
-    crashes? Trap
-{
+    crashes? Trap {
     let answer: u32 = AbortGate::verify(true);
     transition answer == 42 {
         true -> done(),
         false -> bad()
     }
+
     machine done() {
     }
+
     machine bad()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }

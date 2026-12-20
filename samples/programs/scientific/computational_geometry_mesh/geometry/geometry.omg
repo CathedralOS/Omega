@@ -10,6 +10,7 @@ public data Polygon {
     vertices: [Point; 20];
     count: u64;
 }
+
 public machine point(
     east: i64,
     north: i64
@@ -19,12 +20,14 @@ public machine point(
         north: north as + |numeric_policy|::Wrapping
     }
 }
+
 public machine same(
     first: Point,
     second: Point
 ) -> bool {
     first.east == second.east && first.north == second.north
 }
+
 public machine turn(
     origin: Point,
     first: Point,
@@ -32,6 +35,7 @@ public machine turn(
 ) -> i64 in |numeric_policy|::Wrapping {
     (first.east - origin.east) * (second.north - origin.north) - (first.north - origin.north) * (second.east - origin.east)
 }
+
 public machine distance_squared(
     origin: Point,
     target: Point
@@ -40,6 +44,7 @@ public machine distance_squared(
     let vertical: i64 in |numeric_policy|::Wrapping = target.north - origin.north;
     horizontal * horizontal + vertical * vertical
 }
+
 public machine append(
     polygon: @mutable Polygon,
     vertex: Point
@@ -49,13 +54,13 @@ public machine append(
         true -> store(polygon, index, vertex),
         false -> false
     }
+
     machine store(
         polygon: @mutable Polygon,
         index: u64,
         vertex: Point
     ) -> bool
-        requires index < 20
-    {
+        requires index < 20 {
         polygon.vertices[index] = vertex;
         polygon.count = index + 1;
         true

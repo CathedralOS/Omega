@@ -20,8 +20,7 @@ machine distance(
     second: u64
 ) -> u64
     requires first < 30
-    requires second < 30
-{
+    requires second < 30 {
     let horizontal: u64 = gap(first % 6, second % 6);
     let vertical: u64 = gap(first / 6, second / 6);
     transition horizontal < 6 && vertical < 5 {
@@ -46,13 +45,13 @@ machine consider_edge(
     neighbor: u64
 )
     requires cell < 30
-    requires goal < 30
-{
+    requires goal < 30 {
     let cost: u64 = search.cost[cell];
     transition {
         neighbor < 30 && !wall(neighbor) && !search.closed[neighbor] && cost < 31 -> visit(search, start, goal, cell, neighbor, cost + 1),
         _ -> {}
     }
+
     machine visit(
         search: @mutable Frontier,
         start: u64,
@@ -64,8 +63,7 @@ machine consider_edge(
         requires neighbor < 30
         requires goal < 30
         requires cell < 30
-        requires candidate <= 31
-    {
+        requires candidate <= 31 {
         let known: u64 = search.cost[neighbor];
         let estimate: u64 = distance(neighbor, goal);
         transition (known == 0 || candidate < known) && estimate < 30 {
@@ -83,6 +81,7 @@ machine consider_edge(
             _ -> {}
         }
     }
+
     machine improve(
         search: @mutable Frontier,
         neighbor: u64,
@@ -90,8 +89,7 @@ machine consider_edge(
         priority: u64,
         first_step: u64
     )
-        requires neighbor < 30
-    {
+        requires neighbor < 30 {
         search.cost[neighbor] = candidate;
         search.priority[neighbor] = priority;
         search.first_step[neighbor] = first_step;
@@ -105,12 +103,12 @@ machine minimum(
     best: u64,
     score: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition {
         cell >= 30 -> (best),
         _ -> consider(search, cell, best, score)
     }
+
     machine consider(
         search: @Frontier,
         cell: u64,
@@ -118,8 +116,7 @@ machine minimum(
         score: u64
     ) -> u64
         terminates?
-        requires cell < 30
-    {
+        requires cell < 30 {
         let priority: u64 = search.priority[cell];
         transition !search.closed[cell] && priority > 0 && priority < score {
             true -> minimum(search, cell + 1, cell, priority),
@@ -134,8 +131,7 @@ public machine waypoint(
 ) -> u64
     terminates?
     requires start < 30
-    requires goal < 30
-{
+    requires goal < 30 {
     mutable search: Frontier;
     search.cost[start] = 1;
     search.priority[start] = 1;
@@ -143,14 +139,14 @@ public machine waypoint(
     transition {
         _ -> expand(@mutable search, start, goal)
     }
+
     machine expand(
         search: @mutable Frontier,
         start: u64,
         goal: u64
     ) -> u64
         terminates?
-        requires goal < 30
-    {
+        requires goal < 30 {
         let cell: u64 = minimum(search, 0, 30, 64);
         transition {
             cell >= 30 -> (start),
@@ -158,6 +154,7 @@ public machine waypoint(
             _ -> neighbors(search, start, goal, cell)
         }
     }
+
     machine neighbors(
         search: @mutable Frontier,
         start: u64,
@@ -166,8 +163,7 @@ public machine waypoint(
     ) -> u64
         terminates?
         requires goal < 30
-        requires cell < 30
-    {
+        requires cell < 30 {
         search.closed[cell] = true;
         let west: u64 = match cell > 0 && cell % 6 != 0 {
             true -> cell - 1,

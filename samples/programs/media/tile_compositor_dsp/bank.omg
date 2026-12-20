@@ -33,8 +33,7 @@ public machine voice(
     alpha: u8,
     seed: u32
 ) -> u32
-    terminates?
-{
+    terminates? {
     transition {
         _ ->
             frame(
@@ -104,8 +103,7 @@ public machine voice(
         treble_energy: f64
     ) -> u32
         requires position < 32
-        terminates?
-    {
+        terminates? {
         let level: f32 = |float_operations|::F32::from_u32(first as u32);
         let envelope: f32 = |float_operations|::F32::from_u32(31 - position);
         let drive: f32 = (level - 128.0) * envelope / 16384.0;

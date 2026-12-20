@@ -5,25 +5,50 @@ use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 
-public data Cell { held: u64; }
+public data Cell {
+    held: u64;
+}
 public domain Cell::Placed access CellAccess;
 public data CellStorage = |layout|::LayoutStorage<Cell, CellLayout>;
 
 public CellLayout satisfies |layout|::Layout<Cell> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 8,
+            size_is_dynamic: false,
+            align: 8
+        }
     }
 }
 
 public CellAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
-        |access|::observe(@mutable plan, |reflect|::field(Cell::held),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(Cell::held),
+            |layout|::FieldAccess::Stable {
+                read: true,
+                take: false,
+                write: true,
+                swap: false,
+                exposure: |layout|::Exposure::Exported
+            }
+        );
         plan
     }
 }
@@ -39,7 +64,8 @@ machine choose<'storage>(
     }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable chosen: Cell = Cell { held: 0 };
     mutable other: Cell = Cell { held: 1 };
     let items: [u8; 4] = [4, 7, 8, 9];
@@ -51,6 +77,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

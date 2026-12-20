@@ -10,17 +10,18 @@ use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-domain [u8; 12]::Utf8 requires |observations|::valid_utf8(@self[..]);
+domain[u8; 12]::Utf8 requires |observations|::valid_utf8(@self [..]);
 
-data Main {
-}
+data Main {}
 
-machine main(context: @mutable Main)
-terminates?
-blocks?
-reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
+machine main(
+    context: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     |console|::Console::write_line("longest_run: finding the longest run of equal bytes in aaabbbbccdaa");
-    let text: [u8; 12] in Utf8 = "aaabbbbccdaa" as +Utf8;
+    let text: [u8; 12] in Utf8 = "aaabbbbccdaa" as + Utf8;
     let maximum: i32 in |numeric_policy|::Wrapping = longest_run(@text);
     |console|::Console::write_line("result: the longest run length, 4 (the bbbb) for this text (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
@@ -29,22 +30,38 @@ reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardO
     |process|::ProcessExit::exit_process(maximum as - |numeric_policy|::Wrapping);
 }
 
-machine longest_run(text: @[u8; 12] in Utf8) -> i32 in |numeric_policy|::Wrapping terminates? {
+machine longest_run(
+    text: @[u8; 12] in Utf8
+) -> i32 in |numeric_policy|::Wrapping
+    terminates? {
     let zero: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;
-    transition { _ -> scan(text as -Utf8, 0, 0, zero, zero) }
+    transition {
+        _ -> scan(text as - Utf8, 0, 0, zero, zero)
+    }
 
-    machine scan(bytes: @[u8; 12], index: u64, previous: u8,
-                 run: i32 in |numeric_policy|::Wrapping, longest: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    machine scan(
+        bytes: @[u8; 12],
+        index: u64,
+        previous: u8,
+        run: i32 in |numeric_policy|::Wrapping,
+        longest: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping
+        terminates? {
         transition index < bytes.length {
             true -> consume(bytes, index, previous, run, longest),
             _ -> longest
         }
     }
 
-    machine consume(bytes: @[u8; 12], index: u64, previous: u8,
-                    run: i32 in |numeric_policy|::Wrapping, longest: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-    requires index < bytes.length
-    terminates? {
+    machine consume(
+        bytes: @[u8; 12],
+        index: u64,
+        previous: u8,
+        run: i32 in |numeric_policy|::Wrapping,
+        longest: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping
+        requires index < bytes.length
+        terminates? {
         let byte: u8 = bytes[index];
         let next_run: i32 in |numeric_policy|::Wrapping = match byte == previous {
             true -> run + 1,
@@ -54,15 +71,17 @@ machine longest_run(text: @[u8; 12] in Utf8) -> i32 in |numeric_policy|::Wrappin
             true -> next_run,
             false -> longest
         };
-        transition { _ -> scan(bytes, index + 1, byte, next_run, next_longest) }
+        transition {
+            _ -> scan(bytes, index + 1, byte, next_run, next_longest)
+        }
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 public machine entry_start()
-terminates?
-blocks?
-reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
+    terminates?
+    blocks?
+    reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

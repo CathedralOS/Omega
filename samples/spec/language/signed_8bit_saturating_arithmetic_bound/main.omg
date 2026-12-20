@@ -2,16 +2,23 @@
 // Expected exit: 0
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine compute_sat(lhs: i8 in |numeric_policy|::Saturating, rhs: i8 in |numeric_policy|::Saturating) -> i8 in |numeric_policy|::Saturating
-    requires (lhs as - |numeric_policy|::Saturating) >= 40 && (lhs as - |numeric_policy|::Saturating) <= 80 && (rhs as - |numeric_policy|::Saturating) >= 10 && (rhs as - |numeric_policy|::Saturating) <= 20
-    ensures (result as - |numeric_policy|::Saturating) >= 50 && (result as - |numeric_policy|::Saturating) <= 100
-{
+
+machine compute_sat(
+    lhs: i8 in |numeric_policy|::Saturating,
+    rhs: i8 in |numeric_policy|::Saturating
+) -> i8 in |numeric_policy|::Saturating
+    requires (lhs as - |numeric_policy|::Saturating) >= 40
+        && (lhs as - |numeric_policy|::Saturating) <= 80
+        && (rhs as - |numeric_policy|::Saturating) >= 10
+        && (rhs as - |numeric_policy|::Saturating) <= 20
+    ensures (result as - |numeric_policy|::Saturating) >= 50 && (result as - |numeric_policy|::Saturating) <= 100 {
     lhs + rhs
 }
 
-machine verify_sum(sum: i8) -> i32
-    requires sum >= 50 && sum <= 100
-{
+machine verify_sum(
+    sum: i8
+) -> i32
+    requires sum >= 50 && sum <= 100 {
     let headroom: i8 = 100 - sum;
     let margin: i8 = sum - 50;
     let total: i8 = headroom + margin;
@@ -19,7 +26,8 @@ machine verify_sum(sum: i8) -> i32
     check
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let lhs: i8 in |numeric_policy|::Saturating = 60i8 as + |numeric_policy|::Saturating;
     let rhs: i8 in |numeric_policy|::Saturating = 15i8 as + |numeric_policy|::Saturating;
     let sum_sat: i8 in |numeric_policy|::Saturating = compute_sat(lhs, rhs);
@@ -29,6 +37,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

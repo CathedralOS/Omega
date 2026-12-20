@@ -1,41 +1,102 @@
 // Expected exit: 0.
 // An admitted nominal length predicate fixes the selected value at seven and proves the assembly move stores seven.
-data Counted [copy] requires length == 7 { length: u64; }
-machine snapshot(start: u64, end: u64) -> Counted
-requires start <= end && end - start == 7 { Counted { length: end - start } }
-machine reset(cursor: @mutable u64) -> u64
-ensures $cursor == 0 && result == 0 { $cursor = 0; 0 }
-machine finished() {}
-machine failed() crashes? Trap { crash Trap; }
+data Counted [copy]
+    requires length == 7 {
+    length: u64;
+}
+
+machine snapshot(
+    start: u64,
+    end: u64
+) -> Counted
+    requires start <= end && end - start == 7 {
+    Counted { length: end - start }
+}
+
+machine reset(
+    cursor: @mutable u64
+) -> u64
+    ensures $cursor == 0 && result == 0 {
+    $cursor = 0;
+    0
+}
+
+machine finished() {
+}
+
+machine failed()
+    crashes? Trap {
+    crash Trap;
+}
+
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes? Trap;
+    machine require_tag(
+        tag: u64
+    )
+        reaches none
+        crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes? Trap {
-        transition tag == 17u64 { true -> done(), false -> wrong() }
-        machine done() {}
-        machine wrong() crashes Trap { crash Trap; }
+    machine require_tag(
+        tag: u64
+    )
+        crashes? Trap {
+        transition tag == 17u64 {
+            true -> done(),
+            false -> wrong()
+        }
+
+        machine done() {
+        }
+
+        machine wrong()
+            crashes Trap {
+            crash Trap;
+        }
     }
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes? Trap {
-        transition tag == 29u64 { true -> done(), false -> wrong() }
-        machine done() {}
-        machine wrong() crashes Trap { crash Trap; }
+    machine require_tag(
+        tag: u64
+    )
+        crashes? Trap {
+        transition tag == 29u64 {
+            true -> done(),
+            false -> wrong()
+        }
+
+        machine done() {
+        }
+
+        machine wrong()
+            crashes Trap {
+            crash Trap;
+        }
     }
 }
 
 boundary trait SelectedMoveSelected {
-    machine move_selected(selected: Counted, ignored: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result == 7;
+    machine move_selected(
+        selected: Counted,
+        ignored: u64
+    ) -> u64
+        reaches SelectedBodyCheck
+        invokes SelectedBodyCheck
+        crashes? Trap
+        ensures result == 7;
 }
 
 X86MoveSelected satisfies SelectedMoveSelected {
-    machine move_selected(selected: Counted, ignored: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result == 7
-    {
+    machine move_selected(
+        selected: Counted,
+        ignored: u64
+    ) -> u64
+        reaches SelectedBodyCheck
+        invokes SelectedBodyCheck
+        crashes? Trap
+        ensures result == 7 {
         SelectedBodyCheck::require_tag(17u64);
         mutable output: u64 = 99;
         read_length(@mutable output, selected);
@@ -44,9 +105,14 @@ X86MoveSelected satisfies SelectedMoveSelected {
 }
 
 ArmMoveSelected satisfies SelectedMoveSelected {
-    machine move_selected(selected: Counted, ignored: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result == 7
-    {
+    machine move_selected(
+        selected: Counted,
+        ignored: u64
+    ) -> u64
+        reaches SelectedBodyCheck
+        invokes SelectedBodyCheck
+        crashes? Trap
+        ensures result == 7 {
         SelectedBodyCheck::require_tag(29u64);
         mutable output: u64 = 99;
         read_length(@mutable output, selected);
@@ -54,27 +120,34 @@ ArmMoveSelected satisfies SelectedMoveSelected {
     }
 }
 
-
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable cursor: u64 = 2;
     let observed: u64 = SelectedMoveSelected::move_selected(snapshot(cursor, 9), reset(@mutable cursor));
-    transition observed == 7 && cursor == 0 { true -> finished(), false -> failed() }
+    transition observed == 7 && cursor == 0 {
+        true -> finished(),
+        false -> failed()
+    }
 }
-machine x86_entry() crashes? Trap {
+
+machine x86_entry()
+    crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes? Trap {
+
+machine arm_entry()
+    crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }
 
-asm machine read_length(output: @mutable u64, selected: Counted)
-    ensures $output == 7
-{
+asm machine read_length(
+    output: @mutable u64,
+    selected: Counted
+)
+    ensures $output == 7 {
     mov $output, selected.length;
     transition -> done;
-    asm machine done requires $output == 7 ensures $output == selected.length && $output == 7 {
-        ret;
-    }
+    asm machine done requires $output == 7 ensures $output == selected.length && $output == 7 { ret; }
 }

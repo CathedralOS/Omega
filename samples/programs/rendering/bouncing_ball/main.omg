@@ -26,7 +26,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //
 // Expected exit: 70.
 
-
 data Sim [copy] {
     pos: i32 in |numeric_policy|::Wrapping;
     vel: i32 in |numeric_policy|::Wrapping;
@@ -39,40 +38,59 @@ data Main {
 
 // Perform one step of the simulation.
 // Computes new_pos = pos + vel, then applies bounce rules.
-machine step(main: @mutable Main) {
+machine step(
+    main: @mutable Main
+) {
     let new_pos: i32 in |numeric_policy|::Wrapping = main.s.pos + main.s.vel;
     transition new_pos > 9 {
         true -> upper_bounce(main, new_pos),
         _ -> check_lower(main, new_pos)
     }
 
-    machine upper_bounce(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
+    machine upper_bounce(
+        main: @mutable Main,
+        new_pos: i32 in |numeric_policy|::Wrapping
+    ) {
         // Reflect off upper wall: pos = 18 - new_pos, vel = -vel.
         main.s.pos = 18 - new_pos;
         let old_vel: i32 in |numeric_policy|::Wrapping = main.s.vel;
         main.s.vel = 0 - old_vel;
     }
 
-    machine check_lower(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
+    machine check_lower(
+        main: @mutable Main,
+        new_pos: i32 in |numeric_policy|::Wrapping
+    ) {
         transition new_pos < 0 {
             true -> lower_bounce(main, new_pos),
             _ -> move_normal(main, new_pos)
         }
     }
 
-    machine lower_bounce(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
+    machine lower_bounce(
+        main: @mutable Main,
+        new_pos: i32 in |numeric_policy|::Wrapping
+    ) {
         // Reflect off lower wall: pos = -new_pos, vel = -vel.
         main.s.pos = 0 - new_pos;
         let old_vel: i32 in |numeric_policy|::Wrapping = main.s.vel;
         main.s.vel = 0 - old_vel;
     }
 
-    machine move_normal(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
+    machine move_normal(
+        main: @mutable Main,
+        new_pos: i32 in |numeric_policy|::Wrapping
+    ) {
         main.s.pos = new_pos;
     }
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bouncing_ball: 1D integer physics -- 8 steps in a [0,9] box with wall reflection");
     // Initialize: pos=0, vel=3.
     main.s.pos = 0 as + |numeric_policy|::Wrapping;
@@ -97,14 +115,22 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad(main)
     }
 
-    machine good(main: @mutable Main) terminates? blocks? {
+    machine good(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: ball at pos 6 after 8 steps, 6 + 64 == 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad(main: @mutable Main) terminates? blocks? {
+    machine bad(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: final position wrong -- expected pos 6 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -113,7 +139,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -5,7 +5,10 @@ use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-public data Raw { values: [u32; 16]; count: u32; }
+public data Raw {
+    values: [u32; 16];
+    count: u32;
+}
 public data Input {
     stages: u32;
     hot_capacity: f64;
@@ -15,17 +18,43 @@ public data Input {
     conductance: [f64; 8];
 }
 
-public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? terminates? crashes? Trap {
-    transition { _ -> blocks? read(raw, 0u32 as + |numeric_policy|::Saturating, false, 0) }
-    machine read(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32) -> bool blocks? terminates? crashes? Trap {
+public machine parse(
+    raw: @mutable Raw
+) -> bool
+    reaches |process_authority|::StandardInput
+    invokes |console|::Console
+    blocks?
+    terminates?
+    crashes? Trap {
+    transition {
+        _ -> blocks? read(raw, 0u32 as + |numeric_policy|::Saturating, false, 0)
+    }
+
+    machine read(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        active: bool,
+        bytes: u32
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap {
         transition bytes < 256 {
             true -> blocks? receive(raw, accumulator, active, bytes),
             false -> bad()
         }
     }
-    machine receive(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32) -> bool
-    requires bytes < 256
-    blocks? terminates? crashes? Trap {
+
+    machine receive(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        active: bool,
+        bytes: u32
+    ) -> bool
+        requires bytes < 256
+        blocks?
+        terminates?
+        crashes? Trap {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(),
@@ -33,17 +62,34 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
             |console|::ByteRead::Eof -> finish(raw, accumulator, active)
         }
     }
-    machine classify(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32, character: i32) -> bool
-    requires bytes < 256
-    blocks? terminates? crashes? Trap {
+
+    machine classify(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        active: bool,
+        bytes: u32,
+        character: i32
+    ) -> bool
+        requires bytes < 256
+        blocks?
+        terminates?
+        crashes? Trap {
         transition character >= 48 && character <= 57 {
             true -> blocks? digit(raw, accumulator, bytes, character),
             false -> blocks? delimiter(raw, accumulator, active, bytes, character)
         }
     }
-    machine digit(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, bytes: u32, character: i32) -> bool
-    requires bytes < 256
-    blocks? terminates? crashes? Trap {
+
+    machine digit(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        bytes: u32,
+        character: i32
+    ) -> bool
+        requires bytes < 256
+        blocks?
+        terminates?
+        crashes? Trap {
         let digit: u32 in |numeric_policy|::Saturating = |numeric_conversion|::narrow_i32_to_u32_trapping(character) as u32 + |numeric_policy|::Saturating;
         let next: u32 in |numeric_policy|::Saturating = accumulator * 10 + digit - 48;
         transition next <= 200 {
@@ -51,97 +97,189 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
             false -> bad()
         }
     }
-    machine delimiter(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32, character: i32) -> bool
-    requires bytes < 256
-    blocks? terminates? crashes? Trap {
+
+    machine delimiter(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        active: bool,
+        bytes: u32,
+        character: i32
+    ) -> bool
+        requires bytes < 256
+        blocks?
+        terminates?
+        crashes? Trap {
         transition character == 32 || character == 10 || character == 13 || character == 9 {
             true -> blocks? separate(raw, accumulator, active, bytes),
             false -> bad()
         }
     }
-    machine separate(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32) -> bool
-    requires bytes < 256
-    blocks? terminates? crashes? Trap {
+
+    machine separate(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        active: bool,
+        bytes: u32
+    ) -> bool
+        requires bytes < 256
+        blocks?
+        terminates?
+        crashes? Trap {
         transition active {
             true -> blocks? capacity(raw, accumulator, bytes),
             false -> blocks? read(raw, 0u32 as + |numeric_policy|::Saturating, false, bytes + 1)
         }
     }
-    machine capacity(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, bytes: u32) -> bool
-    requires bytes < 256
-    blocks? terminates? crashes? Trap {
+
+    machine capacity(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        bytes: u32
+    ) -> bool
+        requires bytes < 256
+        blocks?
+        terminates?
+        crashes? Trap {
         transition raw.count < 16 {
             true -> blocks? store(raw, accumulator, bytes),
             false -> bad()
         }
     }
-    machine store(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, bytes: u32) -> bool
-    requires bytes < 256 && raw.count < 16
-    blocks? terminates? crashes? Trap {
+
+    machine store(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        bytes: u32
+    ) -> bool
+        requires bytes < 256 && raw.count < 16
+        blocks?
+        terminates?
+        crashes? Trap {
         raw.values[raw.count] = accumulator as - |numeric_policy|::Saturating;
         raw.count = raw.count + 1;
-        transition { _ -> blocks? read(raw, 0u32 as + |numeric_policy|::Saturating, false, bytes + 1) }
+        transition {
+            _ -> blocks? read(raw, 0u32 as + |numeric_policy|::Saturating, false, bytes + 1)
+        }
     }
-    machine finish(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool) -> bool {
+
+    machine finish(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating,
+        active: bool
+    ) -> bool {
         transition active {
             true -> final_capacity(raw, accumulator),
             false -> good()
         }
     }
-    machine final_capacity(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating) -> bool {
+
+    machine final_capacity(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating
+    ) -> bool {
         transition raw.count < 16 {
             true -> final_store(raw, accumulator),
             false -> bad()
         }
     }
-    machine final_store(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating) -> bool
-    requires raw.count < 16
-    {
+
+    machine final_store(
+        raw: @mutable Raw,
+        accumulator: u32 in |numeric_policy|::Saturating
+    ) -> bool
+        requires raw.count < 16 {
         raw.values[raw.count] = accumulator as - |numeric_policy|::Saturating;
         raw.count = raw.count + 1;
-        transition { _ -> good() }
+        transition {
+            _ -> good()
+        }
     }
-    machine good() -> bool { true }
-    machine bad() -> bool { false }
+
+    machine good(
+    ) -> bool {
+        true
+    }
+
+    machine bad(
+    ) -> bool {
+        false
+    }
 }
 
-public machine validate(raw: @Raw, input: @mutable Input) -> bool terminates? {
-    transition raw.count >= 9 && raw.values[0] == 1
-        && raw.values[1] >= 1 && raw.values[1] <= 8
-        && raw.values[2] >= 1 && raw.values[2] <= 100
-        && raw.values[3] >= 1 && raw.values[3] <= 100
-        && raw.values[4] >= 1 && raw.values[4] <= 100
-        && raw.values[5] >= 1 && raw.values[5] <= 100
-        && raw.values[6] >= raw.values[7]
-        && raw.count == 8 + raw.values[1] {
+public machine validate(
+    raw: @Raw,
+    input: @mutable Input
+) -> bool
+    terminates? {
+    transition raw.count >= 9 && raw.values[0] == 1 && raw.values[1] >= 1 && raw.values[1] <= 8 && raw.values[2] >= 1 && raw.values[2] <= 100
+            && raw.values[3] >= 1 && raw.values[3] <= 100 && raw.values[4] >= 1 && raw.values[4] <= 100 && raw.values[5] >= 1 && raw.values[5] <= 100
+            && raw.values[6] >= raw.values[7] && raw.count == 8 + raw.values[1] {
         true -> initialize(raw, input),
         false -> bad()
     }
-    machine initialize(raw: @Raw, input: @mutable Input) -> bool terminates? {
+
+    machine initialize(
+        raw: @Raw,
+        input: @mutable Input
+    ) -> bool
+        terminates? {
         input.stages = raw.values[1];
         input.hot_capacity = |float_operations|::F64::from_u32(raw.values[2]) * |float_operations|::F64::from_u32(raw.values[3]);
         input.cold_capacity = |float_operations|::F64::from_u32(raw.values[4]) * |float_operations|::F64::from_u32(raw.values[5]);
         input.hot_in = |float_operations|::F64::from_u32(raw.values[6]);
         input.cold_in = |float_operations|::F64::from_u32(raw.values[7]);
-        transition { _ -> scan(raw, input, 0) }
+        transition {
+            _ -> scan(raw, input, 0)
+        }
     }
-    machine scan(raw: @Raw, input: @mutable Input, position: u32) -> bool terminates? {
+
+    machine scan(
+        raw: @Raw,
+        input: @mutable Input,
+        position: u32
+    ) -> bool
+        terminates? {
         transition position < input.stages && position < 8 {
             true -> load(raw, input, position),
             false -> good()
         }
     }
-    machine load(raw: @Raw, input: @mutable Input, position: u32) -> bool requires position < 8 terminates? {
+
+    machine load(
+        raw: @Raw,
+        input: @mutable Input,
+        position: u32
+    ) -> bool
+        requires position < 8
+        terminates? {
         let conductance: f64 = |float_operations|::F64::from_u32(raw.values[position + 8]);
         transition conductance <= input.hot_capacity && conductance <= input.cold_capacity {
             true -> store(input, raw, position, conductance),
             false -> bad()
         }
     }
-    machine store(input: @mutable Input, raw: @Raw, position: u32, conductance: f64) -> bool requires position < 8 terminates? {
+
+    machine store(
+        input: @mutable Input,
+        raw: @Raw,
+        position: u32,
+        conductance: f64
+    ) -> bool
+        requires position < 8
+        terminates? {
         input.conductance[position] = conductance;
-        transition { _ -> scan(raw, input, position + 1) }
+        transition {
+            _ -> scan(raw, input, position + 1)
+        }
     }
-    machine good() -> bool { true }
-    machine bad() -> bool { false }
+
+    machine good(
+    ) -> bool {
+        true
+    }
+
+    machine bad(
+    ) -> bool {
+        false
+    }
 }

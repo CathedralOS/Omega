@@ -1,6 +1,9 @@
 use main.omg as app;
-use {omega}/language/core/memory/unsafe.omg as unsafe;
-machine build(builder: @mutable BuildPlan) {
+use {omega}/language/core/memory/unsafe.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "spec_native_borrow_unsafe_positive" };
     Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);

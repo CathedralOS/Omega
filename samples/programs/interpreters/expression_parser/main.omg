@@ -17,7 +17,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //
 // Bytes: '(' 40, ')' 41, '*' 42, '+' 43, '-' 45, '0'..'9' 48..57.
 
-
 // What stops the reduction before the next token or the end of input.
 data Reduction {
     case Close;
@@ -38,23 +37,43 @@ data Main {
     operator_count: u64;
 }
 
-machine precedence(operator: u8) -> u64 {
+machine precedence(
+    operator: u8
+) -> u64 {
     transition operator == 42 {
         true -> high(),
         _ -> additive(operator)
     }
-    machine high() -> u64 { 2 }
-    machine additive(operator: u8) -> u64 {
+
+    machine high(
+    ) -> u64 {
+        2
+    }
+
+    machine additive(
+        operator: u8
+    ) -> u64 {
         transition operator == 43 || operator == 45 {
             true -> low(),
             _ -> none()
         }
     }
-    machine low() -> u64 { 1 }
-    machine none() -> u64 { 0 }
+
+    machine low(
+    ) -> u64 {
+        1
+    }
+
+    machine none(
+    ) -> u64 {
+        0
+    }
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     // "2*(3+4)-5"
     main.text[0] = 50;
     main.text[1] = 42;
@@ -75,60 +94,83 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     reduce_stack(main, depth, Reduction::Drain);
     finish(main);
 
-    machine scan(main: @mutable Main, remaining: u64) terminates by remaining {
+    machine scan(
+        main: @mutable Main,
+        remaining: u64
+    )
+        terminates by remaining {
         transition remaining > 0 && main.position < 16 {
             true -> read(main, remaining),
             _ -> done()
         }
     }
 
-    machine read(main: @mutable Main, remaining: u64) terminates by remaining
-    requires remaining > 0 && main.position < 16
-    {
+    machine read(
+        main: @mutable Main,
+        remaining: u64
+    )
+        terminates by remaining
+        requires remaining > 0 && main.position < 16 {
         let position: u64 = main.position;
         main.byte = main.text[position];
         consume(main);
         main.position = position + 1;
-        transition { _ -> scan(main, remaining - 1) }
+        transition {
+            _ -> scan(main, remaining - 1)
+        }
     }
 
-    machine done() {}
+    machine done() {
+    }
 
-    machine consume(main: @mutable Main) {
+    machine consume(
+        main: @mutable Main
+    ) {
         transition main.byte >= 48 && main.byte <= 57 {
             true -> push_digit(main),
             _ -> punctuation(main)
         }
     }
 
-    machine punctuation(main: @mutable Main) {
+    machine punctuation(
+        main: @mutable Main
+    ) {
         transition main.byte == 40 {
             true -> push_operator(main),
             _ -> close_or_operator(main)
         }
     }
 
-    machine close_or_operator(main: @mutable Main) {
+    machine close_or_operator(
+        main: @mutable Main
+    ) {
         transition main.byte == 41 {
             true -> close(main),
             _ -> operator(main)
         }
     }
 
-    machine push_digit(main: @mutable Main) {
+    machine push_digit(
+        main: @mutable Main
+    ) {
         transition main.value_count < 16 {
             true -> store_digit(main),
             _ -> malformed()
         }
     }
 
-    machine store_digit(main: @mutable Main) requires main.value_count < 16 {
+    machine store_digit(
+        main: @mutable Main
+    )
+        requires main.value_count < 16 {
         let digit: i32 in |numeric_policy|::Wrapping = main.byte as i32 + |numeric_policy|::Wrapping;
         main.values[main.value_count] = digit - 48;
         main.value_count = main.value_count + 1;
     }
 
-    machine close(main: @mutable Main) {
+    machine close(
+        main: @mutable Main
+    ) {
         let depth: u64 = main.operator_count;
         reduce_stack(main, depth, Reduction::Close);
         transition main.operator_count >= 1 && main.operator_count <= 16 {
@@ -137,40 +179,59 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine pop_open(main: @mutable Main) requires main.operator_count >= 1 && main.operator_count <= 16 {
+    machine pop_open(
+        main: @mutable Main
+    )
+        requires main.operator_count >= 1 && main.operator_count <= 16 {
         main.operator_count = main.operator_count - 1;
     }
 
-    machine operator(main: @mutable Main) {
+    machine operator(
+        main: @mutable Main
+    ) {
         let depth: u64 = main.operator_count;
         reduce_stack(main, depth, Reduction::Operator);
         push_operator(main);
     }
 
-    machine push_operator(main: @mutable Main) {
+    machine push_operator(
+        main: @mutable Main
+    ) {
         transition main.operator_count < 16 && main.position < 16 {
             true -> store_operator(main),
             _ -> malformed()
         }
     }
 
-    machine store_operator(main: @mutable Main) requires main.operator_count < 16 {
+    machine store_operator(
+        main: @mutable Main
+    )
+        requires main.operator_count < 16 {
         main.operators[main.operator_count] = main.byte;
         main.operator_count = main.operator_count + 1;
     }
 
     // Each iteration removes one operator. A closing parenthesis stops at
     // its opener. An incoming operator stops at an opener or a lower precedence.
-    machine reduce_stack(main: @mutable Main, count: u64, mode: Reduction) terminates by count {
+    machine reduce_stack(
+        main: @mutable Main,
+        count: u64,
+        mode: Reduction
+    )
+        terminates by count {
         transition count > 0 && count <= 16 {
             true -> inspect(main, count, mode),
             _ -> done()
         }
     }
 
-    machine inspect(main: @mutable Main, count: u64, mode: Reduction) terminates by count
-    requires count > 0 && count <= 16
-    {
+    machine inspect(
+        main: @mutable Main,
+        count: u64,
+        mode: Reduction
+    )
+        terminates by count
+        requires count > 0 && count <= 16 {
         let top: u8 = main.operators[count - 1];
         let reduce: bool = match mode {
             Reduction::Close -> top != 40,
@@ -183,25 +244,32 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine apply_top(main: @mutable Main, count: u64, mode: Reduction) terminates by count
-    requires count > 0 && count <= 16
-    {
+    machine apply_top(
+        main: @mutable Main,
+        count: u64,
+        mode: Reduction
+    )
+        terminates by count
+        requires count > 0 && count <= 16 {
         apply(main);
-        transition { _ -> reduce_stack(main, count - 1, mode) }
+        transition {
+            _ -> reduce_stack(main, count - 1, mode)
+        }
     }
 
-    machine apply(main: @mutable Main) {
-        transition main.value_count >= 2 && main.value_count <= 16
-            && main.operator_count >= 1 && main.operator_count <= 16 {
+    machine apply(
+        main: @mutable Main
+    ) {
+        transition main.value_count >= 2 && main.value_count <= 16 && main.operator_count >= 1 && main.operator_count <= 16 {
             true -> reduce(main),
             _ -> malformed()
         }
     }
 
-    machine reduce(main: @mutable Main)
-    requires main.value_count >= 2 && main.value_count <= 16
-        && main.operator_count >= 1 && main.operator_count <= 16
-    {
+    machine reduce(
+        main: @mutable Main
+    )
+        requires main.value_count >= 2 && main.value_count <= 16 && main.operator_count >= 1 && main.operator_count <= 16 {
         let right: i32 in |numeric_policy|::Wrapping = main.values[main.value_count - 1];
         let left: i32 in |numeric_policy|::Wrapping = main.values[main.value_count - 2];
         let operator: u8 = main.operators[main.operator_count - 1];
@@ -213,34 +281,48 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine additive_result(main: @mutable Main, operator: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
+    machine additive_result(
+        main: @mutable Main,
+        operator: u8,
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping
+    ) {
         transition operator == 43 {
             true -> store_result(main, left + right),
             _ -> store_result(main, left - right)
         }
     }
 
-    machine store_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) {
+    machine store_result(
+        main: @mutable Main,
+        result: i32 in |numeric_policy|::Wrapping
+    ) {
         transition main.value_count >= 1 && main.value_count <= 16 {
             true -> write_result(main, result),
             _ -> malformed()
         }
     }
 
-    machine write_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping)
-    requires main.value_count >= 1 && main.value_count <= 16
-    {
+    machine write_result(
+        main: @mutable Main,
+        result: i32 in |numeric_policy|::Wrapping
+    )
+        requires main.value_count >= 1 && main.value_count <= 16 {
         main.values[main.value_count - 1] = result;
     }
 
-    machine finish(main: @mutable Main) {
+    machine finish(
+        main: @mutable Main
+    ) {
         transition main.value_count == 1 {
             true -> report(main),
             _ -> malformed()
         }
     }
 
-    machine report(main: @mutable Main) {
+    machine report(
+        main: @mutable Main
+    ) {
         |console|::Console::write_line("expression_parser: 2*(3+4)-5");
         let result: i32 in |numeric_policy|::Wrapping = main.values[0];
         |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
@@ -252,7 +334,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

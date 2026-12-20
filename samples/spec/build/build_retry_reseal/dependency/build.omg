@@ -2,69 +2,128 @@
 // the promised file, then hands the complete package to its consumer.
 use {omega}/build/filesystem.omg as fs;
 
-machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
+machine build(
+    builder: @mutable BuildPlan
+)
+    blocks?
+    crashes? Trap {
     let obligation: RequiredOutput = Build::require_artifact(builder, "generated.omg");
     let generated: BuildPath = Build::output_path(builder, "generated.omg");
     let first: OutputCompletion = Build::complete_artifact(builder, obligation, generated);
     blocks? settle_first(builder, first);
 }
 
-machine settle_first(builder: @mutable BuildPlan, completion: OutputCompletion) blocks? crashes? Trap {
+machine settle_first(
+    builder: @mutable BuildPlan,
+    completion: OutputCompletion
+)
+    blocks?
+    crashes? Trap {
     transition completion {
         OutputCompletion::Sealed { receipt } -> sealed(builder),
         OutputCompletion::Retry { obligation, file } -> blocks? reseal(builder, obligation, file)
     }
-    machine sealed(builder: @mutable BuildPlan) {
+
+    machine sealed(
+        builder: @mutable BuildPlan
+    ) {
     }
-    machine reseal(builder: @mutable BuildPlan, obligation: RequiredOutput, file: BuildPath) blocks? crashes? Trap {
+
+    machine reseal(
+        builder: @mutable BuildPlan,
+        obligation: RequiredOutput,
+        file: BuildPath
+    )
+        blocks?
+        crashes? Trap {
         blocks? copy("template.txt", "generated.omg");
         let second: OutputCompletion = Build::complete_artifact(builder, obligation, file);
         blocks? settle_second(builder, second);
     }
 }
 
-machine settle_second(builder: @mutable BuildPlan, completion: OutputCompletion) blocks? crashes? Trap {
+machine settle_second(
+    builder: @mutable BuildPlan,
+    completion: OutputCompletion
+)
+    blocks?
+    crashes? Trap {
     transition completion {
         OutputCompletion::Sealed { receipt } -> blocks? sealed(builder),
         OutputCompletion::Retry { obligation, file } -> failed(builder, obligation)
     }
-    machine sealed(builder: @mutable BuildPlan) blocks? crashes? Trap {
+
+    machine sealed(
+        builder: @mutable BuildPlan
+    )
+        blocks?
+        crashes? Trap {
         _ = blocks? |fs|::create_dir("out");
         blocks? copy("main.omg", "out/main.omg");
         blocks? copy("seed.omg", "out/seed.omg");
         blocks? copy("template.txt", "out/generated.omg");
-        _ = blocks? |fs|::write_all("out/next.omg",
-            "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"retry_kernel\" }; }");
+        _ = blocks? |fs|::write_all(
+            "out/next.omg",
+            "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"retry_kernel\" }; }"
+        );
         let directory: BuildPath = Build::output_path(builder, "out");
         builder.package_root = BuildPackageRoot::Directory { path: directory };
         builder.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
     }
-    machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
+
+    machine failed(
+        builder: @mutable BuildPlan,
+        obligation: RequiredOutput
+    ) {
         Build::fail_artifact(builder, obligation, "resealed output did not settle");
     }
 }
 
 // Copy a short handwritten file verbatim, including its line endings.
-machine copy(source_name: @[u8], destination_name: @[u8]) blocks? crashes? Trap {
+machine copy(
+    source_name: @[u8],
+    destination_name: @[u8]
+)
+    blocks?
+    crashes? Trap {
     mutable buf: [u8; 4096];
     let read: |fs|::IoResult = blocks? |fs|::read_all(source_name, @mutable buf[..], 4096u64);
     transition read {
         |fs|::IoResult::Ok { count } -> blocks? write_copy(destination_name, @buf, count),
         |fs|::IoResult::Error { kind } -> failed()
     }
-    machine failed() crashes Trap { crash Trap; }
-    machine write_copy(destination_name: @[u8], buf: @[u8; 4096], count: u64) blocks? crashes? Trap {
+
+    machine failed()
+        crashes Trap {
+        crash Trap;
+    }
+
+    machine write_copy(
+        destination_name: @[u8],
+        buf: @[u8; 4096],
+        count: u64
+    )
+        blocks?
+        crashes? Trap {
         transition count <= 4096u64 {
             true -> blocks? do_write(destination_name, @buf[..count]),
             false -> failed()
         }
     }
-    machine do_write(destination_name: @[u8], bytes: @[u8]) blocks? crashes? Trap {
+
+    machine do_write(
+        destination_name: @[u8],
+        bytes: @[u8]
+    )
+        blocks?
+        crashes? Trap {
         let written: |fs|::UnitResult = blocks? |fs|::write_all(destination_name, bytes);
         transition written {
             |fs|::UnitResult::Ok -> done(),
             |fs|::UnitResult::Error { kind } -> failed()
         }
     }
-    machine done() {}
+
+    machine done() {
+    }
 }

@@ -16,7 +16,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // (0x92D68CA2), one step yields 0x2B1F4D63. Its low byte is 99.
 // Expected exit: 99.
 
-
 data Main {
     state: u32 in |numeric_policy|::Wrapping;
     scratch: u32 in |numeric_policy|::Wrapping;
@@ -24,7 +23,12 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("xorshift_prng: one xorshift32 step from Marsaglia's classic seed");
     main.state = 2463534242 as + |numeric_policy|::Wrapping;
 
@@ -40,9 +44,15 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     // Reduce the 32-bit draw to a process exit code via its low byte.
     main.output = (main.state & 255) as - |numeric_policy|::Wrapping as i32;
 
-    transition { _ -> blocks? emit(main) }
+    transition {
+        _ -> blocks? emit(main)
+    }
 
-    machine emit(main: @mutable Main) terminates? blocks? {
+    machine emit(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("result: the draw's low byte, 99 for this seed (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -51,7 +61,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

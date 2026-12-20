@@ -29,7 +29,6 @@ use {system}/console/console.omg;
 // already a sorted flag.
 // Expected exit: 70.
 
-
 // Swaps copy these payload-free values out of borrowed array storage.
 data Color [copy] {
     case Red;
@@ -38,25 +37,33 @@ data Color [copy] {
 }
 
 data Partition
-requires
-    self.r <= 3 && self.w <= 3
-    && self.b <= 3 && self.bp <= 2
-{
+    requires self.r <= 3 && self.w <= 3 && self.b <= 3 && self.bp <= 2 {
     items: [Color; 3];
-    r: u64;   // red prefix end: items[0..r] are Red
-    w: u64;   // white cursor: items[r..w] are White
-    b: u64;   // blue fence: items[b..3] are Blue
-    bp: u64;  // b - 1: the b > 0 guard rules out underflow, a re-guard bounds it
+    r: u64; // red prefix end: items[0..r] are Red
+    w: u64; // white cursor: items[r..w] are White
+    b: u64; // blue fence: items[b..3] are Blue
+    bp: u64; // b - 1: the b > 0 guard rules out underflow, a re-guard bounds it
     t: Color;
 }
 
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable context: Partition;
     blocks? sort(@mutable context);
 }
 
-machine sort(context: @mutable Partition) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine sort(
+    context: @mutable Partition
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dutch_flag: partitioning [White, Blue, Red] into [Red, White, Blue]");
     context.items[0] = Color::White;
     context.items[1] = Color::Blue;
@@ -69,7 +76,11 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     }
 
     // Loop head: partition until the white cursor meets the blue fence.
-    machine head(context: @mutable Partition) terminates? blocks? {
+    machine head(
+        context: @mutable Partition
+    )
+        terminates?
+        blocks? {
         transition context.w < context.b {
             true -> blocks? w_guard(context),
             _ -> blocks? check0(context)
@@ -78,14 +89,23 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
 
     // Literal re-guard: dominates every items[context.w] access downstream
     // (classify and both swaps -- no state between rewrites w).
-    machine w_guard(context: @mutable Partition) terminates? blocks? {
+    machine w_guard(
+        context: @mutable Partition
+    )
+        terminates?
+        blocks? {
         transition context.w < 3 {
             true -> blocks? classify(context),
             _ -> blocks? confused(96)
         }
     }
 
-    machine classify(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
+    machine classify(
+        context: @mutable Partition
+    )
+        requires context.w < 3
+        terminates?
+        blocks? {
         transition context.items[context.w] {
             Color::Red -> blocks? r_guard(context),
             Color::White -> blocks? w_bump_guard(context),
@@ -93,7 +113,12 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
         }
     }
 
-    machine r_guard(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
+    machine r_guard(
+        context: @mutable Partition
+    )
+        requires context.w < 3
+        terminates?
+        blocks? {
         transition context.r < 3 {
             true -> blocks? red_swap(context),
             _ -> blocks? confused(97)
@@ -103,7 +128,12 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     // Red at the cursor: swap it into the red prefix, grow the prefix
     // (`r + 1` proves on the DIRECT edge from r_guard), then join the
     // white path to bump the cursor.
-    machine red_swap(context: @mutable Partition) requires context.w < 3, context.r < 3 terminates? blocks? {
+    machine red_swap(
+        context: @mutable Partition
+    )
+        requires context.w < 3, context.r < 3
+        terminates?
+        blocks? {
         context.t = context.items[context.r];
         context.items[context.r] = context.items[context.w];
         context.items[context.w] = context.t;
@@ -116,21 +146,35 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     // Re-guard before the increment: the bound must sit on the DIRECT edge
     // for the `+ 1` to prove (the bubble_sort `advance` idiom). The red and
     // white arms both join here.
-    machine w_bump_guard(context: @mutable Partition) terminates? blocks? {
+    machine w_bump_guard(
+        context: @mutable Partition
+    )
+        terminates?
+        blocks? {
         transition context.w < 3 {
             true -> blocks? w_bump(context),
             _ -> blocks? confused(95)
         }
     }
 
-    machine w_bump(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
+    machine w_bump(
+        context: @mutable Partition
+    )
+        requires context.w < 3
+        terminates?
+        blocks? {
         context.w = context.w + 1;
         transition {
             _ -> blocks? head(context)
         }
     }
 
-    machine b_guard(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
+    machine b_guard(
+        context: @mutable Partition
+    )
+        requires context.w < 3
+        terminates?
+        blocks? {
         transition context.b > 0 {
             true -> blocks? blue_swap(context),
             _ -> blocks? confused(98)
@@ -141,7 +185,12 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     // The declared b <= 3 and the b > 0 guard establish bp <= 2 before
     // its store. The existing bp < 3 re-guard carries the index proof
     // into blue_put; its else arm never fires.
-    machine blue_swap(context: @mutable Partition) requires context.w < 3, context.b > 0 terminates? blocks? {
+    machine blue_swap(
+        context: @mutable Partition
+    )
+        requires context.w < 3, context.b > 0
+        terminates?
+        blocks? {
         context.bp = context.b - 1;
         transition context.bp < 3 {
             true -> blocks? blue_put(context),
@@ -149,7 +198,12 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
         }
     }
 
-    machine blue_put(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
+    machine blue_put(
+        context: @mutable Partition
+    )
+        requires context.w < 3
+        terminates?
+        blocks? {
         context.t = context.items[context.w];
         context.items[context.w] = context.items[context.bp];
         context.items[context.bp] = context.t;
@@ -160,49 +214,86 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     }
 
     // Verify [Red, White, Blue] element by element via case dispatch.
-    machine check0(context: @mutable Partition) terminates? blocks? {
+    machine check0(
+        context: @mutable Partition
+    )
+        terminates?
+        blocks? {
         transition context.items[0] {
             Color::Red -> blocks? check1(context),
             _ -> blocks? bad(71)
         }
     }
-    machine check1(context: @mutable Partition) terminates? blocks? {
+
+    machine check1(
+        context: @mutable Partition
+    )
+        terminates?
+        blocks? {
         transition context.items[1] {
             Color::White -> blocks? check2(context),
             _ -> blocks? bad(72)
         }
     }
-    machine check2(context: @mutable Partition) terminates? blocks? {
+
+    machine check2(
+        context: @mutable Partition
+    )
+        terminates?
+        blocks? {
         transition context.items[2] {
             Color::Blue -> blocks? good(),
             _ -> blocks? bad(73)
         }
     }
-    machine good() terminates? blocks? {
+
+    machine good()
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: the flag reads [Red, White, Blue] (exit 70)");
         transition {
             _ -> blocks? report(70)
         }
     }
-    machine bad(code: i32) terminates? blocks? {
+
+    machine bad(
+        code: i32
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: an element ended up out of order");
         transition {
             _ -> blocks? report_bad(code)
         }
     }
-    machine confused(code: i32) terminates? blocks? {
+
+    machine confused(
+        code: i32
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: a loop-invariant re-guard tripped");
         transition {
             _ -> blocks? report_bad(code)
         }
     }
-    machine report(code: i32) terminates? blocks? {
+
+    machine report(
+        code: i32
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("[press Enter to close]");
         mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
-    machine report_bad(code: i32) terminates? blocks? {
+
+    machine report_bad(
+        code: i32
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("[press Enter to close]");
         mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
@@ -211,7 +302,10 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

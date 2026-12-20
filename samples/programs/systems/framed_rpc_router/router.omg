@@ -36,8 +36,7 @@ machine sum(
     total: u64
 ) -> u64
     requires index <= payload.length
-    terminates by payload.length - index
-{
+    terminates by payload.length - index {
     transition index < payload.length {
         true -> sum(payload, index + 1, total +% (payload[index] as u64)),
         false -> total
@@ -100,8 +99,7 @@ public machine route(
     header: @[u8],
     payload: @[u8]
 )
-    requires header.length == 6
-{
+    requires header.length == 6 {
     let kind: u8 = header[1];
     let service: u8 = header[2];
     let request_id: u64 = |codec|::read(@header[4..6]);

@@ -1,29 +1,66 @@
 // Expected exit: 0
 use {omega}/language/core/memory/layout.omg;
-data Payload [copy] { first: u64; value: u64; }
+data Payload [copy] {
+    first: u64;
+    value: u64;
+}
 Policy<const Marker: u64> satisfies |layout|::Layout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
-        let selected_size: u64 = match Marker == 11u64 { true -> 24u64, _ -> 16u64 };
-        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: selected_size, size_is_dynamic: false, align: 8 }
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 8 }
+        };
+        let selected_size: u64 = match Marker == 11u64 {
+            true -> 24u64,
+            _ -> 16u64
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 2,
+            size_fixed: selected_size,
+            size_is_dynamic: false,
+            align: 8
+        }
     }
 }
 boundary trait ReadValue {
-    machine read<const Value: u64>() -> u64 reaches none;
+    machine read<const Value: u64>(
+    ) -> u64
+        reaches none;
 }
 DefaultRead satisfies ReadValue {
-    machine read<const Value: u64>() -> u64 {
+    machine read<const Value: u64>(
+    ) -> u64 {
         mutable storage: |layout|::LayoutStorage<Payload, Policy<Value>>;
         storage.first = 9u64;
         storage.value = Value;
         storage.value
     }
 }
-machine main() reaches ReadValue crashes? Trap {
+
+machine main()
+    reaches ReadValue
+    crashes? Trap {
     let first: u64 = ReadValue::read::<7u64>();
-    transition first == 7u64 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition first == 7u64 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

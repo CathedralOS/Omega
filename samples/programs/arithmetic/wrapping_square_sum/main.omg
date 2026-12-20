@@ -22,18 +22,52 @@
 // Expected exit: 0
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine main() terminates? crashes? Trap {
-    transition { _ -> loop_(0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
 
-    machine loop_(acc: u64 in |numeric_policy|::Wrapping, i: u64 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
-        transition i <= 2000000 { true -> step(acc, i), _ -> done(acc) }
+machine main()
+    terminates?
+    crashes? Trap {
+    transition {
+        _ -> loop_(0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping)
     }
-    machine step(acc: u64 in |numeric_policy|::Wrapping, i: u64 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
-        transition { _ -> loop_(acc + i * i, i + 1) }
+
+    machine loop_(
+        acc: u64 in |numeric_policy|::Wrapping,
+        i: u64 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        crashes? Trap {
+        transition i <= 2000000 {
+            true -> step(acc, i),
+            _ -> done(acc)
+        }
     }
-    machine done(acc: u64 in |numeric_policy|::Wrapping) crashes? Trap {
-        transition acc == 2666668666667000000 { true -> passed(), _ -> failed() }
+
+    machine step(
+        acc: u64 in |numeric_policy|::Wrapping,
+        i: u64 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        crashes? Trap {
+        transition {
+            _ -> loop_(acc + i * i, i + 1)
+        }
     }
-    machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+
+    machine done(
+        acc: u64 in |numeric_policy|::Wrapping
+    )
+        crashes? Trap {
+        transition acc == 2666668666667000000 {
+            true -> passed(),
+            _ -> failed()
+        }
+    }
+
+    machine passed() {
+    }
+
+    machine failed()
+        crashes Trap {
+        crash Trap;
+    }
 }

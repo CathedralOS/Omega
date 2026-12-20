@@ -8,8 +8,7 @@ use {system}/console/console.omg;
 machine entry_start()
     terminates?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ledger: |book|::Book;
     scenario(@mutable ledger);
 }
@@ -19,8 +18,7 @@ machine scenario(
 )
     terminates?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    crashes? Trap
-{
+    crashes? Trap {
     |book|::submit(ledger, 7, false, 101, 5);
     |book|::submit(ledger, 2, false, 101, 4);
     |book|::submit(ledger, 5, false, 100, 2);
@@ -34,12 +32,12 @@ machine scenario(
         true -> cross(ledger),
         _ -> fail(1)
     }
+
     machine cross(
         ledger: @mutable |book|::Book
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         |console|::Console::write_line("asks 100x2 101x8, bid 99x6");
         |book|::submit(ledger, 0, true, 101, 5);
         let valid: bool = |audit|::balanced(ledger, 5, 503, 11);
@@ -49,12 +47,12 @@ machine scenario(
             _ -> fail(2)
         }
     }
+
     machine increase(
         ledger: @mutable |book|::Book
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         |console|::Console::write_line("buy 5 for 503 cents, older ask retains 1");
         |book|::modify(ledger, 7, 101, 3);
         |book|::submit(ledger, 3, true, 0, 2);
@@ -66,12 +64,12 @@ machine scenario(
             _ -> fail(3)
         }
     }
+
     machine reprice(
         ledger: @mutable |book|::Book
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         |console|::Console::write_line("replacement loses priority, cancellation removes 2");
         |book|::modify(ledger, 7, 98, 8);
         let valid: bool = |audit|::balanced(ledger, 13, 1299, 2);
@@ -81,12 +79,12 @@ machine scenario(
             _ -> fail(4)
         }
     }
+
     machine limited_buy(
         ledger: @mutable |book|::Book
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         |console|::Console::write_line("repriced ask sells 6 at 99, rests 2 at 98");
         |book|::submit(ledger, 11, false, 102, 1);
         |book|::submit(ledger, 4, true, 100, 5);
@@ -98,12 +96,12 @@ machine scenario(
             _ -> fail(7)
         }
     }
+
     machine bid_queue(
         ledger: @mutable |book|::Book
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         |console|::Console::write_line("buy limit 100 stops before ask 102, rests 3");
         |book|::cancel(ledger, 11);
         |book|::submit(ledger, 6, true, 100, 4);
@@ -117,12 +115,12 @@ machine scenario(
             _ -> fail(5)
         }
     }
+
     machine drain(
         ledger: @mutable |book|::Book
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         |console|::Console::write_line("sell 4 for 402 cents, bid depth at 100 is 5");
         |book|::submit(ledger, 10, false, 0, 7);
         let valid: bool = |audit|::balanced(ledger, 24, 2397, 0);
@@ -132,10 +130,12 @@ machine scenario(
             _ -> fail(6)
         }
     }
+
     machine success() {
         |console|::Console::write_line("settled 24 units for 2397 cents on each side, expired 2, book empty");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine fail(
         code: i32
     ) {

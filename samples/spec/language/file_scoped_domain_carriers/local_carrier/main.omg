@@ -1,11 +1,10 @@
 use decoy.omg;
 use actual.omg;
+
 public machine main()
-    crashes? Trap
-{
+    crashes? Trap {
     transition |decoy|::unrelated() && |actual|::read() == 73 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }

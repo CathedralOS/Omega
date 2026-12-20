@@ -3,15 +3,21 @@
 // Expected diagnostic: cannot prove requires contract for call
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine verify_prod(value: i64) -> i64 requires value >= 50i64 && value <= 200i64 {
+
+machine verify_prod(
+    value: i64
+) -> i64
+    requires value >= 50i64 && value <= 200i64 {
     let headroom: i64 = 200i64 - value;
     let margin: i64 = value - 50i64;
     headroom + margin
 }
 
-machine sat_local(lhs: i64, rhs: i64) -> i64
-requires lhs >= 10 && lhs <= 21 && rhs >= 5 && rhs <= 10
-{
+machine sat_local(
+    lhs: i64,
+    rhs: i64
+) -> i64
+    requires lhs >= 10 && lhs <= 21 && rhs >= 5 && rhs <= 10 {
     let local_lhs: i64 = lhs;
     let local_rhs: i64 = rhs;
     let a: i64 in |numeric_policy|::Wrapping = local_lhs as + |numeric_policy|::Wrapping;
@@ -21,15 +27,23 @@ requires lhs >= 10 && lhs <= 21 && rhs >= 5 && rhs <= 10
     verify_prod(prod)
 }
 
-machine probe() -> i64 {
+machine probe(
+) -> i64 {
     sat_local(15i64, 8i64)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 150 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

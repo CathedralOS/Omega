@@ -13,7 +13,7 @@ machine resolve_navigation(
     level: |rooms|::Level,
     cell: |map|::CellId,
     line: @[u8] in |calling|::Utf8
-    ) -> |map|::Navigation {
+) -> |map|::Navigation {
     let choice: |map|::NavigationChoice = resolve_command(line);
 
     transition choice == |map|::NavigationChoice::Invalid {
@@ -22,7 +22,9 @@ machine resolve_navigation(
     }
 }
 
-machine resolve_command(line: @[u8] in |calling|::Utf8) -> |map|::NavigationChoice {
+machine resolve_command(
+    line: @[u8] in |calling|::Utf8
+) -> |map|::NavigationChoice {
     let bytes: @[u8] = line as - |calling|::Utf8;
     transition {
         bytes == "quit" -> |map|::NavigationChoice::Quit,
@@ -47,7 +49,7 @@ machine resolve_exit(
     level: |rooms|::Level,
     cell: |map|::CellId,
     line: @[u8] in |calling|::Utf8
-    ) -> |map|::Navigation {
+) -> |map|::Navigation {
     let bytes: @[u8] = line as - |calling|::Utf8;
     transition {
         cell == |map|::CellId::R00 && bytes == "north" -> navigation(|map|::NavigationChoice::Move, |map|::CellId::R01),
@@ -72,7 +74,8 @@ machine find_exit(
     command_parser: @mutable CommandParser,
     room: |rooms|::Room,
     command: @[u8] in |calling|::Utf8
-    ) -> |map|::Navigation terminates? {
+) -> |map|::Navigation
+    terminates? {
     let exits: @[|rooms|::Exit] = @room.exits[..];
 
     transition room.exit_count > 0 {
@@ -87,12 +90,12 @@ machine find_exit_at(
     exit_count: u64 in |numeric_policy|::Wrapping,
     command: @[u8] in |calling|::Utf8,
     index: u64 in |numeric_policy|::Wrapping
-    ) -> |map|::Navigation terminates? {
+) -> |map|::Navigation
+    terminates? {
     transition index < exits.length {
         true -> inspect_exit(command_parser, exits, exit_count, command, index),
         false -> invalid_navigation(command_parser)
     }
-
 
     machine inspect_exit(
         command_parser: @mutable CommandParser,
@@ -100,7 +103,9 @@ machine find_exit_at(
         exit_count: u64 in |numeric_policy|::Wrapping,
         command: @[u8] in |calling|::Utf8,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> |map|::Navigation requires index < exits.length terminates? {
+    ) -> |map|::Navigation
+        requires index < exits.length
+        terminates? {
         let found: bool = direction_matches(exits[index as - |numeric_policy|::Wrapping].direction, command);
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
         let has_next: bool = next_index < exit_count && next_index < exits.length;
@@ -113,14 +118,18 @@ machine find_exit_at(
     }
 }
 
-machine invalid_navigation(command_parser: @mutable CommandParser) -> |map|::Navigation {
+machine invalid_navigation(
+    command_parser: @mutable CommandParser
+) -> |map|::Navigation {
     transition {
         _ -> navigation(|map|::NavigationChoice::Invalid, |map|::CellId::Empty)
     }
 }
 
-machine direction_matches(direction: |map|::Direction,
-    command: @[u8] in |calling|::Utf8) -> bool {
+machine direction_matches(
+    direction: |map|::Direction,
+    command: @[u8] in |calling|::Utf8
+) -> bool {
     let bytes: @[u8] = command as - |calling|::Utf8;
     transition {
         direction == |map|::Direction::North && bytes == "north" -> true,
@@ -131,7 +140,9 @@ machine direction_matches(direction: |map|::Direction,
     }
 }
 
-machine navigation(choice: |map|::NavigationChoice,
-    destination: |map|::CellId) -> |map|::Navigation {
+machine navigation(
+    choice: |map|::NavigationChoice,
+    destination: |map|::CellId
+) -> |map|::Navigation {
     |map|::Navigation { choice: choice, destination: destination }
 }

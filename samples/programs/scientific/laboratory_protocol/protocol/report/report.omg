@@ -3,11 +3,14 @@ use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-public data Report { }
+public data Report {}
 
-public machine row(laboratory: @|model|::Laboratory, decision: i32) reaches |process_authority|::StandardOutput
-invokes |console|::Console
-{
+public machine row(
+    laboratory: @|model|::Laboratory,
+    decision: i32
+)
+    reaches |process_authority|::StandardOutput
+    invokes |console|::Console {
     decision_text(decision);
     |console|::Console::write(" owner=");
     number(laboratory.owner as i32 + |numeric_policy|::Saturating);
@@ -24,32 +27,51 @@ invokes |console|::Console
     |console|::Console::write_line("");
 }
 
-machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput {
+machine number(
+    value: i32 in |numeric_policy|::Saturating
+)
+    reaches |process_authority|::StandardOutput {
     transition value >= 0 && value <= 99 {
         true -> digits(value),
         false -> invalid()
     }
-    machine digits(value: i32 in |numeric_policy|::Saturating) {
+
+    machine digits(
+        value: i32 in |numeric_policy|::Saturating
+    ) {
         let tens: i32 in |numeric_policy|::Saturating = value / 10 + 48;
         let units: i32 in |numeric_policy|::Saturating = value % 10 + 48;
         |console|::Console::write_byte(tens as - |numeric_policy|::Saturating);
         |console|::Console::write_byte(units as - |numeric_policy|::Saturating);
     }
+
     machine invalid() {
         |console|::Console::write("??");
     }
 }
 
-machine report_lid(closed: bool) reaches |process_authority|::StandardOutput {
+machine report_lid(
+    closed: bool
+)
+    reaches |process_authority|::StandardOutput {
     transition closed {
         true -> shut(),
         false -> open()
     }
-    machine shut() { |console|::Console::write("closed"); }
-    machine open() { |console|::Console::write("open"); }
+
+    machine shut() {
+        |console|::Console::write("closed");
+    }
+
+    machine open() {
+        |console|::Console::write("open");
+    }
 }
 
-machine decision_text(decision: i32) reaches |process_authority|::StandardOutput {
+machine decision_text(
+    decision: i32
+)
+    reaches |process_authority|::StandardOutput {
     transition decision {
         0 -> acquired(),
         1 -> loaded(),
@@ -66,18 +88,60 @@ machine decision_text(decision: i32) reaches |process_authority|::StandardOutput
         13 -> emergency(),
         _ -> invalid()
     }
-    machine acquired() { |console|::Console::write("ALLOW acquire"); }
-    machine loaded() { |console|::Console::write("ALLOW load"); }
-    machine started() { |console|::Console::write("ALLOW start interlock=closed"); }
-    machine advanced() { |console|::Console::write("ALLOW advance deadline=pending"); }
-    machine completed() { |console|::Console::write("ALLOW finish lease=released"); }
-    machine cancelled() { |console|::Console::write("ABORT cancel lease=retained"); }
-    machine recovered() { |console|::Console::write("ALLOW recover lease=released"); }
-    machine lid_changed() { |console|::Console::write("ALLOW lid"); }
-    machine conflict() { |console|::Console::write("DENY resource_owner"); }
-    machine phase() { |console|::Console::write("DENY phase"); }
-    machine interlock() { |console|::Console::write("DENY interlock=open"); }
-    machine timeout() { |console|::Console::write("ABORT timeout lease=retained"); }
-    machine emergency() { |console|::Console::write("ABORT interlock=open lease=retained"); }
-    machine invalid() { |console|::Console::write("DENY input"); }
+
+    machine acquired() {
+        |console|::Console::write("ALLOW acquire");
+    }
+
+    machine loaded() {
+        |console|::Console::write("ALLOW load");
+    }
+
+    machine started() {
+        |console|::Console::write("ALLOW start interlock=closed");
+    }
+
+    machine advanced() {
+        |console|::Console::write("ALLOW advance deadline=pending");
+    }
+
+    machine completed() {
+        |console|::Console::write("ALLOW finish lease=released");
+    }
+
+    machine cancelled() {
+        |console|::Console::write("ABORT cancel lease=retained");
+    }
+
+    machine recovered() {
+        |console|::Console::write("ALLOW recover lease=released");
+    }
+
+    machine lid_changed() {
+        |console|::Console::write("ALLOW lid");
+    }
+
+    machine conflict() {
+        |console|::Console::write("DENY resource_owner");
+    }
+
+    machine phase() {
+        |console|::Console::write("DENY phase");
+    }
+
+    machine interlock() {
+        |console|::Console::write("DENY interlock=open");
+    }
+
+    machine timeout() {
+        |console|::Console::write("ABORT timeout lease=retained");
+    }
+
+    machine emergency() {
+        |console|::Console::write("ABORT interlock=open lease=retained");
+    }
+
+    machine invalid() {
+        |console|::Console::write("DENY input");
+    }
 }

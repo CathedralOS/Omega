@@ -5,8 +5,7 @@ public machine add(
     left: u64,
     right: u64
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     let total: u64 in |numeric_policy|::Trapping = (left as + |numeric_policy|::Trapping) + (right as + |numeric_policy|::Trapping);
     total as - |numeric_policy|::Trapping
 }
@@ -15,8 +14,7 @@ machine cost(
     price: u64,
     units: u64
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     let cents: u64 in |numeric_policy|::Trapping = (price as + |numeric_policy|::Trapping) * (units as + |numeric_policy|::Trapping);
     cents as - |numeric_policy|::Trapping
 }
@@ -42,11 +40,11 @@ machine best(
     book: @Book,
     incoming: Order
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition {
         _ -> scan(book, incoming, 0, 12, 0, 0)
     }
+
     machine scan(
         book: @Book,
         incoming: Order,
@@ -55,13 +53,13 @@ machine best(
         price: u64,
         arrival: u64
     ) -> u64
-        terminates?
-    {
+        terminates? {
         transition slot < 12 {
             true -> compare(book, incoming, slot, winner, price, arrival),
             _ -> winner
         }
     }
+
     machine compare(
         book: @Book,
         incoming: Order,
@@ -71,8 +69,7 @@ machine best(
         arrival: u64
     ) -> u64
         requires slot < 12
-        terminates?
-    {
+        terminates? {
         let resting: Order = book.orders[slot];
         let crosses: bool = incoming.price == 0 || match incoming.buy {
             true -> resting.price <= incoming.price,
@@ -97,8 +94,7 @@ machine settle(
     cents: u64
 )
     requires slot < 12
-    crashes? Trap
-{
+    crashes? Trap {
     let order: Order = book.orders[slot];
     let remaining: u64 in |numeric_policy|::Trapping = (order.open_units as + |numeric_policy|::Trapping) - (units as + |numeric_policy|::Trapping);
     book.orders[slot].open_units = remaining as - |numeric_policy|::Trapping;
@@ -111,8 +107,7 @@ public machine cancel(
     slot: u64
 )
     requires slot < 12
-    crashes? Trap
-{
+    crashes? Trap {
     let order: Order = book.orders[slot];
     book.orders[slot].removed = add(order.removed, order.open_units);
     book.orders[slot].open_units = 0;
@@ -124,19 +119,18 @@ machine execute(
 )
     requires slot < 12
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         _ -> sweep(book, slot)
     }
+
     machine sweep(
         book: @mutable Book,
         slot: u64
     )
         requires slot < 12
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let incoming: Order = book.orders[slot];
         let maker: u64 = best(book, incoming);
         transition incoming.open_units > 0 && maker < 12 {
@@ -144,6 +138,7 @@ machine execute(
             _ -> finish(book, slot)
         }
     }
+
     machine trade(
         book: @mutable Book,
         slot: u64,
@@ -151,8 +146,7 @@ machine execute(
     )
         requires slot < 12 && maker < 12
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let resting: Order = book.orders[maker];
         let wanted: u64 = book.orders[slot].open_units;
         let units: u64 = match wanted < resting.open_units {
@@ -166,27 +160,28 @@ machine execute(
             _ -> sweep(book, slot)
         }
     }
+
     machine finish(
         book: @mutable Book,
         slot: u64
     )
         requires slot < 12
-        crashes? Trap
-    {
+        crashes? Trap {
         transition book.orders[slot].price == 0 {
             true -> expire(book, slot),
             _ -> done()
         }
     }
+
     machine expire(
         book: @mutable Book,
         slot: u64
     )
         requires slot < 12
-        crashes? Trap
-    {
+        crashes? Trap {
         cancel(book, slot);
     }
+
     machine done() {
     }
 }
@@ -200,12 +195,12 @@ public machine submit(
 )
     requires slot < 12 && units > 0
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition book.orders[slot].arrival == 0 {
         true -> accept(book, slot, buy, price, units),
         _ -> duplicate()
     }
+
     machine accept(
         book: @mutable Book,
         slot: u64,
@@ -215,8 +210,7 @@ public machine submit(
     )
         requires slot < 12
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         book.clock = add(book.clock, 1);
         book.orders[slot] = Order {
             buy: buy,
@@ -230,6 +224,7 @@ public machine submit(
         };
         execute(book, slot);
     }
+
     machine duplicate() {
     }
 }
@@ -242,13 +237,13 @@ public machine modify(
 )
     requires slot < 12 && price > 0 && units > 0
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let order: Order = book.orders[slot];
     transition order.open_units > 0 {
         true -> amend(book, slot, price, units, order),
         _ -> inactive()
     }
+
     machine amend(
         book: @mutable Book,
         slot: u64,
@@ -258,13 +253,13 @@ public machine modify(
     )
         requires slot < 12
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition price == order.price && units <= order.open_units {
             true -> reduce(book, slot, units, order),
             _ -> replace(book, slot, price, units, order)
         }
     }
+
     machine reduce(
         book: @mutable Book,
         slot: u64,
@@ -272,11 +267,11 @@ public machine modify(
         order: Order
     )
         requires slot < 12 && units <= order.open_units
-        crashes? Trap
-    {
+        crashes? Trap {
         book.orders[slot].removed = add(order.removed, order.open_units - units);
         book.orders[slot].open_units = units;
     }
+
     machine replace(
         book: @mutable Book,
         slot: u64,
@@ -286,8 +281,7 @@ public machine modify(
     )
         requires slot < 12
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         cancel(book, slot);
         book.clock = add(book.clock, 1);
         book.orders[slot].arrival = book.clock;
@@ -296,6 +290,7 @@ public machine modify(
         book.orders[slot].open_units = units;
         execute(book, slot);
     }
+
     machine inactive() {
     }
 }

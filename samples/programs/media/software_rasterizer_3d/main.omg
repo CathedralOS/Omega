@@ -12,8 +12,7 @@ machine verify(
     depths: @[f32]
 ) -> bool
     requires pixels.length == 64, depths.length == 64
-    terminates?
-{
+    terminates? {
     let colors: [u32; 64] = [
         0,
         0,
@@ -149,6 +148,7 @@ machine verify(
     transition {
         _ -> check(pixels, depths, @colors, @distances, 0)
     }
+
     machine check(
         pixels: @[u32],
         depths: @[f32],
@@ -157,13 +157,13 @@ machine verify(
         index: u64
     ) -> bool
         requires pixels.length == 64, depths.length == 64
-        terminates?
-    {
+        terminates? {
         transition index < 64 {
             true -> compare(pixels, depths, colors, distances, index),
             _ -> true
         }
     }
+
     machine compare(
         pixels: @[u32],
         depths: @[f32],
@@ -172,8 +172,7 @@ machine verify(
         index: u64
     ) -> bool
         requires pixels.length == 64, depths.length == 64, index < 64
-        terminates?
-    {
+        terminates? {
         transition pixels[index] == colors[index] && |math|::abs_f32(depths[index] - distances[index]) <= 0.000051 {
             true -> check(pixels, depths, colors, distances, index + 1),
             _ -> false
@@ -186,32 +185,31 @@ machine clear(
     depths: @mutable [f32]
 )
     requires pixels.length == 64, depths.length == 64
-    terminates?
-{
+    terminates? {
     transition {
         _ -> next(pixels, depths, 0)
     }
+
     machine next(
         pixels: @mutable [u32],
         depths: @mutable [f32],
         index: u64
     )
         requires pixels.length == 64, depths.length == 64
-        terminates?
-    {
+        terminates? {
         transition index < 64 {
             true -> reset(pixels, depths, index),
             _ -> {}
         }
     }
+
     machine reset(
         pixels: @mutable [u32],
         depths: @mutable [f32],
         index: u64
     )
         requires pixels.length == 64, depths.length == 64, index < 64
-        terminates?
-    {
+        terminates? {
         pixels[index] = 0;
         depths[index] = 1.0;
         transition {
@@ -224,8 +222,7 @@ machine render(
     first: @|raster|::Triangle,
     second: @|raster|::Triangle
 ) -> bool
-    terminates?
-{
+    terminates? {
     mutable pixels: [u32; 64];
     mutable depths: [f32; 64];
     clear(@mutable pixels[..], @mutable depths[..]);
@@ -236,8 +233,7 @@ machine render(
 
 machine entry_start()
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let blue: |raster|::Triangle = |raster|::Triangle {
         left: |transform|::project(-3.0, -3.0, 4.0, -0.6, 0.0),
         right: |transform|::project(6.0, -6.0, 0.0, 0.6, 0.0),
@@ -256,15 +252,15 @@ machine entry_start()
         true -> success(),
         _ -> mismatch()
     }
+
     machine success()
-        terminates?
-    {
+        terminates? {
         |console|::Console::write_line("8x8 Blinn-Phong raster: all color and depth samples match in both draw orders");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine mismatch()
-        terminates?
-    {
+        terminates? {
         |console|::Console::write_line("Raster mismatch");
         |process_exit|::ProcessExit::exit_process(1);
     }

@@ -8,6 +8,7 @@
 //   * `hits` records the reached arm.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
+
 machine combine_fixed(
     values: [u64; 4],
     index_u8: u8,
@@ -19,23 +20,30 @@ machine combine_fixed(
     index_i32: i32,
     index_i64: i64
 ) -> u64
-requires 0 <= index_u8 && index_u8 <= 3
-    && 0 <= index_u16 && index_u16 <= 3
-    && 0 <= index_u32 && index_u32 <= 3
-    && 0 <= index_u64 && index_u64 <= 3
-    && 0 <= index_i8 && index_i8 <= 3
-    && 0 <= index_i16 && index_i16 <= 3
-    && 0 <= index_i32 && index_i32 <= 3
-    && 0 <= index_i64 && index_i64 <= 3
-{
-    values[index_u8] ^ values[index_u16] ^ values[index_u32] ^ values[index_u64]
-        ^ values[index_i8] ^ values[index_i16] ^ values[index_i32] ^ values[index_i64]
+    requires 0 <= index_u8
+        && index_u8 <= 3
+        && 0 <= index_u16
+        && index_u16 <= 3
+        && 0 <= index_u32
+        && index_u32 <= 3
+        && 0 <= index_u64
+        && index_u64 <= 3
+        && 0 <= index_i8
+        && index_i8 <= 3
+        && 0 <= index_i16
+        && index_i16 <= 3
+        && 0 <= index_i32
+        && index_i32 <= 3
+        && 0 <= index_i64
+        && index_i64 <= 3 {
+    values[index_u8] ^ values[index_u16] ^ values[index_u32] ^ values[index_u64] ^ values[index_i8] ^ values[index_i16] ^ values[index_i32] ^ values[index_i64]
 }
 
-machine read_slice(values: @[u64], position: i32) -> u64
-requires 0 <= position && position <= 3
-    && position < values.length
-{
+machine read_slice(
+    values: @[u64],
+    position: i32
+) -> u64
+    requires 0 <= position && position <= 3 && position < values.length {
     values[position]
 }
 
@@ -44,21 +52,34 @@ data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine exercise(main: @mutable Main) crashes? Trap {
+machine exercise(
+    main: @mutable Main
+)
+    crashes? Trap {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.values = [1, 2, 4, 8];
-    transition combine_fixed(main.values, 0, 1, 2, 3, 0, 1, 2, 2) == 12
-        && read_slice(@main.values[..], 2) == 4 {
+    transition combine_fixed(main.values, 0, 1, 2, 3, 0, 1, 2, 2) == 12 && read_slice(@main.values[..], 2) == 4 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) crashes Trap { crash Trap; }
+
+    machine pass(
+        main: @mutable Main
+    ) {
+        main.hits = (1i32) as + |numeric_policy|::Wrapping;
+    }
+
+    machine fail(
+        main: @mutable Main
+    )
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes? Trap {
+machine entry_start()
+    crashes? Trap {
     mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

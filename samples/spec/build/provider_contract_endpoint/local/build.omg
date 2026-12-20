@@ -1,5 +1,8 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "provider_contract_endpoint_probe" };
     Build::select_provider::<|app|::Endpoint, |app|::Actual>(builder, linux_arm64);
     Build::select_provider::<|app|::Endpoint, |app|::Actual>(builder, windows_arm64);

@@ -9,9 +9,11 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/time/time_host.omg as time_host;
+use {system}/time/time_host.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
@@ -56,9 +58,13 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, harness);
     let compiler: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi" });
     _ = |dependency|::add(builder, compiler);
-    let representations: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi/representations" });
+    let representations: DependencyDescription = |dependency|::from_source(Source::Path {
+        location: "../../../../source/subsystems/compiler/source-to-psi/representations"
+    });
     _ = |dependency|::add(builder, representations);
-    let tokens: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi/representations/tokens" });
+    let tokens: DependencyDescription = |dependency|::from_source(Source::Path {
+        location: "../../../../source/subsystems/compiler/source-to-psi/representations/tokens"
+    });
     _ = |dependency|::add(builder, tokens);
 
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);

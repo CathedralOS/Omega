@@ -9,8 +9,7 @@ use {system}/console/console.omg;
 machine operation(
     sequence: u64
 ) -> |wal|::Record
-    requires sequence < 63
-{
+    requires sequence < 63 {
     transition {
         sequence < 23 -> initial((sequence * 7) % 23 + 1),
         sequence == 23 -> |wal|::Record { kind: 1, key: 8, value: 4097 },
@@ -20,18 +19,18 @@ machine operation(
         sequence == 61 -> |wal|::Record { kind: 2, key: 11, value: 0 },
         _ -> |wal|::Record { kind: 1, key: 2, value: 777 }
     }
+
     machine initial(
         key: u64
     ) -> |wal|::Record
-        requires key <= 23
-    {
+        requires key <= 23 {
         |wal|::Record { kind: 1, key: key, value: key * 257 }
     }
+
     machine refill(
         key: u64
     ) -> |wal|::Record
-        requires key <= 25
-    {
+        requires key <= 25 {
         |wal|::Record { kind: 1, key: key, value: 50000 + key * 37 }
     }
 }
@@ -40,8 +39,7 @@ machine apply(
     tree: @mutable |tree|::Tree,
     record: |wal|::Record
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition record.kind {
         1 -> |tree|::put(tree, record.key, record.value),
         2 -> |tree|::erase(tree, record.key),
@@ -54,8 +52,7 @@ machine expected(
     count: u64,
     key: u64
 ) -> u64
-    requires key <= 25
-{
+    requires key <= 25 {
     transition {
         count == 24 && key == 8 -> 4097,
         count <= 24 && key <= 23 -> key * 257,
@@ -71,11 +68,11 @@ machine verify(
     tree: @|tree|::Tree,
     count: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition {
         _ -> scan(tree, count, 1, 0)
     }
+
     machine scan(
         tree: @|tree|::Tree,
         count: u64,
@@ -83,14 +80,14 @@ machine verify(
         digest: u64
     ) -> u64
         terminates?
-        requires key <= 25 && digest < 1000003
-    {
+        requires key <= 25 && digest < 1000003 {
         let value: u64 = |tree|::get(tree, key);
         transition value == expected(count, key) && value <= 65535 {
             true -> advance(tree, count, key, (digest * 131 + value + key) % 1000003),
             _ -> 1000003
         }
     }
+
     machine advance(
         tree: @|tree|::Tree,
         count: u64,
@@ -98,8 +95,7 @@ machine verify(
         digest: u64
     ) -> u64
         terminates?
-        requires key <= 25 && digest < 1000003
-    {
+        requires key <= 25 && digest < 1000003 {
         transition key < 25 {
             true -> scan(tree, count, key + 1, digest),
             _ -> digest
@@ -110,35 +106,34 @@ machine verify(
 machine workload(
     log: @mutable |wal|::Log
 ) -> bool
-    terminates?
-{
+    terminates? {
     mutable live: |tree|::Tree;
     |tree|::initialize(@mutable live);
     transition {
         _ -> write(log, @mutable live, 0)
     }
+
     machine write(
         log: @mutable |wal|::Log,
         live: @mutable |tree|::Tree,
         sequence: u64
     ) -> bool
         terminates?
-        requires sequence < 63
-    {
+        requires sequence < 63 {
         let record: |wal|::Record = operation(sequence);
         transition |wal|::append(log, record) {
             true -> mutate(log, live, record, sequence + 1),
             _ -> false
         }
     }
+
     machine mutate(
         log: @mutable |wal|::Log,
         live: @mutable |tree|::Tree,
         record: |wal|::Record,
         count: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         let applied: bool = apply(live, record);
         let actual: u64 = |tree|::get(live, record.key);
         transition {
@@ -148,13 +143,13 @@ machine workload(
             _ -> false
         }
     }
+
     machine checkpoint(
         log: @mutable |wal|::Log,
         live: @mutable |tree|::Tree,
         count: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         let digest: u64 = verify(live, count);
         transition {
             digest == 1000003 -> false,
@@ -172,13 +167,13 @@ machine recover(
     bytes: u64,
     committed: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     mutable recovered: |tree|::Tree;
     |tree|::initialize(@mutable recovered);
     transition {
         _ -> replay(frames, @mutable recovered, bytes, committed, 0)
     }
+
     machine replay(
         frames: @[[u8; 8]; 64],
         tree: @mutable |tree|::Tree,
@@ -186,13 +181,13 @@ machine recover(
         committed: u64,
         sequence: u64
     ) -> u64
-        terminates?
-    {
+        terminates? {
         transition sequence < 64 && sequence < bytes / 8 {
             true -> read(frames, tree, bytes, committed, sequence),
             _ -> finish(tree, committed, sequence)
         }
     }
+
     machine read(
         frames: @[[u8; 8]; 64],
         tree: @mutable |tree|::Tree,
@@ -201,8 +196,7 @@ machine recover(
         sequence: u64
     ) -> u64
         terminates?
-        requires sequence < 64
-    {
+        requires sequence < 64 {
         let record: |wal|::Record = |wal|::decode(@frames[sequence], sequence);
         transition {
             record.kind == 0 -> finish(tree, committed, sequence),
@@ -210,13 +204,13 @@ machine recover(
             _ -> 1000003
         }
     }
+
     machine finish(
         tree: @|tree|::Tree,
         committed: u64,
         sequence: u64
     ) -> u64
-        terminates?
-    {
+        terminates? {
         transition sequence == committed {
             true -> verify(tree, sequence),
             _ -> 1000003
@@ -227,15 +221,13 @@ machine recover(
 machine print_digit(
     value: u64
 )
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_wrapping(48 + value % 10));
 }
 
 machine entry_start()
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable log: |wal|::Log;
     let valid: bool = workload(@mutable log);
     // Frame 23 is an overwrite of key 8 with 0x1001. Pin its wire image
@@ -249,6 +241,7 @@ machine entry_start()
         true -> success(digest),
         _ -> |process_exit|::ProcessExit::exit_process(1)
     }
+
     machine success(
         digest: u64
     ) {

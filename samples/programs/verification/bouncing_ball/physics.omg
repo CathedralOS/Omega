@@ -14,8 +14,7 @@ public machine step(
     divisor: u64
 ) -> Ball
     requires energy <= 100000000, speed <= 10000, divisor >= 1000000000
-    ensures result.energy <= energy, result.speed <= 10000, result.speed * result.speed <= result.energy
-{
+    ensures result.energy <= energy, result.speed <= 10000, result.speed * result.speed <= result.energy {
     let damped: u64 = speed * 1000000000 / divisor;
     let kinetic: u64 = speed * speed;
     transition {
@@ -27,8 +26,7 @@ public machine step(
 
 machine invalid(
 ) -> Ball
-    ensures result.energy == 0, result.speed == 0, result.speed * result.speed <= result.energy
-{
+    ensures result.energy == 0, result.speed == 0, result.speed * result.speed <= result.energy {
     transition {
         _ -> Ball { energy: 0, speed: 0, rising: false, valid: false }
     }
@@ -41,8 +39,7 @@ machine drag(
     rising: bool
 ) -> Ball
     requires kinetic <= energy, energy <= 100000000, damped <= 10000
-    ensures result.energy <= energy, result.speed <= 10000, result.speed * result.speed <= result.energy
-{
+    ensures result.energy <= energy, result.speed <= 10000, result.speed * result.speed <= result.energy {
     let budget: u64 = energy - kinetic + damped * damped;
     transition {
         budget > energy -> invalid(),
@@ -60,8 +57,7 @@ machine flight(
     rising: bool
 ) -> Ball
     requires budget <= 100000000, speed <= 10100
-    ensures result.energy <= budget, result.speed <= 10000, result.speed * result.speed <= result.energy
-{
+    ensures result.energy <= budget, result.speed <= 10000, result.speed * result.speed <= result.energy {
     transition {
         speed <= 10000 && speed * speed < budget -> Ball { energy: budget, speed: speed, rising: rising, valid: true },
         _ -> impact(budget, speed)
@@ -76,8 +72,7 @@ machine impact(
 ) -> Ball
     requires budget <= 100000000, candidate <= 10100
     ensures result.energy <= budget, result.speed <= 10000, result.speed * result.speed <= result.energy
-    terminates by candidate
-{
+    terminates by candidate {
     let rebound: u64 = candidate * 4 / 5;
     let outgoing: u64 = rebound * rebound;
     transition {

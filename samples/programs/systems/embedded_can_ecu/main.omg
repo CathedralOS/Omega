@@ -13,8 +13,7 @@ data Bench {
 
 public machine main()
     terminates?
-    reaches |streams|::StandardOutput
-{
+    reaches |streams|::StandardOutput {
     mutable bench: Bench;
     bench.motor.estimate = 60 as + |policy|::Wrapping;
     bench.motor.variance = 800 as + |policy|::Wrapping;
@@ -36,8 +35,7 @@ public machine main()
     machine start(
         bench: @mutable Bench
     )
-        terminates?
-    {
+        terminates? {
         |console|::Console::write_line("seq speed estimate variance drive mode");
         transition {
             _ -> cycle(bench, 0 as + |policy|::Wrapping)
@@ -48,8 +46,7 @@ public machine main()
         bench: @mutable Bench,
         tick: i32 in |policy|::Wrapping
     )
-        terminates?
-    {
+        terminates? {
         let expected: i32 in |policy|::Wrapping = (tick + 14) & 15;
         // A load step coincides with the first missed deadline.
         let drag: i32 = match tick == 3 {
@@ -79,8 +76,7 @@ machine report(
     bench: @Bench,
     expected: i32 in |policy|::Wrapping
 )
-    reaches |streams|::StandardOutput
-{
+    reaches |streams|::StandardOutput {
     column(expected);
     column(bench.speed);
     column(bench.motor.estimate);
@@ -92,15 +88,19 @@ machine report(
         |controller|::Mode::Safe -> stopped(),
         |controller|::Mode::Recover -> recovering()
     }
+
     machine driving() {
         |console|::Console::write_line("drive");
     }
+
     machine holding() {
         |console|::Console::write_line("hold");
     }
+
     machine stopped() {
         |console|::Console::write_line("safe");
     }
+
     machine recovering() {
         |console|::Console::write_line("recover");
     }
@@ -109,8 +109,7 @@ machine report(
 machine column(
     number: i32 in |policy|::Wrapping
 )
-    reaches |streams|::StandardOutput
-{
+    reaches |streams|::StandardOutput {
     |console|::Console::write_byte((number / 100 + 48) as - |policy|::Wrapping);
     |console|::Console::write_byte((number / 10 % 10 + 48) as - |policy|::Wrapping);
     |console|::Console::write_byte((number % 10 + 48) as - |policy|::Wrapping);

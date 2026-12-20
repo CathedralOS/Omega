@@ -9,22 +9,70 @@ use {system}/filesystem/filesystem_host.omg as paths;
 const READ_CHUNK_CAP: u64 = 16384;
 
 const ROUND_K: [u32; 64] = [
-    1116352408, 1899447441, 3049323471, 3921009573,
-    961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987,
-    1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628,
-    770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671,
-    3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291,
-    1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771,
-    3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877,
-    958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424,
-    2428436474, 2756734187, 3204031479, 3329325298
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
 ];
 
 data Sha256Stream {
@@ -35,7 +83,10 @@ data Sha256Stream {
     total_bytes: u64; // Total input bytes hashed (capped at 1e15 so `total_bytes * 8` cannot overflow `u64`).
 }
 
-machine init_state(st: @mutable Sha256Stream) terminates? {
+machine init_state(
+    st: @mutable Sha256Stream
+)
+    terminates? {
     st.h[0] = 1779033703u32 as + |num_policy|::Wrapping;
     st.h[1] = 3144134277u32 as + |num_policy|::Wrapping;
     st.h[2] = 1013904242u32 as + |num_policy|::Wrapping;
@@ -48,7 +99,10 @@ machine init_state(st: @mutable Sha256Stream) terminates? {
     st.total_bytes = 0;
 }
 
-machine compress_loaded_words(st: @mutable Sha256Stream) terminates? {
+machine compress_loaded_words(
+    st: @mutable Sha256Stream
+)
+    terminates? {
     extend_words_4(st, 16);
     let h0: u32 in |num_policy|::Wrapping = st.h[0];
     let h1: u32 in |num_policy|::Wrapping = st.h[1];
@@ -61,8 +115,12 @@ machine compress_loaded_words(st: @mutable Sha256Stream) terminates? {
     run_rounds_4(st, 0, h0, h1, h2, h3, h4, h5, h6, h7)
 
     // Unroll 4 words/rounds per transition to cut Psi frame-transition overhead by 4x.
-    machine extend_words_4(st: @mutable Sha256Stream, i: u64)
-    requires i >= 16 && i <= 64 terminates? {
+    machine extend_words_4(
+        st: @mutable Sha256Stream,
+        i: u64
+    )
+        requires i >= 16 && i <= 64
+        terminates? {
         transition i <= 60 {
             true -> {
                 let x0: u32 in |num_policy|::Wrapping = st.w[i - 15];
@@ -107,54 +165,35 @@ machine compress_loaded_words(st: @mutable Sha256Stream) terminates? {
         g: u32 in |num_policy|::Wrapping,
         hh: u32 in |num_policy|::Wrapping
     )
-    requires i <= 64 terminates? {
+        requires i <= 64
+        terminates? {
         transition i <= 60 {
             true -> {
                 // Round i + 0
                 let kw0: u32 = ROUND_K[i];
-                let t10: u32 in |num_policy|::Wrapping = hh
-                    + (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7)))
-                    + (g ^ (e & (f ^ g)))
-                    + (kw0 as + |num_policy|::Wrapping)
-                    + st.w[i];
-                let t20: u32 in |num_policy|::Wrapping = (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10)))
-                    + ((a & b) ^ (a & c) ^ (b & c));
+                let t10: u32 in |num_policy|::Wrapping = hh + (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) + (g ^ (e & (f ^ g))) + (kw0 as + |num_policy|::Wrapping) + st.w[i];
+                let t20: u32 in |num_policy|::Wrapping = (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c));
                 let d0: u32 in |num_policy|::Wrapping = d + t10;
                 let a0: u32 in |num_policy|::Wrapping = t10 + t20;
 
                 // Round i + 1 (state: a0, a, b, c, d0, e, f, g)
                 let kw1: u32 = ROUND_K[i + 1];
-                let t11: u32 in |num_policy|::Wrapping = g
-                    + (((d0 >> 6) | (d0 << 26)) ^ ((d0 >> 11) | (d0 << 21)) ^ ((d0 >> 25) | (d0 << 7)))
-                    + (f ^ (d0 & (e ^ f)))
-                    + (kw1 as + |num_policy|::Wrapping)
-                    + st.w[i + 1];
-                let t21: u32 in |num_policy|::Wrapping = (((a0 >> 2) | (a0 << 30)) ^ ((a0 >> 13) | (a0 << 19)) ^ ((a0 >> 22) | (a0 << 10)))
-                    + ((a0 & a) ^ (a0 & b) ^ (a & b));
+                let t11: u32 in |num_policy|::Wrapping = g + (((d0 >> 6) | (d0 << 26)) ^ ((d0 >> 11) | (d0 << 21)) ^ ((d0 >> 25) | (d0 << 7))) + (f ^ (d0 & (e ^ f))) + (kw1 as + |num_policy|::Wrapping) + st.w[i + 1];
+                let t21: u32 in |num_policy|::Wrapping = (((a0 >> 2) | (a0 << 30)) ^ ((a0 >> 13) | (a0 << 19)) ^ ((a0 >> 22) | (a0 << 10))) + ((a0 & a) ^ (a0 & b) ^ (a & b));
                 let c1: u32 in |num_policy|::Wrapping = c + t11;
                 let a1: u32 in |num_policy|::Wrapping = t11 + t21;
 
                 // Round i + 2 (state: a1, a0, a, b, c1, d0, e, f)
                 let kw2: u32 = ROUND_K[i + 2];
-                let t12: u32 in |num_policy|::Wrapping = f
-                    + (((c1 >> 6) | (c1 << 26)) ^ ((c1 >> 11) | (c1 << 21)) ^ ((c1 >> 25) | (c1 << 7)))
-                    + (e ^ (c1 & (d0 ^ e)))
-                    + (kw2 as + |num_policy|::Wrapping)
-                    + st.w[i + 2];
-                let t22: u32 in |num_policy|::Wrapping = (((a1 >> 2) | (a1 << 30)) ^ ((a1 >> 13) | (a1 << 19)) ^ ((a1 >> 22) | (a1 << 10)))
-                    + ((a1 & a0) ^ (a1 & a) ^ (a0 & a));
+                let t12: u32 in |num_policy|::Wrapping = f + (((c1 >> 6) | (c1 << 26)) ^ ((c1 >> 11) | (c1 << 21)) ^ ((c1 >> 25) | (c1 << 7))) + (e ^ (c1 & (d0 ^ e))) + (kw2 as + |num_policy|::Wrapping) + st.w[i + 2];
+                let t22: u32 in |num_policy|::Wrapping = (((a1 >> 2) | (a1 << 30)) ^ ((a1 >> 13) | (a1 << 19)) ^ ((a1 >> 22) | (a1 << 10))) + ((a1 & a0) ^ (a1 & a) ^ (a0 & a));
                 let b2: u32 in |num_policy|::Wrapping = b + t12;
                 let a2: u32 in |num_policy|::Wrapping = t12 + t22;
 
                 // Round i + 3 (state: a2, a1, a0, a, b2, c1, d0, e)
                 let kw3: u32 = ROUND_K[i + 3];
-                let t13: u32 in |num_policy|::Wrapping = e
-                    + (((b2 >> 6) | (b2 << 26)) ^ ((b2 >> 11) | (b2 << 21)) ^ ((b2 >> 25) | (b2 << 7)))
-                    + (d0 ^ (b2 & (c1 ^ d0)))
-                    + (kw3 as + |num_policy|::Wrapping)
-                    + st.w[i + 3];
-                let t23: u32 in |num_policy|::Wrapping = (((a2 >> 2) | (a2 << 30)) ^ ((a2 >> 13) | (a2 << 19)) ^ ((a2 >> 22) | (a2 << 10)))
-                    + ((a2 & a1) ^ (a2 & a0) ^ (a1 & a0));
+                let t13: u32 in |num_policy|::Wrapping = e + (((b2 >> 6) | (b2 << 26)) ^ ((b2 >> 11) | (b2 << 21)) ^ ((b2 >> 25) | (b2 << 7))) + (d0 ^ (b2 & (c1 ^ d0))) + (kw3 as + |num_policy|::Wrapping) + st.w[i + 3];
+                let t23: u32 in |num_policy|::Wrapping = (((a2 >> 2) | (a2 << 30)) ^ ((a2 >> 13) | (a2 << 19)) ^ ((a2 >> 22) | (a2 << 10))) + ((a2 & a1) ^ (a2 & a0) ^ (a1 & a0));
                 let e3: u32 in |num_policy|::Wrapping = a + t13;
                 let a3: u32 in |num_policy|::Wrapping = t13 + t23;
 
@@ -174,7 +213,13 @@ machine compress_loaded_words(st: @mutable Sha256Stream) terminates? {
     }
 }
 
-machine load_be32(b0: u8, b1: u8, b2: u8, b3: u8) -> u32 in |num_policy|::Wrapping terminates? {
+machine load_be32(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u32 in |num_policy|::Wrapping
+    terminates? {
     let w0: u32 in |num_policy|::Wrapping = (b0 as u32) as + |num_policy|::Wrapping;
     let w1: u32 in |num_policy|::Wrapping = (b1 as u32) as + |num_policy|::Wrapping;
     let w2: u32 in |num_policy|::Wrapping = (b2 as u32) as + |num_policy|::Wrapping;
@@ -182,12 +227,19 @@ machine load_be32(b0: u8, b1: u8, b2: u8, b3: u8) -> u32 in |num_policy|::Wrappi
     (w0 << 24) | (w1 << 16) | (w2 << 8) | w3
 }
 
-machine compress_block(st: @mutable Sha256Stream) terminates? {
+machine compress_block(
+    st: @mutable Sha256Stream
+)
+    terminates? {
     load_words_4(st, 0);
     compress_loaded_words(st)
 
-    machine load_words_4(st: @mutable Sha256Stream, i: u64)
-    requires i <= 16 terminates? {
+    machine load_words_4(
+        st: @mutable Sha256Stream,
+        i: u64
+    )
+        requires i <= 16
+        terminates? {
         transition i <= 12 {
             true -> {
                 let b: u64 = i * 4;
@@ -202,13 +254,22 @@ machine compress_block(st: @mutable Sha256Stream) terminates? {
     }
 }
 
-machine compress_slice_block(st: @mutable Sha256Stream, block: @[u8])
-requires block.length == 64 terminates? {
+machine compress_slice_block(
+    st: @mutable Sha256Stream,
+    block: @[u8]
+)
+    requires block.length == 64
+    terminates? {
     load_words_4(st, block, 0);
     compress_loaded_words(st)
 
-    machine load_words_4(st: @mutable Sha256Stream, block: @[u8], i: u64)
-    requires block.length == 64 && i <= 16 terminates? {
+    machine load_words_4(
+        st: @mutable Sha256Stream,
+        block: @[u8],
+        i: u64
+    )
+        requires block.length == 64 && i <= 16
+        terminates? {
         transition i <= 12 {
             true -> {
                 let b: u64 = i * 4;
@@ -223,26 +284,37 @@ requires block.length == 64 terminates? {
     }
 }
 
-machine update_bytes(st: @mutable Sha256Stream, data: @[u8]) terminates? {
+machine update_bytes(
+    st: @mutable Sha256Stream,
+    data: @[u8]
+)
+    terminates? {
     match st.total_bytes <= 1000000000000000 && data.length <= 1000000000000000 - st.total_bytes {
-        true -> { st.total_bytes = st.total_bytes + data.length; },
+        true -> {
+            st.total_bytes = st.total_bytes + data.length;
+        },
         false -> {}
     };
     walk(st, data, 0)
 
-    machine walk(st: @mutable Sha256Stream, data: @[u8], i: u64)
-    requires i <= data.length terminates? {
+    machine walk(
+        st: @mutable Sha256Stream,
+        data: @[u8],
+        i: u64
+    )
+        requires i <= data.length
+        terminates? {
         let bl: u64 = st.block_len;
         // Fast path: when no partial block is staged, compress aligned 64-byte chunks directly from `data`.
         transition bl == 0 && data.length - i >= 64 {
             true -> {
-                compress_slice_block(st, @data[i..(i + 64)]);
+                compress_slice_block(st, @data [i..(i + 64)]);
                 walk(st, data, i + 64)
             },
             false -> {
                 transition i < data.length && bl < 64 {
                     true -> {
-                        st.block[bl] = data[i];
+                        st.block[bl] = data [i];
                         let next_bl: u64 = bl + 1;
                         transition next_bl == 64 {
                             true -> {
@@ -263,7 +335,10 @@ machine update_bytes(st: @mutable Sha256Stream, data: @[u8]) terminates? {
     }
 }
 
-machine hex_nibble(v: u8) -> u8 terminates? {
+machine hex_nibble(
+    v: u8
+) -> u8
+    terminates? {
     transition v < 10 {
         true -> (48 + v),
         false -> {
@@ -275,7 +350,11 @@ machine hex_nibble(v: u8) -> u8 terminates? {
     }
 }
 
-machine finalize_hex(st: @mutable Sha256Stream, out_hex: @mutable [u8; 64]) terminates? {
+machine finalize_hex(
+    st: @mutable Sha256Stream,
+    out_hex: @mutable [u8; 64]
+)
+    terminates? {
     let total_bits: u64 = match st.total_bytes <= 1000000000000000 {
         true -> (st.total_bytes * 8),
         false -> 0
@@ -286,8 +365,14 @@ machine finalize_hex(st: @mutable Sha256Stream, out_hex: @mutable [u8; 64]) term
         false -> {}
     }
 
-    machine pad_and_emit(st: @mutable Sha256Stream, bl: u64, total_bits: u64, out_hex: @mutable [u8; 64])
-    requires bl < 64 terminates? {
+    machine pad_and_emit(
+        st: @mutable Sha256Stream,
+        bl: u64,
+        total_bits: u64,
+        out_hex: @mutable [u8; 64]
+    )
+        requires bl < 64
+        terminates? {
         st.block[bl] = 128;
         let next: u64 = bl + 1;
         transition next > 56 {
@@ -304,8 +389,13 @@ machine finalize_hex(st: @mutable Sha256Stream, out_hex: @mutable [u8; 64]) term
         }
     }
 
-    machine zero_range(st: @mutable Sha256Stream, i: u64, end: u64)
-    requires i <= end && end <= 64 terminates? {
+    machine zero_range(
+        st: @mutable Sha256Stream,
+        i: u64,
+        end: u64
+    )
+        requires i <= end && end <= 64
+        terminates? {
         transition i < end {
             true -> {
                 st.block[i] = 0;
@@ -315,7 +405,12 @@ machine finalize_hex(st: @mutable Sha256Stream, out_hex: @mutable [u8; 64]) term
         }
     }
 
-    machine write_len_and_finish(st: @mutable Sha256Stream, total_bits: u64, out_hex: @mutable [u8; 64]) terminates? {
+    machine write_len_and_finish(
+        st: @mutable Sha256Stream,
+        total_bits: u64,
+        out_hex: @mutable [u8; 64]
+    )
+        terminates? {
         st.block[56] = ((total_bits >> 56) & 255) as u8;
         st.block[57] = ((total_bits >> 48) & 255) as u8;
         st.block[58] = ((total_bits >> 40) & 255) as u8;
@@ -328,8 +423,13 @@ machine finalize_hex(st: @mutable Sha256Stream, out_hex: @mutable [u8; 64]) term
         emit_words(st, 0, out_hex)
     }
 
-    machine emit_words(st: @Sha256Stream, i: u64, out_hex: @mutable [u8; 64])
-    requires i <= 8 terminates? {
+    machine emit_words(
+        st: @Sha256Stream,
+        i: u64,
+        out_hex: @mutable [u8; 64]
+    )
+        requires i <= 8
+        terminates? {
         transition i < 8 {
             true -> {
                 let word: u32 = st.h[i] as - |num_policy|::Wrapping;
@@ -351,17 +451,25 @@ machine finalize_hex(st: @mutable Sha256Stream, out_hex: @mutable [u8; 64]) term
 
 // Compute lowercase hex SHA-256 of the file at `path`. Returns `false` if the
 // file cannot be opened or read.
-public machine sha256_file_hex(path: @[u8], out_hex: @mutable [u8; 64]) -> bool
-blocks?
-reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-terminates? {
+public machine sha256_file_hex(
+    path: @[u8],
+    out_hex: @mutable [u8; 64]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates? {
     transition |byte_obs|::no_nul(path) {
         true -> blocks? hash_open(path, out_hex),
         false -> false
     }
 
-    machine hash_open(path: @[u8], out_hex: @mutable [u8; 64]) -> bool
-    requires |byte_obs|::no_nul(path) blocks? terminates? {
+    machine hash_open(
+        path: @[u8],
+        out_hex: @mutable [u8; 64]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
         match opened {
             |fs|::OpenResult::Ok { file } -> {
@@ -371,13 +479,14 @@ terminates? {
                 let ok: bool = blocks? read_loop(file, @mutable st, @mutable chunk);
                 let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
                 match ok {
-                    true -> match closed {
-                        |fs|::UnitResult::Ok -> {
-                            finalize_hex(@mutable st, out_hex);
-                            true
+                    true ->
+                        match closed {
+                            |fs|::UnitResult::Ok -> {
+                                finalize_hex(@mutable st, out_hex);
+                                true
+                            },
+                            _ -> false
                         },
-                        _ -> false
-                    },
                     false -> false
                 }
             },
@@ -385,8 +494,13 @@ terminates? {
         }
     }
 
-    machine read_loop(file: |fs|::File, st: @mutable Sha256Stream, chunk: @mutable [u8; 16384]) -> bool
-    blocks? terminates? {
+    machine read_loop(
+        file: |fs|::File,
+        st: @mutable Sha256Stream,
+        chunk: @mutable [u8; 16384]
+    ) -> bool
+        blocks?
+        terminates? {
         let res: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable chunk[0..READ_CHUNK_CAP], READ_CHUNK_CAP);
         match res {
             |fs|::IoResult::Ok { count } -> {

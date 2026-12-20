@@ -1,11 +1,12 @@
 use configuration/configuration.omg;
 
 public data FrameClock [copy]
-requires ticks >= 0 && ticks < |configuration|::ANIMATION_PERIOD {
+    requires ticks >= 0 && ticks < |configuration|::ANIMATION_PERIOD {
     ticks: i32;
 }
 
-public machine advance_clock(clock: FrameClock) -> FrameClock
-{
+public machine advance_clock(
+    clock: FrameClock
+) -> FrameClock {
     FrameClock { ticks: (clock.ticks + 1) % |configuration|::ANIMATION_PERIOD }
 }

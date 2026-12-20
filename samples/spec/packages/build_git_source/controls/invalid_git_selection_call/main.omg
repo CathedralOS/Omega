@@ -1,3 +1,4 @@
-machine entry() -> i32 {
+machine entry(
+) -> i32 {
     0
 }

@@ -11,34 +11,53 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 12.
 // Expected output contains: result: the GCD, 12 for (48, 36) (the exit code)
 
+data Main {}
 
-data Main {
-}
-
-machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    context: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("euclid_gcd: Euclid's algorithm on (48, 36) via the remainder loop");
     transition {
         _ -> blocks? step(context, 48 as + |numeric_policy|::Wrapping, 36 as + |numeric_policy|::Wrapping)
     }
 
     // Retain the sample's Wrapping arithmetic domain on the explicit operands.
-    machine step(context: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
+    machine step(
+        context: @mutable Main,
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks? {
         transition right == 0 {
             true -> blocks? done(context, left),
             _ -> blocks? reduce(context, left, right)
         }
     }
 
-    machine reduce(context: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping)
-    requires right as - |numeric_policy|::Wrapping != 0
-    terminates? blocks? {
+    machine reduce(
+        context: @mutable Main,
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping
+    )
+        requires right as - |numeric_policy|::Wrapping != 0
+        terminates?
+        blocks? {
         let remainder: i32 in |numeric_policy|::Wrapping = left % right;
         transition {
             _ -> blocks? step(context, right, remainder)
         }
     }
 
-    machine done(context: @mutable Main, result: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
+    machine done(
+        context: @mutable Main,
+        result: i32 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("result: the GCD, 12 for (48, 36) (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         mutable pause: [u8; 256];
@@ -48,7 +67,10 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

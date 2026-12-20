@@ -17,12 +17,12 @@ machine minimum(
     best: u64,
     weight: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition node < 7 {
         true -> visit(tree, skip, node, best, weight),
         _ -> best
     }
+
     machine visit(
         tree: @Tree,
         skip: u64,
@@ -31,8 +31,7 @@ machine minimum(
         weight: u64
     ) -> u64
         requires node < 7
-        terminates?
-    {
+        terminates? {
         let candidate: u64 = tree.weights[node];
         transition node != skip && candidate > 0 && candidate < weight {
             true -> minimum(tree, skip, node + 1, node, candidate),
@@ -46,20 +45,19 @@ machine depth(
     node: u64,
     length: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition node < 6 && length < 3 {
         true -> ascend(tree, node, length),
         _ -> length
     }
+
     machine ascend(
         tree: @Tree,
         node: u64,
         length: u64
     ) -> u64
         requires node < 6 && length < 3
-        terminates?
-    {
+        terminates? {
         transition {
             _ -> depth(tree, tree.parents[node], length + 1)
         }
@@ -70,18 +68,17 @@ public machine construct(
     tree: @mutable Tree,
     book: @mutable Book
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition {
         _ -> merge(tree, book, 4)
     }
+
     machine merge(
         tree: @mutable Tree,
         book: @mutable Book,
         parent: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         let first: u64 = minimum(tree, 7, 0, 7, 69);
         let second: u64 = minimum(tree, first, 0, 7, 69);
         transition first < 7 && second < 7 && parent < 7 {
@@ -89,6 +86,7 @@ public machine construct(
             _ -> false
         }
     }
+
     machine join(
         tree: @mutable Tree,
         book: @mutable Book,
@@ -97,8 +95,7 @@ public machine construct(
         second: u64
     ) -> bool
         requires first < 7 && second < 7 && parent < 7
-        terminates?
-    {
+        terminates? {
         let left: u64 = tree.weights[first];
         let right: u64 = tree.weights[second];
         tree.parents[first] = parent;
@@ -110,6 +107,7 @@ public machine construct(
             _ -> false
         }
     }
+
     machine install(
         tree: @mutable Tree,
         book: @mutable Book,
@@ -117,20 +115,19 @@ public machine construct(
         weight: u64
     ) -> bool
         requires parent < 7
-        terminates?
-    {
+        terminates? {
         tree.weights[parent] = weight;
         transition parent == 6 {
             true -> measure(tree, book),
             _ -> merge(tree, book, parent + 1)
         }
     }
+
     machine measure(
         tree: @mutable Tree,
         book: @mutable Book
     ) -> bool
-        terminates?
-    {
+        terminates? {
         book.lengths[0] = depth(tree, 0, 0);
         book.lengths[1] = depth(tree, 1, 0);
         book.lengths[2] = depth(tree, 2, 0);
@@ -146,24 +143,24 @@ public machine construct(
 public machine canonical(
     book: @mutable Book
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition {
         _ -> assign(book, 1, 0, 0)
     }
+
     machine assign(
         book: @mutable Book,
         width: u64,
         symbol: u64,
         code: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         transition symbol < 4 && code <= 8 {
             true -> visit(book, width, symbol, code),
             _ -> advance(book, width, code)
         }
     }
+
     machine visit(
         book: @mutable Book,
         width: u64,
@@ -171,13 +168,13 @@ public machine canonical(
         code: u64
     ) -> bool
         requires symbol < 4 && code <= 8
-        terminates?
-    {
+        terminates? {
         transition book.lengths[symbol] == width {
             true -> record(book, width, symbol, code),
             _ -> assign(book, width, symbol + 1, code)
         }
     }
+
     machine record(
         book: @mutable Book,
         width: u64,
@@ -185,25 +182,25 @@ public machine canonical(
         code: u64
     ) -> bool
         requires symbol < 4 && code <= 8
-        terminates?
-    {
+        terminates? {
         book.codes[symbol] = code;
         transition {
             _ -> assign(book, width, symbol + 1, code + 1)
         }
     }
+
     machine advance(
         book: @mutable Book,
         width: u64,
         code: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         transition width < 3 && code < 8 {
             true -> assign(book, width + 1, 0, code << 1),
             _ -> complete(width, book, code)
         }
     }
+
     machine complete(
         width: u64,
         book: @mutable Book,

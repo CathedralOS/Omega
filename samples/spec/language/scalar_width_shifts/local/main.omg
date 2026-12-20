@@ -2,22 +2,28 @@
 // Place: local. Both the Wrapping u32 value and bounded shift count are copied into locals.
 // Expected exit: 0
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine shift_round_trip(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |numeric_policy|::Wrapping
-    requires shift < 4
-{
+
+machine shift_round_trip(
+    val: u32 in |numeric_policy|::Wrapping,
+    shift: u32
+) -> u32 in |numeric_policy|::Wrapping
+    requires shift < 4 {
     let v: u32 in |numeric_policy|::Wrapping = val;
     let s: u32 = shift;
     let shifted: u32 in |numeric_policy|::Wrapping = v << s;
     shifted >> s
 }
 
-machine probe(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |numeric_policy|::Wrapping
-    requires shift < 4
-{
+machine probe(
+    val: u32 in |numeric_policy|::Wrapping,
+    shift: u32
+) -> u32 in |numeric_policy|::Wrapping
+    requires shift < 4 {
     shift_round_trip(val, shift)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let val: u32 in |numeric_policy|::Wrapping = 21 as u32 + |numeric_policy|::Wrapping;
     let shift: u32 = 1;
     let recovered: u32 in |numeric_policy|::Wrapping = probe(val, shift);
@@ -26,6 +32,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

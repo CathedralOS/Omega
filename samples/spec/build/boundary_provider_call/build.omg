@@ -1,5 +1,8 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "boundary_provider_call" };
     Build::select_provider::<|app|::Provider, |app|::Actual>(builder, linux_arm64);
     Build::select_provider::<|app|::Provider, |app|::Actual>(builder, windows_arm64);

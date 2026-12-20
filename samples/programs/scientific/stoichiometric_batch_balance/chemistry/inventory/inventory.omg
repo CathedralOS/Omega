@@ -1,16 +1,26 @@
 use chemistry/model/model.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-machine minimum(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
-    transition left < right { true -> left, false -> right }
+machine minimum(
+    left: i64 in |numeric_policy|::Wrapping,
+    right: i64 in |numeric_policy|::Wrapping
+) -> i64 in |numeric_policy|::Wrapping {
+    transition left < right {
+        true -> left,
+        false -> right
+    }
 }
 
 // One integer extent consumes a complete coefficient tuple. Initial product
 // inventory is retained. Compute the entire proposal before committing, so a
 // refused overflow leaves all inventory untouched. Intermediate products are
 // <=8*INT32_MAX; elemental totals <=64*INT32_MAX, both safely within i64.
-machine process(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch)
-requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
+machine process(
+    reaction: @|model|::Reaction,
+    balance: @|model|::Balance,
+    batch: @mutable |model|::Batch
+)
+    requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
     batch.inventory[0] = reaction.stock[0];
     batch.inventory[1] = reaction.stock[1];
     batch.inventory[2] = reaction.stock[2];
@@ -22,26 +32,77 @@ requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
     let second: i64 in |numeric_policy|::Wrapping = reaction.stock[1] / balance.coefficients[1];
     let capacity: i64 in |numeric_policy|::Wrapping = minimum(first, second);
     batch.extent = minimum(capacity, reaction.cap);
-    transition first == capacity { true -> first_limit(reaction, balance, batch, second, capacity), false -> second_limit(reaction, balance, batch, second, capacity) }
-    machine first_limit(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch, second: i64 in |numeric_policy|::Wrapping, capacity: i64 in |numeric_policy|::Wrapping) {
+    transition first == capacity {
+        true -> first_limit(reaction, balance, batch, second, capacity),
+        false -> second_limit(reaction, balance, batch, second, capacity)
+    }
+
+    machine first_limit(
+        reaction: @|model|::Reaction,
+        balance: @|model|::Balance,
+        batch: @mutable |model|::Batch,
+        second: i64 in |numeric_policy|::Wrapping,
+        capacity: i64 in |numeric_policy|::Wrapping
+    ) {
         batch.limiting = 1 as + |numeric_policy|::Wrapping;
-        transition { _ -> second_limit(reaction, balance, batch, second, capacity) }
+        transition {
+            _ -> second_limit(reaction, balance, batch, second, capacity)
+        }
     }
-    machine second_limit(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch, second: i64 in |numeric_policy|::Wrapping, capacity: i64 in |numeric_policy|::Wrapping) {
-        transition second == capacity { true -> add_second(reaction, balance, batch, capacity), false -> cap_limit(reaction, balance, batch, capacity) }
+
+    machine second_limit(
+        reaction: @|model|::Reaction,
+        balance: @|model|::Balance,
+        batch: @mutable |model|::Batch,
+        second: i64 in |numeric_policy|::Wrapping,
+        capacity: i64 in |numeric_policy|::Wrapping
+    ) {
+        transition second == capacity {
+            true -> add_second(reaction, balance, batch, capacity),
+            false -> cap_limit(reaction, balance, batch, capacity)
+        }
     }
-    machine add_second(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch, capacity: i64 in |numeric_policy|::Wrapping) {
+
+    machine add_second(
+        reaction: @|model|::Reaction,
+        balance: @|model|::Balance,
+        batch: @mutable |model|::Batch,
+        capacity: i64 in |numeric_policy|::Wrapping
+    ) {
         batch.limiting = batch.limiting + 2;
-        transition { _ -> cap_limit(reaction, balance, batch, capacity) }
+        transition {
+            _ -> cap_limit(reaction, balance, batch, capacity)
+        }
     }
-    machine cap_limit(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch, capacity: i64 in |numeric_policy|::Wrapping) {
-        transition reaction.cap < capacity { true -> capped(reaction, balance, batch), false -> propose(reaction, balance, batch) }
+
+    machine cap_limit(
+        reaction: @|model|::Reaction,
+        balance: @|model|::Balance,
+        batch: @mutable |model|::Batch,
+        capacity: i64 in |numeric_policy|::Wrapping
+    ) {
+        transition reaction.cap < capacity {
+            true -> capped(reaction, balance, batch),
+            false -> propose(reaction, balance, batch)
+        }
     }
-    machine capped(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch) {
+
+    machine capped(
+        reaction: @|model|::Reaction,
+        balance: @|model|::Balance,
+        batch: @mutable |model|::Batch
+    ) {
         batch.cap_limited = 1 as + |numeric_policy|::Wrapping;
-        transition { _ -> propose(reaction, balance, batch) }
+        transition {
+            _ -> propose(reaction, balance, batch)
+        }
     }
-    machine propose(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch) {
+
+    machine propose(
+        reaction: @|model|::Reaction,
+        balance: @|model|::Balance,
+        batch: @mutable |model|::Batch
+    ) {
         let third: i64 in |numeric_policy|::Wrapping = reaction.stock[2] + batch.extent * balance.coefficients[2];
         let fourth: i64 in |numeric_policy|::Wrapping = reaction.stock[3] + batch.extent * balance.coefficients[3];
         transition third <= 2147483647 && fourth <= 2147483647 {
@@ -49,11 +110,23 @@ requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
             false -> overflow(batch)
         }
     }
-    machine commit(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch, third: i64 in |numeric_policy|::Wrapping, fourth: i64 in |numeric_policy|::Wrapping) {
+
+    machine commit(
+        reaction: @|model|::Reaction,
+        balance: @|model|::Balance,
+        batch: @mutable |model|::Batch,
+        third: i64 in |numeric_policy|::Wrapping,
+        fourth: i64 in |numeric_policy|::Wrapping
+    ) {
         batch.inventory[0] = reaction.stock[0] - batch.extent * balance.coefficients[0];
         batch.inventory[1] = reaction.stock[1] - batch.extent * balance.coefficients[1];
         batch.inventory[2] = third;
         batch.inventory[3] = fourth;
     }
-    machine overflow(batch: @mutable |model|::Batch) { batch.overflow = true; }
+
+    machine overflow(
+        batch: @mutable |model|::Batch
+    ) {
+        batch.overflow = true;
+    }
 }

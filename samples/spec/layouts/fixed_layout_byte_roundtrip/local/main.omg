@@ -3,32 +3,63 @@
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/option.omg;
 
-data Payload [copy] requires self.second >= 42u64 {
+data Payload [copy]
+    requires self.second >= 42u64 {
     first: u8;
     second: u64;
     last: u16;
 }
 Spread satisfies |layout|::Layout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
-        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 32 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 40, size_is_dynamic: false, align: 8 }
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 16 }
+        };
+        entries[2] = |layout|::FieldEntry {
+            key: schema.fields[2].key,
+            representation: |layout|::FieldPlan::At { offset: 32 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 3,
+            size_fixed: 40,
+            size_is_dynamic: false,
+            align: 8
+        }
     }
 }
-data Decoded<'backing> { value: @'backing |layout|::LayoutStorage<Payload, Spread>; }
+data Decoded<'backing> {
+    value: @'backing |layout|::LayoutStorage<Payload, Spread>;
+}
 
-machine initialize(backing: @mutable [u64; 7]) {
+machine initialize(
+    backing: @mutable [u64; 7]
+) {
     let view: @mutable |layout|::LayoutStorage<Payload, Spread> = @mutable backing[1..6] as @mutable |layout|::LayoutStorage<Payload, Spread>;
     view.first = 23u8;
     view.second = 42u64;
     view.last = 9u16;
 }
-machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
+
+machine copy_bytes(
+    source: @[u8; 40],
+    destination: @mutable [u8; 40]
+) {
     $destination = $source;
 }
-machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> {
+
+machine decode<'backing>(
+    backing: @'backing mutable [u64; 7]
+) -> |option|::Optional<Decoded<'backing>> {
     let view: @'backing mutable |layout|::LayoutStorage<Payload, Spread> = @mutable backing[1..6] as @mutable |layout|::LayoutStorage<Payload, Spread>;
     // The scalar field itself admits every bit pattern. Its comparison must
     // establish the whole payload predicate before a valid view can escape.
@@ -37,21 +68,29 @@ machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optio
         false -> |option|::Optional::None
     }
 }
-machine consume(value: @|layout|::LayoutStorage<Payload, Spread>) -> u64 {
+
+machine consume(
+    value: @|layout|::LayoutStorage<Payload, Spread>
+) -> u64 {
     let difference: u64 = value.second - 42u64;
     transition value.first == 23u8 && value.last == 9u16 && difference == 0u64 {
         true -> 1u64,
         false -> 0u64
     }
 }
-machine observe_payload<'backing>(backing: @'backing mutable [u64; 7]) -> u64 {
+
+machine observe_payload<'backing>(
+    backing: @'backing mutable [u64; 7]
+) -> u64 {
     let saved: |option|::Optional<Decoded<'backing>> = decode(backing);
     match saved {
         |option|::Optional::Some { value as decoded } -> consume(decoded.value),
         |option|::Optional::None -> 0u64
     }
 }
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     // Every word, including both padding regions, is initialized. Only the
     // five interior words belong to the representation footprint.
     mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
@@ -65,6 +104,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

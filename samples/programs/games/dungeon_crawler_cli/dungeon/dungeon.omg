@@ -33,7 +33,9 @@ data Dungeon {
     enemy_defeated: bool;
 }
 
-machine dungeon_enter_room(cell: |map|::CellId) {
+machine dungeon_enter_room(
+    cell: |map|::CellId
+) {
     // Discovery is currently presentation-only for the generated sample. Avoid
     // dynamic room lookup here until slice-returned mutable references are solid.
 }
@@ -43,8 +45,7 @@ machine dungeon_use_event(
     cell: |map|::CellId,
     line: @mutable |buffer|::TextBuffer
 )
-terminates?
-{
+    terminates? {
     transition cell {
         |map|::CellId::R02 -> try_take_treasure(dungeon, line),
         |map|::CellId::R04 -> try_use_fountain(dungeon, line),
@@ -55,7 +56,8 @@ terminates?
     machine try_take_treasure(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
+    )
+        terminates? {
         transition dungeon.treasure_taken {
             false -> take_treasure(dungeon, line),
             true -> no_usable_event(line)
@@ -65,7 +67,8 @@ terminates?
     machine take_treasure(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
+    )
+        terminates? {
         dungeon.player.inventory.gold = dungeon.player.inventory.gold + 24;
         dungeon.treasure_taken = true;
         |buffer|::text_buffer_set(line, "You take the treasure." as + |buffer|::Ascii);
@@ -74,7 +77,8 @@ terminates?
     machine try_use_fountain(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
+    )
+        terminates? {
         transition dungeon.fountain_used {
             false -> use_fountain(dungeon, line),
             true -> no_usable_event(line)
@@ -84,8 +88,12 @@ terminates?
     machine use_fountain(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
-        dungeon.player.health = |math|::min_i32(dungeon.player.max_health as - |numeric_policy|::Wrapping, (dungeon.player.health + 12) as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
+    )
+        terminates? {
+        dungeon.player.health = |math|::min_i32(
+            dungeon.player.max_health as - |numeric_policy|::Wrapping,
+            (dungeon.player.health + 12) as - |numeric_policy|::Wrapping
+        ) as + |numeric_policy|::Wrapping;
         dungeon.fountain_used = true;
         |buffer|::text_buffer_set(line, "The fountain heals your wounds." as + |buffer|::Ascii);
     }
@@ -93,7 +101,8 @@ terminates?
     machine try_take_gold(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
+    )
+        terminates? {
         transition dungeon.gold_taken {
             false -> take_gold(dungeon, line),
             true -> no_usable_event(line)
@@ -103,13 +112,17 @@ terminates?
     machine take_gold(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
+    )
+        terminates? {
         dungeon.player.inventory.gold = dungeon.player.inventory.gold + 6;
         dungeon.gold_taken = true;
         |buffer|::text_buffer_set(line, "You collect the loose gold." as + |buffer|::Ascii);
     }
 
-    machine no_usable_event(line: @mutable |buffer|::TextBuffer) terminates? {
+    machine no_usable_event(
+        line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(line, "There is nothing here to use." as + |buffer|::Ascii);
     }
 }
@@ -119,8 +132,7 @@ machine dungeon_fight(
     cell: |map|::CellId,
     line: @mutable |buffer|::TextBuffer
 )
-terminates?
-{
+    terminates? {
     transition cell {
         |map|::CellId::R03 -> try_defeat_enemy(dungeon, line),
         _ -> no_enemy(line)
@@ -129,7 +141,8 @@ terminates?
     machine try_defeat_enemy(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
+    )
+        terminates? {
         transition dungeon.enemy_defeated {
             false -> defeat_enemy(dungeon, line),
             true -> no_enemy(line)
@@ -139,19 +152,25 @@ terminates?
     machine defeat_enemy(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
-    ) terminates? {
+    )
+        terminates? {
         dungeon.player.inventory.gold = dungeon.player.inventory.gold + 6;
         dungeon.player.xp = dungeon.player.xp + 5;
         dungeon.enemy_defeated = true;
         |buffer|::text_buffer_set(line, "The enemy collapses. You find a little gold." as + |buffer|::Ascii);
     }
 
-    machine no_enemy(line: @mutable |buffer|::TextBuffer) terminates? {
+    machine no_enemy(
+        line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(line, "There is no enemy here." as + |buffer|::Ascii);
     }
 }
 
-machine move(dungeon: @mutable Dungeon) {
+machine move(
+    dungeon: @mutable Dungeon
+) {
     dungeon.current_cell = dungeon.navigation.destination;
 }
 
@@ -162,11 +181,15 @@ machine move_to(
     dungeon.current_cell = destination;
 }
 
-machine current_room_index(dungeon: @mutable Dungeon) -> u64 {
+machine current_room_index(
+    dungeon: @mutable Dungeon
+) -> u64 {
     room_index(dungeon.current_cell)
 }
 
-machine can_travel_to(destination: |map|::CellId) -> bool {
+machine can_travel_to(
+    destination: |map|::CellId
+) -> bool {
     transition {
         destination == |map|::CellId::Empty -> false,
         _ -> true
@@ -184,21 +207,26 @@ machine evaluate_travel_block(
     }
 }
 
-machine gated_enemy_travel(current_room: |rooms|::Room,
-    destination_room: |rooms|::Room) -> bool {
+machine gated_enemy_travel(
+    current_room: |rooms|::Room,
+    destination_room: |rooms|::Room
+) -> bool {
     transition {
         _ -> (destination_room.depth <= current_room.depth)
     }
 }
 
-machine dungeon_game_over(dungeon: @mutable Dungeon) {
+machine dungeon_game_over(
+    dungeon: @mutable Dungeon
+) {
     dungeon.mode = |map|::GameMode::GameOver;
 }
 
 machine dungeon_initialize(
     dungeon: @mutable Dungeon,
     seed: u64 in |numeric_policy|::Wrapping
-) terminates? {
+)
+    terminates? {
     |player|::create(@mutable dungeon.player_system, "Wanderer" as + |buffer|::Ascii, @mutable dungeon.player);
     |random|::seed(seed, @mutable dungeon.random);
     |dungeon_generator|::generate(@mutable dungeon.generator, seed, @mutable dungeon.level);
@@ -210,7 +238,9 @@ machine dungeon_initialize(
     dungeon.enemy_defeated = false;
 }
 
-machine room_index(cell: |map|::CellId) -> u64 {
+machine room_index(
+    cell: |map|::CellId
+) -> u64 {
     transition {
         cell == |map|::CellId::R00 -> 0,
         cell == |map|::CellId::R01 -> 1,

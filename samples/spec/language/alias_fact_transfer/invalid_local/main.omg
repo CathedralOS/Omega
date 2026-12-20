@@ -4,21 +4,21 @@ data Player [copy] {
     health: i32;
 }
 
-domain Player::Alive
-requires
-    self.health > 0;
+domain Player::Alive requires self.health > 0;
 
 data Main {
     player: Player;
 }
 
-machine inspect(player: Player)
-requires
-    player in Player::Alive
-{
+machine inspect(
+    player: Player
+)
+    requires player in Player::Alive {
 }
 
-machine observe_player(main: @mutable Main) {
+machine observe_player(
+    main: @mutable Main
+) {
     mutable copy: Player = main.player;
     inspect(copy);
 }

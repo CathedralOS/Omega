@@ -28,8 +28,7 @@ machine receiver(
     events: @mutable Events,
     entity: u64
 ) -> @mutable Receiver
-    requires entity < 4
-{
+    requires entity < 4 {
     @mutable events.receivers[entity]
 }
 
@@ -38,8 +37,7 @@ machine strike(
     entity: u64,
     heavy: bool
 )
-    requires entity < 4
-{
+    requires entity < 4 {
     let target: @mutable Receiver = receiver(events, entity);
     let channel: @mutable Channel = match heavy {
         true -> @mutable target.heavy,
@@ -70,8 +68,7 @@ machine act(
 )
     terminates?
     requires entity < 4
-    requires enemy < 4
-{
+    requires enemy < 4 {
     let cell: u64 = before.position[entity];
     let goal: u64 = before.position[enemy];
     world.velocity[entity] = 0;
@@ -83,22 +80,23 @@ machine act(
         before.ai_state[entity] == WINDUP -> attack(world, events, entity, enemy),
         _ -> prepare(world, entity)
     }
+
     machine ready(
         world: @mutable World,
         entity: u64
     )
-        requires entity < 4
-    {
+        requires entity < 4 {
         world.ai_state[entity] = CHASE;
     }
+
     machine prepare(
         world: @mutable World,
         entity: u64
     )
-        requires entity < 4
-    {
+        requires entity < 4 {
         world.ai_state[entity] = WINDUP;
     }
+
     machine attack(
         world: @mutable World,
         events: @mutable Events,
@@ -106,11 +104,11 @@ machine act(
         enemy: u64
     )
         requires entity < 4
-        requires enemy < 4
-    {
+        requires enemy < 4 {
         strike(events, enemy, entity % 2 == 0);
         world.ai_state[entity] = RECOVER;
     }
+
     machine pursue(
         world: @mutable World,
         before: @World,
@@ -122,8 +120,7 @@ machine act(
         terminates?
         requires entity < 4
         requires cell < 30
-        requires goal < 30
-    {
+        requires goal < 30 {
         let next_cell: u64 = match opening {
             true -> goal,
             false -> |path|::waypoint(cell, goal)
@@ -154,8 +151,7 @@ public machine tick(
     before: World,
     opening: bool
 )
-    terminates?
-{
+    terminates? {
     mutable events: Events;
     act(world, @before, @mutable events, 0, 1, opening);
     act(world, @before, @mutable events, 1, 0, opening);
@@ -164,26 +160,26 @@ public machine tick(
     transition {
         _ -> apply(world, @events, 0)
     }
+
     machine apply(
         world: @mutable World,
         events: @Events,
         entity: u64
     )
-        terminates?
-    {
+        terminates? {
         transition entity < 4 {
             true -> resolve(world, events, entity),
             false -> {}
         }
     }
+
     machine resolve(
         world: @mutable World,
         events: @Events,
         entity: u64
     )
         terminates?
-        requires entity < 4
-    {
+        requires entity < 4 {
         let target: @Receiver = @events.receivers[entity];
         let damage: u64 = match target.heavy.damage[2] == 1 {
             true -> target.heavy.damage[1],
@@ -195,6 +191,7 @@ public machine tick(
             false -> fall(world, events, entity)
         }
     }
+
     machine survive(
         world: @mutable World,
         events: @Events,
@@ -202,21 +199,20 @@ public machine tick(
         remaining: u64
     )
         terminates?
-        requires entity < 4
-    {
+        requires entity < 4 {
         world.health[entity] = remaining;
         transition {
             _ -> apply(world, events, entity + 1)
         }
     }
+
     machine fall(
         world: @mutable World,
         events: @Events,
         entity: u64
     )
         terminates?
-        requires entity < 4
-    {
+        requires entity < 4 {
         world.health[entity] = 0;
         world.ai_state[entity] = DOWN;
         transition {

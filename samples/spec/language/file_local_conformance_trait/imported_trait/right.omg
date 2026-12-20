@@ -9,6 +9,7 @@ Choice satisfies |terms|::LocalValue {
         23u64
     }
 }
+
 public machine read(
 ) -> u64 {
     Choice::external()

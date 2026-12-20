@@ -1,5 +1,8 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "checked_asm_countdown_target_body" };
     Build::select_provider::<|app|::Countdown, |app|::X86Countdown>(builder, linux_x86_64);
     Build::select_provider::<|app|::Countdown, |app|::X86Countdown>(builder, windows_x86_64);

@@ -33,10 +33,16 @@ data Signature {
 }
 
 // One elemental row borrowed from the reaction that owns it.
-data Held<'row> { row: @'row [i64 in |numeric_policy|::Wrapping; 4]; }
-data HeldWindow<'row> { values: @'row [i64 in |numeric_policy|::Wrapping]; }
+data Held<'row> {
+    row: @'row [i64 in |numeric_policy|::Wrapping; 4];
+}
+data HeldWindow<'row> {
+    values: @'row [i64 in |numeric_policy|::Wrapping];
+}
 
-machine element_total(atoms: @[i64 in |numeric_policy|::Wrapping; 4], inventory: @[i64 in |numeric_policy|::Wrapping; 4]) -> i64 in |numeric_policy|::Wrapping {
-    atoms[0] * inventory[0] + atoms[1] * inventory[1]
-        + atoms[2] * inventory[2] + atoms[3] * inventory[3]
+machine element_total(
+    atoms: @[i64 in |numeric_policy|::Wrapping; 4],
+    inventory: @[i64 in |numeric_policy|::Wrapping; 4]
+) -> i64 in |numeric_policy|::Wrapping {
+    atoms[0] * inventory[0] + atoms[1] * inventory[1] + atoms[2] * inventory[2] + atoms[3] * inventory[3]
 }

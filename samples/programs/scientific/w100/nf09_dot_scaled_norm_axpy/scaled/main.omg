@@ -4,7 +4,9 @@ use {omega}/language/core/math/linear_algebra.omg;
 
 // Dynamic-range stress. Frozen before execution: relative tolerance 1e-14;
 // norm(3e200,-4e200)=5e200, norm(3e-200,4e-200)=5e-200.
-machine main() terminates? crashes? Trap {
+machine main()
+    terminates?
+    crashes? Trap {
     let large: [f64; 2] = [3.0e200, -4.0e200];
     let small: [f64; 2] = [3.0e-200, 4.0e-200];
     let zero: [f64; 2] = [0.0, -0.0];
@@ -25,14 +27,17 @@ machine main() terminates? crashes? Trap {
     let overflow: bool = |linear_algebra|::try_axpy_f64(1.0e200, @late_overflow[..], @mutable untouched[..]);
     mutable sentinel: f64 = 77.0;
     let dot_overflow: bool = |linear_algebra|::try_dot_f64(@large[..], @large[..], @mutable sentinel);
-    transition large_ok && small_ok && zero_ok && zero_norm == 0.0
-        && large_error <= 1.0e-14 && small_error <= 1.0e-14
-        && naive_large > 1.0e300 && naive_small == 0.0
-        && overflow == false && untouched[0] == 8.0 && untouched[1] == 9.0
-        && dot_overflow == false && sentinel == 77.0 {
+    transition large_ok && small_ok && zero_ok && zero_norm == 0.0 && large_error <= 1.0e-14 && small_error <= 1.0e-14 && naive_large > 1.0e300
+            && naive_small == 0.0 && overflow == false && untouched[0] == 8.0 && untouched[1] == 9.0 && dot_overflow == false && sentinel == 77.0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes? Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes? Trap {
+        crash Trap;
+    }
 }

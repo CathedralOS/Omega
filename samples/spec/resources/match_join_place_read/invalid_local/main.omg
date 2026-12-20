@@ -2,21 +2,26 @@
 // Place: local.
 // The twin requires the other field.
 
-data Pair { kept: i64; other: i64; }
+data Pair {
+    kept: i64;
+    other: i64;
+}
 
-machine choose() -> bool
-ensures result == true
-{
+machine choose(
+) -> bool
+    ensures result == true {
     true
 }
 
-machine read_field(place: @Pair) -> i64
-requires place.other == 17
-{
+machine read_field(
+    place: @Pair
+) -> i64
+    requires place.other == 17 {
     place.other
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let chosen: Pair = Pair { kept: 17, other: 5 };
     let spare: Pair = Pair { kept: 0, other: 8 };
     let joined: @Pair = match choose() {
@@ -29,6 +34,11 @@ machine main() crashes? Trap {
         false -> wrong()
     }
 
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

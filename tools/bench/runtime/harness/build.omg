@@ -1,5 +1,7 @@
 // Build manifest for the `bench_runtime_harness` support package shared by runtime and pillar benchmarks.
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "bench_runtime_harness" };
 }

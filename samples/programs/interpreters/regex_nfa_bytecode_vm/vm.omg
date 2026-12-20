@@ -31,26 +31,25 @@ machine enqueue(
     list: @mutable List,
     thread: Thread
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let index: u64 = list.count;
     transition index < 64 {
         true -> push(list, thread, index),
         _ -> full()
     }
+
     machine push(
         list: @mutable List,
         thread: Thread,
         index: u64
     )
-        requires index < 64
-    {
+        requires index < 64 {
         list.threads[index] = thread;
         list.count = index + 1;
     }
+
     machine full()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -65,17 +64,17 @@ machine expand(
     captures: Captures
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition address < 64 {
         true -> visit(program, list, address, position, captures),
         _ -> invalid()
     }
+
     machine invalid()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
+
     machine visit(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -85,15 +84,16 @@ machine expand(
     )
         requires address < 64
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition list.seen[address] {
             true -> resume(program, list, position),
             _ -> decode(program, list, address, position, captures)
         }
     }
+
     machine done() {
     }
+
     machine decode(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -103,8 +103,7 @@ machine expand(
     )
         requires address < 64
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         list.seen[address] = true;
         let offset: u64 = address * 3;
         let opcode: u8 = program.bytes[offset];
@@ -120,6 +119,7 @@ machine expand(
             _ -> invalid()
         }
     }
+
     machine queue(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -127,13 +127,13 @@ machine expand(
         thread: Thread
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         enqueue(list, thread);
         transition {
             _ -> resume(program, list, position)
         }
     }
+
     machine accept(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -141,14 +141,14 @@ machine expand(
         captures: Captures
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         list.winner = captures;
         list.winner.matched = true;
         transition {
             _ -> resume(program, list, position)
         }
     }
+
     machine split(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -158,14 +158,14 @@ machine expand(
         captures: Captures
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let depth: u64 = list.depth;
         transition depth < 64 {
             true -> defer_branch(program, list, first, second, position, captures, depth),
             _ -> invalid()
         }
     }
+
     machine defer_branch(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -177,28 +177,28 @@ machine expand(
     )
         requires depth < 64
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         list.pending[depth] = Thread { literal: 0, target: second, captures: captures };
         list.depth = depth + 1;
         transition {
             _ -> expand(program, list, first, position, captures)
         }
     }
+
     machine resume(
         program: @|bytecode|::Program,
         list: @mutable List,
         position: u64
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let depth: u64 = list.depth;
         transition depth > 0 && depth <= 64 {
             true -> pop(program, list, position, depth - 1),
             _ -> done()
         }
     }
+
     machine pop(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -207,14 +207,14 @@ machine expand(
     )
         requires index < 64
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let thread: Thread = list.pending[index];
         list.depth = index;
         transition {
             _ -> expand(program, list, thread.target, position, thread.captures)
         }
     }
+
     machine save(
         program: @|bytecode|::Program,
         list: @mutable List,
@@ -225,8 +225,7 @@ machine expand(
         closing: bool
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable updated: Captures = captures;
         record(@mutable updated, number, position, closing);
         transition {
@@ -245,6 +244,7 @@ machine record(
         true -> update(@mutable captures.first, position, closing),
         _ -> update(@mutable captures.second, position, closing)
     }
+
     machine update(
         span: @mutable Span,
         position: u64,
@@ -255,12 +255,14 @@ machine record(
             _ -> begin(span, position)
         }
     }
+
     machine begin(
         span: @mutable Span,
         position: u64
     ) {
         span.start = position;
     }
+
     machine finish(
         span: @mutable Span,
         position: u64
@@ -280,12 +282,12 @@ machine step(
     index: u64
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < current.count && index < 64 {
         true -> consume(program, current, next, byte, position, index),
         _ -> done()
     }
+
     machine consume(
         program: @|bytecode|::Program,
         current: @List,
@@ -296,14 +298,14 @@ machine step(
     )
         requires index < 64
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let thread: Thread = current.threads[index];
         advance(program, next, thread, byte, position);
         transition {
             _ -> step(program, current, next, byte, position, index + 1)
         }
     }
+
     machine advance(
         program: @|bytecode|::Program,
         next: @mutable List,
@@ -312,13 +314,13 @@ machine step(
         position: u64
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition thread.literal == byte {
             true -> expand(program, next, thread.target, position, thread.captures),
             _ -> done()
         }
     }
+
     machine done() {
     }
 }
@@ -346,8 +348,7 @@ public machine run(
     input: @[u8]
 ) -> Captures
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: Buffers;
     mutable empty: Captures;
     expand(program, @mutable buffers.even, entry, 0, empty);
@@ -362,12 +363,12 @@ machine scan(
     even: bool
 ) -> Captures
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition position < input.length {
         true -> consume(program, buffers, input, position, even),
         _ -> result(buffers, even)
     }
+
     machine result(
         buffers: @Buffers,
         even: bool
@@ -377,6 +378,7 @@ machine scan(
             _ -> (buffers.odd.winner)
         }
     }
+
     machine consume(
         program: @|bytecode|::Program,
         buffers: @mutable Buffers,
@@ -386,13 +388,13 @@ machine scan(
     ) -> Captures
         requires position < input.length
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         advance(program, buffers, input[position], position + 1, even);
         transition {
             _ -> scan(program, buffers, input, position + 1, !even)
         }
     }
+
     machine advance(
         program: @|bytecode|::Program,
         buffers: @mutable Buffers,
@@ -401,13 +403,13 @@ machine scan(
         even: bool
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition even {
             true -> transfer(program, @buffers.even, @mutable buffers.odd, byte, position),
             _ -> transfer(program, @buffers.odd, @mutable buffers.even, byte, position)
         }
     }
+
     machine transfer(
         program: @|bytecode|::Program,
         current: @List,
@@ -416,8 +418,7 @@ machine scan(
         position: u64
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         reset(next);
         step(program, current, next, byte, position, 0);
     }

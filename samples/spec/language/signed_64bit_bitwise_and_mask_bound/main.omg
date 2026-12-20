@@ -2,30 +2,40 @@
 // Place: (root). Direct 64-bit signed bitwise AND and interval discharge.
 // Expected exit: 0
 
-machine verify_masked(masked: i64) -> i64
-requires masked >= 40 && masked <= 63
-{
+machine verify_masked(
+    masked: i64
+) -> i64
+    requires masked >= 40 && masked <= 63 {
     let headroom: i64 = 63i64 - masked;
     let margin: i64 = masked - 40i64;
     headroom + margin
 }
 
-machine bitwise_and_root(raw: i64) -> i64
-requires raw >= 112 && raw <= 127
-{
+machine bitwise_and_root(
+    raw: i64
+) -> i64
+    requires raw >= 112 && raw <= 127 {
     let masked: i64 = raw & 63i64;
     verify_masked(masked)
 }
 
-machine probe() -> i64 {
+machine probe(
+) -> i64 {
     bitwise_and_root(116i64)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 23 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

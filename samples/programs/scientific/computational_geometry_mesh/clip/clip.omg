@@ -7,6 +7,7 @@ data Plane [copy] {
     lower: bool;
     boundary: i64 in |numeric_policy|::Wrapping;
 }
+
 machine distance(
     plane: Plane,
     vertex: |geometry|::Point
@@ -18,6 +19,7 @@ machine distance(
         _ -> plane.boundary - vertex.north
     }
 }
+
 // Only strict crossings need a new vertex. Endpoints on the line are
 // emitted once by the ordinary inside case. Reject off-grid intersections.
 machine crossing(
@@ -34,6 +36,7 @@ machine crossing(
         (start_distance > 0 && end_distance < 0) || (start_distance < 0 && end_distance > 0) -> divide(output, previous, horizontal, vertical, denominator),
         _ -> true
     }
+
     machine divide(
         output: @mutable |geometry|::Polygon,
         previous: |geometry|::Point,
@@ -46,6 +49,7 @@ machine crossing(
             false -> false
         }
     }
+
     machine exact(
         output: @mutable |geometry|::Polygon,
         previous: |geometry|::Point,
@@ -53,8 +57,7 @@ machine crossing(
         vertical: i64 in |numeric_policy|::Wrapping,
         denominator: i64 in |numeric_policy|::Wrapping
     ) -> bool
-        requires denominator != 0
-    {
+        requires denominator != 0 {
         transition horizontal % denominator == 0 && vertical % denominator == 0 {
             true ->
                 |geometry|::append(output, |geometry|::Point { east: previous.east + horizontal / denominator, north: previous.north + vertical / denominator }),
@@ -62,13 +65,13 @@ machine crossing(
         }
     }
 }
+
 machine cut(
     subject: @|geometry|::Polygon,
     output: @mutable |geometry|::Polygon,
     plane: Plane
 ) -> bool
-    terminates?
-{
+    terminates? {
     output.count = 0;
     let count: u64 = subject.count;
     transition {
@@ -76,6 +79,7 @@ machine cut(
         count > 0 && count <= 20 -> edge(subject, output, plane, subject.vertices[count - 1], 0),
         _ -> false
     }
+
     machine edge(
         subject: @|geometry|::Polygon,
         output: @mutable |geometry|::Polygon,
@@ -83,14 +87,14 @@ machine cut(
         previous: |geometry|::Point,
         index: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         transition {
             index == subject.count -> true,
             index < 20 -> visit(subject, output, plane, previous, index, subject.vertices[index]),
             _ -> false
         }
     }
+
     machine visit(
         subject: @|geometry|::Polygon,
         output: @mutable |geometry|::Polygon,
@@ -100,8 +104,7 @@ machine cut(
         current: |geometry|::Point
     ) -> bool
         terminates?
-        requires index < 20
-    {
+        requires index < 20 {
         let retained: i64 in |numeric_policy|::Wrapping = distance(plane, current);
         let success: bool = crossing(output, previous, current, distance(plane, previous), retained);
         transition {
@@ -110,6 +113,7 @@ machine cut(
             _ -> emit(subject, output, plane, current, index)
         }
     }
+
     machine emit(
         subject: @|geometry|::Polygon,
         output: @mutable |geometry|::Polygon,
@@ -118,22 +122,21 @@ machine cut(
         index: u64
     ) -> bool
         terminates?
-        requires index < 20
-    {
+        requires index < 20 {
         transition |geometry|::append(output, current) {
             true -> edge(subject, output, plane, current, index + 1),
             false -> false
         }
     }
 }
+
 public machine rectangle(
     subject: @|geometry|::Polygon,
     output: @mutable |geometry|::Polygon,
     minimum: |geometry|::Point,
     maximum: |geometry|::Point
 ) -> bool
-    terminates?
-{
+    terminates? {
     mutable scratch: |geometry|::Polygon;
     let west: bool = cut(subject, @mutable scratch, Plane { vertical: true, lower: true, boundary: minimum.east });
     let east: bool = cut(@scratch, output, Plane { vertical: true, lower: false, boundary: maximum.east });

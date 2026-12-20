@@ -6,8 +6,7 @@ use tile.omg;
 // Expected exit: 0.
 machine entry_start()
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     // Six premultiplied RGBA scanlines include the one-pixel halo.
     let row_0: [u8; 24] = [
         0,
@@ -188,7 +187,6 @@ machine digit(
     value: u32
 )
     requires value < 10
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((value as i32) + 48);
 }

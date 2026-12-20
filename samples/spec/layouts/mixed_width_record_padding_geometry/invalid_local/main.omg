@@ -6,7 +6,8 @@ data Padded {
     value: u64;
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let s: u64 = size_of::<Padded>();
     let a: u64 = align_of::<Padded>();
     let local_size: u64 = s;
@@ -16,6 +17,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

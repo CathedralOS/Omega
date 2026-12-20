@@ -2,228 +2,609 @@ use domain/math/math.omg;
 use {omega}/language/core/math/nat.omg;
 
 public data Study {
-    groups: [i32; 6]; counts: [f64; 48]; factors: [f64; 6];
-    ratios: [f64; 8]; eligible: u64;
-    dispersion: [f64; 8]; mean_a: [f64; 8]; mean_b: [f64; 8];
-    base: [f64; 8]; fold: [f64; 8]; error: [f64; 8];
-    likelihood: [f64; 8]; p: [f64; 8]; q: [f64; 8]; reason: [i32; 8];
+    groups: [i32; 6];
+    counts: [f64; 48];
+    factors: [f64; 6];
+    ratios: [f64; 8];
+    eligible: u64;
+    dispersion: [f64; 8];
+    mean_a: [f64; 8];
+    mean_b: [f64; 8];
+    base: [f64; 8];
+    fold: [f64; 8];
+    error: [f64; 8];
+    likelihood: [f64; 8];
+    p: [f64; 8];
+    q: [f64; 8];
+    reason: [i32; 8];
 }
 
 // Arrays use explicit guards at each dynamic access. Gene-major storage.
-public machine count(study: @Study, gene: u64, sample: u64) -> f64 {
+public machine count(
+    study: @Study,
+    gene: u64,
+    sample: u64
+) -> f64 {
     transition gene < 8 && sample < 6 {
         true -> read(study, gene, sample),
         false -> 0.0
     }
-    machine read(study: @Study, gene: u64, sample: u64) -> f64 requires gene < 8 && sample < 6 {
+
+    machine read(
+        study: @Study,
+        gene: u64,
+        sample: u64
+    ) -> f64
+        requires gene < 8 && sample < 6 {
         study.counts[gene * 6 + sample]
     }
 }
-machine group(study: @Study, sample: u64) -> i32 {
+
+machine group(
+    study: @Study,
+    sample: u64
+) -> i32 {
     transition sample < 6 {
- true -> read(study, sample),
- false -> 0 }
-    machine read(study: @Study, sample: u64) -> i32 requires sample < 6 { study.groups[sample] }
-}
-public machine factor(study: @Study, sample: u64) -> f64 {
-    transition sample < 6 {
- true -> read(study, sample),
- false -> 1.0 }
-    machine read(study: @Study, sample: u64) -> f64 requires sample < 6 { study.factors[sample] }
-}
-machine geometric(study: @Study, gene: u64) -> f64 {
-    transition { _ -> scan(study, gene, 0, 0.0) }
-    machine scan(study: @Study, gene: u64, sample: u64, sum: f64) -> f64 requires sample <= 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition sample < 6 {
- true -> value(study, gene, sample, sum),
- false -> |math|::exponential(sum / 6.0) }
+        true -> read(study, sample),
+        false -> 0
     }
-    machine value(study: @Study, gene: u64, sample: u64, sum: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+
+    machine read(
+        study: @Study,
+        sample: u64
+    ) -> i32
+        requires sample < 6 {
+        study.groups[sample]
+    }
+}
+
+public machine factor(
+    study: @Study,
+    sample: u64
+) -> f64 {
+    transition sample < 6 {
+        true -> read(study, sample),
+        false -> 1.0
+    }
+
+    machine read(
+        study: @Study,
+        sample: u64
+    ) -> f64
+        requires sample < 6 {
+        study.factors[sample]
+    }
+}
+
+machine geometric(
+    study: @Study,
+    gene: u64
+) -> f64 {
+    transition {
+        _ -> scan(study, gene, 0, 0.0)
+    }
+
+    machine scan(
+        study: @Study,
+        gene: u64,
+        sample: u64,
+        sum: f64
+    ) -> f64
+        requires sample <= 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+        transition sample < 6 {
+            true -> value(study, gene, sample, sum),
+            false -> |math|::exponential(sum / 6.0)
+        }
+    }
+
+    machine value(
+        study: @Study,
+        gene: u64,
+        sample: u64,
+        sum: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         let value: f64 = count(study, gene, sample);
         transition value > 0.0 {
- true -> scan(study, gene, sample + 1, sum + |math|::logarithm(value)),
- false -> 0.0 }
+            true -> scan(study, gene, sample + 1, sum + |math|::logarithm(value)),
+            false -> 0.0
+        }
     }
 }
-public machine normalize(study: @mutable Study) -> bool {
-    transition { _ -> sample(study, 0) }
-    machine sample(study: @mutable Study, index: u64) -> bool
-    requires index <= 6 terminates by index -> |nat|::Nat::IncreasingTo(6) {
+
+public machine normalize(
+    study: @mutable Study
+) -> bool {
+    transition {
+        _ -> sample(study, 0)
+    }
+
+    machine sample(
+        study: @mutable Study,
+        index: u64
+    ) -> bool
+        requires index <= 6
+        terminates by index -> |nat|::Nat::IncreasingTo(6) {
         transition index < 6 {
             true -> factor_for_sample(study, index),
             false -> true
         }
     }
-    machine factor_for_sample(study: @mutable Study, index: u64) -> bool
-    requires index < 6 terminates by index -> |nat|::Nat::IncreasingTo(6) {
+
+    machine factor_for_sample(
+        study: @mutable Study,
+        index: u64
+    ) -> bool
+        requires index < 6
+        terminates by index -> |nat|::Nat::IncreasingTo(6) {
         let size: u64 = ratios(study, index, 0, 0);
         transition size > 0 && size <= 8 {
             true -> finish(study, index, size),
             false -> false
         }
     }
-    machine finish(study: @mutable Study, index: u64, size: u64) -> bool
-    requires index < 6 && size > 0 && size <= 8 terminates by index -> |nat|::Nat::IncreasingTo(6) {
+
+    machine finish(
+        study: @mutable Study,
+        index: u64,
+        size: u64
+    ) -> bool
+        requires index < 6 && size > 0 && size <= 8
+        terminates by index -> |nat|::Nat::IncreasingTo(6) {
         let lower: u64 = (size - 1) / 2;
         let upper: u64 = size / 2;
         study.factors[index] = |math|::exponential((study.ratios[lower] + study.ratios[upper]) / 2.0);
         study.eligible = size;
-        transition { _ -> sample(study, index + 1) }
+        transition {
+            _ -> sample(study, index + 1)
+        }
     }
 }
 
 // Collect the positive geometric-mean ratios in their median order.
-machine ratios(study: @mutable Study, index: u64, gene: u64, size: u64) -> u64
-requires gene <= 8 && size <= 8 terminates by gene -> |nat|::Nat::IncreasingTo(8) {
+machine ratios(
+    study: @mutable Study,
+    index: u64,
+    gene: u64,
+    size: u64
+) -> u64
+    requires gene <= 8 && size <= 8
+    terminates by gene -> |nat|::Nat::IncreasingTo(8) {
     transition gene < 8 {
         true -> observe(study, index, gene, size),
         false -> size
     }
-    machine observe(study: @mutable Study, index: u64, gene: u64, size: u64) -> u64
-    requires gene < 8 && size <= 8 terminates by gene -> |nat|::Nat::IncreasingTo(8) {
+
+    machine observe(
+        study: @mutable Study,
+        index: u64,
+        gene: u64,
+        size: u64
+    ) -> u64
+        requires gene < 8 && size <= 8
+        terminates by gene -> |nat|::Nat::IncreasingTo(8) {
         let center: f64 = geometric(study, gene);
         transition center > 0.0 && size < 8 {
             true -> append(study, index, gene, size, center),
             false -> ratios(study, index, gene + 1, size)
         }
     }
-    machine append(study: @mutable Study, index: u64, gene: u64, size: u64, center: f64) -> u64
-    requires gene < 8 && size < 8 terminates by gene -> |nat|::Nat::IncreasingTo(8) {
+
+    machine append(
+        study: @mutable Study,
+        index: u64,
+        gene: u64,
+        size: u64,
+        center: f64
+    ) -> u64
+        requires gene < 8 && size < 8
+        terminates by gene -> |nat|::Nat::IncreasingTo(8) {
         let observed: f64 = count(study, gene, index);
         let ratio: f64 = |math|::logarithm(observed / center);
         insert(study, ratio, size);
-        transition { _ -> ratios(study, index, gene + 1, size + 1) }
+        transition {
+            _ -> ratios(study, index, gene + 1, size + 1)
+        }
     }
 }
 
-machine insert(study: @mutable Study, value: f64, position: u64)
-requires position < 8 terminates by position {
+machine insert(
+    study: @mutable Study,
+    value: f64,
+    position: u64
+)
+    requires position < 8
+    terminates by position {
     transition position > 0 {
         true -> compare(study, value, position),
         false -> store(study, value, position)
     }
-    machine compare(study: @mutable Study, value: f64, position: u64)
-    requires position > 0 && position < 8 terminates by position {
+
+    machine compare(
+        study: @mutable Study,
+        value: f64,
+        position: u64
+    )
+        requires position > 0 && position < 8
+        terminates by position {
         transition study.ratios[position - 1] > value {
             true -> shift(study, value, position),
             false -> store(study, value, position)
         }
     }
-    machine shift(study: @mutable Study, value: f64, position: u64)
-    requires position > 0 && position < 8 terminates by position {
+
+    machine shift(
+        study: @mutable Study,
+        value: f64,
+        position: u64
+    )
+        requires position > 0 && position < 8
+        terminates by position {
         study.ratios[position] = study.ratios[position - 1];
-        transition { _ -> insert(study, value, position - 1) }
+        transition {
+            _ -> insert(study, value, position - 1)
+        }
     }
-    machine store(study: @mutable Study, value: f64, position: u64) requires position < 8 {
+
+    machine store(
+        study: @mutable Study,
+        value: f64,
+        position: u64
+    )
+        requires position < 8 {
         study.ratios[position] = value;
     }
 }
 
-public machine average(study: @Study, gene: u64, selected: i32) -> f64 {
-    transition { _ -> scan(study, gene, selected, 0, 0.0, 0.0) }
-    machine scan(study: @Study, gene: u64, selected: i32, sample: u64, total: f64, size: f64) -> f64 requires sample <= 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+public machine average(
+    study: @Study,
+    gene: u64,
+    selected: i32
+) -> f64 {
+    transition {
+        _ -> scan(study, gene, selected, 0, 0.0, 0.0)
+    }
+
+    machine scan(
+        study: @Study,
+        gene: u64,
+        selected: i32,
+        sample: u64,
+        total: f64,
+        size: f64
+    ) -> f64
+        requires sample <= 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition sample < 6 {
- true -> add(study, gene, selected, sample, total, size),
- false -> finish(total, size) }
+            true -> add(study, gene, selected, sample, total, size),
+            false -> finish(total, size)
+        }
     }
-    machine add(study: @Study, gene: u64, selected: i32, sample: u64, total: f64, size: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+
+    machine add(
+        study: @Study,
+        gene: u64,
+        selected: i32,
+        sample: u64,
+        total: f64,
+        size: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition group(study, sample) == selected {
- true -> scan(study, gene, selected, sample + 1, total + count(study, gene, sample) / factor(study, sample), size + 1.0),
- false -> scan(study, gene, selected, sample + 1, total, size) }
+            true -> scan(study, gene, selected, sample + 1, total + count(study, gene, sample) / factor(study, sample), size + 1.0),
+            false -> scan(study, gene, selected, sample + 1, total, size)
+        }
     }
-    machine finish(total: f64, size: f64) -> f64 { transition size > 0.0 {
- true -> (total / size),
- false -> 0.0 } }
+
+    machine finish(
+        total: f64,
+        size: f64
+    ) -> f64 {
+        transition size > 0.0 {
+            true -> (total / size),
+            false -> 0.0
+        }
+    }
 }
+
 // Residual moment estimator: sum((y/s - groupMean)^2 - groupMean/s)
 // divided by residual degrees of freedom times average squared group mean.
-public machine dispersion(study: @Study, gene: u64, a: f64, b: f64) -> f64 {
-    transition { _ -> scan(study, gene, a, b, 0, 0.0, 0.0) }
-    machine scan(study: @Study, gene: u64, a: f64, b: f64, sample: u64, numerator: f64, denominator: f64) -> f64 requires sample <= 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition sample < 6 {
- true -> add(study, gene, a, b, sample, numerator, denominator),
- false -> finish(numerator, denominator) }
+public machine dispersion(
+    study: @Study,
+    gene: u64,
+    a: f64,
+    b: f64
+) -> f64 {
+    transition {
+        _ -> scan(study, gene, a, b, 0, 0.0, 0.0)
     }
-    machine add(study: @Study, gene: u64, a: f64, b: f64, sample: u64, numerator: f64, denominator: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+
+    machine scan(
+        study: @Study,
+        gene: u64,
+        a: f64,
+        b: f64,
+        sample: u64,
+        numerator: f64,
+        denominator: f64
+    ) -> f64
+        requires sample <= 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+        transition sample < 6 {
+            true -> add(study, gene, a, b, sample, numerator, denominator),
+            false -> finish(numerator, denominator)
+        }
+    }
+
+    machine add(
+        study: @Study,
+        gene: u64,
+        a: f64,
+        b: f64,
+        sample: u64,
+        numerator: f64,
+        denominator: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition group(study, sample) == 0 {
- true -> residual(study, gene, a, b, sample, numerator, denominator, a),
- false -> residual(study, gene, a, b, sample, numerator, denominator, b) }
+            true -> residual(study, gene, a, b, sample, numerator, denominator, a),
+            false -> residual(study, gene, a, b, sample, numerator, denominator, b)
+        }
     }
-    machine residual(study: @Study, gene: u64, a: f64, b: f64, sample: u64, numerator: f64, denominator: f64, mean: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        let s: f64 = factor(study, sample); let difference: f64 = count(study, gene, sample) / s - mean;
-        transition { _ -> scan(study, gene, a, b, sample + 1, numerator + difference * difference - mean / s, denominator + mean * mean * (4.0 / 6.0)) }
+
+    machine residual(
+        study: @Study,
+        gene: u64,
+        a: f64,
+        b: f64,
+        sample: u64,
+        numerator: f64,
+        denominator: f64,
+        mean: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+        let s: f64 = factor(study, sample);
+        let difference: f64 = count(study, gene, sample) / s - mean;
+        transition {
+            _ -> scan(study, gene, a, b, sample + 1, numerator + difference * difference - mean / s, denominator + mean * mean * (4.0 / 6.0))
+        }
     }
-    machine finish(numerator: f64, denominator: f64) -> f64 {
+
+    machine finish(
+        numerator: f64,
+        denominator: f64
+    ) -> f64 {
         transition denominator > 0.0 && numerator > denominator * 0.000001 {
- true -> cap(numerator / denominator),
- false -> 0.000001 }
+            true -> cap(numerator / denominator),
+            false -> 0.000001
+        }
     }
-    machine cap(value: f64) -> f64 { transition value > 10.0 {
- true -> 10.0,
- false -> value } }
+
+    machine cap(
+        value: f64
+    ) -> f64 {
+        transition value > 10.0 {
+            true -> 10.0,
+            false -> value
+        }
+    }
 }
-machine score(study: @Study, gene: u64, selected: i32, mean: f64, alpha: f64) -> f64 {
-    transition { _ -> scan(study, gene, selected, mean, alpha, 0, 0.0) }
-    machine scan(study: @Study, gene: u64, selected: i32, mean: f64, alpha: f64, sample: u64, total: f64) -> f64 requires sample <= 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition sample < 6 {
- true -> add(study, gene, selected, mean, alpha, sample, total),
- false -> total }
+
+machine score(
+    study: @Study,
+    gene: u64,
+    selected: i32,
+    mean: f64,
+    alpha: f64
+) -> f64 {
+    transition {
+        _ -> scan(study, gene, selected, mean, alpha, 0, 0.0)
     }
-    machine add(study: @Study, gene: u64, selected: i32, mean: f64, alpha: f64, sample: u64, total: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+
+    machine scan(
+        study: @Study,
+        gene: u64,
+        selected: i32,
+        mean: f64,
+        alpha: f64,
+        sample: u64,
+        total: f64
+    ) -> f64
+        requires sample <= 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+        transition sample < 6 {
+            true -> add(study, gene, selected, mean, alpha, sample, total),
+            false -> total
+        }
+    }
+
+    machine add(
+        study: @Study,
+        gene: u64,
+        selected: i32,
+        mean: f64,
+        alpha: f64,
+        sample: u64,
+        total: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         let mu: f64 = factor(study, sample) * mean;
         transition group(study, sample) == selected {
- true -> scan(study, gene, selected, mean, alpha, sample + 1, total + (count(study, gene, sample) - mu) / (1.0 + alpha * mu)),
- false -> scan(study, gene, selected, mean, alpha, sample + 1, total) }
+            true -> scan(study, gene, selected, mean, alpha, sample + 1, total + (count(study, gene, sample) - mu) / (1.0 + alpha * mu)),
+            false -> scan(study, gene, selected, mean, alpha, sample + 1, total)
+        }
     }
 }
-public machine fit(study: @Study, gene: u64, selected: i32, alpha: f64) -> f64 {
-    transition { _ -> bisect(study, gene, selected, alpha, 0.0, 1000000.0, 0) }
-    machine bisect(study: @Study, gene: u64, selected: i32, alpha: f64, lower: f64, upper: f64, iteration: u64) -> f64 requires iteration <= 60 terminates by iteration -> |nat|::Nat::IncreasingTo(60) {
+
+public machine fit(
+    study: @Study,
+    gene: u64,
+    selected: i32,
+    alpha: f64
+) -> f64 {
+    transition {
+        _ -> bisect(study, gene, selected, alpha, 0.0, 1000000.0, 0)
+    }
+
+    machine bisect(
+        study: @Study,
+        gene: u64,
+        selected: i32,
+        alpha: f64,
+        lower: f64,
+        upper: f64,
+        iteration: u64
+    ) -> f64
+        requires iteration <= 60
+        terminates by iteration -> |nat|::Nat::IncreasingTo(60) {
         let middle: f64 = (lower + upper) / 2.0;
         transition iteration < 60 {
- true -> choose(study, gene, selected, alpha, lower, upper, middle, iteration),
- false -> middle }
+            true -> choose(study, gene, selected, alpha, lower, upper, middle, iteration),
+            false -> middle
+        }
     }
-    machine choose(study: @Study, gene: u64, selected: i32, alpha: f64, lower: f64, upper: f64, middle: f64, iteration: u64) -> f64 requires iteration < 60 terminates by iteration -> |nat|::Nat::IncreasingTo(60) {
+
+    machine choose(
+        study: @Study,
+        gene: u64,
+        selected: i32,
+        alpha: f64,
+        lower: f64,
+        upper: f64,
+        middle: f64,
+        iteration: u64
+    ) -> f64
+        requires iteration < 60
+        terminates by iteration -> |nat|::Nat::IncreasingTo(60) {
         transition score(study, gene, selected, middle, alpha) > 0.0 {
- true -> bisect(study, gene, selected, alpha, middle, upper, iteration + 1),
- false -> bisect(study, gene, selected, alpha, lower, middle, iteration + 1) }
+            true -> bisect(study, gene, selected, alpha, middle, upper, iteration + 1),
+            false -> bisect(study, gene, selected, alpha, lower, middle, iteration + 1)
+        }
     }
 }
-public machine information(study: @Study, gene: u64, selected: i32, mean: f64, alpha: f64) -> f64 {
-    transition { _ -> scan(study, selected, mean, alpha, 0, 0.0) }
-    machine scan(study: @Study, selected: i32, mean: f64, alpha: f64, sample: u64, total: f64) -> f64 requires sample <= 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition sample < 6 {
- true -> add(study, selected, mean, alpha, sample, total),
- false -> total }
+
+public machine information(
+    study: @Study,
+    gene: u64,
+    selected: i32,
+    mean: f64,
+    alpha: f64
+) -> f64 {
+    transition {
+        _ -> scan(study, selected, mean, alpha, 0, 0.0)
     }
-    machine add(study: @Study, selected: i32, mean: f64, alpha: f64, sample: u64, total: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+
+    machine scan(
+        study: @Study,
+        selected: i32,
+        mean: f64,
+        alpha: f64,
+        sample: u64,
+        total: f64
+    ) -> f64
+        requires sample <= 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+        transition sample < 6 {
+            true -> add(study, selected, mean, alpha, sample, total),
+            false -> total
+        }
+    }
+
+    machine add(
+        study: @Study,
+        selected: i32,
+        mean: f64,
+        alpha: f64,
+        sample: u64,
+        total: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         let mu: f64 = factor(study, sample) * mean;
         transition group(study, sample) == selected {
- true -> scan(study, selected, mean, alpha, sample + 1, total + mu / (1.0 + alpha * mu)),
- false -> scan(study, selected, mean, alpha, sample + 1, total) }
+            true -> scan(study, selected, mean, alpha, sample + 1, total + mu / (1.0 + alpha * mu)),
+            false -> scan(study, selected, mean, alpha, sample + 1, total)
+        }
     }
 }
+
 // NB log PMF. Shifted Stirling log Gamma is evaluated independently against
 // SciPy's gammaln. Near the Poisson boundary, log1p avoids cancellation.
-machine log_probability(y: f64, mu: f64, alpha: f64) -> f64 {
+machine log_probability(
+    y: f64,
+    mu: f64,
+    alpha: f64
+) -> f64 {
     let r: f64 = 1.0 / alpha;
     let combination: f64 = |math|::log_gamma(y + r) - |math|::log_gamma(r) - |math|::log_gamma(y + 1.0);
     combination - r * |math|::log_one_plus(alpha * mu) + y * |math|::logarithm(mu / (r + mu))
 }
-public machine log_likelihood(study: @Study, gene: u64, a: f64, b: f64, alpha: f64) -> f64 {
-    transition { _ -> scan(study, gene, a, b, alpha, 0, 0.0) }
-    machine scan(study: @Study, gene: u64, a: f64, b: f64, alpha: f64, sample: u64, total: f64) -> f64 requires sample <= 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+
+public machine log_likelihood(
+    study: @Study,
+    gene: u64,
+    a: f64,
+    b: f64,
+    alpha: f64
+) -> f64 {
+    transition {
+        _ -> scan(study, gene, a, b, alpha, 0, 0.0)
+    }
+
+    machine scan(
+        study: @Study,
+        gene: u64,
+        a: f64,
+        b: f64,
+        alpha: f64,
+        sample: u64,
+        total: f64
+    ) -> f64
+        requires sample <= 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition sample < 6 {
- true -> choose(study, gene, a, b, alpha, sample, total),
- false -> total }
+            true -> choose(study, gene, a, b, alpha, sample, total),
+            false -> total
+        }
     }
-    machine choose(study: @Study, gene: u64, a: f64, b: f64, alpha: f64, sample: u64, total: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+
+    machine choose(
+        study: @Study,
+        gene: u64,
+        a: f64,
+        b: f64,
+        alpha: f64,
+        sample: u64,
+        total: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition group(study, sample) == 0 {
- true -> add(study, gene, a, b, alpha, sample, total, a),
- false -> add(study, gene, a, b, alpha, sample, total, b) }
+            true -> add(study, gene, a, b, alpha, sample, total, a),
+            false -> add(study, gene, a, b, alpha, sample, total, b)
+        }
     }
-    machine add(study: @Study, gene: u64, a: f64, b: f64, alpha: f64, sample: u64, total: f64, mean: f64) -> f64 requires sample < 6 terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition { _ -> scan(study, gene, a, b, alpha, sample + 1, total + log_probability(count(study, gene, sample), factor(study, sample) * mean, alpha)) }
+
+    machine add(
+        study: @Study,
+        gene: u64,
+        a: f64,
+        b: f64,
+        alpha: f64,
+        sample: u64,
+        total: f64,
+        mean: f64
+    ) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6) {
+        transition {
+            _ -> scan(study, gene, a, b, alpha, sample + 1, total + log_probability(count(study, gene, sample), factor(study, sample) * mean, alpha))
+        }
     }
 }

@@ -1,30 +1,54 @@
 // Expected exit: 0
 // Fact: explicit non-owning reference erasure writes 73 to the original record without minting routed membership.
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
-data Storage { left_canary: u32; value: u32; right_canary: u32; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Storage {
+    left_canary: u32;
+    value: u32;
+    right_canary: u32;
+}
 
-data Output<'view> { storage: @'view write Storage; }
+data Output<'view> {
+    storage: @'view write Storage;
+}
 
 domain Storage::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(issue), |reflect|::callable(write)]>;
 
-machine issue(value: u32) -> Storage in Issued {
-    Storage { left_canary: 17, value: value, right_canary: 23 } as +Issued
+machine issue(
+    value: u32
+) -> Storage in Issued {
+    Storage { left_canary: 17, value: value, right_canary: 23 } as + Issued
 }
 
-machine write(storage: @write Storage in Issued) {
-    let output: Output = Output { storage: storage as -Issued };
+machine write(
+    storage: @write Storage in Issued
+) {
+    let output: Output = Output { storage: storage as - Issued };
     output.storage.value = 73;
 }
 
-machine observed_exit() -> u32 {
+machine observed_exit(
+) -> u32 {
     mutable storage: Storage in Issued = issue(0);
     write(@write storage);
-    transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 { true -> 0, _ -> 1 }
+    transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 {
+        true -> 0,
+        _ -> 1
+    }
 }
 
-machine main() crashes? Trap {
-    transition observed_exit() == 0 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+machine main()
+    crashes? Trap {
+    transition observed_exit() == 0 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -2,26 +2,44 @@
 // Place: local.
 // Expected exit: 0
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Counter { count: u64 in |numeric_policy|::Wrapping; }
-data Token<'c> dropped by drop_token<'c> { counter: @'c mutable Counter; mark: u64; }
+data Counter {
+    count: u64 in |numeric_policy|::Wrapping;
+}
+data Token < 'c > dropped by drop_token<'c> {
+    counter: @'c mutable Counter;
+    mark: u64;
+}
 
-machine drop_token<'c>(token: Token<'c>) {
+machine drop_token<'c>(
+    token: Token<'c>
+) {
     let Token { counter, mark } = move token;
     counter.count = counter.count + (mark as u64 + |numeric_policy|::Wrapping);
 }
 
-machine relay<'c>(token: Token<'c>) -> Token<'c> {
+machine relay<'c>(
+    token: Token<'c>
+) -> Token<'c> {
     mutable kept: Token<'c> = token;
     kept.mark = 40;
     kept
 }
 
-machine refill<'c>(slot: @mutable Token<'c>, counter: @'c mutable Counter, flag: bool) -> bool {
+machine refill<'c>(
+    slot: @mutable Token<'c>,
+    counter: @'c mutable Counter,
+    flag: bool
+) -> bool {
     $slot = Token { counter: counter, mark: 5 };
     flag
 }
 
-machine exercise(a: @mutable Counter, b: @mutable Counter, c: @mutable Counter, flag: bool) -> u64 {
+machine exercise(
+    a: @mutable Counter,
+    b: @mutable Counter,
+    c: @mutable Counter,
+    flag: bool
+) -> u64 {
     mutable slot: Token = Token { counter: a, mark: 11 };
     let other: Token = Token { counter: b, mark: 13 };
     let held: Token = match refill(@mutable slot, c, flag) {
@@ -31,7 +49,8 @@ machine exercise(a: @mutable Counter, b: @mutable Counter, c: @mutable Counter, 
     held.mark
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable a1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     mutable b1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     mutable c1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
@@ -40,11 +59,16 @@ machine main() crashes? Trap {
     mutable c2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     let m1: u64 = exercise(@mutable a1, @mutable b1, @mutable c1, true);
     let m2: u64 = exercise(@mutable a2, @mutable b2, @mutable c2, false);
-    transition m1 == 40 && a1.count == 11 && b1.count == 13 && c1.count == 40
-        && m2 == 40 && a2.count == 11 && b2.count == 40 && c2.count == 5 {
+    transition m1 == 40 && a1.count == 11 && b1.count == 13 && c1.count == 40 && m2 == 40 && a2.count == 11 && b2.count == 40 && c2.count == 5 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes? Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes? Trap {
+        crash Trap;
+    }
 }

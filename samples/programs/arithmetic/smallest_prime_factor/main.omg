@@ -12,13 +12,10 @@ use {system}/console/console.omg;
 // algorithm rather than a canary.
 // Expected exit: 13.
 
-
 // The complete owner predicate bounds the square to 40000. Divisor-nonzero
 // requirements belong to the invoked trial steps; zero remains a valid owner.
 data Trial [copy]
-requires self.n >= 0 && self.n <= 1000,
-    self.d >= 0 && self.d <= 200
-{
+    requires self.n >= 0 && self.n <= 1000, self.d >= 0 && self.d <= 200 {
     n: i32;
     d: i32;
 }
@@ -28,7 +25,12 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("smallest_prime_factor: trial division finds the smallest factor of 169");
     main.trial.n = 169;
     main.trial.d = 2;
@@ -38,10 +40,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // The owner bounds the square; call admission independently proves d != 0.
-    machine probe(main: @mutable Main)
-    requires main.trial.d > 0
-    terminates? blocks?
-    {
+    machine probe(
+        main: @mutable Main
+    )
+        requires main.trial.d > 0
+        terminates?
+        blocks? {
         transition main.trial.d * main.trial.d > main.trial.n {
             true -> blocks? prime(main),
             _ -> blocks? test_divisor(main)
@@ -49,10 +53,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Does the current d divide n? (modulo in the guard subject)
-    machine test_divisor(main: @mutable Main)
-    requires main.trial.d > 0
-    terminates? blocks?
-    {
+    machine test_divisor(
+        main: @mutable Main
+    )
+        requires main.trial.d > 0
+        terminates?
+        blocks? {
         transition main.trial.n % main.trial.d == 0 {
             true -> blocks? found(main),
             _ -> blocks? adv_guard(main)
@@ -63,30 +69,45 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     // the direct edge into `advance` proves `d + 1` remains in 0..=200.
     // (d never nears 200 -- the probe stops at sqrt(n) -- so the else arm is
     // unreachable and routes to prime() as the give-up answer.)
-    machine adv_guard(main: @mutable Main) terminates? blocks? {
+    machine adv_guard(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.trial.d < 200 {
             true -> blocks? advance(main),
             _ -> blocks? prime(main)
         }
     }
 
-    machine advance(main: @mutable Main)
-    requires main.trial.d < 200
-    terminates? blocks? {
+    machine advance(
+        main: @mutable Main
+    )
+        requires main.trial.d < 200
+        terminates?
+        blocks? {
         main.trial.d = main.trial.d + 1;
         transition {
             _ -> blocks? probe(main)
         }
     }
 
-    machine found(main: @mutable Main) terminates? blocks? {
+    machine found(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: smallest prime factor found, 13 for n=169 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.trial.d);
     }
 
-    machine prime(main: @mutable Main) terminates? blocks? {
+    machine prime(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("result: n has no divisor up to sqrt(n), so n is prime and exits as its own factor (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -95,7 +116,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

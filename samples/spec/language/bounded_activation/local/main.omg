@@ -2,19 +2,25 @@
 // Expected exit: 0
 use {omega}/language/core/concurrency/activation.omg;
 
-machine write_read(bytes: @mutable [u8]) -> u8 {
+machine write_read(
+    bytes: @mutable [u8]
+) -> u8 {
     transition bytes.length >= 3 {
         true -> access(bytes),
         false -> (0u8)
     }
-    machine access(bytes: @mutable [u8]) -> u8
-    requires bytes.length >= 3 {
+
+    machine access(
+        bytes: @mutable [u8]
+    ) -> u8
+        requires bytes.length >= 3 {
         bytes[2] = 37u8;
         bytes[2]
     }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let observed: u8 = match |activation|::Activation::try_claim::<8>(3) {
         |activation|::ActivationClaimAttempt::Established { claim } -> {
             mutable live: |activation|::ActivationClaim = claim;
@@ -22,7 +28,10 @@ machine main() crashes? Trap {
             let length: u64 = bytes.length;
             let value: u8 = write_read(bytes);
             |activation|::ActivationClaim::release(live);
-            match length == 3 { true -> value, false -> 0u8 }
+            match length == 3 {
+                true -> value,
+                false -> 0u8
+            }
         },
         |activation|::ActivationClaimAttempt::Rejected -> 0u8
     };
@@ -37,6 +46,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

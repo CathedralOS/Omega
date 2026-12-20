@@ -1,10 +1,16 @@
 // A calorimetry run stores at most eight observation times.
-data Application { observations: [f64; 8]; }
+data Application {
+    observations: [f64; 8];
+}
 
 machine entry_start() {
     mutable application: Application;
     store_time(@mutable application, 1.0);
 }
-machine store_time(application: @mutable Application, value: f64) {
+
+machine store_time(
+    application: @mutable Application,
+    value: f64
+) {
     application.observations[8] = value;
 }

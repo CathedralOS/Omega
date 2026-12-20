@@ -1,3 +1,5 @@
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "sample_collection_routing_invalid_bounds" };
 }

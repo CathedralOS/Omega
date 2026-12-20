@@ -1,7 +1,9 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     Build::select_provider::<|app|::SelectedCases, |app|::CaseFactory>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedCases, |app|::CaseFactory>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedCases, |app|::CaseFactory>(builder, macos_arm64);

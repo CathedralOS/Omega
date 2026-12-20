@@ -9,9 +9,9 @@ machine build(
     let issued: DependencyRegistration = Build::dependency(plan, input);
     transition |gate|::enabled() {
         true -> check_copy(plan, issued),
-        _ -> {
-        }
+        _ -> {}
     }
+
     machine check_copy(
         plan: @mutable BuildPlan,
         issued: DependencyRegistration

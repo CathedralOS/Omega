@@ -5,21 +5,28 @@
 // Expected exit: 0
 use marks/marks.omg;
 
-domain bool::Held
-requires |marks|::project(self).kept;
+domain bool::Held requires |marks|::project(self).kept;
 
-machine hold(direct: bool) -> bool
-requires direct == true
-{
+machine hold(
+    direct: bool
+) -> bool
+    requires direct == true {
     direct
 }
 
-machine main() crashes? Trap {
-    let direct: bool in Held = true as +Held;
-    transition hold(direct as -Held) {
+machine main()
+    crashes? Trap {
+    let direct: bool in Held = true as + Held;
+    transition hold(direct as - Held) {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

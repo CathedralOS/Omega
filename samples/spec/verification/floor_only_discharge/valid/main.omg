@@ -1,28 +1,38 @@
 // Fact: Obligations within the required automatic discharge floor pass under `omega --check --floor-only`.
-machine get(items: @[u8], i: u64, n: u64) -> u8
-requires i < n && n <= items.length
-{
+machine get(
+    items: @[u8],
+    i: u64,
+    n: u64
+) -> u8
+    requires i < n && n <= items.length {
     items[i]
 }
 
-machine area(count: u32, size: u32) -> u32
-requires count <= 1000u32 && size <= 1000u32
-ensures result <= 1000000u32
-{
+machine area(
+    count: u32,
+    size: u32
+) -> u32
+    requires count <= 1000u32 && size <= 1000u32
+    ensures result <= 1000000u32 {
     count * size
 }
 
-machine chain(a: u64, b: u64, c: u64, d: u64) -> u64
-requires a < b && b <= c && c < d
-ensures a < d && a != d
-{
+machine chain(
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64
+) -> u64
+    requires a < b && b <= c && c < d
+    ensures a < d && a != d {
     a
 }
 
-machine split(x: u64) -> u64
-requires x == 1u64 || x == 2u64 || x == 3u64
-ensures result <= 10u64
-{
+machine split(
+    x: u64
+) -> u64
+    requires x == 1u64 || x == 2u64 || x == 3u64
+    ensures result <= 10u64 {
     x + 7u64
 }
 

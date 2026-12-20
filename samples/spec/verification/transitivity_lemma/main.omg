@@ -8,20 +8,23 @@
 // dependency, no ProcessExit provider.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine less_than_transitive(a: u64, b: u64, c: u64)
-requires
-    a < b,
-    b < c
-ensures
-    a < c
-{
+
+machine less_than_transitive(
+    a: u64,
+    b: u64,
+    c: u64
+)
+    requires a < b, b < c
+    ensures a < c {
 }
 
 data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine exercise(main: @mutable Main) {
+machine exercise(
+    main: @mutable Main
+) {
     main.hits = (1i32) as + |numeric_policy|::Wrapping;
 }
 

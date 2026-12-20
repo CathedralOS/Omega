@@ -7,29 +7,49 @@ data Proof {
     table: [i32; 2];
 }
 
-machine keep(n: i32, witness [erased]: Proof) -> i32 {
+machine keep(
+    n: i32,
+    witness [erased]: Proof
+) -> i32 {
     relay(witness, n, [7, 8])
 }
 
-machine relay(witness [erased]: Proof, n: i32, table [erased]: [i32; 2]) -> i32 {
+machine relay(
+    witness [erased]: Proof,
+    n: i32,
+    table [erased]: [i32; 2]
+) -> i32 {
     n
 }
 
-data Main {
-}
+data Main {}
 
-machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit {
+machine exercise(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit {
     let result: i32 = keep(70, Proof { tag: 1, table: [7, 8] });
     transition result == 70 {
         true -> good(main),
         _ -> bad(main)
     }
-    machine good(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
-    machine bad(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(71); }
+
+    machine good(
+        main: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(70);
+    }
+
+    machine bad(
+        main: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(71);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit {
+machine entry_start()
+    reaches |process_exit|::ProcessExit {
     mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

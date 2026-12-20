@@ -16,138 +16,342 @@ use {system}/console/console.omg;
 
 // The renderer replaces one byte at a time. Each stored glyph is ASCII,
 // so even a partially drawn row remains valid UTF-8.
-domain [u8; 31]::Ascii requires |bytes|::ascii_only(@self[..]);
-domain [u8; 31]::Utf8 requires |bytes|::valid_utf8(@self[..]);
-domain [u8; 4]::Utf8 requires |bytes|::valid_utf8(@self[..]);
+domain[u8; 31]::Ascii requires |bytes|::ascii_only(@self [..]);
+domain[u8; 31]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+domain[u8; 4]::Utf8 requires |bytes|::valid_utf8(@self [..]);
 
 data Main
-requires self.x >= 0 && self.x <= 31
-{
+    requires self.x >= 0 && self.x <= 31 {
     arr: [i32; 31];
-    line: [u8; 31] in Ascii;   // render buffer
-    chars: [u8; 4] in Utf8;   // " -*#"  excluded / range / target / mid
-    target: i32;              // only compared, never fed to arithmetic
-    lo: i32;                  // in [0, 31]; each write is clamp-proven Exact
-    hi: i32;                  // in [-1, 30]; each write is clamp-proven Exact
-    mid: i32;                 // in [0, 30]; guards re-prove it before each index use
-    vmid: i32;                // probe value; only compared
-    x: i32;                   // guard-proven Exact render counter
-    kind: i32;                // 0..3 glyph selector; guard-proven before the lookup
+    line: [u8; 31] in Ascii; // render buffer
+    chars: [u8; 4] in Utf8; // " -*#"  excluded / range / target / mid
+    target: i32; // only compared, never fed to arithmetic
+    lo: i32; // in [0, 31]; each write is clamp-proven Exact
+    hi: i32; // in [-1, 30]; each write is clamp-proven Exact
+    mid: i32; // in [0, 30]; guards re-prove it before each index use
+    vmid: i32; // probe value; only compared
+    x: i32; // guard-proven Exact render counter
+    kind: i32; // 0..3 glyph selector; guard-proven before the lookup
     glyph: u8;
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    main.line = "                               " as +Ascii;
-    main.chars = " -*#" as +Utf8;
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    main.line = "                               " as + Ascii;
+    main.chars = " -*#" as + Utf8;
     main.x = 0;
-    transition { _ -> blocks? init_loop(main) }
+    transition {
+        _ -> blocks? init_loop(main)
+    }
 
     // arr[i] = i, so the value `target` sits at index `target`
-    machine init_loop(main: @mutable Main) terminates? blocks? {
-        transition main.x >= 0 && main.x < 31 { true -> blocks? init_cell(main), _ -> blocks? setup(main) }
+    machine init_loop(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.x >= 0 && main.x < 31 {
+            true -> blocks? init_cell(main),
+            _ -> blocks? setup(main)
+        }
     }
-    machine init_cell(main: @mutable Main) requires main.x >= 0 && main.x < 31 terminates? blocks? {
+
+    machine init_cell(
+        main: @mutable Main
+    )
+        requires main.x >= 0 && main.x < 31
+        terminates?
+        blocks? {
         main.arr[main.x] = main.x;
         main.x = main.x + 1;
-        transition { _ -> blocks? init_loop(main) }
+        transition {
+            _ -> blocks? init_loop(main)
+        }
     }
-    machine setup(main: @mutable Main) terminates? blocks? {
+
+    machine setup(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.lo = 0;
         main.hi = 30;
         main.target = 20;
-        transition { _ -> blocks? search(main) }
+        transition {
+            _ -> blocks? search(main)
+        }
     }
 
-    machine search(main: @mutable Main) terminates? blocks? {
-        transition main.lo <= main.hi { true -> blocks? mid_calc(main), _ -> not_found(main) }
+    machine search(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.lo <= main.hi {
+            true -> blocks? mid_calc(main),
+            _ -> not_found(main)
+        }
     }
-    machine mid_calc(main: @mutable Main) terminates? blocks? {
+
+    machine mid_calc(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         // The min/max clamps are the identity for the search's real values
         // (lo in [0,31], hi in [-1,30] whenever this state runs) while giving
         // the fold provable bounds, so the midpoint math is Exact -- no domain.
         main.mid = (|math|::min_i32(|math|::max_i32(main.lo, 0), 31) + |math|::min_i32(|math|::max_i32(main.hi, 0 - 1), 30)) / 2;
-        transition main.mid >= 0 && main.mid < 31 { true -> blocks? render_init(main), _ -> bad(main) }
+        transition main.mid >= 0 && main.mid < 31 {
+            true -> blocks? render_init(main),
+            _ -> bad(main)
+        }
     }
 
     // --- render one row: priority mid '#' > target '*' > range '-' > excluded ' ' ---
-    machine render_init(main: @mutable Main) terminates? blocks? {
+    machine render_init(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.x = 0;
-        transition { _ -> blocks? render_loop(main) }
+        transition {
+            _ -> blocks? render_loop(main)
+        }
     }
-    machine render_loop(main: @mutable Main) terminates? blocks? {
-        transition main.x >= 0 && main.x < 31 { true -> blocks? cell(main), _ -> blocks? emit(main) }
+
+    machine render_loop(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.x >= 0 && main.x < 31 {
+            true -> blocks? cell(main),
+            _ -> blocks? emit(main)
+        }
     }
-    machine cell(main: @mutable Main) terminates? blocks? {
-        transition main.x == main.mid { true -> blocks? kind_mid(main), _ -> blocks? chk_target(main) }
+
+    machine cell(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.x == main.mid {
+            true -> blocks? kind_mid(main),
+            _ -> blocks? chk_target(main)
+        }
     }
-    machine chk_target(main: @mutable Main) terminates? blocks? {
-        transition main.x == main.target { true -> blocks? kind_target(main), _ -> blocks? chk_range(main) }
+
+    machine chk_target(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.x == main.target {
+            true -> blocks? kind_target(main),
+            _ -> blocks? chk_range(main)
+        }
     }
-    machine chk_range(main: @mutable Main) terminates? blocks? {
-        transition main.lo <= main.x && main.x <= main.hi { true -> blocks? kind_range(main), _ -> blocks? kind_none(main) }
+
+    machine chk_range(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.lo <= main.x && main.x <= main.hi {
+            true -> blocks? kind_range(main),
+            _ -> blocks? kind_none(main)
+        }
     }
-    machine kind_mid(main: @mutable Main) terminates? blocks? { main.kind = 3; transition { _ -> blocks? put_cell(main) } }
-    machine kind_target(main: @mutable Main) terminates? blocks? { main.kind = 2; transition { _ -> blocks? put_cell(main) } }
-    machine kind_range(main: @mutable Main) terminates? blocks? { main.kind = 1; transition { _ -> blocks? put_cell(main) } }
-    machine kind_none(main: @mutable Main) terminates? blocks? { main.kind = 0; transition { _ -> blocks? put_cell(main) } }
-    machine put_cell(main: @mutable Main) terminates? blocks? {
-        transition main.kind >= 0 && main.kind < 4 { true -> blocks? glyph_lookup(main), _ -> bad(main) }
+
+    machine kind_mid(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.kind = 3;
+        transition {
+            _ -> blocks? put_cell(main)
+        }
     }
-    machine glyph_lookup(main: @mutable Main) requires main.kind >= 0 && main.kind < 4 terminates? blocks? {
-        main.glyph = (@main.chars as -Utf8)[main.kind];
-        transition main.x >= 0 && main.x < 31 && main.glyph <= 127 { true -> blocks? emit_cell(main), _ -> bad(main) }
+
+    machine kind_target(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.kind = 2;
+        transition {
+            _ -> blocks? put_cell(main)
+        }
     }
-    machine emit_cell(main: @mutable Main) requires main.x >= 0 && main.x < 31 && main.glyph <= 127 terminates? blocks? {
-        (@mutable main.line as -Ascii)[main.x] = main.glyph;
+
+    machine kind_range(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.kind = 1;
+        transition {
+            _ -> blocks? put_cell(main)
+        }
+    }
+
+    machine kind_none(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.kind = 0;
+        transition {
+            _ -> blocks? put_cell(main)
+        }
+    }
+
+    machine put_cell(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.kind >= 0 && main.kind < 4 {
+            true -> blocks? glyph_lookup(main),
+            _ -> bad(main)
+        }
+    }
+
+    machine glyph_lookup(
+        main: @mutable Main
+    )
+        requires main.kind >= 0 && main.kind < 4
+        terminates?
+        blocks? {
+        main.glyph = (@main.chars as - Utf8)[main.kind];
+        transition main.x >= 0 && main.x < 31 && main.glyph <= 127 {
+            true -> blocks? emit_cell(main),
+            _ -> bad(main)
+        }
+    }
+
+    machine emit_cell(
+        main: @mutable Main
+    )
+        requires main.x >= 0 && main.x < 31 && main.glyph <= 127
+        terminates?
+        blocks? {
+        (@mutable main.line as - Ascii)[main.x] = main.glyph;
         main.x = main.x + 1;
-        transition { _ -> blocks? render_loop(main) }
+        transition {
+            _ -> blocks? render_loop(main)
+        }
     }
-    machine emit(main: @mutable Main) terminates? blocks? {
-        let text: [u8; 31] in Ascii & Utf8 = main.line as =Ascii +Utf8;
-        let line: @[u8] = (@text as -Ascii -Utf8)[..];
+
+    machine emit(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        let text: [u8; 31] in Ascii & Utf8 = main.line as = Ascii + Utf8;
+        let line: @[u8] = (@text as - Ascii - Utf8)[..];
         |console|::Console::write_line(line);
         blocks? |clock|::Clock::sleep(250);
-        transition { _ -> blocks? probe(main) }
+        transition {
+            _ -> blocks? probe(main)
+        }
     }
 
     // --- the actual binary search step (reads arr[mid]) ---
-    machine probe(main: @mutable Main) terminates? blocks? {
-        transition main.mid >= 0 && main.mid < 31 { true -> blocks? probe_read(main), _ -> bad(main) }
-    }
-    machine probe_read(main: @mutable Main) requires main.mid >= 0 && main.mid < 31 terminates? blocks? {
-        main.vmid = main.arr[main.mid];
-        transition main.vmid == main.target { true -> blocks? finish(main), _ -> blocks? narrow(main) }
-    }
-    machine narrow(main: @mutable Main) terminates? blocks? {
-        transition main.vmid < main.target { true -> blocks? go_right(main), _ -> blocks? go_left(main) }
-    }
-    // The clamp on `mid` is the identity (mid is always in [0,30] here) and
-    // bounds the +1 / -1 folds, keeping the narrowing steps Exact.
-    machine go_right(main: @mutable Main) terminates? blocks? {
-        main.lo = |math|::min_i32(|math|::max_i32(main.mid, 0), 30) + 1;
-        transition { _ -> blocks? search(main) }
-    }
-    machine go_left(main: @mutable Main) terminates? blocks? {
-        main.hi = |math|::min_i32(|math|::max_i32(main.mid, 0), 30) - 1;
-        transition { _ -> blocks? search(main) }
+    machine probe(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.mid >= 0 && main.mid < 31 {
+            true -> blocks? probe_read(main),
+            _ -> bad(main)
+        }
     }
 
-    machine finish(main: @mutable Main) terminates? blocks? {
-        |console|::Console::write_line(@"[press Enter to close]"[..]);
+    machine probe_read(
+        main: @mutable Main
+    )
+        requires main.mid >= 0 && main.mid < 31
+        terminates?
+        blocks? {
+        main.vmid = main.arr[main.mid];
+        transition main.vmid == main.target {
+            true -> blocks? finish(main),
+            _ -> blocks? narrow(main)
+        }
+    }
+
+    machine narrow(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.vmid < main.target {
+            true -> blocks? go_right(main),
+            _ -> blocks? go_left(main)
+        }
+    }
+
+    // The clamp on `mid` is the identity (mid is always in [0,30] here) and
+    // bounds the +1 / -1 folds, keeping the narrowing steps Exact.
+    machine go_right(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.lo = |math|::min_i32(|math|::max_i32(main.mid, 0), 30) + 1;
+        transition {
+            _ -> blocks? search(main)
+        }
+    }
+
+    machine go_left(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.hi = |math|::min_i32(|math|::max_i32(main.mid, 0), 30) - 1;
+        transition {
+            _ -> blocks? search(main)
+        }
+    }
+
+    machine finish(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        |console|::Console::write_line(@"[press Enter to close]" [..]);
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine not_found(main: @mutable Main) {
+
+    machine not_found(
+        main: @mutable Main
+    ) {
         |process_exit|::ProcessExit::exit_process(1);
     }
-    machine bad(main: @mutable Main) {
+
+    machine bad(
+        main: @mutable Main
+    ) {
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
