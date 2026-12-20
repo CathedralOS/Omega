@@ -1389,6 +1389,7 @@ machine OmegaScalarCompiler::begin_ocreq_sources(@mutable self, package_count: i
     self.dependency_reach.active = 0;
     self.dependency_reach.service_count = 0;
     self.dependency_reach.formation_count = 0;
+    self.dependency_reach.invalid_formation = -1;
     self.parser.sources.trusted_package[1] = -1;
     self.parser.sources.trusted_package[2] = -1;
     self.parser.sources.package_count = package_count;
@@ -1623,6 +1624,10 @@ machine OmegaScalarCompiler::load_ocreq_edges(
 
     machine retain(requester: i32, target: i32, alias_start: i32, alias_end: i32, next_cursor: i32) {
         let slot: i32 = self.parser.sources.dependency_count;
+        // A default Build has no registrations. A previous request must
+        // never leave grants behind on an edge with the same ordinal.
+        self.dependency_reach.ceilings[slot].first = 0;
+        self.dependency_reach.ceilings[slot].count = 0;
         self.parser.sources.dependencies[slot].requester = requester;
         self.parser.sources.dependencies[slot].target = target;
         self.parser.sources.dependencies[slot].alias.start = alias_start;
@@ -1748,8 +1753,7 @@ machine OmegaScalarCompiler::evaluate_request_build(
     machine final_build(config: i32, package: i32) {
         let ok: i32 = self.check_build_scope(request, config, is_application, target, OmegaBuildScope::RequestOwner(package));
         self.parser.sources.unit_count = config;
-        transition (ok == 1) && (self.build.service_count == 0) &&
-            (self.dependency_reach.formation_count == 0) && (self.build.external_test_trait.end == 0) &&
+        transition (ok == 1) && (self.build.external_test_trait.end == 0) &&
             (self.build.group_provider_count == 0) &&
             (self.build.selected_other_count == 0) && (self.build.slot_definition.end == 0) &&
             (self.build.console_installed == 0) {
