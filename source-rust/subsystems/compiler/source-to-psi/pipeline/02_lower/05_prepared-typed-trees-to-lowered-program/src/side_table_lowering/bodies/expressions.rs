@@ -979,6 +979,47 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             symbol.and_then(|selected| self.context.selected_machine_id(selected))
                         });
                     if let Some(machine_id) = target_machine {
+                        // Until witness substitution, the inferred callable type
+                        // supplies the concrete carriers but can erase effects.
+                        // The intermediate descriptor must describe the selected
+                        // machine. Package construction then checks the concrete
+                        // field contract independently.
+                        let (contract_id, result_type) = if expected_has_package_witness {
+                            let actual = self.signatures.get(machine_id).ok_or_else(|| {
+                                crate::reject(
+                                    self.machine_id,
+                                    source,
+                                    "package selection has no machine signature",
+                                )
+                            })?;
+                            let inferred = self
+                                .context
+                                .callables
+                                .contracts
+                                .get(contract_id)
+                                .cloned()
+                                .ok_or_else(|| {
+                                    crate::reject(
+                                        self.machine_id,
+                                        source,
+                                        "package selection has no callable contract",
+                                    )
+                                })?;
+                            let mut signature = inferred.signature;
+                            signature.operational = actual.operational;
+                            let selected = self.context.intern_callable_contract(
+                                format!("selected#{}:{}", machine_id.get(), contract_id.get()),
+                                signature,
+                                inferred.requires_origins,
+                                inferred.envelope.invocations,
+                            );
+                            (
+                                selected,
+                                Some(ValueType::plain(ScalarType::Callable(selected))),
+                            )
+                        } else {
+                            (contract_id, result_type)
+                        };
                         let app_name = path
                             .last()
                             .map(|ident| ident.as_str(self.context.syntax).to_owned())
