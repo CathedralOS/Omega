@@ -16,6 +16,7 @@
 pub mod cost;
 pub mod dependence;
 pub mod diagnostic;
+pub mod legality;
 
 #[cfg(test)]
 mod tests;
@@ -28,4 +29,8 @@ pub use dependence::{
 pub use diagnostic::{
     CandidateDiagnosticRow, FeatureRequirementStatus, LoopIndependenceSummary, LoopIterationKind,
     LoopMemoryTopology, LoopOptimizationDecision, SelectedCandidateSummary,
+};
+pub use legality::{
+    LoopLegalityTarget, LoopRegisterConstraints, Tier2LegalityStatus, Tier2LegalityVerdict,
+    extract_loop_register_constraints, validate_loop_shape_tier2,
 };
