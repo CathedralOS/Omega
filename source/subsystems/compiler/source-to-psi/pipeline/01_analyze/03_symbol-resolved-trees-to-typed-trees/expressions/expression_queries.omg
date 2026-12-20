@@ -1,0 +1,187 @@
+use types/type_declarations.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
+use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
+use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine clamp_u32_to_u8(
+    value: u32
+) -> u8 {
+    match value <= 255u32 {
+        true -> value as u8,
+        false -> 255u8
+    }
+}
+
+machine map_symbol_kind_to_call_probe_kind(
+    symbol_kind: u8
+) -> u32 {
+    match {
+        symbol_kind == |rside|::KIND_MACHINE || symbol_kind == |rside|::KIND_STATE -> |call_queries|::CALL_TARGET_KIND_MACHINE_OR_STATE,
+        symbol_kind == |rside|::KIND_PARAMETER || symbol_kind == |rside|::KIND_BUILTIN_TYPE -> |call_queries|::CALL_TARGET_KIND_BUILTIN_OR_PARAM,
+        _ -> |call_queries|::CALL_TARGET_KIND_OTHER
+    }
+}
+
+machine map_symbol_kind_to_borrow_kind(
+    symbol_kind: u8
+) -> u8 {
+    match {
+        symbol_kind == |rside|::KIND_MACHINE -> |borrow_fac|::SYMBOL_KIND_MACHINE,
+        symbol_kind == |rside|::KIND_STATE -> |borrow_fac|::SYMBOL_KIND_STATE,
+        _ -> |borrow_fac|::SYMBOL_KIND_OTHER
+    }
+}
+
+machine make_binary_operand_info(
+    pool: @|tside|::TypePool,
+    type_id: u32
+) -> |dom_queries|::BinaryOperandInfo {
+    let type_kind: u8 = |tside|::type_kind(pool, type_id);
+    let is_anonymous: bool = type_kind == |tside|::TY_KIND_UNTYPED_INT || type_kind == |tside|::TY_KIND_UNTYPED_FLOAT;
+    let operand_kind: u8 = match {
+        type_kind == |tside|::TY_KIND_INT || type_kind == |tside|::TY_KIND_FLOAT -> 1u8,
+        type_kind == |tside|::TY_KIND_GENERIC_PARAM -> 2u8,
+        _ -> 0u8
+    };
+    |dom_queries|::BinaryOperandInfo {
+        is_anonymous: is_anonymous,
+        has_type: type_id != |tside|::TYPE_NONE,
+        symbol_id: type_id,
+        type_id: type_id,
+        kind: operand_kind
+    }
+}
+
+machine expr_span_start(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle
+) -> u64 {
+    transition handle.arena_index == 0u32 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
+                true -> tables.expressions.spans[slot].span.start,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine expr_span_end(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle
+) -> u64 {
+    transition handle.arena_index == 0u32 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
+                true -> tables.expressions.spans[slot].span.end,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine lookup_identifier_name_id(
+    source: @[u8],
+    owned_arena: @|ids|::IdentifierTextArena,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    identifier: |ids|::Identifier
+) -> u32 {
+    transition identifier.kind {
+        |ids|::IDENT_KIND_SOURCE_BACKED -> {
+            let start: u64 = identifier.source_span.span.start;
+            let end: u64 = identifier.source_span.span.end;
+            transition start <= end && end <= source.length {
+                true -> |rside|::lookup_name_id(@resolved.names, @source[start..end]),
+                false -> 0u32
+            }
+        },
+        |ids|::IDENT_KIND_OWNED -> {
+            let start: u64 = identifier.owned_start;
+            let length: u64 = identifier.owned_len;
+            transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
+                true -> |rside|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    }
+}
+
+machine boolean_carrier(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    carrier: u32
+) -> bool {
+    let kind: u8 = |tside|::type_kind(pool, carrier);
+    kind == |tside|::TY_KIND_BOOL || (kind == |tside|::TY_KIND_GENERIC_INSTANCE && |type_declarations|::boolean_family(
+        resolved,
+        |tside|::type_data_a(pool, carrier)
+    ))
+}
+
+machine comparison_operator(
+    operator: |exprs|::BinaryOperator
+) -> bool {
+    let spelling: u8 = |exprs|::binary_spelling(operator);
+    spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
+}
+
+// Candidate matching only observes this property. The selected parameter
+// supplies the width later, when checking the argument destination.
+machine fresh_truth(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.call_targets.length ->
+            false,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Boolean { .. } -> true,
+                |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
+                        && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE && typed.call_targets[index - 1] == 0),
+                _ -> false
+            }
+    }
+}
+
+machine get_expr_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u32 {
+    transition handle.arena_index == 0u32 {
+        true -> |tside|::TYPE_NONE,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < |tside|::MAX_EXPR_TYPES {
+                true -> typed.expr_types[slot],
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}

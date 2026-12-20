@@ -1,0 +1,292 @@
+use types/domain_membership.omg as membership;
+use declarations/proof_applications.omg as proofs;
+use expressions/statement_and_expression_worklist.omg as driver;
+use expressions/work_stack.omg as work;
+use type_syntax.omg as entry;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+machine type_predicates(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    clauses: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    machine_contract: bool,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition facts.count > 0 {
+        true -> {
+            mutable stack: |work|::ExprWorkStack;
+            stack.len = 0;
+            mutable local_ctx: |work|::LocalTypeContext;
+            |work|::init_local_type_context(@mutable local_ctx);
+            mutable expr_index_ctx: |work|::LoweredExprIndexContext;
+            |work|::init_lowered_expr_index_context(@mutable expr_index_ctx);
+            type_predicate_facts(
+                source,
+                tables,
+                resolved,
+                parameters,
+                clauses,
+                facts,
+                machine_contract,
+                0,
+                0,
+                @mutable stack,
+                @mutable local_ctx,
+                @mutable expr_index_ctx,
+                typed
+            );
+        },
+        false -> {}
+    }
+}
+
+machine type_predicate_facts(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    clauses: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    machine_contract: bool,
+    offset: u32,
+    previous: u32,
+    stack: @mutable |work|::ExprWorkStack,
+    local_ctx: @mutable |work|::LocalTypeContext,
+    expr_index_ctx: @mutable |work|::LoweredExprIndexContext,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= facts.count
+    terminates by facts.count - offset {
+    transition {
+        offset == facts.count || !|tside|::is_ok(typed) -> {},
+        facts.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
+            transition {
+                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length || slot >= typed.fact_indices.length ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                _ -> {
+                    let fact: |machines|::ProofFact = clauses.facts[slot];
+                    let value: |rel|::PageHandle = match fact {
+                        |machines|::ProofFact::Expression { value } -> {
+                            typed.fact_indices[slot] = |rel|::PageHandleSpan { .. };
+                            value
+                        },
+                        |machines|::ProofFact::Membership { test } -> {
+                            typed.fact_indices[slot] = test.domain_arguments;
+                            |work|::push_index_values(@tables.type_references, test.domain_arguments, test.domain_arguments.count, stack, typed);
+                            test.value
+                        }
+                    };
+                    typed.fact_values[slot] = value;
+                    local_ctx.predicate = match !machine_contract && fact in |machines|::ProofFact::Expression {
+                        true -> value,
+                        false -> |rel|::PageHandle { .. }
+                    };
+                    let proof: bool = fact in |machines|::ProofFact::Expression && |proofs|::proof_application(tables, resolved, value, stack, typed);
+                    match !proof {
+                        true -> {
+                            match fact in |machines|::ProofFact::Expression {
+                                true -> |work|::push_expr_work(stack, |work|::WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed),
+                                false -> {}
+                            };
+                            match value.arena_index != previous {
+                                true -> {
+                                    // Data and domain predicates are proof contexts too. Only a
+                                    // call bound to the builtin can use mathematical arithmetic.
+                                    let embed_symbol: u32 = match fact in |machines|::ProofFact::Expression {
+                                        true ->
+                                            |rside|::find_direct_child_in_namespace(
+                                                resolved,
+                                                |rside|::ROOT_SYMBOL,
+                                                |rside|::lookup_name_id(@resolved.names, "embed"),
+                                                |rside|::NS_BUILTIN_FUNCTION
+                                            ),
+                                        false -> 0
+                                    };
+                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value, 0, embed_symbol, typed);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    mutable pending: [|entry|::PendingConstant; 0];
+                    |driver|::drain_expr_worklist(
+                        source,
+                        tables,
+                        resolved,
+                        parameters,
+                        stack,
+                        local_ctx,
+                        expr_index_ctx,
+                        @mutable pending[..],
+                        typed,
+                        |work|::EXPR_WORKLIST_FUEL
+                    );
+                    match fact {
+                        |machines|::ProofFact::Membership { test } -> {
+                            let selected: u32 = |membership|::membership_target(
+                                source,
+                                tables,
+                                resolved,
+                                test,
+                                resolved.fact_syms[slot],
+                                clauses.fact_spans[slot].span,
+                                typed
+                            );
+                            typed.fact_targets[slot] = selected;
+                        },
+                        _ -> {}
+                    };
+                    type_predicate_facts(
+                        source,
+                        tables,
+                        resolved,
+                        parameters,
+                        clauses,
+                        facts,
+                        machine_contract,
+                        offset + 1,
+                        value.arena_index,
+                        stack,
+                        local_ctx,
+                        expr_index_ctx,
+                        typed
+                    )
+                }
+            }
+        }
+    }
+}
+
+// A concrete call cannot discharge a symbolic width obligation for an
+// entire declaration. Require an entry fact about the exact value binder.
+machine check_widths(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    contract: |rel|::PageHandleSpan,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
+    remaining: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    terminates by remaining {
+    // Check uses in local types too. A signature scan misses those and
+    // can check the same binder repeatedly when it occurs on both sides.
+    transition {
+        remaining == 0 || !|tside|::is_ok(typed) -> {},
+        parameters.start.arena_index == 0 || remaining > parameters.count ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, remaining),
+        _ -> {
+            let slot: u32 = (parameters.start.arena_index - 1) +| (remaining - 1);
+            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_GENERIC_PARAM);
+            let id: u64 = binder as u64;
+            // An entry requirement can constrain a runtime value as well.
+            // Widths also need a static parameter at the declaration.
+            let width: bool = id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1];
+            transition width && (!|membership|::const_parameter(@tables.generics, resolved, binder) || !positive(
+                    tables,
+                    resolved,
+                    clauses,
+                    contract,
+                    binder,
+                    contract.count
+                )) {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, binder),
+                false -> check_widths(tables, resolved, clauses, contract, owner, parameters, remaining - 1, typed)
+            }
+        }
+    }
+
+    machine positive(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        contract: |rel|::PageHandleSpan,
+        binder: u32,
+        left: u32
+    ) -> bool
+        terminates by left {
+        let index: u64 = (contract.start.arena_index as u64) + (left as u64);
+        transition {
+            left == 0 || contract.start.arena_index == 0 || index < 2 || index - 2 >= clauses.used || index - 2 >= clauses.items.length -> false,
+            _ -> {
+                let clause: |machines|::OperationalClause = clauses.items[index - 2];
+                transition clause.kind in |machines|::ClauseKind::Requires && proves(tables, resolved, clauses, clause.facts, binder, clause.facts.count) {
+                    true -> true,
+                    false -> positive(tables, resolved, clauses, contract, binder, left - 1)
+                }
+            }
+        }
+    }
+
+    machine proves(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        facts: |rel|::PageHandleSpan,
+        binder: u32,
+        left: u32
+    ) -> bool
+        terminates by left {
+        let index: u64 = (facts.start.arena_index as u64) + (left as u64);
+        transition {
+            left == 0 || facts.start.arena_index == 0 || index < 2 || index - 2 >= clauses.fact_count || index - 2 >= clauses.facts.length -> false,
+            _ -> {
+                let fact: |machines|::ProofFact = clauses.facts[index - 2];
+                let handle: |rel|::PageHandle = match fact {
+                    |machines|::ProofFact::Expression { value } -> value,
+                    _ -> |rel|::PageHandle { .. }
+                };
+                let id: u64 = handle.arena_index as u64;
+                let established: bool = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
+                    true -> {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
+                        match node {
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let greater: bool = expression.operator in |exprs|::BinaryOperator::Greater;
+                                let less: bool = expression.operator in |exprs|::BinaryOperator::Less;
+                                let subject: u64 = match less {
+                                    true -> expression.right.arena_index as u64,
+                                    false -> expression.left.arena_index as u64
+                                };
+                                let bound: u64 = match less {
+                                    true -> expression.left.arena_index as u64,
+                                    false -> expression.right.arena_index as u64
+                                };
+                                match (greater || less) && subject > 0 && subject <= resolved.expr_syms.length && resolved.expr_syms[subject - 1] == binder
+                                        && subject <= tables.expressions.nodes.length && tables.expressions.nodes[subject - 1] in |exprs|::ExpressionNode::Name
+                                        && bound > 0 && bound <= tables.expressions.nodes.length {
+                                    true -> {
+                                        let limit: |exprs|::ExpressionNode = tables.expressions.nodes[bound - 1];
+                                        match limit {
+                                            |exprs|::ExpressionNode::Integer { value,.. } -> !value.negative && !value.is_large && value.magnitude == 0,
+                                            _ -> false
+                                        }
+                                    },
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    false -> false
+                };
+                transition established {
+                    true -> true,
+                    false -> proves(tables, resolved, clauses, facts, binder, left - 1)
+                }
+            }
+        }
+    }
+}

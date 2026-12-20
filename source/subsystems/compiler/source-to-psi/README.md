@@ -18,7 +18,7 @@ covers the paging and handoff checks.
 | Follow the work | Read first | Follow the result |
 | --- | --- | --- |
 | Ingest files | [Parse selected files](driver/source_batch/parse_source_batch.omg), then [resolve names](driver/source_batch/resolve_source_batch.omg) | [Syntax](representations/syntax-trees) and [resolved trees](representations/symbol-resolved-trees) |
-| Analyze a declaration | [Type](driver/source_batch/type_source_batch.omg) and [prepare](driver/source_batch/prepare_source_batch.omg) | [Typed trees](representations/typed-trees/README.md) and [prepared source](representations/prepared-source) |
+| Analyze a declaration | [Type](driver/source_batch/type_source_batch.omg) via [body typing](pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/README.md) and [prepare](driver/source_batch/prepare_source_batch.omg) | [Typed trees](representations/typed-trees/README.md) and [prepared source](representations/prepared-source) |
 | Lower a body | [Lower the batch](driver/source_batch/lower_source_batch.omg) | [Lowered program](representations/lowered-program/lowered_program_ir.omg) |
 | Check and publish | [Check the lowered program](pipeline/03_check/06_lowered-program-to-checked-program/check_lowered.omg) | [Checked verdict](representations/checked-program/checked_program_verdict.omg) and [canonical publication](pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg) |
 

@@ -1,5 +1,4 @@
-// Canonical package entrypoints wiring both sibling modules of
-// `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees`.
+// Package entrypoints for the Stage 03 body pass and declaration helpers.
 
 use build_root_operands.omg as bro;
 use declarations/mathematical_predicates.omg as math_pred;

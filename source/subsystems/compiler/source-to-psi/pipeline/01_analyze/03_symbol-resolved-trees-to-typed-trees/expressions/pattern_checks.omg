@@ -1,0 +1,232 @@
+use expressions/expression_queries.omg as queries;
+use types/record_fields.omg as records;
+use types/value_destinations.omg as destinations;
+use expressions/work_stack.omg as work;
+use declarations/saved_subjects.omg;
+use expressions/builtin_operators.omg as ops;
+use types/type_declarations.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+// A field still has to exist when the arm ignores its binding. Validate
+// each written pattern against its own captured subject, including the
+// pattern's explicit type arguments, before joining the arm results.
+machine check_pattern(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    work: |work|::ExprWorkItem,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let terminal: bool = work.kind == |work|::WORK_CHECK_DISPATCH_PATTERN;
+    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, work.index as u64);
+    let original: |rel|::PageHandle = work.handle;
+    let at: u64 = |saved_subjects|::slot(original, 0);
+    transition entry.found && at < tables.expressions.count && at < tables.expressions.spans.length {
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        true -> {
+            let span: |rel|::SyntaxSpan = tables.expressions.spans[at].span;
+            let subject: u32 = |destinations|::deref_once_if_ref(@typed.pool, |queries|::get_expr_type(typed, original));
+            match entry.pattern {
+                |exprs|::MatchPattern::Value { value } -> {
+                    let actual: u32 = |destinations|::case_destination_type(tables, resolved, value, subject, typed);
+                    let slot: u64 = |saved_subjects|::slot(value, 0);
+                    match {
+                        value.generation != original.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                        terminal && !|tside|::types_compatible(@typed.pool, subject, actual) -> {
+                            // A transition compares a saved value. Unlike a match
+                            // destination this can compare distinct fixed widths.
+                            let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+                                left: original,
+                                right: value,
+                                operator: |exprs|::BinaryOperator::Equal,
+                                policy: |numeric|::ARITH_EXACT,
+                                ..
+                            };
+                            _ = |ops|::comparison(
+                                tables,
+                                resolved,
+                                parameters,
+                                subject,
+                                actual,
+                                equality,
+                                false,
+                                false,
+                                |queries|::expr_span_start(tables, value),
+                                |queries|::expr_span_end(tables, value),
+                                typed
+                            );
+                        },
+                        !|tside|::types_compatible(@typed.pool, subject, actual) ->
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                |queries|::expr_span_start(tables, value),
+                                |queries|::expr_span_end(tables, value),
+                                subject,
+                                actual
+                            ),
+                        slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
+                            typed.expr_types[slot] = subject;
+                        },
+                        _ -> {}
+                    };
+                },
+                |exprs|::MatchPattern::Destructure { pattern } -> {
+                    match pattern.subject_binding.arena_index == 0 {
+                        true -> check_destructure(source, tables, resolved, pattern, subject, span, typed),
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+machine check_destructure(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pattern: |exprs|::TableDestructurePattern,
+    subject: u32,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let head: u64 = pattern.head.arena_index as u64;
+    let owner: u32 = match {
+        head == 0 -> |tside|::type_data_a(@typed.pool, subject),
+        head > 0 && head <= resolved.expr_syms.length -> resolved.expr_syms[head - 1],
+        _ -> 0
+    };
+    let expected: u32 = match pattern.application_type.arena_index == 0 {
+        true -> subject,
+        false -> |type_declarations|::lower_type_reference(tables, resolved, pattern.application_type, typed)
+    };
+    let limit: u64 = resolved.symbol_count as u64;
+    transition {
+        subject != expected || !|saved_subjects|::matches(typed, subject, owner) ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, expected, subject),
+        limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+        _ -> {
+            mutable seen: [bool; |rside|::MAX_SYMBOLS] = zero_value::<[bool; |rside|::MAX_SYMBOLS]>();
+            select(source, @tables.expressions, resolved, pattern.fields, owner, 0, @mutable seen[..], typed);
+            |records|::check_field_coverage(resolved, owner, @seen[..], pattern.has_rest, span.start, span.end, 0, limit, typed)
+        }
+    }
+
+    machine select(
+        source: @[u8],
+        table: @|exprs|::ExpressionTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        fields: |rel|::PageHandleSpan,
+        owner: u32,
+        offset: u32,
+        seen: @mutable [bool],
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= fields.count
+        terminates by fields.count - offset {
+        let id: u64 = |saved_subjects|::slot(fields.start, offset);
+        transition {
+            offset == fields.count || !|tside|::is_ok(typed) -> {},
+            id < table.match_field_count as u64 && id < table.match_fields.length -> {
+                let field: |exprs|::TableMatchField = table.match_fields[id];
+                match field.selector.tag != |semantics|::PATTERN_SELECTOR_REST {
+                    true -> {
+                        let name: u32 = |queries|::lookup_identifier_name_id(source, @table.path_text, resolved, field.member);
+                        let symbol: u64 = |saved_subjects|::select_field(resolved, owner, field.selector, name) as u64;
+                        let site: |rel|::SyntaxSpan = field.member.source_span.span;
+                        match symbol > 0 && symbol <= seen.length && !seen[symbol - 1] {
+                            true -> {
+                                seen[symbol - 1] = true;
+                            },
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, site.start, site.end, owner, name)
+                        };
+                    },
+                    false -> {}
+                };
+                select(source, table, resolved, fields, owner, offset + 1, seen, typed)
+            },
+            _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+        }
+    }
+}
+
+// Syntax types already carry untyped numeric and never IDs. Unification
+// keeps those cases available for the enclosing destination.
+machine unify_match_arms(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    expression: |exprs|::TableMatchExpression,
+    expected_type: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = expression.arms.start.arena_index as u64;
+    let count: u64 = expression.arms.count as u64;
+    let generic_expected: bool = |tside|::type_kind(@typed.pool, expected_type) == |tside|::TY_KIND_GENERIC_PARAM;
+    transition {
+        count == 0 -> |tside|::TYPE_UNIT,
+        first > 0 && first <= tables.expressions.arms.length && count <= tables.expressions.arms.length - (first - 1) ->
+            join_arms(tables, resolved, first - 1, 0, count, |tside|::TYPE_NONE, generic_expected, expected_type, typed),
+        _ -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        }
+    }
+
+    machine join_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        base: u64,
+        offset: u64,
+        count: u64,
+        joined_type: u32,
+        generic_expected: bool,
+        expected_type: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32
+        requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
+        terminates by count - offset {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let arm_value: |rel|::PageHandle = tables.expressions.arms[base + offset].value;
+                let candidate: u32 = |destinations|::case_destination_type(tables, resolved, arm_value, expected_type, typed);
+                let unified: u32 = match {
+                    generic_expected && candidate != |tside|::TYPE_NONE -> expected_type,
+                    offset == 0 -> candidate,
+                    _ -> |tside|::unify_types(@typed.pool, joined_type, candidate)
+                };
+                match unified == |tside|::TYPE_NONE {
+                    true -> {
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                            |queries|::expr_span_start(tables, arm_value),
+                            |queries|::expr_span_end(tables, arm_value),
+                            joined_type,
+                            candidate
+                        );
+                        |tside|::TYPE_NONE
+                    },
+                    false -> join_arms(tables, resolved, base, offset + 1u64, count, unified, generic_expected, expected_type, typed)
+                }
+            },
+            // Only an anonymous integer join can take its enclosing
+            // destination. Preserve any carrier chosen by an arm.
+            false ->
+                match joined_type == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, expected_type) == |tside|::TY_KIND_INT {
+                    true -> expected_type,
+                    false -> joined_type
+                }
+        }
+    }
+}

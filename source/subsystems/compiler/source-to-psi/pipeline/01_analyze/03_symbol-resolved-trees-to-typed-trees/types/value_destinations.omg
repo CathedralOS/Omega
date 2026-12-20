@@ -1,0 +1,644 @@
+use expressions/expression_queries.omg as queries;
+use types/type_compatibility.omg as compatibility;
+use types/type_declarations.omg;
+use types/type_domains_and_patterns.omg as dom_pat;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+// construction_destinations::land_destination retains the receiving application
+// on the occurrence. An empty case needs no field substitution. Neither does
+// a lifetime-only constructor, whose fields have already been checked.
+machine case_destination_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let actual: u32 = |queries|::get_expr_type(typed, handle);
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
+            actual,
+        // Stored values and selected operator calls keep their declared carrier.
+        // Only built-in truth results can take a destination width.
+        actual == |tside|::TYPE_BOOL && expected != actual && |queries|::boolean_carrier(resolved, @typed.pool, expected) -> {
+            transition |queries|::fresh_truth(tables, resolved, handle, typed) {
+                true -> {
+                    typed.expr_types[index - 1] = expected;
+                    expected
+                },
+                false -> actual
+            }
+        },
+        |tside|::type_kind(@typed.pool, actual) != |tside|::TY_KIND_DATA -> actual,
+        // A declaration has the same nominal type as its cases. Only the
+        // selected case or a record literal constructs a value of that type.
+        tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name && |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[index - 1]) == |rside|::KIND_DATA -> {
+            reject_destination(@tables.expressions, handle, |tside|::TypeEvidence::None, expected, actual, typed);
+            actual
+        },
+        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_INSTANCE -> actual,
+        _ -> {
+            let owner: u64 = |tside|::type_data_a(@typed.pool, expected) as u64;
+            let variant: u32 = resolved.expr_syms[index - 1];
+            let arity: u32 = |tside|::type_data_c(@typed.pool, expected);
+            transition {
+                owner == 0 || owner > resolved.type_parameters.length || arity != resolved.type_parameters[owner - 1].count -> actual,
+                owner != |tside|::type_data_a(@typed.pool, actual) as u64 -> actual,
+                arity == 0 && resolved.data_lifetime_count[owner - 1] == 0 -> actual,
+                arity > 0 && !empty_case(typed, variant, expected) -> actual,
+                _ -> {
+                    let implicit: bool = match tables.expressions.nodes[index - 1] {
+                        |exprs|::ExpressionNode::Name { members, application,.. } ->
+                            members.count > 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) && empty_case(
+                                typed,
+                                variant,
+                                expected
+                            ),
+                        |exprs|::ExpressionNode::StructLiteral { value } ->
+                            value.application_type.arena_index == 0 && (arity == 0 || value.fields.count == 0) && ((variant as u64) == owner || |tside|::case_matches_subject(
+                                typed,
+                                variant,
+                                expected
+                            )),
+                        _ -> false
+                    };
+                    transition implicit {
+                        true -> {
+                            typed.expr_types[index - 1] = expected;
+                            expected
+                        },
+                        false -> actual
+                    }
+                }
+            }
+        }
+    }
+
+    machine empty_case(
+        typed: @|tside|::TypedSyntaxSideTable,
+        variant: u32,
+        expected: u32
+    ) -> bool {
+        let index: u64 = variant as u64;
+        transition index > 0 && index <= typed.variant_arity.length {
+            true -> typed.variant_arity[index - 1] == 0 && |tside|::case_matches_subject(typed, variant, expected),
+            false -> false
+        }
+    }
+}
+
+// Quoted bytes and builtin ranges both form shared slice references.
+machine shared_slice(
+    element: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, element, 0, 0);
+    let view: u32 = match slice == |tside|::TYPE_NONE {
+        true -> |tside|::TYPE_NONE,
+        false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |semantics|::REF_SHARED as u32, 0)
+    };
+    match view == |tside|::TYPE_NONE {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        false -> {}
+    };
+    view
+}
+
+// Only a literal under a written shared borrow receives the destination
+// element type. A named place keeps its declared type and access.
+machine borrowed_literal_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64,
+    expected: u32,
+    actual: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < tables.expressions.nodes.length && slot < typed.expr_types.length {
+    let referent: u32 = |tside|::type_data_a(@typed.pool, expected);
+    let child: u64 = match tables.expressions.nodes[slot] {
+        |exprs|::ExpressionNode::Borrow { expression } ->
+            match expression.access == |semantics|::REF_SHARED {
+                true -> expression.target.arena_index as u64,
+                false -> 0
+            },
+        _ -> 0
+    };
+    transition {
+        child == 0 || child > tables.expressions.count || child > tables.expressions.nodes.length || child > typed.expr_types.length -> actual,
+        |tside|::type_kind(@typed.pool, referent) != |tside|::TY_KIND_ARRAY -> actual,
+        _ ->
+            match tables.expressions.nodes[child - 1] {
+                |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                    let landed: u32 = array_destination_type(tables, resolved, elements, child - 1, referent, typed);
+                    match landed == referent {
+                        true -> {
+                            typed.expr_types[slot] = expected;
+                            expected
+                        },
+                        false -> actual
+                    }
+                },
+                _ -> actual
+            }
+    }
+}
+
+// construction_destinations.rs and typing_queries/literals.rs land the
+// receiving carrier on this occurrence only. An existing byte view never
+// implicitly becomes an array. The frozen page keeps the decoded byte range.
+machine destination_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let actual: u32 = case_destination_type(tables, resolved, handle, expected, typed);
+    let index: u64 = handle.arena_index as u64;
+    let kind: u8 = |tside|::type_kind(@typed.pool, expected);
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length -> actual,
+        kind == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, expected) == |tside|::REF_ACCESS_SHARED ->
+            borrowed_literal_type(tables, resolved, index - 1, expected, actual, typed),
+        kind != |tside|::TY_KIND_ARRAY && kind != |tside|::TY_KIND_SLICE -> actual,
+        _ -> {
+            let slot: u64 = index - 1;
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::ArrayLiteral { elements } -> array_destination_type(tables, resolved, elements, slot, expected, typed),
+                |exprs|::ExpressionNode::String { byte_start, byte_end } if kind == |tside|::TY_KIND_ARRAY -> {
+                    let start: u64 = |queries|::expr_span_start(tables, handle);
+                    let end: u64 = |queries|::expr_span_end(tables, handle);
+                    match byte_start <= byte_end {
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+                            |tside|::TYPE_NONE
+                        },
+                        true -> {
+                            let length: |tside|::FixedArrayLength = |tside|::array_length(@typed.pool, expected);
+                            let query: |call_queries|::ByteLiteralQuery = |call_queries|::ByteLiteralQuery {
+                                element_is_u8: |tside|::type_data_a(@typed.pool, expected) == |tside|::TYPE_U8,
+                                has_closed_width: length in |tside|::FixedArrayLength::Literal,
+                                expected_width: match length {
+                                    |tside|::FixedArrayLength::Literal { value } -> value,
+                                    _ -> 0
+                                },
+                                byte_count: (byte_end - byte_start) as u64
+                            };
+                            match |dom_pat|::validate_byte_literal_landing(query, start, end, typed) {
+                                true -> {
+                                    typed.expr_types[slot] = expected;
+                                    expected
+                                },
+                                false -> |tside|::TYPE_NONE
+                            }
+                        }
+                    }
+                },
+                _ -> actual
+            }
+        }
+    }
+}
+
+// Keep the expression that failed a receiving-type check, including an
+// individual element inside a literal. A literal with an explicit suffix
+// has its own landing rule before the general value check.
+machine reject_destination(
+    expressions: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    destination: |tside|::TypeEvidence,
+    expected: u32,
+    actual: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        !|tside|::is_ok(typed) -> {},
+        index == 0 || index > expressions.count || index > expressions.spans.length ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, expected, actual),
+        _ -> {
+            let row: u64 = index - 1;
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                expressions.spans[row].span.start,
+                expressions.spans[row].span.end,
+                expected,
+                actual
+            );
+            let explicit: bool = match expressions.nodes[row] {
+                |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
+                _ -> false
+            };
+            typed.refusal.evidence = match {
+                expected == actual -> |tside|::TypeEvidence::None,
+                explicit -> |tside|::TypeEvidence::ExplicitIntegerLiteral,
+                _ -> destination
+            };
+        }
+    }
+}
+
+// construction_destinations.rs::land_destination gives each array element
+// the receiving element type. Validate the whole range before publishing any
+// inferred integer types. A suffix or a typed value keeps its own carrier.
+machine array_destination_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    elements: |rel|::PageHandleSpan,
+    slot: u64,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < typed.expr_types.length {
+    let expected_kind: u8 = |tside|::type_kind(@typed.pool, expected);
+    let is_slice: bool = expected_kind == |tside|::TY_KIND_SLICE;
+    let element: u32 = |tside|::type_data_a(@typed.pool, expected);
+    let count: u64 = elements.count as u64;
+    let first: u64 = elements.start.arena_index as u64;
+    let length: |tside|::FixedArrayLength = |tside|::array_length(@typed.pool, expected);
+    let extent: u64 = match length {
+        |tside|::FixedArrayLength::Literal { value } -> value,
+        _ -> 0
+    };
+    transition {
+        (!is_slice && !(length in |tside|::FixedArrayLength::Literal)) || |tside|::type_kind(@typed.pool, element) == 0 -> typed.expr_types[slot],
+        !is_slice && extent != count && slot < tables.expressions.spans.length && |tside|::is_ok(typed) -> {
+            let actual: u32 = typed.expr_types[slot];
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                tables.expressions.spans[slot].span.start,
+                tables.expressions.spans[slot].span.end,
+                expected,
+                actual
+            );
+            typed.refusal.evidence = |tside|::TypeEvidence::ArrayExtent { expected: extent, supplied: count };
+            |tside|::TYPE_NONE
+        },
+        !is_slice && extent != count -> typed.expr_types[slot],
+        count == 0 -> {
+            typed.expr_types[slot] = expected;
+            expected
+        },
+        first == 0 || first > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - (first - 1) || (first - 1) + count >(tables.expressions.handle_count as u64) -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let integer: |carrier|::FixedInteger = integer_carrier(@typed.pool, element);
+            let base: u64 = first - 1;
+            walk(tables, resolved, base, count, 0, element, integer, false, typed);
+            match |tside|::is_ok(typed) {
+                true -> {
+                    walk(tables, resolved, base, count, 0, element, integer, true, typed);
+                    typed.expr_types[slot] = expected;
+                    expected
+                },
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+
+    machine walk(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        base: u64,
+        count: u64,
+        offset: u64,
+        element: u32,
+        integer: |carrier|::FixedInteger,
+        publish: bool,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
+        terminates by count - offset {
+        transition offset < count && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let index: u64 = tables.expressions.expression_handles[base + offset].arena_index as u64;
+                let row: u64 = match index > 0 {
+                    true -> index - 1,
+                    false -> typed.expr_types.length
+                };
+                match row < tables.expressions.count && row < tables.expressions.nodes.length && row < tables.expressions.spans.length && row < typed.expr_types.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    true -> {
+                        match publish {
+                            true -> {
+                                typed.expr_types[row] = element;
+                            },
+                            false -> {
+                                let actual: u32 = case_destination_type(tables, resolved, tables.expressions.expression_handles[base + offset], element, typed);
+                                let node: |exprs|::ExpressionNode = tables.expressions.nodes[row];
+                                let valid: bool = match node {
+                                    |exprs|::ExpressionNode::Integer { value,.. } -> {
+                                        let literal: |numbers|::IntegerLiteral = value;
+                                        |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT && integer.width > 0 && (actual == element
+                                            || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && integer_fits(literal, integer)
+                                    },
+                                    _ ->
+                                        actual == element || |compatibility|::types_compatible_with_generic(resolved, @typed.pool, element, actual)
+                                            || (actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT)
+                                            || (actual == |tside|::TYPE_UNTYPED_FLOAT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_FLOAT)
+                                };
+                                match !valid {
+                                    true ->
+                                        reject_destination(
+                                            @tables.expressions,
+                                            tables.expressions.expression_handles[base + offset],
+                                            |tside|::TypeEvidence::ArrayElement,
+                                            element,
+                                            actual,
+                                            typed
+                                        ),
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                walk(tables, resolved, base, count, offset + 1, element, integer, publish, typed)
+            }
+        }
+    }
+}
+
+machine integer_carrier(
+    pool: @|tside|::TypePool,
+    element: u32
+) -> |carrier|::FixedInteger {
+    |carrier|::FixedInteger {
+        sign: match |tside|::type_data_a(pool, element) == 0 {
+            true -> |carrier|::SIGN_UNSIGNED,
+            false -> |carrier|::SIGN_SIGNED
+        },
+        width: |tside|::type_data_b(pool, element) as u64
+    }
+}
+
+machine integer_fits(
+    value: |numbers|::IntegerLiteral,
+    integer: |carrier|::FixedInteger
+) -> bool {
+    transition {
+        value.is_large -> false,
+        !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
+        _ -> {
+            let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+            signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
+        }
+    }
+}
+
+machine integer_literal_type(
+    literal: |numbers|::IntegerLiteral,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition !literal.has_landing {
+        true -> |tside|::TYPE_UNTYPED_INT,
+        false -> {
+            let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
+            match {
+                landed.kind == |numbers|::LANDED_ADDR -> |tside|::TYPE_ADDRESS,
+                landed.kind == |numbers|::LANDED_FIXED -> |type_declarations|::fixed_integer_type(landed.carrier, typed),
+                landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED ->
+                    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32),
+                landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED ->
+                    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1u32, 0u32, 0u32),
+                _ -> |tside|::TYPE_UNTYPED_INT
+            }
+        }
+    }
+}
+
+machine deref_once_if_ref(
+    pool: @|tside|::TypePool,
+    type_id: u32
+) -> u32 {
+    transition |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
+        true -> |tside|::type_data_a(pool, type_id),
+        false -> type_id
+    }
+}
+
+// constructor_applications::retain_borrow_type uses the selected slice as
+// the referent of a direct range borrow. A named view still has its own
+// reference layer, as does an ordinary element whose type is a reference.
+machine borrow_referent(
+    tables: @|trees|::SyntaxTreeTables,
+    target: |rel|::PageHandle,
+    access: u8,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let result: u32 = |queries|::get_expr_type(typed, target);
+    let index: u64 = target.arena_index as u64;
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> result,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Indexed { expression } -> {
+                    transition is_range(@tables.expressions, expression.index) {
+                        false -> result,
+                        true -> {
+                            let parent: u32 = |queries|::get_expr_type(typed, expression.collection);
+                            let mode: u32 = |tside|::type_data_b(@typed.pool, parent);
+                            transition |tside|::type_kind(@typed.pool, parent) == |tside|::TY_KIND_REFERENCE && (mode >(|semantics|::REF_WRITE_ONLY as u32)
+                                    || !|semantics|::ref_access_forms(mode as u8, access)) {
+                                true -> {
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_BORROW_TARGET,
+                                        |queries|::expr_span_start(tables, target),
+                                        |queries|::expr_span_end(tables, target),
+                                        0,
+                                        parent
+                                    );
+                                    |tside|::TYPE_NONE
+                                },
+                                false -> deref_once_if_ref(@typed.pool, result)
+                            }
+                        }
+                    }
+                },
+                _ -> result
+            }
+    }
+
+    machine is_range(
+        expressions: @|exprs|::ExpressionTable,
+        selector: |rel|::PageHandle
+    ) -> bool {
+        let id: u64 = selector.arena_index as u64;
+        transition id > 0 && id <= expressions.count && id <= expressions.nodes.length {
+            true -> expressions.nodes[id - 1] in |exprs|::ExpressionNode::Range,
+            false -> false
+        }
+    }
+}
+
+// A builtin range selects a shared view of the original element type.
+// A scalar selector keeps the ordinary element projection.
+machine indexed_type(
+    tables: @|trees|::SyntaxTreeTables,
+    expression: |exprs|::TableIndexedExpression,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let collection: u32 = deref_once_if_ref(@typed.pool, |queries|::get_expr_type(typed, expression.collection));
+    let kind: u8 = |tside|::type_kind(@typed.pool, collection);
+    let index: u64 = expression.index.arena_index as u64;
+    transition {
+        kind != |tside|::TY_KIND_SLICE && kind != |tside|::TY_KIND_ARRAY -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_INDEXABLE, start, end, 0, collection);
+            |tside|::TYPE_NONE
+        },
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || expression.index.generation != tables.text.sources[0].generation -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let element: u32 = |tside|::type_data_a(@typed.pool, collection);
+            let selector: u32 = |queries|::get_expr_type(typed, expression.index);
+            transition tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Range { expression as range } -> {
+                    endpoint(tables, range.start, typed);
+                    endpoint(tables, range.end, typed);
+                    transition |tside|::is_ok(typed) {
+                        true -> shared_slice(element, typed),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                _ -> {
+                    let selector_kind: u8 = |tside|::type_kind(@typed.pool, selector);
+                    match |tside|::is_int_type(@typed.pool, selector) || selector_kind == |tside|::TY_KIND_CONST_INTEGER || selector_kind == |tside|::TY_KIND_GENERIC_PARAM {
+                        true -> {
+                            // A builtin element read supplies u64 to a bare integer
+                            // literal, just as a window supplies it to its endpoints.
+                            // Preserve named and explicitly typed integer selectors.
+                            match selector == |tside|::TYPE_UNTYPED_INT && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Integer {
+                                true -> endpoint(tables, expression.index, typed),
+                                false -> {}
+                            };
+                            match |tside|::is_ok(typed) {
+                                true -> element,
+                                false -> |tside|::TYPE_NONE
+                            }
+                        },
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, |tside|::TYPE_U64, selector);
+                            |tside|::TYPE_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // collection_window supplies u64 as the literal destination. A named
+    // fixed integer retains its own type until exact_collection_count.
+    machine endpoint(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let id: u64 = handle.arena_index as u64;
+        transition {
+            id == 0 || !|tside|::is_ok(typed) -> {},
+            id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.expr_types.length || handle.generation != tables.text.sources[0].generation ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
+                let slot: u64 = id - 1;
+                let actual: u32 = typed.expr_types[slot];
+                let valid: bool = match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Integer { value,.. } ->
+                        !value.negative && !value.is_large && (actual == |tside|::TYPE_U64 || (actual == |tside|::TYPE_UNTYPED_INT && !value.has_landing)),
+                    _ ->
+                        actual == |tside|::TYPE_UNTYPED_INT || (|tside|::type_kind(@typed.pool, actual) == |tside|::TY_KIND_INT && |tside|::type_data_b(
+                            @typed.pool,
+                            actual
+                        ) != 0)
+                };
+                match {
+                    !valid ->
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                            |queries|::expr_span_start(tables, handle),
+                            |queries|::expr_span_end(tables, handle),
+                            |tside|::TYPE_U64,
+                            actual
+                        ),
+                    actual == |tside|::TYPE_UNTYPED_INT -> {
+                        typed.expr_types[slot] = |tside|::TYPE_U64;
+                    },
+                    _ -> {}
+                };
+            }
+        }
+    }
+}
+
+machine unify_array_elements(
+    tables: @|trees|::SyntaxTreeTables,
+    elements: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let count: u64 = elements.count as u64;
+    let first: u64 = elements.start.arena_index as u64;
+    transition {
+        // An empty literal needs the receiving element type.
+        count == 0 -> |tside|::TYPE_NONE,
+        first == 0 || first > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - (first - 1) || first - 1 + count > tables.expressions.handle_count as u64 -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let base: u64 = first - 1;
+            let first_type: u32 = |queries|::get_expr_type(typed, tables.expressions.expression_handles[base]);
+            let element_type: u32 = unify_remaining(tables, base, 1, count, first_type, typed);
+            transition |tside|::is_ok(typed) {
+                true -> |tside|::intern_array(@mutable typed.pool, element_type, |tside|::FixedArrayLength::Literal { value: count }),
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+
+    machine unify_remaining(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        element_type: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32
+        requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
+        terminates by count - offset {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + offset];
+                let actual: u32 = |queries|::get_expr_type(typed, handle);
+                let unified: u32 = |tside|::unify_types(@typed.pool, element_type, actual);
+                match unified == |tside|::TYPE_NONE {
+                    true -> {
+                        reject_destination(@tables.expressions, handle, |tside|::TypeEvidence::ArrayElement, element_type, actual, typed);
+                        |tside|::TYPE_NONE
+                    },
+                    false -> unify_remaining(tables, base, offset + 1u64, count, unified, typed)
+                }
+            },
+            false -> element_type
+        }
+    }
+}

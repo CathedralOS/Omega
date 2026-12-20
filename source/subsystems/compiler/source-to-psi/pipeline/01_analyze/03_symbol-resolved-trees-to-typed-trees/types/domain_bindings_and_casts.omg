@@ -1,0 +1,681 @@
+use expressions/expression_queries.omg as queries;
+use expressions/member_resolution.omg as members;
+use types/value_destinations.omg as destinations;
+use declarations/policy_casts.omg;
+use declarations/record_casts.omg;
+use types/input_indices.omg;
+use types/type_declarations.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+// Membership produces a boolean. Only an entry cast or reading a qualified
+// binding supplies the domain itself.
+machine supplied_domain(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> u32 {
+    supplied_domain_depth(expressions, resolved, handle, typed, 16u64)
+
+    machine supplied_domain_depth(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        typed: @|tside|::TypedSyntaxSideTable,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            remaining == 0 || index == 0 || index > expressions.count || index > expressions.nodes.length || index > resolved.expr_syms.length || index > typed.membership_domains.length ->
+                0,
+            _ -> {
+                let slot: u64 = index - 1;
+                let node: |exprs|::ExpressionNode = expressions.nodes[slot];
+                match node {
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let symbol: u32 = resolved.expr_syms[slot];
+                        let row: u64 = (symbol -| 1) as u64;
+                        match symbol != 0 && row < typed.binding_domains.length {
+                            true -> typed.binding_domains[row],
+                            false -> 0
+                        }
+                    },
+                    |exprs|::ExpressionNode::Cast { expression } ->
+                        match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
+                            true -> typed.membership_domains[slot],
+                            false -> 0
+                        },
+                    |exprs|::ExpressionNode::Call { value } -> {
+                        let selected: u32 = typed.call_targets[slot];
+                        let callee_idx: u64 = value.callee.arena_index as u64;
+                        let callee_direct: u32 = match callee_idx > 0 && callee_idx <= resolved.expr_syms.length {
+                            true -> resolved.expr_syms[callee_idx - 1],
+                            false -> 0
+                        };
+                        let callee_sym: u32 = match {
+                            selected != 0 -> selected,
+                            callee_direct != 0 -> callee_direct,
+                            _ -> resolved.expr_syms[slot]
+                        };
+                        let row: u64 = (callee_sym -| 1) as u64;
+                        match callee_sym != 0 && row < typed.binding_domains.length {
+                            true -> typed.binding_domains[row],
+                            false -> 0
+                        }
+                    },
+                    |exprs|::ExpressionNode::Binary { .. } -> {
+                        let target: u64 = typed.call_targets[slot] as u64;
+                        match target > 0 && target <= typed.binding_domains.length {
+                            true -> typed.binding_domains[target -1],
+                            false -> 0
+                        }
+                    },
+                    |exprs|::ExpressionNode::Indexed { expression } -> supplied_domain_depth(expressions, resolved, expression.collection, typed, remaining - 1),
+                    _ -> 0
+                }
+            }
+        }
+    }
+}
+
+machine bind_generic_scalar_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    symbol: u32,
+    carrier: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = reference.arena_index as u64;
+    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    let scalar: bool = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
+    match scalar && symbol > 0 && (symbol as u64) <= typed.binding_domains.length && typed.binding_domains[(symbol - 1) as u64] == 0 && index > 0
+            && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+        true -> {
+            let ref_node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+            match ref_node {
+                |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                    let c_idx: u64 = constraints.start.arena_index as u64;
+                    match constraints.count == 1 && c_idx > 0 && c_idx <= tables.type_references.constraints.length {
+                        true -> {
+                            let constraint: |types|::DomainConstraint = tables.type_references.constraints[c_idx - 1];
+                            match constraint.arguments.count > 0 {
+                                true -> {
+                                    let domain_sym: u32 = resolve_cast_domain_symbol(source, @tables.type_references, resolved, constraint, carrier, typed);
+                                    match |type_declarations|::lookup_symbol_kind(resolved, domain_sym) == |rside|::KIND_DOMAIN {
+                                        true -> {
+                                            typed.binding_domains[(symbol - 1) as u64] = domain_sym;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+        },
+        false -> {}
+    }
+}
+
+// Only operations returning the prior resident value preserve a field's
+// domain. Check both the declaration identity and its exact argument.
+machine resident_result(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    handle: |rel|::PageHandle,
+    wanted: u32,
+    carrier: u32,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> bool {
+    let binding: u64 = symbol as u64;
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        wanted == 0 || !|tside|::domain_arity_matches(typed, wanted, 1) -> false,
+        binding == 0 || binding > resolved.symbol_decl_index.length || resolved.symbol_kind[binding - 1] != |rside|::KIND_LOCAL -> false,
+        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length -> false,
+        _ -> {
+            let local: u64 = local_reference(tables, resolved.symbol_decl_index[binding - 1] as u64);
+            let member: |rel|::PageHandle = match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Call { value } -> value.callee,
+                _ -> |rel|::PageHandle { .. }
+            };
+            transition local != 0 && |members|::atomic_call_return_type(source, tables, member, typed) == carrier {
+                false -> false,
+                true -> {
+                    let field: u32 = receiver_field(tables, member.arena_index as u64, typed);
+                    let reference: u64 = |record_casts|::field_destination(tables, resolved, field).arena_index as u64;
+                    let inner: u64 = resident_type(@tables.type_references, resolved, reference);
+                    let expected: |tside|::IndexValue = indexed_domain(source, tables, resolved, local, wanted, carrier, typed);
+                    let actual: |tside|::IndexValue = indexed_domain(source, tables, resolved, inner, wanted, carrier, typed);
+                    match (expected, actual) {
+                        (|tside|::IndexValue::Literal { value as required }, |tside|::IndexValue::Literal { value as resident }) -> required == resident,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine local_reference(
+        tables: @|trees|::SyntaxTreeTables,
+        slot: u64
+    ) -> u64 {
+        transition slot < tables.statements.count as u64 && slot < tables.statements.statements.length {
+            false -> 0,
+            true ->
+                match tables.statements.statements[slot] {
+                    |flow|::StatementNode::LocalData { value } -> value.type_reference.arena_index as u64,
+                    _ -> 0
+                }
+        }
+    }
+
+    machine receiver_field(
+        tables: @|trees|::SyntaxTreeTables,
+        member: u64,
+        typed: @|tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        transition member > 0 && member <= tables.expressions.count && member <= tables.expressions.nodes.length {
+            false -> 0,
+            true -> {
+                let receiver: u64 = match tables.expressions.nodes[member - 1] {
+                    |exprs|::ExpressionNode::Member { value } -> value.receiver.arena_index as u64,
+                    _ -> 0
+                };
+                transition receiver > 0 && receiver <= typed.member_fields.length {
+                    false -> 0,
+                    true -> typed.member_fields[receiver - 1]
+                }
+            }
+        }
+    }
+
+    machine resident_type(
+        page: @|types|::TypeReferenceTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        reference: u64
+    ) -> u64 {
+        transition reference > 0 && reference <= page.count && reference <= page.nodes.length && reference <= resolved.type_syms.length {
+            false -> 0,
+            true -> {
+                transition atomic_owner(resolved, resolved.type_syms[reference - 1] as u64) {
+                    false -> 0,
+                    true ->
+                        match page.nodes[reference - 1] {
+                            |types|::TypeReferenceNode::Generic { arguments,.. } if arguments.count == 1 ->
+                                |type_declarations|::domain_argument(page, arguments, 0),
+                            _ -> 0
+                        }
+                }
+            }
+        }
+    }
+
+    machine atomic_owner(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u64
+    ) -> bool {
+        transition owner > 0 && owner <= |rside|::MAX_SYMBOLS {
+            true ->
+                resolved.symbol_kind[owner - 1] == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(
+                    @resolved.names,
+                    resolved.symbol_name[owner - 1],
+                    "Atomic"
+                ),
+            false -> false
+        }
+    }
+
+    machine single_constraint(
+        page: @|types|::TypeReferenceTable,
+        reference: u64
+    ) -> u64 {
+        transition reference > 0 && reference <= page.count && reference <= page.nodes.length {
+            false -> 0,
+            true ->
+                match page.nodes[reference - 1] {
+                    |types|::TypeReferenceNode::Constrained { constraints,.. } if constraints.count == 1 -> constraints.start.arena_index as u64,
+                    _ -> 0
+                }
+        }
+    }
+
+    machine indexed_domain(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        reference: u64,
+        wanted: u32,
+        carrier: u32,
+        typed: @|tside|::TypedSyntaxSideTable
+    ) -> |tside|::IndexValue {
+        let first: u64 = single_constraint(@tables.type_references, reference);
+        transition first > 0 && first <= tables.type_references.constraint_count && first <= tables.type_references.constraints.length {
+            false -> |tside|::IndexValue::Unknown,
+            true -> {
+                let atom: |types|::DomainConstraint = tables.type_references.constraints[first - 1];
+                let index: u64 = |type_declarations|::domain_argument(@tables.type_references, atom.arguments, 0);
+                transition atom.name.qualifier.kind == |ids|::IDENT_KIND_MISSING && atom.name.path.count == 1 && atom.arguments.count == 1 && resolve_cast_domain_symbol(
+                        source,
+                        @tables.type_references,
+                        resolved,
+                        atom,
+                        carrier,
+                        typed
+                    ) == wanted {
+                    false -> |tside|::IndexValue::Unknown,
+                    true -> literal_index(tables, resolved, index, typed)
+                }
+            }
+        }
+    }
+
+    machine literal_index(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        index: u64,
+        typed: @|tside|::TypedSyntaxSideTable
+    ) -> |tside|::IndexValue {
+        transition index > 0 && index <= tables.type_references.nodes.length {
+            false -> |tside|::IndexValue::Unknown,
+            true ->
+                match tables.type_references.nodes[index - 1] {
+                    |types|::TypeReferenceNode::ConstExpression { expression } -> |input_indices|::snapshot(@tables.expressions, resolved, expression, typed),
+                    _ -> |tside|::IndexValue::Unknown
+                }
+        }
+    }
+}
+
+machine check_binding_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    value: |rel|::PageHandle,
+    destination: |tside|::TypeEvidence,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
+    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    let scalar: bool = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
+    match scalar && |tside|::is_ok(typed) && symbol > 0 && (symbol as u64) <= typed.binding_domains.length {
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            let actual: u32 = supplied_domain(@tables.expressions, resolved, value, typed);
+            let wanted: u32 = typed.binding_domains[slot];
+            let supplied: u32 = |queries|::get_expr_type(typed, value);
+            match {
+                destination in |tside|::TypeEvidence::None -> {
+                    typed.binding_domains[slot] = actual;
+                },
+                actual == 0 && wanted != 0 && resident_result(source, tables, resolved, symbol, value, wanted, carrier, typed) -> {},
+                actual != wanted -> {
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                        |queries|::expr_span_start(tables, value),
+                        |queries|::expr_span_end(tables, value),
+                        carrier,
+                        supplied
+                    );
+                    typed.refusal.evidence = |tside|::TypeEvidence::BindingDomain {
+                        expected: wanted,
+                        supplied: actual,
+                        assigned: destination in |tside|::TypeEvidence::Assigned
+                    };
+                },
+                _ -> {}
+            };
+        },
+        false -> {}
+    }
+}
+
+machine domain_carrier_matches(
+    pool: @|tside|::TypePool,
+    domain_ty: u32,
+    value_ty: u32
+) -> bool {
+    let dk: u8 = |tside|::type_kind(pool, domain_ty);
+    let carrier: u32 = |tside|::reference_carrier(pool, value_ty);
+    let ck: u8 = |tside|::type_kind(pool, carrier);
+    match {
+        domain_ty == |tside|::TYPE_NONE || dk == |tside|::TY_KIND_GENERIC_PARAM -> true,
+        |tside|::types_compatible(pool, domain_ty, value_ty) || |tside|::types_compatible(pool, domain_ty, carrier) -> true,
+        ck == |tside|::TY_KIND_UNTYPED_INT && (dk == |tside|::TY_KIND_INT || dk == |tside|::TY_KIND_MATHEMATICAL_INTEGER) -> true,
+        ck == |tside|::TY_KIND_UNTYPED_FLOAT && dk == |tside|::TY_KIND_FLOAT -> true,
+        (dk == |tside|::TY_KIND_DATA || dk == |tside|::TY_KIND_GENERIC_INSTANCE) && (ck == |tside|::TY_KIND_DATA || ck == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(pool, domain_ty) == |tside|::type_data_a(pool, carrier) ->
+            true,
+        _ -> false
+    }
+}
+
+machine local_array_domain(
+    name: |types|::StaticName,
+    pool: @|tside|::TypePool,
+    carrier: u32
+) -> bool {
+    name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && |tside|::type_kind(pool, carrier) == |tside|::TY_KIND_ARRAY
+}
+
+machine resolve_cast_domain_symbol(
+    source: @[u8],
+    page: @|types|::TypeReferenceTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    constraint: |types|::DomainConstraint,
+    carrier_ty: u32,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> u32 {
+    let name: |types|::StaticName = constraint.name;
+    let count: u64 = name.path.count as u64;
+    let first: u64 = name.path.start.arena_index as u64;
+    transition {
+        count == 0 || first == 0 || first > page.names.length || count > page.names.length - (first - 1) -> |rside|::SYMBOL_NONE,
+        _ -> {
+            let leaf_idx: u64 = (first - 1) + (count - 1);
+            transition leaf_idx < page.names.length {
+                false -> |rside|::SYMBOL_NONE,
+                true -> {
+                    let leaf: |ids|::Identifier = page.names[leaf_idx];
+                    let span: |rel|::SyntaxSpan = leaf.source_span.span;
+                    match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
+                        false -> |rside|::SYMBOL_NONE,
+                        true -> {
+                            let leaf_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]);
+                            let scope: u32 = match local_array_domain(name, @typed.pool, carrier_ty) {
+                                true -> resolved.active_module,
+                                false -> |rside|::SYMBOL_NONE
+                            };
+                            select_domain(resolved, leaf_id, carrier_ty, scope, typed, resolved.domain_count, |rside|::SYMBOL_NONE)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine select_domain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        leaf: u32,
+        carrier_ty: u32,
+        scope: u32,
+        typed: @|tside|::TypedSyntaxSideTable,
+        remaining: u64,
+        found: u32
+    ) -> u32
+        terminates by remaining {
+        transition {
+            remaining == 0 -> found,
+            remaining > resolved.domains.length || leaf == 0 -> |rside|::SYMBOL_NONE,
+            _ -> {
+                let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+                let sym: u32 = item.symbol;
+                let domain_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
+                let matches_sym: bool = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(sym - 1) as u64] == |rside|::KIND_DOMAIN
+                    && (scope == |rside|::SYMBOL_NONE || resolved.symbol_parent[(sym - 1) as u64] == scope) && domain_carrier_matches(
+                    @typed.pool,
+                    domain_ty,
+                    carrier_ty
+                );
+                transition matches_sym {
+                    false -> select_domain(resolved, leaf, carrier_ty, scope, typed, remaining - 1, found),
+                    true -> {
+                        transition found != |rside|::SYMBOL_NONE {
+                            true -> |rside|::SYMBOL_NONE,
+                            false -> select_domain(resolved, leaf, carrier_ty, scope, typed, remaining - 1, sym)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_equals(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> step(left, right, 0)
+    }
+
+    machine step(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition index < left.length {
+            false -> true,
+            true ->
+                match left[index] == right[index] {
+                    false -> false,
+                    true -> step(left, right, index + 1)
+                }
+        }
+    }
+}
+
+machine is_builtin_numeric_policy_cast(
+    source: @[u8],
+    page: @|types|::TypeReferenceTable,
+    constraint: |types|::DomainConstraint
+) -> bool {
+    let name: |types|::StaticName = constraint.name;
+    let qspan: |rel|::SyntaxSpan = name.qualifier.source_span.span;
+    let count: u64 = name.path.count as u64;
+    let first: u64 = name.path.start.arena_index as u64;
+    transition {
+        name.qualifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || qspan.start >= qspan.end || qspan.end > source.length -> false,
+        !slice_equals(@source[qspan.start..qspan.end], "numeric_policy") -> false,
+        count != 1 || first == 0 || first > page.names.length -> false,
+        _ -> {
+            let leaf: |ids|::Identifier = page.names[first - 1];
+            let lspan: |rel|::SyntaxSpan = leaf.source_span.span;
+            match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lspan.start < lspan.end && lspan.end <= source.length {
+                false -> false,
+                true -> {
+                    let text: @[u8] = @source[lspan.start..lspan.end];
+                    slice_equals(text, "Wrapping") || slice_equals(text, "Saturating") || slice_equals(text, "Trapping")
+                }
+            }
+        }
+    }
+}
+
+// A cast destination or the other operand supplies a width. The literal
+// stays plain until an explicit cast establishes the qualification.
+machine policy_operand(
+    tables: @|trees|::SyntaxTreeTables,
+    operand: |rel|::PageHandle,
+    actual: u32,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let id: u64 = operand.arena_index as u64;
+    transition {
+        actual != |tside|::TYPE_UNTYPED_INT -> actual,
+        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_POLICY_INTEGER -> actual,
+        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.expr_types.length -> actual,
+        _ -> {
+            let ty: u32 = |tside|::type_data_a(@typed.pool, expected);
+            let integer: |carrier|::FixedInteger = |destinations|::integer_carrier(@typed.pool, ty);
+            match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Integer { value,.. } if !value.has_landing && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && integer.width > 0 && |destinations|::integer_fits(value, integer) -> {
+                    typed.expr_types[id - 1] = ty;
+                    ty
+                },
+                _ -> actual
+            }
+        }
+    }
+}
+
+machine account_domain_entry_cast(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    cast: |exprs|::TableCastExpression,
+    src_ty: u32,
+    expected: u32,
+    slot: u64,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let target: u64 = cast.target_type.arena_index as u64;
+    let is_placeholder: bool = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && tables.type_references.nodes[target -1] in |types|::TypeReferenceNode::Unit;
+    transition {
+        slot >= typed.membership_domains.length || slot >= resolved.expr_syms.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, 0u32, src_ty);
+            |tside|::TYPE_NONE
+        },
+        src_ty == |tside|::TYPE_NONE -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, 0u32, src_ty);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            // A domain entry keeps its operand's carrier. Land literals at
+            // their destination before selecting an overloaded domain.
+            let base_produced: u32 = match {
+                !is_placeholder -> |type_declarations|::lower_type_reference(tables, resolved, cast.target_type, typed),
+                expected != |tside|::TYPE_NONE -> |destinations|::destination_type(tables, resolved, cast.value, expected, typed),
+                _ -> src_ty
+            };
+            let resolved_sym: u32 = resolved.expr_syms[slot];
+            // A quoted operand may already have a slice symbol from name
+            // resolution. The destination determines its actual carrier.
+            let local_array: bool = local_array_domain(cast.semantic_domain.name, @typed.pool, base_produced);
+            let domain_sym: u32 = match resolved_sym != |rside|::SYMBOL_NONE && !local_array {
+                true -> resolved_sym,
+                false -> resolve_cast_domain_symbol(source, @tables.type_references, resolved, cast.semantic_domain, base_produced, typed)
+            };
+            // A policy implementation removes and restores its own domain
+            // without a file qualifier. Generic binders still denote the
+            // carrier until a concrete instantiation supplies its width.
+            let local: bool = cast.semantic_domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING && |type_declarations|::installed_numeric_policy(
+                typed,
+                resolved.active_module
+            ) && !|type_declarations|::policy_integer_parameter(resolved, typed, src_ty);
+            let builtin_policy: bool = resolved_sym == |rside|::SYMBOL_NONE && domain_sym == |rside|::SYMBOL_NONE && is_builtin_numeric_policy_cast(
+                source,
+                @tables.type_references,
+                cast.semantic_domain
+            );
+            transition {
+                base_produced == |tside|::TYPE_NONE -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, 0u32, src_ty);
+                    |tside|::TYPE_NONE
+                },
+                (resolved_sym != |rside|::SYMBOL_NONE || local) && |type_declarations|::is_policy_domain(resolved, typed, domain_sym) -> {
+                    typed.membership_domains[slot] = domain_sym;
+                    let src_kind: u8 = |tside|::type_kind(@typed.pool, src_ty);
+                    let combined_valid: bool = cast.form.entry.after_carrier && !is_placeholder && cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD
+                        && (src_kind == |tside|::TY_KIND_INT || src_kind == |tside|::TY_KIND_UNTYPED_INT);
+                    let operand: u32 = match {
+                        combined_valid -> base_produced,
+                        cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD -> policy_operand(tables, cast.value, src_ty, expected, typed),
+                        _ -> src_ty
+                    };
+                    |policy_casts|::account(tables, cast, operand, slot, span_start, span_end, typed)
+                },
+                builtin_policy -> {
+                    let carrier_kind: u8 = |tside|::type_kind(@typed.pool, base_produced);
+                    transition carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_UNTYPED_INT || carrier_kind == |tside|::TY_KIND_POLICY_INTEGER {
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span_start, span_end, 0u32, base_produced);
+                            |tside|::TYPE_NONE
+                        },
+                        true -> {
+                            match is_placeholder && target <= typed.type_ref_types.length {
+                                true -> {
+                                    typed.type_ref_types[target -1] = base_produced;
+                                },
+                                false -> {}
+                            };
+                            base_produced
+                        }
+                    }
+                },
+                domain_sym == |rside|::SYMBOL_NONE || |type_declarations|::lookup_symbol_kind(resolved, domain_sym) != |rside|::KIND_DOMAIN -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, 0u32, src_ty);
+                    |tside|::TYPE_NONE
+                },
+                _ -> {
+                    let domain_ty: u32 = |type_declarations|::get_sym_type(typed, domain_sym);
+                    let produced: u32 = match {
+                        is_placeholder && base_produced == |tside|::TYPE_UNTYPED_FLOAT && |tside|::type_kind(@typed.pool, domain_ty) == |tside|::TY_KIND_FLOAT ->
+                            domain_ty,
+                        is_placeholder && base_produced == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, domain_ty) == |tside|::TY_KIND_INT ->
+                            domain_ty,
+                        _ -> base_produced
+                    };
+                    transition !domain_carrier_matches(@typed.pool, domain_ty, produced) {
+                        true -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span_start, span_end, domain_ty, produced);
+                            |tside|::TYPE_NONE
+                        },
+                        false -> {
+                            match is_placeholder && target <= typed.type_ref_types.length {
+                                true -> {
+                                    typed.type_ref_types[target -1] = produced;
+                                },
+                                false -> {}
+                            };
+                            typed.membership_domains[slot] = domain_sym;
+                            produced
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_record_cast(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    destination: |rel|::PageHandle,
+    expected: u32,
+    outer: |rel|::PageHandle,
+    base: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    _ = |destinations|::case_destination_type(tables, resolved, base, expected, typed);
+    match |record_casts|::account(source, tables, resolved, destination, expected, outer, base, typed) {
+        true -> {},
+        false -> {
+            let actual: u32 = |queries|::get_expr_type(typed, base);
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                |queries|::expr_span_start(tables, outer),
+                |queries|::expr_span_end(tables, outer),
+                expected,
+                actual
+            );
+        }
+    };
+}

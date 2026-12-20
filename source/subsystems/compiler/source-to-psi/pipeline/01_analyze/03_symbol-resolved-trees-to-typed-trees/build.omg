@@ -1,3 +1,4 @@
+// The type tests reach the private worklist and expression helpers through type_syntax.omg.
 use {omega}/build/dependency.omg;
 use type_syntax_test.omg as type_tests;
 use declaration_context_test.omg as context;
