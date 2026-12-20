@@ -1993,3 +1993,6 @@ pr320_param_sum_upper_strict_bad	refuse	2	0	ensures result < value + alignment
 pr321_let_block_slice_diff_and_param_sum_ok	exit	42
 pr321_let_block_slice_diff_bad	refuse	2	0	let got: u64 = check_tail(before, after, outer.length + 1u64, before.length);
 pr321_param_sum_caller_overflow_bad	refuse	2	0	aligned + 64u64
+pr322_cond_rec_self_and_eq_hull_ok	exit	42
+pr322_cond_rec_self_bad	refuse	2	0	ensures result.count != 1u64 || result.index < items.length
+pr322_eq_hull_too_tight_bad	refuse	2	0	ensures result <= 8192u64 {

@@ -207,9 +207,56 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine scalar_disjunction(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition (omega_unsigned_width(kind) > 0) && (self.result_field_bound_total < 16384) {
-            true -> self.record_scalar_sentinel_pair(source, state_index, kind, row.left, row.right, 6)
+            true -> scalar_disj_finish(kind, row)
+            _ -> scalar_eq_hull(kind, row)
+        }
+    }
+    machine scalar_disj_finish(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        self.record_scalar_sentinel_pair(source, state_index, kind, row.left, row.right, 6);
+        transition true { true -> scalar_eq_hull(kind, row) }
+    }
+    machine scalar_eq_hull(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition omega_unsigned_width(kind) > 0 {
+            true -> scalar_eq_hull_left(kind, row, self.result_eq_small_const(source, state_index, kind, row.left))
             _ -> {}
         }
+    }
+    machine scalar_eq_hull_left(kind: i32, row: OmegaBinaryExpressionSyntax, c1: i32) {
+        transition c1 >= 0 {
+            true -> scalar_eq_hull_right(c1, self.result_eq_small_const(source, state_index, kind, row.right))
+            _ -> {}
+        }
+    }
+    machine scalar_eq_hull_right(c1: i32, c2: i32) {
+        transition c2 >= 0 {
+            true -> scalar_eq_hull_order(c1, c2)
+            _ -> {}
+        }
+    }
+    machine scalar_eq_hull_order(c1: i32, c2: i32) {
+        transition c1 <= c2 {
+            true -> scalar_eq_hull_tighten(c1, c2)
+            _ -> scalar_eq_hull_tighten(c2, c1)
+        }
+    }
+    machine scalar_eq_hull_tighten(lo: i32, hi: i32) {
+        transition lo > self.result_bound_min[state_index] {
+            true -> scalar_eq_hull_set_min(lo, hi)
+            _ -> scalar_eq_hull_check_max(hi)
+        }
+    }
+    machine scalar_eq_hull_set_min(lo: i32, hi: i32) {
+        self.result_bound_min[state_index] = lo;
+        transition true { true -> scalar_eq_hull_check_max(hi) }
+    }
+    machine scalar_eq_hull_check_max(hi: i32) {
+        transition (hi >= 0) && ((self.result_bound_max[state_index] < 0) || (hi < self.result_bound_max[state_index])) {
+            true -> scalar_eq_hull_set_max(hi)
+            _ -> {}
+        }
+    }
+    machine scalar_eq_hull_set_max(hi: i32) {
+        self.result_bound_max[state_index] = hi;
     }
     machine disj_left(row: OmegaBinaryExpressionSyntax, left_guard: OmegaResultCondGuard) {
         transition left_guard {
@@ -10467,6 +10514,14 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         transition offset < self.result_field_bound_count[callee] {
             true -> call_cond_row(callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> call_cond_self_check(callee, crow)
+        }
+    }
+    machine call_cond_self_check(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee == state_index) && (target_mode == 1) &&
+            (self.self_exit_cond_slice_holds(source, state_index, crow,
+                guard_field, guard_is_ne, guard_val, target_field, target_slot, strict) == 1) {
+            true -> 1
             _ -> prove_target_only(guard, truth)
         }
     }
@@ -17892,6 +17947,174 @@ machine OmegaScalarCompiler::prove_result_param_sum_upper(
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
         transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::result_eq_small_const(
+    @mutable self, source: @[u8], state_index: i32, kind: i32, expr: i32
+) -> i32 {
+    transition (expr >= 0) && (omega_unsigned_width(kind) > 0) {
+        true -> node_kind(self.parser.expressions[expr])
+        _ -> -1
+    }
+    machine node_kind(node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[node.payload0])
+            _ -> -1
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> lhs(row)
+            _ -> -1
+        }
+    }
+    machine lhs(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_result_binding(source, row.left) {
+            1 -> val(row.right)
+            _ -> rhs(row)
+        }
+    }
+    machine rhs(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_result_binding(source, row.right) {
+            1 -> val(row.left)
+            _ -> -1
+        }
+    }
+    machine val(cexpr: i32) {
+        transition (self.resolve_exit_const_word(source, state_index, cexpr, kind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> self.literal_value
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::self_exit_cond_slice_holds(
+    @mutable self, source: @[u8], state_index: i32, crow: OmegaCallExpressionSyntax,
+    guard_field: i32, guard_is_ne: i32, guard_val: i32,
+    target_field: i32, target_slot: i32, strict: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    transition true { true -> scan(body, 0) }
+    machine scan(body: OmegaMachineStateSyntax, offset: i32) {
+        transition offset < body.requirement_count {
+            true -> req(body, offset, self.parser.requirements[body.first_requirement + offset])
+            _ -> 0
+        }
+    }
+    machine req(body: OmegaMachineStateSyntax, offset: i32, rrow: OmegaRequirementSyntax) {
+        transition rrow.direction {
+            OmegaPredicateDirection::Exit -> check_or_next(body, offset, rrow.expression)
+            _ -> scan(body, offset + 1)
+        }
+    }
+    machine check_or_next(body: OmegaMachineStateSyntax, offset: i32, expr: i32) {
+        transition self.exit_cond_slice_expr_matches(source, state_index, crow,
+            guard_field, guard_is_ne, guard_val, target_field, target_slot, strict, expr, 8) {
+            1 -> 1
+            _ -> scan(body, offset + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::exit_cond_slice_expr_matches(
+    @mutable self, source: @[u8], state_index: i32, crow: OmegaCallExpressionSyntax,
+    guard_field: i32, guard_is_ne: i32, guard_val: i32,
+    target_field: i32, target_slot: i32, strict: i32, expr: i32, rem: i32
+) -> i32 {
+    transition (expr >= 0) && (rem > 0) {
+        true -> match_kind(self.parser.expressions[expr])
+        _ -> 0
+    }
+    machine match_kind(node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Binary -> match_bin(self.parser.binary_expressions[node.payload0])
+            _ -> 0
+        }
+    }
+    machine match_bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> match_and(row)
+            OmegaBinaryOperatorKind::Or -> match_or_left(row, self.resolve_result_cond_guard(source, state_index, row.left))
+            _ -> 0
+        }
+    }
+    machine match_and(row: OmegaBinaryExpressionSyntax) {
+        transition self.exit_cond_slice_expr_matches(source, state_index, crow,
+            guard_field, guard_is_ne, guard_val, target_field, target_slot, strict, row.left, rem - 1) {
+            1 -> 1
+            _ -> self.exit_cond_slice_expr_matches(source, state_index, crow,
+                guard_field, guard_is_ne, guard_val, target_field, target_slot, strict, row.right, rem - 1)
+        }
+    }
+    machine match_or_left(row: OmegaBinaryExpressionSyntax, lg: OmegaResultCondGuard) {
+        transition lg {
+            OmegaResultCondGuard::Match{gfield, gis_ne, gval} ->
+                match_or_check(gfield, gis_ne, gval, row.right, row)
+            _ -> match_or_right(row, self.resolve_result_cond_guard(source, state_index, row.right))
+        }
+    }
+    machine match_or_right(row: OmegaBinaryExpressionSyntax, rg: OmegaResultCondGuard) {
+        transition rg {
+            OmegaResultCondGuard::Match{gfield, gis_ne, gval} ->
+                self.exit_cond_slice_target_matches(source, state_index, crow,
+                    guard_field, guard_is_ne, guard_val, target_field, target_slot, strict,
+                    gfield, gis_ne, gval, row.left)
+            _ -> 0
+        }
+    }
+    machine match_or_check(gfield: i32, gis_ne: i32, gval: i32, other: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.exit_cond_slice_target_matches(source, state_index, crow,
+            guard_field, guard_is_ne, guard_val, target_field, target_slot, strict,
+            gfield, gis_ne, gval, other) {
+            1 -> 1
+            _ -> match_or_right(row, self.resolve_result_cond_guard(source, state_index, row.right))
+        }
+    }
+}
+
+machine OmegaScalarCompiler::exit_cond_slice_target_matches(
+    @mutable self, source: @[u8], state_index: i32, crow: OmegaCallExpressionSyntax,
+    guard_field: i32, guard_is_ne: i32, guard_val: i32,
+    target_field: i32, target_slot: i32, strict: i32,
+    gfield: i32, gis_ne: i32, gval: i32, other: i32
+) -> i32 {
+    transition (gfield == guard_field) && (gis_ne == guard_is_ne) && (gval == guard_val) && (other >= 0) {
+        true -> target_kind(self.parser.expressions[other])
+        _ -> 0
+    }
+    machine target_kind(tnode: OmegaExpressionSyntax) {
+        transition tnode.kind {
+            OmegaExpressionKind::Binary -> target_bin(self.parser.binary_expressions[tnode.payload0])
+            _ -> 0
+        }
+    }
+    machine target_bin(trow: OmegaBinaryExpressionSyntax) {
+        transition trow.operator {
+            OmegaBinaryOperatorKind::Less -> target_field_check(trow.left, trow.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> target_field_check(trow.left, trow.right, 0)
+            OmegaBinaryOperatorKind::Greater -> target_field_check(trow.right, trow.left, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> target_field_check(trow.right, trow.left, 0)
+            _ -> 0
+        }
+    }
+    machine target_field_check(lhs: i32, rhs: i32, req_strict: i32) {
+        transition (req_strict >= strict) &&
+            (self.is_result_field_binding(source, state_index, lhs) == target_field) &&
+            (self.field_types[target_field] == 64) {
+            true -> target_slice(self.resolve_exit_upper_slice(source, state_index, rhs))
+            _ -> 0
+        }
+    }
+    machine target_slice(slice_slot: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let p_off: i32 = slice_slot - first;
+        transition (slice_slot >= first) && (p_off >= 0) && (p_off < crow.argument_count) &&
+            (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + p_off], target_slot) == 1) {
+            true -> 1
             _ -> 0
         }
     }

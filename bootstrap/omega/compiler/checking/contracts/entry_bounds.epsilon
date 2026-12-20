@@ -6202,7 +6202,8 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
                     (flag_slot == fslot) && (row.maximum == gfield) &&
                     ((gfield < 0) || (row.ceiling_high == self.cond_field_offset(gfield))) &&
                     (((is_bool == 1) && (row.minimum == -1) && (flag_want == guard_val)) ||
-                     ((is_bool == 0) && ((row.minimum >= 0) || (row.minimum == -2)) && (flag_want == guard_is_ne) && (row.minimum == guard_val))) &&
+                     ((is_bool == 0) && ((row.minimum >= 0) || (row.minimum == -2)) && (flag_want == guard_is_ne) && (row.minimum == guard_val)) ||
+                     ((is_bool == 0) && (row.minimum >= 0) && (flag_want == 0) && (guard_is_ne == 1) && (guard_val >= 0) && (row.minimum != guard_val))) &&
                     (row.root == xslot) && (row.offset == (((xfield >= 0) * self.cond_field_offset(xfield)) + ((xfield < 0) * x_off))) && (row.field == xfield) &&
                     (row.right_field < 0) &&
                     (((strict == 3) && (bound_strict == 3)) ||

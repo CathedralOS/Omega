@@ -1,0 +1,34 @@
+data MatchHit [copy] {
+    count: u64;
+    index: u64;
+}
+
+machine find_match_bad(
+    items: @[u8],
+    idx: u64,
+    needle: u8,
+    found_count: u64,
+    found_idx: u64
+) -> MatchHit
+    requires idx <= items.length
+    ensures result.count != 1u64 || result.index < items.length
+    terminates by items.length - idx {
+    match idx < items.length {
+        false -> MatchHit { count: found_count, index: found_idx },
+        true ->
+            match items[idx] == needle {
+                true -> find_match_bad(items, idx + 1u64, needle, 1u64, idx),
+                false -> find_match_bad(items, idx + 1u64, needle, found_count, found_idx)
+            }
+    }
+}
+
+public machine main(
+) -> u8 {
+    let items: [u8; 2] = [1u8, 7u8];
+    let hit: MatchHit = find_match_bad(@items[..], 0u64, 7u8, 1u64, 99u64);
+    match hit.count == 1u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
