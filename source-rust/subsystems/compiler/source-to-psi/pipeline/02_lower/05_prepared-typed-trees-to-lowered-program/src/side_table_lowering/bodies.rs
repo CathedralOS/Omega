@@ -539,9 +539,11 @@ pub(crate) fn lower_machine_bodies(
         // A specialized body must resolve a type parameter against the
         // same declaration and qualified arguments as its signature.
         let prev_type_parameters = context.active_type_parameters;
+        let prev_machine_type_parameters = context.active_machine_type_parameters;
         context.active_type_parameters = context
             .machine_decl(plan.source)
             .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl));
+        context.active_machine_type_parameters = context.active_type_parameters;
         let plan_arg_refs = context.plan_type_arg_refs(Some(plan));
         let prev_arg_refs =
             std::mem::replace(&mut context.active_spec_type_arg_refs, plan_arg_refs);
@@ -564,6 +566,7 @@ pub(crate) fn lower_machine_bodies(
         );
         context.active_some_witnesses.truncate(prev_witnesses_len);
         context.active_type_parameters = prev_type_parameters;
+        context.active_machine_type_parameters = prev_machine_type_parameters;
         context.active_spec_type_arg_refs = prev_arg_refs;
         context.active_const_overrides = prev_const_overrides;
         let (body, ranking) = lowered_result?;

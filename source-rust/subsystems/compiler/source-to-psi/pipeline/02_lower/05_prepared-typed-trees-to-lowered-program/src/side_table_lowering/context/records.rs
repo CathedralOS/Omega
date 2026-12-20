@@ -662,7 +662,12 @@ impl<'a> SideTableContext<'a> {
             ));
         }
         self.active_layouts.push(owner_symbol, canonical_args);
-        self.outer_spec_type_args.push(spec_type_args);
+        let frame_params = if self.outer_spec_type_args.spans.is_empty() {
+            self.active_machine_type_parameters
+        } else {
+            self.active_type_parameters
+        };
+        self.outer_spec_type_args.push(spec_type_args, frame_params);
         let result: Checked<_> = (|| {
             if let Some(quotient) = &definition.quotient {
                 let carrier = self.type_reference_type(quotient.carrier).ok_or_else(|| {

@@ -715,29 +715,50 @@ impl ActiveLayoutStack {
 #[derive(Debug, Default)]
 struct OuterSpecTypeArgsStack {
     spans: Vec<(u32, u32)>, // `(start, len)` into `values`; callers may temporarily mask top frames via `pop_frame_span`/`restore_frame_span`.
+    frame_params: Vec<Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>>,
     values: Vec<u32>,
 }
 
 impl OuterSpecTypeArgsStack {
-    fn push(&mut self, spec_type_args: &[u32]) {
+    fn push(
+        &mut self,
+        spec_type_args: &[u32],
+        type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    ) {
         let start = u32::try_from(self.values.len()).expect("outer spec arg pool overflow");
         let len = u32::try_from(spec_type_args.len()).expect("outer spec arg span overflow");
         self.values.extend_from_slice(spec_type_args);
         self.spans.push((start, len));
+        self.frame_params.push(type_parameters);
     }
 
     fn pop(&mut self) {
         if let Some((start, _)) = self.spans.pop() {
+            self.frame_params.pop();
             self.values.truncate(start as usize);
         }
     }
 
-    fn pop_frame_span(&mut self) -> Option<(u32, u32)> {
-        self.spans.pop()
+    fn pop_frame_span(
+        &mut self,
+    ) -> Option<(
+        (u32, u32),
+        Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    )> {
+        let span = self.spans.pop()?;
+        let params = self.frame_params.pop().unwrap_or(None);
+        Some((span, params))
     }
 
-    fn restore_frame_span(&mut self, span: (u32, u32)) {
-        self.spans.push(span);
+    fn restore_frame_span(
+        &mut self,
+        frame: (
+            (u32, u32),
+            Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+        ),
+    ) {
+        self.spans.push(frame.0);
+        self.frame_params.push(frame.1);
     }
 
     fn slice(&self, span: (u32, u32)) -> &[u32] {
@@ -951,6 +972,8 @@ pub(crate) struct SideTableContext<'a> {
     /// Active machine's generic type parameters while lowering its signature (before
     /// `machine_plans.push`).
     pub(crate) active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    pub(crate) active_machine_type_parameters:
+        Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
     pub(super) active_spec_type_arg_refs: Vec<TypeReferenceHandle>,
     /// Declaration-owned `(parameter symbol, value)` const bindings while expanding a generic
     /// `Item::TypeAlias` whose RHS computes a `FixedArrayExtent::Expression`.
@@ -1078,6 +1101,7 @@ impl<'a> SideTableContext<'a> {
             active_const_overrides: Vec::new(),
             evaluated_const_u64_args: Vec::new(),
             active_type_parameters: None,
+            active_machine_type_parameters: None,
             active_spec_type_arg_refs: Vec::new(),
             active_alias_const_params: Vec::new(),
             pending_cleanups: Vec::new(),
@@ -1435,26 +1459,27 @@ fn flat_context_pools_preserve_spans_and_nested_scopes() {
 
     // OuterSpecTypeArgsStack preserves masked frame slices across nested pushes/pops.
     let mut outer = OuterSpecTypeArgsStack::default();
-    outer.push(&[10, 20]);
-    outer.push(&[30, 40, 50]);
+    outer.push(&[10, 20], None);
+    outer.push(&[30, 40, 50], None);
     let saved = outer.pop_frame_span().unwrap();
-    assert_eq!(outer.slice(saved), &[30, 40, 50]);
+    assert_eq!(outer.slice(saved.0), &[30, 40, 50]);
     // Nested push/pop while `saved` is masked must leave `saved` intact.
-    outer.push(&[60, 70, 80, 90, 100, 110, 120, 130, 140]);
+    outer.push(&[60, 70, 80, 90, 100, 110, 120, 130, 140], None);
     let inner = outer.pop_frame_span().unwrap();
     assert_eq!(
-        outer.slice(inner),
+        outer.slice(inner.0),
         &[60, 70, 80, 90, 100, 110, 120, 130, 140]
     );
     outer.restore_frame_span(inner);
     outer.pop();
-    assert_eq!(outer.slice(saved), &[30, 40, 50]);
+    assert_eq!(outer.slice(saved.0), &[30, 40, 50]);
     outer.restore_frame_span(saved);
     outer.pop();
     let base = outer.pop_frame_span().unwrap();
-    assert_eq!(outer.slice(base), &[10, 20]);
+    assert_eq!(outer.slice(base.0), &[10, 20]);
     outer.restore_frame_span(base);
     outer.pop();
     assert!(outer.spans.is_empty());
+    assert!(outer.frame_params.is_empty());
     assert!(outer.values.is_empty());
 }
