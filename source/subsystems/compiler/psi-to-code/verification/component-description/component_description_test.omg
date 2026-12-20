@@ -1835,3 +1835,138 @@ public machine test_unbounded_component_description_slices(
     let intern_fail: |r|::InternBytesResult = |cde|::cd_intern_bytes_slice_checked(@mutable full_pool[..], @mutable full_len, "ab");
     require_true(!intern_fail.ok && full_len == 4u64);
 }
+
+public machine test_verification_malformed_obligations_zero_seal_and_conflicting_duplicates(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap {
+    require_true(bufs.wire.length == 4096u64);
+    let pool: @[u8] = "req_acust_a";
+    let req_span: |r|::ByteSpan = |r|::ByteSpan { start: 0u32, len: 5u32 };
+    let cust_span: |r|::ByteSpan = |r|::ByteSpan { start: 5u32, len: 6u32 };
+    let empty_span: |r|::ByteSpan = |r|::ByteSpan { start: 0u32, len: 0u32 };
+    let oob_span: |r|::ByteSpan = |r|::ByteSpan { start: 8u32, len: 10u32 };
+    mutable zero_digest: [u8; 32];
+    let digest_a: [u8; 32] = make_digest(11u8);
+    let digest_b: [u8; 32] = make_digest(22u8);
+
+    // 1. verify_obligations_slices fails closed on malformed obligation/import/custody tags & spans.
+    let no_imports: [|r|::ImportSlot; 0] = [];
+    let no_custody: [|r|::CustodyConstraint; 0] = [];
+    let bad_kind_obls: [|r|::InstallationObligation; 1] = [|r|::InstallationObligation { kind: 99u8, identity: req_span, detail: empty_span }];
+    require_true(|ver|::verify_obligations_slices(@no_imports[..], 0u64, @no_custody[..], 0u64, @bad_kind_obls[..], 1u64, pool) == |ver|::VER_MALFORMED_DESCRIPTION);
+
+    let bad_id_obls: [|r|::InstallationObligation; 1] = [|r|::InstallationObligation { kind: |r|::OBL_IMPORT_BINDING, identity: oob_span, detail: empty_span }];
+    require_true(|ver|::verify_obligations_slices(@no_imports[..], 0u64, @no_custody[..], 0u64, @bad_id_obls[..], 1u64, pool) == |ver|::VER_MALFORMED_DESCRIPTION);
+
+    let bad_detail_obls: [|r|::InstallationObligation; 1] = [|r|::InstallationObligation { kind: |r|::OBL_IMPORT_BINDING, identity: req_span, detail: oob_span }];
+    require_true(|ver|::verify_obligations_slices(@no_imports[..], 0u64, @no_custody[..], 0u64, @bad_detail_obls[..], 1u64, pool) == |ver|::VER_MALFORMED_DESCRIPTION);
+
+    let good_obls: [|r|::InstallationObligation; 2] = [
+        |r|::InstallationObligation {
+            kind: |r|::OBL_IMPORT_BINDING,
+            identity: req_span,
+            detail: empty_span
+        },
+        |r|::InstallationObligation {
+            kind: |r|::OBL_RESOURCE_ADMISSION,
+            identity: cust_span,
+            detail: empty_span
+        }
+    ];
+    let bad_import: [|r|::ImportSlot; 1] = [|r|::ImportSlot { slot: 0u32, requirement_identity: oob_span, contract_identity: digest_a }];
+    require_true(|ver|::verify_obligations_slices(@bad_import[..], 1u64, @no_custody[..], 0u64, @good_obls[..], 2u64, pool) == |ver|::VER_MALFORMED_DESCRIPTION);
+
+    let bad_custody_kind: [|r|::CustodyConstraint; 1] = [|r|::CustodyConstraint { kind: 99u8, identity: cust_span, evidence_kind: |r|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
+    require_true(|ver|::verify_obligations_slices(@no_imports[..], 0u64, @bad_custody_kind[..], 1u64, @good_obls[..], 2u64, pool) == |ver|::VER_MALFORMED_DESCRIPTION);
+
+    let bad_custody_span: [|r|::CustodyConstraint; 1] = [|r|::CustodyConstraint { kind: |r|::CUSTODY_MAPPING, identity: oob_span, evidence_kind: |r|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
+    require_true(|ver|::verify_obligations_slices(@no_imports[..], 0u64, @bad_custody_span[..], 1u64, @good_obls[..], 2u64, pool) == |ver|::VER_MALFORMED_DESCRIPTION);
+
+    let good_import: [|r|::ImportSlot; 1] = [|r|::ImportSlot { slot: 0u32, requirement_identity: req_span, contract_identity: digest_a }];
+    let good_custody: [|r|::CustodyConstraint; 1] = [|r|::CustodyConstraint { kind: |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO, identity: cust_span, evidence_kind: |r|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
+    require_true(|ver|::verify_obligations_slices(@good_import[..], 1u64, @good_custody[..], 1u64, @good_obls[..], 2u64, pool) == |ver|::VER_OK);
+
+    // 2. verify_outgoing_boundary_evidence_slices rejects an all-zero provider sealing digest even if a provider carries zero plan_digest.
+    let req_spans: [|r|::ByteSpan; 1] = [req_span];
+    let zero_seal_outgoing: [|r|::OutgoingAuthority; 1] = [|r|::OutgoingAuthority { class_tag: |r|::OUT_BOUNDARY_REQUIREMENT, identity: req_span, evidence_kind: |r|::OUT_EV_PROVIDER_SEALED, evidence_digest: zero_digest }];
+    let zero_digest_provider: [|r|::RetainedProvider; 1] = [|r|::RetainedProvider { report_identity: 1u64, plan_digest: zero_digest, plan_input: empty_span, req_start: 0u32, req_len: 1u32 }];
+    require_true(|ver|::verify_outgoing_boundary_evidence_slices(
+        @zero_seal_outgoing[..],
+        1u64,
+        @zero_digest_provider[..],
+        1u64,
+        @no_imports[..],
+        0u64,
+        @req_spans[..],
+        1u64,
+        pool
+    ) == |ver|::VER_UNSEALED_PROVIDER);
+
+    let valid_seal_outgoing: [|r|::OutgoingAuthority; 1] = [|r|::OutgoingAuthority { class_tag: |r|::OUT_BOUNDARY_REQUIREMENT, identity: req_span, evidence_kind: |r|::OUT_EV_PROVIDER_SEALED, evidence_digest: digest_a }];
+    let valid_digest_provider: [|r|::RetainedProvider; 1] = [|r|::RetainedProvider { report_identity: 1u64, plan_digest: digest_a, plan_input: empty_span, req_start: 0u32, req_len: 1u32 }];
+    require_true(|ver|::verify_outgoing_boundary_evidence_slices(
+        @valid_seal_outgoing[..],
+        1u64,
+        @valid_digest_provider[..],
+        1u64,
+        @no_imports[..],
+        0u64,
+        @req_spans[..],
+        1u64,
+        pool
+    ) == |ver|::VER_OK);
+
+    // 3. Duplicate called_sealed rows with conflicting plan_digest fail closed on both bounded and unbounded closure checks.
+    mutable plan_input: |rp|::ProviderPlanInput;
+    plan_input.status = |rp|::STATUS_OK;
+    plan_input.row_count = 1u64;
+    plan_input.rows[0u64] = |rp|::RetainedPlanRow {
+        requirement_id: 42u64,
+        declared_requirement_id: 42u64,
+        has_calling_signature: 0u64,
+        calling_signature: 0u64,
+        has_checked_adapter: 0u64,
+        adapter_machine_id: 0u64,
+        has_adapter_package: 0u64,
+        adapter_package_id: 0u64
+    };
+    mutable plan_summary: |rp|::ProviderPlanSummary;
+    plan_summary.status = |rp|::STATUS_OK;
+    plan_summary.row_count = 1u64;
+    let plan_rows: [|rp|::RetainedPlanRow; 1] = [plan_input.rows[0u64]];
+    let claimed: [u64; 1] = [42u64];
+    let no_exports: [|ver|::CheckedExportCandidate; 0] = [];
+    mutable scratch: [u64; 1];
+
+    let conflicting_sealed: [|ver|::SealedRequirementRow; 2] = [
+        |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a },
+        |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_b }
+    ];
+    require_true(|ver|::verify_retained_provider_plan_closure(@plan_input, @digest_a[..], @claimed[..], @conflicting_sealed[..], @no_exports[..]) == |ver|::VER_UNSEALED_PROVIDER);
+    require_true(|ver|::verify_retained_provider_plan_closure_unbounded(
+        @plan_summary,
+        @plan_rows[..],
+        @digest_a[..],
+        @claimed[..],
+        @conflicting_sealed[..],
+        @no_exports[..],
+        @mutable scratch[..]
+    ) == |ver|::VER_UNSEALED_PROVIDER);
+
+    let idempotent_sealed: [|ver|::SealedRequirementRow; 2] = [
+        |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a },
+        |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a }
+    ];
+    require_true(|ver|::verify_retained_provider_plan_closure(@plan_input, @digest_a[..], @claimed[..], @idempotent_sealed[..], @no_exports[..]) == |ver|::VER_OK);
+    require_true(|ver|::verify_retained_provider_plan_closure_unbounded(
+        @plan_summary,
+        @plan_rows[..],
+        @digest_a[..],
+        @claimed[..],
+        @idempotent_sealed[..],
+        @no_exports[..],
+        @mutable scratch[..]
+    ) == |ver|::VER_OK);
+}
