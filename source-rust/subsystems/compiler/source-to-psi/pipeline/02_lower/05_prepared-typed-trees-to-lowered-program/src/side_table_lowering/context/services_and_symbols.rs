@@ -280,7 +280,31 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
                 TypeKind::GenericParam => {
-                    if let Some(&concrete_raw) = spec_type_args.get(arg_row.data_second as usize)
+                    if let Some(spec_index) = self
+                        .matched_generic_param_spec_index(None, arg_row, spec_type_args.len())
+                        .or_else(|| {
+                            self.active_machine_type_parameters.and_then(|params| {
+                                self.spec_index_in_params(
+                                    params,
+                                    arg_row.data_first,
+                                    spec_type_args.len(),
+                                )
+                            })
+                        })
+                        .or_else(|| {
+                            self.active_type_parameters
+                                .is_none()
+                                .then_some(arg_row.data_second as usize)
+                        })
+                        && let Some(&concrete_raw) = spec_type_args.get(spec_index)
+                        && concrete_raw != raw_arg
+                    {
+                        let (canonical, _) =
+                            self.canonicalize_generic_arg(concrete_raw, &[], depth + 1);
+                        return (canonical, true);
+                    }
+                    if let Some(concrete_raw) =
+                        self.resolve_raw_arg_in_outer_frames(arg_row.data_first)
                         && concrete_raw != raw_arg
                     {
                         let (canonical, _) =
@@ -301,8 +325,24 @@ impl<'a> SideTableContext<'a> {
                         let resolved_nested = if let Some(nt) = TypeId::new(nested_arg)
                             && let Some(nrow) = self.typed.type_pool.row(nt)
                             && nrow.kind == TypeKind::GenericParam
-                            && let Some(&concrete_raw) =
-                                spec_type_args.get(nrow.data_second as usize)
+                            && let Some(concrete_raw) = self
+                                .matched_generic_param_spec_index(None, nrow, spec_type_args.len())
+                                .or_else(|| {
+                                    self.active_machine_type_parameters.and_then(|params| {
+                                        self.spec_index_in_params(
+                                            params,
+                                            nrow.data_first,
+                                            spec_type_args.len(),
+                                        )
+                                    })
+                                })
+                                .or_else(|| {
+                                    self.active_type_parameters
+                                        .is_none()
+                                        .then_some(nrow.data_second as usize)
+                                })
+                                .and_then(|spec_index| spec_type_args.get(spec_index).copied())
+                                .or_else(|| self.resolve_raw_arg_in_outer_frames(nrow.data_first))
                         {
                             substituted_any = true;
                             concrete_raw
@@ -310,8 +350,11 @@ impl<'a> SideTableContext<'a> {
                             nested_arg
                         };
                         concrete_nested_raw.push(resolved_nested);
-                        let (canonical, substituted) =
-                            self.canonicalize_generic_arg(nested_arg, spec_type_args, depth + 1);
+                        let (canonical, substituted) = self.canonicalize_generic_arg(
+                            resolved_nested,
+                            spec_type_args,
+                            depth + 1,
+                        );
                         nested_args.push(canonical);
                         substituted_any |= substituted;
                     }
@@ -356,6 +399,50 @@ impl<'a> SideTableContext<'a> {
             }
         }
         (CanonicalGenericArg::Raw(raw_arg), false)
+    }
+
+    pub(in super::super) fn spec_index_in_params(
+        &self,
+        params_span: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+        param_symbol: u32,
+        spec_type_args_len: usize,
+    ) -> Option<usize> {
+        let params = self.syntax.items.type_parameters(params_span);
+        if params.is_empty() || spec_type_args_len < params.len() {
+            return None;
+        }
+        let own_pos = params.iter().position(|param| {
+            self.resolved
+                .parameter_symbol(param.name.source_span())
+                .is_some_and(|sym| sym.raw() == param_symbol)
+        })?;
+        Some(spec_type_args_len - params.len() + own_pos)
+    }
+
+    pub(in super::super) fn resolve_raw_arg_in_outer_frames(
+        &self,
+        param_symbol: u32,
+    ) -> Option<u32> {
+        for frame_index in (0..self.outer_spec_type_args.spans.len()).rev() {
+            let Some(params_span) = self
+                .outer_spec_type_args
+                .frame_params
+                .get(frame_index)
+                .copied()
+                .flatten()
+                .or(self.active_machine_type_parameters)
+            else {
+                continue;
+            };
+            let span = *self.outer_spec_type_args.spans.get(frame_index)?;
+            let frame_args = self.outer_spec_type_args.slice(span);
+            if let Some(index) =
+                self.spec_index_in_params(params_span, param_symbol, frame_args.len())
+            {
+                return frame_args.get(index).copied();
+            }
+        }
+        None
     }
 
     pub(super) fn canonicalize_generic_args(

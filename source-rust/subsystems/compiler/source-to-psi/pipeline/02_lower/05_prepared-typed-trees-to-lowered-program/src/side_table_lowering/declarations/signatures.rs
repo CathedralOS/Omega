@@ -352,10 +352,12 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
         &mut context.active_spec_type_arg_refs,
         spec_type_arg_refs.to_vec(),
     );
+    let prev_active_machine_tparams = context.active_machine_type_parameters;
     context.active_type_parameters = Some(context.effective_machine_type_parameters(
         context.machine_source_for_symbol(symbol_id),
         machine_decl,
     ));
+    context.active_machine_type_parameters = context.active_type_parameters;
     let states = context.syntax.items.state_handles(machine_decl.states);
     let first_state = states
         .first()
@@ -371,6 +373,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
         spec_type_args.to_vec(),
     );
     context.active_type_parameters = prev_active_tparams;
+    context.active_machine_type_parameters = prev_active_machine_tparams;
     context.active_spec_type_arg_refs = prev_active_arg_refs;
     let mut signature = result?;
     if matches!(signature.crashes, CrashCeiling::Inferred) {
@@ -543,8 +546,10 @@ pub(super) fn lower_machine_signature_with_type_args(
     let source = plan
         .map(|plan| plan.source)
         .or_else(|| context.machine_source_for_symbol(declaration_symbol_id));
+    let prev_active_machine_tparams = context.active_machine_type_parameters;
     context.active_type_parameters =
         Some(context.effective_machine_type_parameters(source, machine_decl));
+    context.active_machine_type_parameters = context.active_type_parameters;
     let result = lower_machine_signature_inner(
         context,
         machine_id,
@@ -555,6 +560,7 @@ pub(super) fn lower_machine_signature_with_type_args(
         explicit_type_args,
     );
     context.active_type_parameters = prev_active_tparams;
+    context.active_machine_type_parameters = prev_active_machine_tparams;
     if let Some(prev) = prev_active_arg_refs {
         context.active_spec_type_arg_refs = prev;
     }

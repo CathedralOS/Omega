@@ -2934,9 +2934,28 @@ impl<'a> SideTableContext<'a> {
                         // frame rather than re-indexing the callee's `spec_type_args`.
                         // Copy up to 8 args onto the stack to avoid a heap allocation on the common path.
                         const INLINE_OUTER_SPEC_ARGS: usize = 8;
-                        let saved_span = self.outer_spec_type_args.pop_frame_span();
-                        let lowered = match saved_span {
-                            Some(span) => {
+                        let target_frame_index = if let Some(arg_row) =
+                            self.typed.type_pool.row(arg_type)
+                            && arg_row.kind == TypeKind::GenericParam
+                        {
+                            self.outer_frame_index_for_param(machine_id, arg_row.data_first)
+                        } else {
+                            self.outer_spec_type_args.spans.len().checked_sub(1)
+                        };
+                        let mut popped = Vec::new();
+                        if let Some(target_idx) = target_frame_index {
+                            while self.outer_spec_type_args.spans.len() > target_idx {
+                                if let Some(frame) = self.outer_spec_type_args.pop_frame_span() {
+                                    popped.push(frame);
+                                } else {
+                                    break;
+                                }
+                            }
+                        } else if let Some(frame) = self.outer_spec_type_args.pop_frame_span() {
+                            popped.push(frame);
+                        }
+                        let lowered = match popped.last() {
+                            Some(&(span, _)) => {
                                 let len = span.1 as usize;
                                 if len <= INLINE_OUTER_SPEC_ARGS {
                                     let mut inline = [0u32; INLINE_OUTER_SPEC_ARGS];
@@ -2950,8 +2969,8 @@ impl<'a> SideTableContext<'a> {
                             }
                             None => self.lower_type(machine_id, arg_type, &[]),
                         };
-                        if let Some(span) = saved_span {
-                            self.outer_spec_type_args.restore_frame_span(span);
+                        while let Some(frame) = popped.pop() {
+                            self.outer_spec_type_args.restore_frame_span(frame);
                         }
                         return lowered;
                     }
@@ -3623,12 +3642,100 @@ impl<'a> SideTableContext<'a> {
         };
         spec_type_args
             .get(index)
-            .and_then(|&argument| self.resolve_raw_const_arg_u64(argument))
+            .and_then(|&argument| {
+                self.resolve_raw_const_arg_u64(argument)
+                    .or_else(|| self.resolve_const_arg_in_outer_frames(machine_id, argument))
+            })
             .or_else(|| {
                 self.active_const_overrides
                     .iter()
                     .find_map(|&(slot, value)| (slot == index).then_some(value))
             })
+    }
+
+    pub(in super::super) fn outer_frame_index_for_param(
+        &self,
+        machine_id: MachineId,
+        param_symbol: u32,
+    ) -> Option<usize> {
+        let machine_params = self.active_machine_type_parameters.or_else(|| {
+            self.machine_plans
+                .iter()
+                .find(|plan| plan.machine_id == machine_id)
+                .and_then(|plan| {
+                    self.machine_decl(plan.source)
+                        .map(|decl| self.effective_machine_type_parameters(Some(plan.source), decl))
+                })
+        });
+        for frame_index in (0..self.outer_spec_type_args.spans.len()).rev() {
+            let Some(params_span) = self
+                .outer_spec_type_args
+                .frame_params
+                .get(frame_index)
+                .copied()
+                .flatten()
+                .or(machine_params)
+            else {
+                continue;
+            };
+            let params = self.syntax.items.type_parameters(params_span);
+            if params.iter().any(|param| {
+                self.resolved
+                    .parameter_symbol(param.name.source_span())
+                    .is_some_and(|sym| sym.raw() == param_symbol)
+            }) {
+                return Some(frame_index);
+            }
+        }
+        None
+    }
+
+    pub(in super::super) fn resolve_const_arg_in_outer_frames(
+        &self,
+        machine_id: MachineId,
+        mut raw_arg: u32,
+    ) -> Option<u64> {
+        for _ in 0..32 {
+            let arg_ty = TypeId::new(raw_arg)?;
+            let arg_row = self.typed.type_pool.row(arg_ty)?;
+            if arg_row.kind != TypeKind::GenericParam {
+                return self.resolve_raw_const_arg_u64(raw_arg);
+            }
+            let frame_index = self.outer_frame_index_for_param(machine_id, arg_row.data_first)?;
+            let span = *self.outer_spec_type_args.spans.get(frame_index)?;
+            let frame_args = self.outer_spec_type_args.slice(span);
+            let params_span = self
+                .outer_spec_type_args
+                .frame_params
+                .get(frame_index)
+                .copied()
+                .flatten()
+                .or(self.active_machine_type_parameters)
+                .or_else(|| {
+                    let plan = self
+                        .machine_plans
+                        .iter()
+                        .find(|plan| plan.machine_id == machine_id)?;
+                    Some(self.effective_machine_type_parameters(
+                        Some(plan.source),
+                        self.machine_decl(plan.source)?,
+                    ))
+                })?;
+            let params = self.syntax.items.type_parameters(params_span);
+            let own_pos = params.iter().position(|param| {
+                self.resolved
+                    .parameter_symbol(param.name.source_span())
+                    .is_some_and(|sym| sym.raw() == arg_row.data_first)
+            })?;
+            if frame_args.len() < params.len() {
+                return None;
+            }
+            raw_arg = *frame_args.get(frame_args.len() - params.len() + own_pos)?;
+            if let Some(value) = self.resolve_raw_const_arg_u64(raw_arg) {
+                return Some(value);
+            }
+        }
+        None
     }
 
     pub(super) fn const_arg_for_symbol(
