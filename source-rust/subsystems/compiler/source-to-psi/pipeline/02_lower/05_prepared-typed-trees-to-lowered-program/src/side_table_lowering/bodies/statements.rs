@@ -1841,9 +1841,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if !matrix_is_exhaustive(&matrix, &col_domains) {
                         let (machine_name, state_name) = self
                             .context
-                            .machine_plans
-                            .iter()
-                            .find(|plan| plan.machine_id == self.machine_id)
+                            .machine_plan(self.machine_id)
                             .and_then(|plan| {
                                 let decl = self.context.machine_decl(plan.source)?;
                                 let m = decl.name.as_str(self.context.syntax).to_owned();

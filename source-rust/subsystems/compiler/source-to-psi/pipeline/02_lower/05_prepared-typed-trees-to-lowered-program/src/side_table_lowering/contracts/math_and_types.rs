@@ -2113,26 +2113,16 @@ pub(super) fn enclosing_conformance_type_parameters(
     {
         return Some(definition.type_parameters);
     }
-    for &item_handle in context.syntax.root_item_handles() {
-        let syntax_trees::item::Item::Conformance(conf) = context.syntax.root_item(item_handle)
-        else {
-            continue;
-        };
-        for member in context.syntax.items.conformance_members(conf.members) {
-            let member_machine = match member {
-                syntax_trees::item::ConformanceMember::Machine(m)
-                | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
-                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                syntax_trees::item::ConformanceMember::Selection { .. } => None,
-            };
-            if let Some(member_machine) = member_machine
-                && member_machine.name.source_span() == target_span
-            {
-                return Some(conf.type_parameters);
-            }
-        }
-    }
-    None
+    let key = (
+        target_span.source_id.0,
+        target_span.span.start,
+        target_span.span.end,
+    );
+    let slot = context
+        .member_parameters
+        .binary_search_by_key(&key, |&(span, _)| span)
+        .ok()?;
+    Some(context.member_parameters[slot].1)
 }
 
 pub(super) fn try_lower_boundary_float_semantics_equality(

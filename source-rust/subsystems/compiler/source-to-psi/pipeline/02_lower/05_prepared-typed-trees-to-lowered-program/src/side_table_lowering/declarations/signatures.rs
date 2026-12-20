@@ -193,7 +193,7 @@ pub(super) fn plan_machine_states(
                 context.bind_symbol_machine(member.raw(), machine_id);
             }
         }
-        context.machine_plans.push(plan);
+        context.push_machine_plan(plan);
     }
     Ok(())
 }

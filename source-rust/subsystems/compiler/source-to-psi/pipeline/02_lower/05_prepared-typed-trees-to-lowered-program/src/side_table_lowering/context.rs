@@ -873,6 +873,12 @@ pub(crate) struct SideTableContext<'a> {
     symbol_to_item: Vec<Option<ItemHandle>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to conformance member location.
     symbol_to_conformance_member: Vec<Option<(ItemHandle, usize)>>,
+    /// Contract lowering also visits members without a prepared symbol or plan.
+    /// Keep the first enclosing declaration for each member name span.
+    pub(super) member_parameters: Vec<(
+        (usize, usize, usize),
+        arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    )>,
     /// Dense map from 1-based `TypeId` (`type_id - 1`) to synthesized `StructuralTypeId`
     /// (for arrays, slices, strings, tuples, and generic data instances).
     type_to_record: Vec<Option<StructuralTypeId>>,
@@ -930,6 +936,9 @@ pub(crate) struct SideTableContext<'a> {
     pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
+    first_plan_by_source: FlatFnvMap<MachineSource, MachineId>,
+    /// Entry states with an operator spelling, in the same precedence order as machine_plans.
+    operator_plans: Vec<(language_core::OperatorSpelling, usize)>,
     pub erased_private_machines: Vec<u32>,
     /// Resolved generic slots for which Build selected a provider explicitly.
     pub(super) selected_generic_members: Vec<SymbolId>,
@@ -1004,7 +1013,29 @@ impl<'a> SideTableContext<'a> {
     ) -> Self {
         let initial_symbol_capacity = typed.symbol_types.len().max(64);
         let initial_type_capacity = typed.type_pool.rows.len().max(32);
+        let mut member_parameters = Vec::new();
+        for item in syntax.root_items() {
+            let Item::Conformance(conformance) = item else {
+                continue;
+            };
+            for member in syntax.items.conformance_members(conformance.members) {
+                let machine = match member {
+                    syntax_trees::item::ConformanceMember::Machine(machine)
+                    | syntax_trees::item::ConformanceMember::TraitDefault { machine, .. }
+                    | syntax_trees::item::ConformanceMember::Synthesized(machine) => machine,
+                    syntax_trees::item::ConformanceMember::Selection { .. } => continue,
+                };
+                let name = machine.name.source_span();
+                member_parameters.push((
+                    (name.source_id.0, name.span.start, name.span.end),
+                    conformance.type_parameters,
+                ));
+            }
+        }
+        member_parameters.sort_by_key(|&(span, _)| span);
+        member_parameters.dedup_by_key(|row| row.0);
         Self {
+            member_parameters,
             finite_contracts: Vec::new(),
             packed_boolean_fields: FlatFnvMap::new(),
             layout_storage_records: Vec::new(),
@@ -1083,6 +1114,8 @@ impl<'a> SideTableContext<'a> {
             records: IdTable::default(),
             data_type_requires_origins: Vec::new(),
             machine_plans: Vec::new(),
+            first_plan_by_source: FlatFnvMap::new(),
+            operator_plans: Vec::new(),
             erased_private_machines: Vec::new(),
             qualified_arguments: Vec::new(),
             item_to_machine: Vec::new(),
@@ -1155,6 +1188,35 @@ impl<'a> SideTableContext<'a> {
                 self.content_projectors.push((symbol, owner, machine));
             }
         }
+    }
+
+    pub(super) fn push_machine_plan(&mut self, plan: LoweredMachinePlan) {
+        if !self.first_plan_by_source.contains_key(plan.source) {
+            self.first_plan_by_source
+                .insert(plan.source, plan.machine_id);
+        }
+        if plan.state_index == 0
+            && let Some(spelling) = self
+                .machine_decl(plan.source)
+                .and_then(|decl| decl.spelling)
+        {
+            self.operator_plans
+                .push((spelling, self.machine_plans.len()));
+        }
+        self.machine_plans.push(plan);
+    }
+
+    pub(super) fn first_machine_for_source(&self, source: MachineSource) -> Option<MachineId> {
+        self.first_plan_by_source.get(source).copied()
+    }
+
+    pub(super) fn machine_plan(&self, machine: MachineId) -> Option<&LoweredMachinePlan> {
+        // Plans are appended in signature order. Synthetic machines can lack a plan.
+        let slot = self
+            .machine_plans
+            .binary_search_by_key(&machine, |plan| plan.machine_id)
+            .ok()?;
+        self.machine_plans.get(slot)
     }
 
     pub(crate) fn plan_type_args(&self, plan: &LoweredMachinePlan) -> &[u32] {

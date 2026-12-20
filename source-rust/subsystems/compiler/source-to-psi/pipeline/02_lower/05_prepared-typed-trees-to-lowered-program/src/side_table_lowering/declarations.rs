@@ -1036,10 +1036,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 extent_planned = true;
                 for &extent_sym in &extent_symbols {
                     if let Some(ext_source) = context.machine_source_for_symbol(extent_sym.raw())
-                        && !context
-                            .machine_plans
-                            .iter()
-                            .any(|plan| plan.source == ext_source)
+                        && context.first_machine_for_source(ext_source).is_none()
                         && let Some(decl) = context.machine_decl(ext_source)
                         && decl.type_parameters.is_empty()
                         && !decl.bodyless
@@ -1067,19 +1064,9 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             };
             if entry.type_args.is_empty()
-                && context
-                    .machine_plans
-                    .iter()
-                    .any(|plan| plan.source == source)
+                && let Some(existing) = context.first_machine_for_source(source)
             {
-                if let Some(existing) = context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.source == source)
-                    .map(|plan| plan.machine_id)
-                {
-                    context.bind_spec_machine(spec_id, existing);
-                }
+                context.bind_spec_machine(spec_id, existing);
                 continue;
             }
             if let Some(reachable) = reachable_sources
@@ -1132,12 +1119,9 @@ pub(crate) fn lower_declarations_and_signatures(
                 && context
                     .machine_decl(source)
                     .is_some_and(|decl| super::indexed::is_theorem(context, decl))
-                && let Some(existing) = context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.source == source)
+                && let Some(existing) = context.first_machine_for_source(source)
             {
-                context.bind_spec_machine(spec_id, existing.machine_id);
+                context.bind_spec_machine(spec_id, existing);
                 continue;
             }
             plan_machine_states(
@@ -1171,11 +1155,7 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            if context
-                .machine_plans
-                .iter()
-                .any(|plan| plan.source == source)
-            {
+            if context.first_machine_for_source(source).is_some() {
                 continue;
             }
             if let Some(decl) = context.machine_decl(source) {
@@ -1224,11 +1204,7 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            if context
-                .machine_plans
-                .iter()
-                .any(|plan| plan.source == source)
-            {
+            if context.first_machine_for_source(source).is_some() {
                 continue;
             }
             let Some(decl) = context.machine_decl(source) else {
@@ -1337,12 +1313,18 @@ pub(crate) fn lower_declarations_and_signatures(
             .map(|decl| decl.name.source_span().source_id)
     });
     if !declaration_roots {
+        // Template planning can only add machines from an already checked file.
+        let mut checked_files = arena::FlatFnvMap::new();
+        if let Some(primary) = template_check_source_id {
+            checked_files.insert(primary.0, ());
+        }
+        for plan in &context.machine_plans {
+            if let Some(decl) = context.machine_decl(plan.source) {
+                checked_files.insert(decl.name.source_span().source_id.0, ());
+            }
+        }
         for &(symbol_id, source) in &machine_sources {
-            if context
-                .machine_plans
-                .iter()
-                .any(|plan| plan.source == source)
-            {
+            if context.first_machine_for_source(source).is_some() {
                 continue;
             }
             let MachineSource::Item(handle) = source else {
@@ -1355,13 +1337,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             };
             let decl_source_id = decl.name.source_span().source_id;
-            let in_checked_file = template_check_source_id.is_some_and(|sid| sid == decl_source_id)
-                || context.machine_plans.iter().any(|plan| {
-                    context
-                        .machine_decl(plan.source)
-                        .is_some_and(|d| d.name.source_span().source_id == decl_source_id)
-                });
-            if !in_checked_file
+            if !checked_files.contains_key(decl_source_id.0)
                 || decl.bodyless
                 || decl.boundary
                 || !decl.conformance_bounds.is_empty()

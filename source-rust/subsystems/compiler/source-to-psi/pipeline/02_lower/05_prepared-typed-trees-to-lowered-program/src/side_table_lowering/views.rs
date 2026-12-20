@@ -383,10 +383,7 @@ pub(super) fn publish(
         signatures,
         |machine, position| {
             let items = &context.syntax.items;
-            let plan = context
-                .machine_plans
-                .iter()
-                .find(|plan| plan.machine_id == machine)?;
+            let plan = context.machine_plan(machine)?;
             let declaration = context.machine_decl(plan.source)?;
             let state = items.state(
                 *items

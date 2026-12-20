@@ -686,11 +686,7 @@ pub(crate) fn lower_machine_bodies(
                     )
                 })?;
                 let base_name = names.get(target).cloned().unwrap_or_default();
-                let base_plan = context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == target)
-                    .cloned();
+                let base_plan = context.machine_plan(target).cloned();
                 let base_tuple: Vec<ValueType> = positions
                     .iter()
                     .filter_map(|&position| base_sig.parameters.get(position).copied())
@@ -732,7 +728,7 @@ pub(crate) fn lower_machine_bodies(
                     names.push(base_name.clone());
                     if let Some(mut plan) = base_plan {
                         plan.machine_id = cloned_id;
-                        context.machine_plans.push(plan);
+                        context.push_machine_plan(plan);
                     }
                     clones.push((tuple_index, cloned_id));
                 }

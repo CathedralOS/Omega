@@ -1010,6 +1010,84 @@ fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() 
 }
 
 #[test]
+fn operator_resolution_preserves_order_visibility_and_self_exclusion() {
+    use crate::body::ValueType;
+    use syntax_trees::expression::BinaryOperator;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let carrier = syntax.type_references.insert_named(test_ident("Pair"));
+    let [left, right] = ["left", "right"].map(|name| {
+        syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: test_ident(name),
+                type_reference: carrier,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            })
+    });
+    let first = syntax.items.append_state_parameter_handle(left);
+    syntax.items.append_state_parameter_handle(right);
+    let state = syntax.items.insert_state(&State {
+        name: test_ident("entry"),
+        parameters: HandleSpan::from_parts(first, 2),
+        ..Default::default()
+    });
+    let states = HandleSpan::from_parts(syntax.items.append_state_handle(state), 1);
+    let items = [
+        ("local", 1, false),
+        ("exported", 2, true),
+        ("caller", 1, false),
+        ("other", 2, false),
+    ]
+    .map(|(name, file, is_public)| {
+        syntax.push_root_item(Item::Machine(Machine {
+            name: test_ident_in(name, SourceId(file)),
+            states,
+            is_public,
+            spelling: matches!(name, "local" | "exported")
+                .then_some(language_core::OperatorSpelling::Add),
+            ..Default::default()
+        }))
+    });
+    let dense = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense);
+    let typed = TypedSideTable::from_counts(TypedSideTableCounts {
+        item_count: dense.items.len(),
+        expression_count: 0,
+        statement_count: 0,
+        type_reference_count: dense.type_references.len(),
+        symbol_count: 0,
+    });
+    let prepared = PreparedSideTable::new();
+    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let pair = ValueType::record(semantic_vocabulary::StructuralTypeId::new(1).unwrap());
+    let mut signatures = IdTable::default();
+    let [local, exported, caller, other] = items.map(|item| {
+        let mut signature = Signature::unread();
+        signature.parameters = vec![pair, pair];
+        let machine_id = signatures.push(signature);
+        context.push_machine_plan(LoweredMachinePlan {
+            machine_id,
+            source: MachineSource::Item(item),
+            state_index: 0,
+            spec_id: None,
+            synthetic_spec: None,
+        });
+        machine_id
+    });
+    let resolve = |machine, operator| {
+        context.resolve_operator_machine(machine, operator, pair, pair, None, None, &signatures)
+    };
+    assert_eq!(resolve(caller, BinaryOperator::Add), Some(local));
+    assert_eq!(resolve(other, BinaryOperator::Add), Some(exported));
+    assert_eq!(resolve(local, BinaryOperator::Add), Some(exported));
+    assert_eq!(resolve(exported, BinaryOperator::Add), None);
+    assert_eq!(resolve(caller, BinaryOperator::Subtract), None);
+}
+
+#[test]
 fn reachability_follows_every_application_of_a_source_and_only_its_callbacks() {
     use prepared_source::side_table::{PreparedCallTarget, encode_spec_symbol};
 

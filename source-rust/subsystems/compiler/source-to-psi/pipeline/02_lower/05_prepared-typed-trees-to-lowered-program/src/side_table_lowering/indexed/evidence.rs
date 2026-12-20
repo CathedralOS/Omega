@@ -221,11 +221,7 @@ impl EvidenceScope {
         }
         let syntax = context.syntax;
         let invalid = || unsupported(id, "unresolved indexed evidence call");
-        let Some(plan) = context
-            .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == target)
-        else {
+        let Some(plan) = context.machine_plan(target) else {
             return Ok(None);
         };
         let Some(machine) = context.machine_decl(plan.source) else {
@@ -346,9 +342,7 @@ impl EvidenceScope {
                     ExpressionNode::Boolean(_) => expected == "bool",
                     ExpressionNode::Name { .. } => {
                         let machine = context
-                            .machine_plans
-                            .iter()
-                            .find(|plan| plan.machine_id == id)
+                            .machine_plan(id)
                             .and_then(|plan| context.machine_decl(plan.source))
                             .ok_or_else(invalid)?;
                         let state = single_state(syntax, machine).ok_or_else(invalid)?;

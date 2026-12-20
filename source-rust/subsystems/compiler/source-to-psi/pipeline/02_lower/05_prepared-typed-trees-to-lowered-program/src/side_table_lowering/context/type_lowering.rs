@@ -496,10 +496,7 @@ impl<'a> SideTableContext<'a> {
                 self.active_type_parameters
                     .filter(|span| !span.is_empty())
                     .or_else(|| {
-                        let plan = self
-                            .machine_plans
-                            .iter()
-                            .find(|plan| plan.machine_id == machine_id)?;
+                        let plan = self.machine_plan(machine_id)?;
                         self.machine_decl(plan.source)
                             .map(|decl| {
                                 self.effective_machine_type_parameters(Some(plan.source), decl)
@@ -1819,10 +1816,7 @@ impl<'a> SideTableContext<'a> {
                 .active_type_parameters
                 .filter(|span| !span.is_empty())
                 .or_else(|| {
-                    let plan = self
-                        .machine_plans
-                        .iter()
-                        .find(|plan| plan.machine_id == machine_id)?;
+                    let plan = self.machine_plan(machine_id)?;
                     let machine_span = self
                         .machine_decl(plan.source)
                         .map(|decl| self.effective_machine_type_parameters(Some(plan.source), decl))
@@ -1981,10 +1975,7 @@ impl<'a> SideTableContext<'a> {
                 .active_type_parameters
                 .filter(|span| !span.is_empty())
                 .or_else(|| {
-                    let plan = self
-                        .machine_plans
-                        .iter()
-                        .find(|plan| plan.machine_id == machine_id)?;
+                    let plan = self.machine_plan(machine_id)?;
                     let machine_span = self
                         .machine_decl(plan.source)
                         .map(|decl| self.effective_machine_type_parameters(Some(plan.source), decl))
@@ -3724,10 +3715,7 @@ impl<'a> SideTableContext<'a> {
             self.boundary_extent_index(signature, symbol, spec_type_args.len())?
         } else {
             let parameters = self.active_type_parameters.or_else(|| {
-                let plan = self
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == machine_id)?;
+                let plan = self.machine_plan(machine_id)?;
                 Some(self.effective_machine_type_parameters(
                     Some(plan.source),
                     self.machine_decl(plan.source)?,
@@ -3760,13 +3748,10 @@ impl<'a> SideTableContext<'a> {
         param_symbol: u32,
     ) -> Option<usize> {
         let machine_params = self.active_machine_type_parameters.or_else(|| {
-            self.machine_plans
-                .iter()
-                .find(|plan| plan.machine_id == machine_id)
-                .and_then(|plan| {
-                    self.machine_decl(plan.source)
-                        .map(|decl| self.effective_machine_type_parameters(Some(plan.source), decl))
-                })
+            self.machine_plan(machine_id).and_then(|plan| {
+                self.machine_decl(plan.source)
+                    .map(|decl| self.effective_machine_type_parameters(Some(plan.source), decl))
+            })
         });
         for frame_index in (0..self.outer_spec_type_args.spans.len()).rev() {
             let Some(params_span) = self
@@ -3813,10 +3798,7 @@ impl<'a> SideTableContext<'a> {
                 .flatten()
                 .or(self.active_machine_type_parameters)
                 .or_else(|| {
-                    let plan = self
-                        .machine_plans
-                        .iter()
-                        .find(|plan| plan.machine_id == machine_id)?;
+                    let plan = self.machine_plan(machine_id)?;
                     Some(self.effective_machine_type_parameters(
                         Some(plan.source),
                         self.machine_decl(plan.source)?,
@@ -3860,10 +3842,7 @@ impl<'a> SideTableContext<'a> {
             self.boundary_extent_index(signature, symbol, spec_type_args.len())?
         } else {
             let parameters = self.active_type_parameters.or_else(|| {
-                let plan = self
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == machine_id)?;
+                let plan = self.machine_plan(machine_id)?;
                 Some(self.effective_machine_type_parameters(
                     Some(plan.source),
                     self.machine_decl(plan.source)?,

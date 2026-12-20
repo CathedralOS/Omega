@@ -963,10 +963,7 @@ pub(super) fn instance_with_argument_refs(
             .active_type_parameters
             .filter(|span| !span.is_empty())
             .or_else(|| {
-                let plan = context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == machine)?;
+                let plan = context.machine_plan(machine)?;
                 context
                     .machine_decl(plan.source)
                     .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl))
