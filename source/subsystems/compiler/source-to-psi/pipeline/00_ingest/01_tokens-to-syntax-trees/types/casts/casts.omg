@@ -165,30 +165,39 @@ public machine publish(
             },
         !next.found && slice && code != |input|::PUNCT_RIGHT_BRACKET -> Action::Expected { code: |input|::PUNCT_RIGHT_BRACKET, cursor: rest },
         _ -> {
-            let node: |values|::ExpressionNode = |values|::ExpressionNode::Cast { expression: site.node };
-            let value: |spans|::PageHandle = |values|::insert(@mutable tables.expressions, generation, site.span, node);
-            transition {
-                value.arena_index == 0 -> Action::Full,
-                next.found -> {
-                    site.node.value = value;
-                    let item: |semantics|::CastEntry = |semantics|::CastEntry {
-                        kind: next.kind,
-                        first: !is_entry,
-                        after_carrier: !is_entry || form.entry.after_carrier,
-                        slice_element: slice
-                    };
-                    entry(stream, rest, site, item)
-                },
-                _ -> {
-                    let after: |input|::ParserCursor = match slice {
-                        true -> |input|::cursor_advance(stream, rest),
-                        false -> rest
-                    };
-                    Action::Resume {
-                        base: site.base,
-                        depth: site.depth,
-                        value: value,
-                        rest: after
+            transition |values|::record_qualifier(
+                    @mutable tables.expressions,
+                    site.node.semantic_domain.name.qualifier,
+                    site.node.semantic_domain.name.qualifier_offset
+                ) {
+                false -> Action::Full,
+                true -> {
+                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Cast { expression: site.node };
+                    let value: |spans|::PageHandle = |values|::insert(@mutable tables.expressions, generation, site.span, node);
+                    transition {
+                        value.arena_index == 0 -> Action::Full,
+                        next.found -> {
+                            site.node.value = value;
+                            let item: |semantics|::CastEntry = |semantics|::CastEntry {
+                                kind: next.kind,
+                                first: !is_entry,
+                                after_carrier: !is_entry || form.entry.after_carrier,
+                                slice_element: slice
+                            };
+                            entry(stream, rest, site, item)
+                        },
+                        _ -> {
+                            let after: |input|::ParserCursor = match slice {
+                                true -> |input|::cursor_advance(stream, rest),
+                                false -> rest
+                            };
+                            Action::Resume {
+                                base: site.base,
+                                depth: site.depth,
+                                value: value,
+                                rest: after
+                            }
+                        }
                     }
                 }
             }
