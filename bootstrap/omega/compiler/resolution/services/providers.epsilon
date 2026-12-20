@@ -448,7 +448,7 @@ machine OmegaScalarCompiler::selected_provider_slot(@mutable self, start: i32, f
     }
 }
 
-machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplementationSyntax, implementation: i32) {
+machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplementationSyntax, binding: OmegaProviderBinding) {
     // Multiple target rows may share one implementation. Check its members
     // once. Only selected_service_member routes calls for the emitted target.
     transition true { true -> next(0) }
@@ -457,7 +457,7 @@ machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplem
         transition index >= 0 { true -> bind(index) _ -> {} }
     }
     machine bind(index: i32) {
-        self.construction.provider_implementations[index] = implementation;
+        self.construction.provider_bindings[index] = binding;
         transition true { true -> next(index + 1) }
     }
 }
@@ -471,7 +471,15 @@ machine OmegaScalarCompiler::product_providers_ready(@mutable self) -> i32 {
         }
     }
     machine check(index: i32, choice: GroundProductProvider) {
-        transition self.construction.provider_implementations[index] >= 0 {
+        transition self.construction.provider_bindings[index] {
+            OmegaProviderBinding::Source{implementation} -> scan(index + 1)
+            OmegaProviderBinding::Sealed{targets} -> target(index, choice, targets)
+            _ -> unsupported(choice.implementation.start)
+        }
+    }
+    machine target(index: i32, choice: GroundProductProvider, targets: i32) {
+        // Check each selection, even when several targets share one block.
+        transition ((targets & (1 << choice.target)) != 0) && (choice.target != self.build.product_target) {
             true -> scan(index + 1)
             _ -> unsupported(choice.implementation.start)
         }
@@ -492,8 +500,14 @@ machine OmegaScalarCompiler::selected_service_member(@mutable self, source: @[u8
     }
     machine compare(index: i32, choice: GroundProductProvider) {
         transition (choice.target == self.build.product_target) && (choice.service.start == service.start) {
-            true -> self.block_member(source, self.construction.provider_implementations[index], operation, 0)
+            true -> binding(self.construction.provider_bindings[index])
             _ -> scan(index + 1)
+        }
+    }
+    machine binding(row: OmegaProviderBinding) {
+        transition row {
+            OmegaProviderBinding::Source{implementation} -> self.block_member(source, implementation, operation, 0)
+            _ -> -1
         }
     }
 }
