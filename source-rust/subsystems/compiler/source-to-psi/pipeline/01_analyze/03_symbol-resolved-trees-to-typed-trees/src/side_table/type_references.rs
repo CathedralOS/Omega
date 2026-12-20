@@ -869,7 +869,7 @@ impl<'input> SideTableTyper<'input> {
         if self.generic_params.iter().any(|parameter| {
             parameter.owner_symbol == owner
                 && parameter.param_index as usize == position
-                && parameter.is_existential
+                && parameter.public_index.is_none()
         }) {
             return true;
         }
@@ -1009,11 +1009,9 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             Some(gp_type)
                         }
-                    } else if self
-                        .generic_params
-                        .iter()
-                        .any(|param| param.is_existential && param.param_symbol == Some(symbol))
-                    {
+                    } else if self.generic_params.iter().any(|param| {
+                        param.public_index.is_none() && param.param_symbol == Some(symbol)
+                    }) {
                         let in_callable_alias =
                             self.active_alias_stack.last().is_some_and(|&alias_sym| {
                                 self.find_alias(alias_sym).is_some_and(|target| {
@@ -1046,7 +1044,7 @@ impl<'input> SideTableTyper<'input> {
                         if is_data_or_alias
                             && self.type_argument_owner.is_some()
                             && self.generic_params.iter().any(|param| {
-                                param.owner_symbol == symbol.raw() && !param.is_existential
+                                param.owner_symbol == symbol.raw() && param.public_index.is_some()
                             })
                         {
                             self.record_refusal(
@@ -1601,7 +1599,8 @@ impl<'input> SideTableTyper<'input> {
                     .iter()
                     .enumerate()
                     .filter(|(_, parameter)| {
-                        parameter.owner_symbol == owner_symbol_id && !parameter.is_existential
+                        parameter.owner_symbol == owner_symbol_id
+                            && parameter.public_index.is_some()
                     })
                     .map(|(index, _)| index)
                     .collect();
@@ -2385,7 +2384,7 @@ impl<'input> SideTableTyper<'input> {
                                     .iter()
                                     .filter(|param| {
                                         param.owner_symbol == symbol.raw()
-                                            && !param.is_existential
+                                            && param.public_index.is_some()
                                             && !param.is_value_param
                                     })
                                     .count();

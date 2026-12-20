@@ -164,6 +164,18 @@ public machine test_package_openings_do_not_add_public_arguments()
     require_ok(reader != 0 && tagged != 0 && state != 0 && payload != 0 && tag != 0);
     let reader_parameters: |rel|::PageHandleSpan = make_span(0, 1);
     let tagged_parameters: |rel|::PageHandleSpan = make_span(1, 2);
+    let reader_storage: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, reader, 0, false, 0, 0, 0);
+    let tagged_storage: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, tagged, 0, false, 1, 0, 0);
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, tagged, 0, false, 2, 0, 0);
+    match reader_storage > 0 && (reader_storage as u64) <= |rside|::MAX_SYMBOLS && tagged_storage > 0 && (tagged_storage as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            resolved.parameter_role[(reader_storage - 1) as u64] = |rside|::PARAMETER_WITNESS;
+            resolved.parameter_role[(tagged_storage - 1) as u64] = |rside|::PARAMETER_WITNESS;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     match reader > 0 && tagged > 0 && (reader as u64) <= |rside|::MAX_SYMBOLS && (tagged as u64) <= |rside|::MAX_SYMBOLS {
         true -> {
             resolved.type_parameters[(reader - 1) as u64] = reader_parameters;
@@ -207,6 +219,8 @@ public machine test_package_openings_do_not_add_public_arguments()
         ..
     };
     |type_declarations|::type_data_definition(@tables, @resolved, definition, tagged, @mutable typed);
+    // The caller's generic page does not describe the imported package.
+    tables.generics.type_count = 0;
     let start: u32 = typed.pool.args_count;
     let opened: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(3), @mutable typed);
     require_ok(opened != 0 && opened == |type_declarations|::get_sym_type(@typed, reader));

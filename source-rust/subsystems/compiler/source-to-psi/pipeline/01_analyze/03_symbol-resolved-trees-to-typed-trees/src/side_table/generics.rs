@@ -16,7 +16,9 @@ pub(super) struct GenericParamEntry {
     pub(super) param_symbol: Option<SymbolId>, // Lazily backfilled on first resolved reference when declaration lookup had none.
     pub(super) is_const: bool, // True for both `const` and value parameters; distinguishes them from type parameters.
     pub(super) is_value_param: bool, // True for value parameters (`Index: u32`), which accept runtime values rather than only compile-time constants.
-    pub(super) is_existential: bool, // True for `some S` implementation parameters omitted from explicit generic argument lists.
+    // Public applications omit existential binders. Keep the declaration
+    // index above for named openings and the compact index for substitution.
+    pub(super) public_index: Option<u32>,
     pub(super) const_type: Option<TypeId>, // Lowered carrier type for `const`/value parameters; None for type parameters.
 }
 
@@ -121,38 +123,44 @@ pub(super) fn generic_bindings_for_owner(
     owner_symbol: u32,
     type_arguments: &[u32],
 ) -> Vec<(u32, TypeId)> {
-    let owner_entries: Vec<&GenericParamEntry> = generic_params
+    if type_arguments.is_empty() {
+        return Vec::new();
+    }
+    let parameters = generic_params
         .iter()
-        .filter(|entry| entry.owner_symbol == owner_symbol)
-        .collect();
-    // Some call sites pass only const arguments while omitting inferred type parameters;
-    // when the count matches `const_count` exactly, we align arguments against const slots only.
-    let const_count = owner_entries.iter().filter(|entry| entry.is_const).count();
-    let align_to_const_only =
-        type_arguments.len() < owner_entries.len() && type_arguments.len() == const_count;
-    let mut bindings = Vec::new();
-    let mut const_cursor = 0usize;
-    for entry in owner_entries {
-        let Some(param_symbol) = entry.param_symbol else {
-            if entry.is_const {
-                const_cursor += 1;
-            }
+        .filter(|entry| entry.owner_symbol == owner_symbol);
+    let mut public_count = 0;
+    let mut const_count = 0;
+    for parameter in parameters.clone() {
+        if parameter.public_index.is_some() {
+            public_count += 1;
+            const_count += usize::from(parameter.is_const);
+        }
+    }
+
+    // Inferred types can be omitted when only const arguments are supplied.
+    let const_only = type_arguments.len() < public_count && type_arguments.len() == const_count;
+    let mut bindings = Vec::with_capacity(type_arguments.len().min(public_count));
+    let mut const_position = 0;
+    for parameter in parameters {
+        let Some(public_index) = parameter.public_index else {
             continue;
         };
-        let arg_index = if align_to_const_only {
-            if !entry.is_const {
+        let position = if const_only {
+            if !parameter.is_const {
                 continue;
             }
-            let idx = const_cursor;
-            const_cursor += 1;
-            idx
+            let position = const_position;
+            const_position += 1;
+            position
         } else {
-            entry.param_index as usize
+            public_index as usize
         };
-        if let Some(&arg_raw) = type_arguments.get(arg_index)
-            && let Some(arg_type) = TypeId::new(arg_raw)
+        if let Some(symbol) = parameter.param_symbol
+            && let Some(&argument) = type_arguments.get(position)
+            && let Some(argument_type) = TypeId::new(argument)
         {
-            bindings.push((param_symbol.raw(), arg_type));
+            bindings.push((symbol.raw(), argument_type));
         }
     }
     bindings

@@ -2187,12 +2187,11 @@ impl<'input> SideTableTyper<'input> {
                     return None;
                 };
                 let mut bindings = if carrier_row.kind == TypeKind::GenericInstance {
-                    let type_args = self
+                    let arguments = self
                         .typed
                         .type_pool
-                        .arguments_slice(carrier_row.data_second, carrier_row.data_third)
-                        .to_vec();
-                    generic_bindings_for_owner(&self.generic_params, owner_symbol, &type_args)
+                        .arguments_slice(carrier_row.data_second, carrier_row.data_third);
+                    generic_bindings_for_owner(&self.generic_params, owner_symbol, arguments)
                 } else {
                     Vec::new()
                 };
@@ -2859,9 +2858,9 @@ impl<'input> SideTableTyper<'input> {
             let Some(param_symbol) = self.generic_params.iter().find_map(|entry| {
                 (entry.owner_symbol == owner_symbol
                     && entry.param_index == argument_index as u32
-                    && entry.is_existential)
-                    .then_some(entry.param_symbol)
-                    .flatten()
+                    && entry.public_index.is_none())
+                .then_some(entry.param_symbol)
+                .flatten()
             }) else {
                 continue;
             };

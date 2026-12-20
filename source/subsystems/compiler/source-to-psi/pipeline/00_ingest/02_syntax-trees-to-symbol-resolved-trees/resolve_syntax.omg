@@ -667,7 +667,12 @@ machine index_generic_parameters(
                         match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
                             true -> {
                                 resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
-                                resolved.value_parameter[(binder - 1) as u64] = param.kind in |decl|::TypeParameterKind::Const || param.kind in |decl|::TypeParameterKind::Value;
+                                resolved.parameter_role[(binder - 1) as u64] = match param.kind {
+                                    |decl|::TypeParameterKind::SomeType -> |rside|::PARAMETER_WITNESS,
+                                    |decl|::TypeParameterKind::Const { .. } -> |rside|::PARAMETER_VALUE,
+                                    |decl|::TypeParameterKind::Value { .. } -> |rside|::PARAMETER_VALUE,
+                                    _ -> |rside|::PARAMETER_TYPE
+                                };
                                 match (param.kind in |decl|::TypeParameterKind::Value) && owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS
                                         && resolved.symbol_kind[(owner_symbol - 1) as u64] == |rside|::KIND_DATA {
                                     true ->
@@ -3732,18 +3737,6 @@ machine enqueue_application(
         false -> enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved)
     }
 
-    // Explicit openings use declaration positions. Omitted witnesses do
-    // not shift public arguments into const or implementation slots.
-    machine witness_slot(
-        tables: @|trees|::SyntaxTreeTables,
-        formals: |rel|::PageHandleSpan,
-        offset: u32
-    ) -> bool {
-        let first: u64 = formals.start.arena_index as u64;
-        let position: u64 = first + (offset as u64);
-        first > 0 && offset < formals.count && position <= (tables.generics.type_count as u64) && position <= tables.generics.types.length && tables.generics.types[position - 1].kind in |decl|::TypeParameterKind::SomeType
-    }
-
     machine push_arguments(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -3766,11 +3759,11 @@ machine enqueue_application(
                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
                     _ -> {
                         let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
-                        let binder: u32 = match arguments.count == formals.count {
-                            true -> |implementations|::formal_binder(resolved, target, offset),
-                            false -> SYMBOL_NONE
-                        };
-                        let handled_impl: bool = |implementations|::argument(source, tables, target, binder, handle, scope, resolved);
+                        // The declaration can belong to another syntax page.
+                        // Read its indexed binder, never the caller's type parameters.
+                        let binder: u32 = |implementations|::formal_binder(resolved, target, offset);
+                        let complete: bool = arguments.count == formals.count;
+                        let handled_impl: bool = complete && |implementations|::argument(source, tables, target, binder, handle, scope, resolved);
                         match handled_impl {
                             true -> {
                                 let id: u64 = handle.arena_index as u64;
@@ -3783,10 +3776,13 @@ machine enqueue_application(
                                 };
                             },
                             false -> {
+                                let role: u8 = match binder > 0 && (binder as u64) <= resolved.parameter_role.length {
+                                    true -> resolved.parameter_role[(binder - 1) as u64],
+                                    false -> |rside|::PARAMETER_TYPE
+                                };
                                 let work_kind: u8 = match {
-                                    witness_slot(tables, formals, offset) -> WORK_WITNESS_SLOT,
-                                    binder > 0 && (binder as u64) <= resolved.value_parameter.length && resolved.value_parameter[(binder - 1) as u64] ->
-                                        WORK_CONST_ARG,
+                                    role == |rside|::PARAMETER_WITNESS -> WORK_WITNESS_SLOT,
+                                    complete && role == |rside|::PARAMETER_VALUE -> WORK_CONST_ARG,
                                     _ -> WORK_TYPE
                                 };
                                 push_work(stack, work_kind, handle, scope, resolved);
@@ -4610,7 +4606,7 @@ machine resolve_named_width(
                             let binder: u32 = lookup_lexical(resolved, scope, key, NS_VALUE);
                             let id: u64 = binder as u64;
                             transition {
-                                id == 0 || id > MAX_SYMBOLS || !resolved.value_parameter[id - 1] -> false,
+                                id == 0 || id > MAX_SYMBOLS || resolved.parameter_role[id - 1] != |rside|::PARAMETER_VALUE -> false,
                                 _ -> {
                                     let owner: u64 = resolved.symbol_parent[id - 1] as u64;
                                     let machine_owner: bool = owner > 0 && owner <= MAX_SYMBOLS && resolved.symbol_kind[owner - 1] == |rside|::KIND_MACHINE;

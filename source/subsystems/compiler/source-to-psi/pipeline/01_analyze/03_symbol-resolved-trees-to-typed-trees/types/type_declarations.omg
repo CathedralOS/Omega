@@ -691,10 +691,8 @@ machine open_const_application(
         },
         false -> 0
     };
-    transition symbol != 0 && (symbol as u64) <= resolved.value_parameter.length && resolved.value_parameter[(symbol - 1) as u64] && lookup_symbol_kind(
-            resolved,
-            symbol
-        ) == |rside|::KIND_GENERIC_PARAM && get_sym_type(typed, symbol) == |tside|::TYPE_U64 {
+    transition symbol != 0 && (symbol as u64) <= resolved.parameter_role.length && resolved.parameter_role[(symbol - 1) as u64] == |rside|::PARAMETER_VALUE
+            && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM && get_sym_type(typed, symbol) == |tside|::TYPE_U64 {
         false -> {
             let actual: u32 = get_sym_type(typed, symbol);
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, |tside|::TYPE_U64, actual);
@@ -762,29 +760,6 @@ public machine integer_family(
     }
 }
 
-// The declaration span includes hidden witnesses. Exclude them both when
-// recording the data layout and when checking an explicit opening.
-machine public_parameter_count(
-    tables: @|trees|::SyntaxTreeTables,
-    parameters: |rel|::PageHandleSpan,
-    offset: u32,
-    count: u32,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32
-    requires count <= offset
-    terminates by parameters.count -| offset {
-    let position: u64 = (parameters.start.arena_index as u64) + (offset as u64);
-    transition {
-        offset >= parameters.count -> count,
-        parameters.start.arena_index == 0 || position >(tables.generics.type_count as u64) || position > tables.generics.types.length -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
-            0
-        },
-        tables.generics.types[position - 1].kind in |decl|::TypeParameterKind::SomeType -> public_parameter_count(tables, parameters, offset + 1, count, typed),
-        _ -> public_parameter_count(tables, parameters, offset + 1, count + 1, typed)
-    }
-}
-
 machine instance_type(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -802,7 +777,7 @@ machine instance_type(
     let expected: u32 = match data_opening && owner > 0 && owner <= resolved.type_parameters.length {
         true -> {
             let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
-            public_parameter_count(tables, parameters, 0, 0, typed)
+            |rside|::public_parameter_count(resolved, symbol, parameters, parameters.count)
         },
         false -> public_count
     };
@@ -2157,7 +2132,8 @@ public machine type_data_definition(
             let id: u64 = data_sym as u64;
             match id > 0 && id <= typed.data_parameters.length {
                 true -> {
-                    let public_count: u32 = public_parameter_count(tables, definition.generics.type_parameters, 0, 0, typed);
+                    let parameters: |rel|::PageHandleSpan = definition.generics.type_parameters;
+                    let public_count: u32 = |rside|::public_parameter_count(resolved, data_sym, parameters, parameters.count);
                     typed.data_parameters[id - 1] = |tside|::DataParameters {
                         arguments: public_count,
                         lifetimes: definition.generics.lifetime_parameters.count

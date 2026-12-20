@@ -278,6 +278,10 @@ public data RankingViewSelection [copy] {
     case CanonicalDefault(view_id: u32);
 }
 
+public const PARAMETER_TYPE: u8 = 0;
+public const PARAMETER_VALUE: u8 = 1;
+public const PARAMETER_WITNESS: u8 = 2;
+
 // Imported declarations own their own syntax pages. Retain the binder
 // shape here so an application never reads the caller's generic page.
 public data GenericBinders [copy] {
@@ -368,7 +372,7 @@ public data ResolvedSyntaxSideTable {
     non_inheritable_data_value_param_count: u64;
     generic_binders: [GenericBinders; MAX_SYMBOLS];
     // Per binder symbol, independent of the caller's syntax page.
-    value_parameter: [bool; MAX_SYMBOLS];
+    parameter_role: [u8; MAX_SYMBOLS];
     // A use in a width application needs proof from the declaring machine.
     width_parameter: [bool; MAX_SYMBOLS];
     type_field: [bool; MAX_SYMBOLS];
@@ -1756,6 +1760,45 @@ public machine find_child_by_name_and_kind(
     }
 }
 
+// Count the public arguments preceding a declaration position. A full
+// span gives the application arity. Prefixes give field substitution slots.
+public machine public_parameter_count(
+    resolved: @ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
+    limit: u32
+) -> u32 {
+    let start: u32 = parameters.start.arena_index;
+    transition {
+        limit == 0 || start == 0 || limit > parameters.count -> 0,
+        owner > 0 && (owner as u64) <= MAX_SYMBOLS && resolved.generic_binders[(owner - 1) as u64].plain_types -> limit,
+        _ -> count(resolved, owner, start - 1, limit, limit)
+    }
+
+    machine count(
+        resolved: @ResolvedSyntaxSideTable,
+        owner: u32,
+        start: u32,
+        remaining: u32,
+        public_count: u32
+    ) -> u32
+        requires remaining <= public_count
+        terminates by remaining {
+        transition {
+            remaining == 0 -> public_count,
+            remaining - 1 > 4294967295 - start -> 0,
+            _ -> {
+                let binder: u32 = find_child_by_decl_and_kind(resolved, owner, start + (remaining - 1), KIND_GENERIC_PARAM);
+                let hidden: bool = binder > 0 && (binder as u64) <= MAX_SYMBOLS && resolved.parameter_role[(binder - 1) as u64] == PARAMETER_WITNESS;
+                match hidden {
+                    true -> count(resolved, owner, start, remaining - 1, public_count - 1),
+                    false -> count(resolved, owner, start, remaining - 1, public_count)
+                }
+            }
+        }
+    }
+}
+
 public machine find_child_by_decl_and_kind(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
@@ -1857,7 +1900,7 @@ public machine insert_symbol_raw(
             resolved.symbol_is_boundary_trait[slot] = false;
             resolved.has_applied_boundary_parent[slot] = false;
             resolved.generic_binders[slot] = GenericBinders { .. };
-            resolved.value_parameter[slot] = false;
+            resolved.parameter_role[slot] = PARAMETER_TYPE;
             resolved.width_parameter[slot] = false;
             resolved.type_field[slot] = false;
             resolved.erased_field[slot] = false;
