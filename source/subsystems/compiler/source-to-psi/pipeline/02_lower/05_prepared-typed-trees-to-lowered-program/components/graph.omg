@@ -2,8 +2,8 @@
 // call graphs, reverse caller CSR index, deterministic MachineId-ordered
 // member scatter, reverse-topological unranked-cycle reachability, and
 // invocation-entry classification.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
-// 05_prepared-typed-trees-to-lowered-program/src/components/graph.rs` 1:1.
+// Rank witnesses follow Rust components/graph.rs. Private progress also
+// needs to know if any reachable contract lacks a termination guarantee.
 
 public const INVALID_COMPONENT: u32 = 4294967295u32;
 public const MAX_COMPONENT_NODES: u64 = 1048576u64;
@@ -18,12 +18,18 @@ public const ENTRY_FORWARD: u8 = 4u8;
 public const ENTRY_FORWARD_PRESERVING_RANK: u8 = 5u8;
 public const ENTRY_NON_TAIL_RANKED: u8 = 6u8;
 
+public data RankInput [copy] {
+    witnessed: bool;
+    open_contract: bool;
+}
+
 public data ComponentMeta [copy] {
     member_start: u32;
     member_len: u32;
     cyclic: bool;
     unranked: bool;
     reaches_unranked_cycle: bool;
+    reaches_open_contract: bool;
 }
 
 public data ReverseCallSite [copy] {
@@ -48,7 +54,8 @@ public machine empty_component_meta(
         member_len: 0u32,
         cyclic: false,
         unranked: false,
-        reaches_unranked_cycle: false
+        reaches_unranked_cycle: false,
+        reaches_open_contract: false
     }
 }
 
@@ -597,7 +604,8 @@ public machine discover_components(
                             member_len: size as u32,
                             cyclic: size > 1u64,
                             unranked: false,
-                            reaches_unranked_cycle: false
+                            reaches_unranked_cycle: false,
+                            reaches_open_contract: false
                         };
                         let next_cursor: u64 = match member_cursor + size <= count {
                             true -> member_cursor + size,
@@ -717,7 +725,8 @@ public machine discover_components(
                                                     member_len: meta.member_len,
                                                     cyclic: true,
                                                     unranked: meta.unranked,
-                                                    reaches_unranked_cycle: meta.reaches_unranked_cycle
+                                                    reaches_unranked_cycle: meta.reaches_unranked_cycle,
+                                                    reaches_open_contract: meta.reaches_open_contract
                                                 };
                                             },
                                             false -> {}
@@ -748,189 +757,127 @@ public machine discover_components(
     }
 }
 
-// Records which components lie on or call into an unranked cycle, in reverse
-// topological order so every callee component is judged before its callers.
+// Callee components have larger indices. Recompute both facts on every
+// sweep so a new witness or a closed contract can remove a previous refusal.
+// An open contract by itself never supplies an unranked-cycle witness.
 public machine rank_components(
-    count: u64,
-    edge_count: u64,
-    comp_count: u64,
     call_offsets: @[u32],
     call_callees: @[u32],
     machine_components: @[u32],
     members: @[u32],
-    witnessed: @[bool],
+    ranks: @[RankInput],
     components: @mutable [ComponentMeta]
-)
-    requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
-    requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
-    requires machine_components.length >= count && members.length >= count
-    requires witnessed.length >= count && components.length >= comp_count {
-    sweep(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, witnessed, components, comp_count)
+) -> bool
+    requires ranks.length < call_offsets.length
+    requires ranks.length == members.length && ranks.length == machine_components.length {
+    sweep(components.length, call_offsets, call_callees, machine_components, members, ranks, components)
 
-    machine all_witnessed(
-        count: u64,
-        members: @[u32],
-        witnessed: @[bool],
-        pos: u64,
-        end_pos: u64
+    machine include_edges(
+        position: u64,
+        targets: @[u32],
+        owners: @[u32],
+        components: @[ComponentMeta],
+        current: u64,
+        row: @mutable ComponentMeta
     ) -> bool
-        requires count <= witnessed.length && end_pos <= members.length && pos <= end_pos
-        terminates by end_pos - pos {
-        transition pos < end_pos {
-            true -> {
-                let m: u64 = members[pos] as u64;
-                match m < witnessed.length && witnessed[m] {
-                    false -> false,
-                    true -> all_witnessed(count, members, witnessed, pos + 1u64, end_pos)
+        requires position <= targets.length
+        terminates by targets.length - position {
+        transition position == targets.length {
+            true -> true,
+            false -> {
+                let target: u64 = targets[position] as u64;
+                transition target >= owners.length {
+                    true -> false,
+                    false -> {
+                        let component: u64 = owners[target] as u64;
+                        transition {
+                            component < current || component >= components.length -> false,
+                            _ -> {
+                                match component != current {
+                                    true -> {
+                                        let callee: ComponentMeta = components[component];
+                                        row.reaches_unranked_cycle = row.reaches_unranked_cycle || callee.reaches_unranked_cycle;
+                                        row.reaches_open_contract = row.reaches_open_contract || callee.reaches_open_contract;
+                                    },
+                                    false -> {}
+                                };
+                                include_edges(position + 1u64, targets, owners, components, current, row)
+                            }
+                        }
+                    }
                 }
-            },
-            _ -> true
+            }
         }
     }
 
-    machine edges_reach_unranked(
-        count: u64,
-        comp_count: u64,
-        current_comp: u64,
-        call_callees: @[u32],
-        machine_components: @[u32],
+    machine include_members(
+        index: u64,
+        group_members: @[u32],
+        offsets: @[u32],
+        targets: @[u32],
+        owners: @[u32],
+        ranks: @[RankInput],
         components: @[ComponentMeta],
-        site: u64,
-        end_site: u64
+        current: u64,
+        row: @mutable ComponentMeta
     ) -> bool
-        requires count <= machine_components.length && comp_count <= components.length
-        requires site <= end_site && end_site <= call_callees.length
-        terminates by end_site - site {
-        transition site < end_site {
-            true -> {
-                let callee: u64 = call_callees[site] as u64;
-                let reaches: bool = match callee < machine_components.length {
-                    true -> {
-                        let c: u64 = machine_components[callee] as u64;
-                        match c > current_comp && c < components.length {
-                            true -> components[c].reaches_unranked_cycle,
-                            false -> false
+        requires ranks.length < offsets.length && ranks.length == owners.length
+        requires index <= group_members.length
+        terminates by group_members.length - index {
+        transition index == group_members.length {
+            true -> true,
+            false -> {
+                let member: u64 = group_members[index] as u64;
+                transition member >= ranks.length || member >= owners.length || member + 1u64 >= offsets.length || (owners[member] as u64) != current {
+                    true -> false,
+                    false -> {
+                        let rank: RankInput = ranks[member];
+                        row.unranked = row.unranked || (row.cyclic && !rank.witnessed);
+                        row.reaches_unranked_cycle = row.reaches_unranked_cycle || row.unranked;
+                        row.reaches_open_contract = row.reaches_open_contract || rank.open_contract;
+                        let start: u64 = offsets[member] as u64;
+                        let end: u64 = offsets[member + 1u64] as u64;
+                        transition {
+                            start > end || end > targets.length -> false,
+                            !include_edges(0u64, @targets[start..end], owners, components, current, row) -> false,
+                            _ -> include_members(index + 1u64, group_members, offsets, targets, owners, ranks, components, current, row)
                         }
-                    },
-                    false -> false
-                };
-                match reaches {
-                    true -> true,
-                    false -> edges_reach_unranked(count, comp_count, current_comp, call_callees, machine_components, components, site + 1u64, end_site)
+                    }
                 }
-            },
-            _ -> false
-        }
-    }
-
-    machine members_reach_unranked(
-        count: u64,
-        edge_count: u64,
-        comp_count: u64,
-        current_comp: u64,
-        call_offsets: @[u32],
-        call_callees: @[u32],
-        machine_components: @[u32],
-        members: @[u32],
-        components: @[ComponentMeta],
-        pos: u64,
-        end_pos: u64
-    ) -> bool
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
-        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
-        requires machine_components.length >= count && members.length >= count && components.length >= comp_count
-        requires pos <= end_pos && end_pos <= count
-        terminates by end_pos - pos {
-        transition pos < end_pos {
-            true -> {
-                let m: u64 = members[pos] as u64;
-                let hits: bool = match m < count && m < call_offsets.length && m + 1u64 < call_offsets.length {
-                    true -> {
-                        let start: u64 = call_offsets[m] as u64;
-                        let end_site: u64 = call_offsets[m + 1u64] as u64;
-                        match start <= end_site && end_site <= edge_count && end_site <= call_callees.length {
-                            true -> edges_reach_unranked(count, comp_count, current_comp, call_callees, machine_components, components, start, end_site),
-                            false -> false
-                        }
-                    },
-                    false -> false
-                };
-                match hits {
-                    true -> true,
-                    false ->
-                        members_reach_unranked(
-                            count,
-                            edge_count,
-                            comp_count,
-                            current_comp,
-                            call_offsets,
-                            call_callees,
-                            machine_components,
-                            members,
-                            components,
-                            pos + 1u64,
-                            end_pos
-                        )
-                }
-            },
-            _ -> false
+            }
         }
     }
 
     machine sweep(
-        count: u64,
-        edge_count: u64,
-        comp_count: u64,
-        call_offsets: @[u32],
-        call_callees: @[u32],
-        machine_components: @[u32],
+        remaining: u64,
+        offsets: @[u32],
+        targets: @[u32],
+        owners: @[u32],
         members: @[u32],
-        witnessed: @[bool],
-        components: @mutable [ComponentMeta],
-        remaining: u64
-    )
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
-        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
-        requires machine_components.length >= count && members.length >= count
-        requires witnessed.length >= count && components.length >= comp_count
-        requires remaining <= comp_count
+        ranks: @[RankInput],
+        components: @mutable [ComponentMeta]
+    ) -> bool
+        requires ranks.length < offsets.length && ranks.length == owners.length
+        requires remaining <= components.length
         terminates by remaining {
-        transition remaining > 0u64 {
-            true -> {
-                let comp: u64 = remaining - 1u64;
-                let meta: ComponentMeta = components[comp];
-                let start: u64 = meta.member_start as u64;
-                let end_pos: u64 = start + (meta.member_len as u64);
-                match start <= end_pos && end_pos <= count {
-                    true -> {
-                        let ranked: bool = all_witnessed(count, members, witnessed, start, end_pos);
-                        let unranked: bool = meta.cyclic && !ranked;
-                        let reaches: bool = unranked || members_reach_unranked(
-                            count,
-                            edge_count,
-                            comp_count,
-                            comp,
-                            call_offsets,
-                            call_callees,
-                            machine_components,
-                            members,
-                            components,
-                            start,
-                            end_pos
-                        );
-                        components[comp] = ComponentMeta {
-                            member_start: meta.member_start,
-                            member_len: meta.member_len,
-                            cyclic: meta.cyclic,
-                            unranked: unranked,
-                            reaches_unranked_cycle: reaches
-                        };
-                    },
-                    false -> {}
-                };
-                sweep(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, witnessed, components, comp)
-            },
-            _ -> {}
+        transition remaining == 0u64 {
+            true -> members.length == 0u64,
+            false -> {
+                let current: u64 = remaining - 1u64;
+                mutable row: ComponentMeta = components[current];
+                row.unranked = false;
+                row.reaches_unranked_cycle = false;
+                row.reaches_open_contract = false;
+                let start: u64 = row.member_start as u64;
+                transition {
+                    start >= members.length || start + (row.member_len as u64) != members.length -> false,
+                    !include_members(0u64, @members[start..members.length], offsets, targets, owners, ranks, components, current, @mutable row) -> false,
+                    _ -> {
+                        components[current] = row;
+                        sweep(current, offsets, targets, owners, @members[..start], ranks, components)
+                    }
+                }
+            }
         }
     }
 }

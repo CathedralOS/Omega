@@ -29,7 +29,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declare/requirement_applications_and_policy" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "read/bodies/statements_and_transitions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "read/storage/shapes_and_witness_stubs" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "read/supply/services" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "read/typing/quotients" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "read/typing/types" }));
     _ = builder.tests.group::<|stage05_tests|::PreparedTypedTreesToLoweredProgramTests::run>();

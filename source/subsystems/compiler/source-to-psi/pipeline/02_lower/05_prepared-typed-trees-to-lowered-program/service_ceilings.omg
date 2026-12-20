@@ -149,7 +149,9 @@ public machine retain_requirements(
 
 data Calls {
     machines: [|reach|::MachineReachInput; |ir|::MAX_LOWERED_MACHINES];
-    targets: [u64; |ir|::MAX_LOWERED_INSTS];
+    // One direct call graph for termination, reach and synchronous entries.
+    offsets: [u32; |ir|::MAX_LOWERED_MACHINES + 1];
+    targets: [u32; |ir|::MAX_LOWERED_INSTS];
     requirements: [|reach|::BoundaryReachInput; |ir|::MAX_LOWERED_MACHINES];
     boundary_calls: [u64; |ir|::MAX_LOWERED_INSTS];
     boundary_used: u64;
@@ -165,6 +167,7 @@ public machine finish(
     let derive: bool = |private_progress|::needed(@program.progress[..], n);
     mutable calls: Calls;
     calls.used = 0;
+    calls.offsets[0] = 0u32;
     calls.boundary_used = 0;
     transition {
         !|ir|::is_ok(program) -> {},
@@ -172,11 +175,18 @@ public machine finish(
         !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
         !index_requirements(@program.requirement_reach, @mutable calls, program.requirement_count) || n > calls.machines.length || !index_calls(program, typed, @mutable calls, n, 0) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
-        derive && (calls.used > calls.targets.length || !|private_progress|::settle(@mutable program.progress[..], @calls.machines[..], @calls.targets[..calls.used], n)) ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
-        !propagate(@mutable calls, n, @mutable program.reach, @program.requirement_reach.symbols[..], program.requirement_count) || !propagate(@mutable calls, n, @mutable program.entries, @program.requirement_reach.symbols[..], 0) ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        _ -> {}
+        _ -> {
+            let used: u64 = calls.used;
+            transition {
+                n > program.progress.length || n >= calls.offsets.length || used > calls.targets.length ->
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                derive && !|private_progress|::settle(@mutable program.progress[..n], @calls.offsets[..n + 1], @calls.targets[..used]) ->
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
+                !propagate(@mutable calls, n, @mutable program.reach, @program.requirement_reach.symbols[..], program.requirement_count) || !propagate(@mutable calls, n, @mutable program.entries, @program.requirement_reach.symbols[..], 0) ->
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                _ -> {}
+            }
+        }
     }
 }
 
@@ -197,16 +207,15 @@ machine propagate(
             mutable links: [|reach|::ReachLink; |ir|::MAX_LOWERED_INSTS];
             mutable slots: [|reach|::ReachSlot; |ir|::MAX_LOWERED_MACHINES];
             mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
-            transition count <= calls.requirements.length {
+            transition count <= calls.requirements.length && calls.used <= calls.targets.length && calls.boundary_used <= calls.boundary_calls.length {
                 false -> false,
                 true ->
                     |reach|::propagate_service_reach(
-                        @calls.machines[..],
-                        n,
-                        @calls.targets[..],
-                        @calls.boundary_calls[..],
-                        @calls.requirements[..],
-                        count,
+                        @calls.machines[..n],
+                        @calls.offsets[..n + 1],
+                        @calls.targets[..calls.used],
+                        @calls.boundary_calls[..calls.boundary_used],
+                        @calls.requirements[..count],
                         ceilings,
                         @mutable rows.symbols[..],
                         @mutable rows.counts[..],
@@ -269,15 +278,14 @@ machine index_calls(
         slot >= program.machines.length -> false,
         _ -> {
             let machine_row: |ir|::LoweredMachine = program.machines[slot];
-            let first: u64 = calls.used;
             let boundary: u64 = calls.boundary_used;
-            transition !blocks (program, typed, calls, machine_row.block_start as u64, machine_row.block_count as u64) || calls.used < first {
+            transition !blocks (program, typed, calls, machine_row.block_start as u64, machine_row.block_count as u64) || calls.used > calls.targets.length
+                    || slot + 1 >= calls.offsets.length {
                 true -> false,
                 false -> {
+                    calls.offsets[slot + 1] = calls.used as u32;
                     calls.machines[slot] = |reach|::MachineReachInput {
                         has_authored_ceiling: false,
-                        direct_start: first,
-                        direct_count: calls.used -| first,
                         boundary_start: boundary,
                         boundary_count: calls.boundary_used -| boundary
                     };
@@ -331,7 +339,7 @@ machine instructions(
                         true -> inst.arg_a,
                         false -> stored
                     };
-                    let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
+                    let id: u32 = |ir|::find_machine_by_spec(program, spec);
                     let slot: u64 = calls.used;
                     transition {
                         id == 0 || slot >= calls.targets.length -> false,

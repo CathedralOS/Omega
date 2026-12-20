@@ -1,6 +1,6 @@
 // Tests for Stage 05 (`05_prepared-typed-trees-to-lowered-program`) supply_services:
 // KnownAxes/policies, operational ceiling relaxation, fast-path sorted union,
-// flat-CSR Tarjan SCC unranked-cycle reachability, and callback downgrades.
+// and callback downgrades.
 use envelopes.omg as env;
 use policies.omg as pol;
 use service_memberships.omg as mem;
@@ -103,99 +103,6 @@ public machine test_policy_union_interleaves_missing_members()
     expect_true(!merged.capacity_error && merged.count == 7u64);
     expect_true(row[0] == 1u64 && row[1] == 2u64 && row[2] == 3u64 && row[3] == 4u64);
     expect_true(row[4] == 5u64 && row[5] == 6u64 && row[6] == 7u64);
-}
-
-public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()
-    satisfies Stage05SupplyServicesTests::run
-    crashes? Trap {
-    // Exact 7-node oracle from envelopes.rs::tests:
-    // 0 -> 1 (unranked cycle: 1 <-> 2)
-    // 3 -> 4 (ranked self-loop: 4 -> 4, is_unranked[4] = 0)
-    // 5 -> 6 (acyclic leaf)
-    let is_unranked: [u8; 7] = [1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8];
-    let has_self_loop: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8];
-    // CSR edges (self-loops stored in has_self_loop):
-    // 0: [1], 1: [2], 2: [1], 3: [4], 4: [], 5: [6], 6: []
-    let adj_offsets: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 4u64, 5u64, 5u64];
-    let adj_targets: [u64; 5] = [1u64, 2u64, 1u64, 4u64, 6u64];
-
-    mutable discovery: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable lowlink: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable tarjan_stack: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable dfs_node: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable dfs_edge: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable out_reaches: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-
-    |env|::compute_reaches_unranked_cycle(
-        7u64,
-        @is_unranked[..],
-        @has_self_loop[..],
-        @adj_offsets[..],
-        @adj_targets[..],
-        @mutable discovery[..],
-        @mutable lowlink[..],
-        @mutable tarjan_stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_edge[..],
-        @mutable out_reaches[..]
-    );
-    expect_true(out_reaches[0u64] == 1u8);
-    expect_true(out_reaches[1u64] == 1u8);
-    expect_true(out_reaches[2u64] == 1u8);
-    expect_true(out_reaches[3u64] == 0u8);
-    expect_true(out_reaches[4u64] == 0u8);
-    expect_true(out_reaches[5u64] == 0u8);
-    expect_true(out_reaches[6u64] == 0u8);
-}
-
-public machine test_cycle_reach_reuses_scratch_and_reads_settled_callees()
-    satisfies Stage05SupplyServicesTests::run
-    crashes? Trap {
-    // A ranked pair reaches an unranked self-loop twice. A second
-    // pair is isolated. The last output slot is outside the graph.
-    let unranked: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8];
-    let ranked: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
-    let self_loops: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8];
-    let offsets: [u64; 6] = [0u64, 0u64, 1u64, 4u64, 5u64, 6u64];
-    let targets: [u64; 6] = [2u64, 1u64, 0u64, 0u64, 4u64, 3u64];
-    mutable discovery: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
-    mutable lowlink: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
-    mutable stack: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
-    mutable dfs_node: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
-    mutable dfs_edge: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
-    mutable output: [u8; 6] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
-
-    |env|::compute_reaches_unranked_cycle(
-        5u64,
-        @unranked[..],
-        @self_loops[..],
-        @offsets[..],
-        @targets[..],
-        @mutable discovery[..],
-        @mutable lowlink[..],
-        @mutable stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_edge[..],
-        @mutable output[..]
-    );
-    expect_true(output[0] == 1u8 && output[1] == 1u8 && output[2] == 1u8);
-    expect_true(output[3] == 0u8 && output[4] == 0u8 && output[5] == 7u8);
-
-    |env|::compute_reaches_unranked_cycle(
-        5u64,
-        @ranked[..],
-        @self_loops[..],
-        @offsets[..],
-        @targets[..],
-        @mutable discovery[..],
-        @mutable lowlink[..],
-        @mutable stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_edge[..],
-        @mutable output[..]
-    );
-    expect_true(output[0] == 0u8 && output[1] == 0u8 && output[2] == 0u8);
-    expect_true(output[3] == 0u8 && output[4] == 0u8 && output[5] == 7u8);
 }
 
 machine static_call(
@@ -623,35 +530,9 @@ public machine test_envelopes_worklists_fail_closed_on_bad_csr_and_oob_targets()
     ) != 0u64);
 }
 
-public machine test_wired_all_services_entrypoints()
+public machine test_complete_and_partial_policy_axes()
     satisfies Stage05SupplyServicesTests::run
     crashes? Trap {
-    // envelopes.omg through facade
-    let is_unranked: [u8; 2] = [1u8, 0u8];
-    let has_self_loop: [u8; 2] = [1u8, 0u8];
-    let offsets: [u64; 3] = [0u64, 0u64, 0u64];
-    let targets: [u64; 0] = [];
-    mutable discovery: [u64; 2] = [0u64, 0u64];
-    mutable lowlink: [u64; 2] = [0u64, 0u64];
-    mutable stack: [u64; 2] = [0u64, 0u64];
-    mutable dfs_node: [u64; 2] = [0u64, 0u64];
-    mutable dfs_edge: [u64; 2] = [0u64, 0u64];
-    mutable out_reaches: [u8; 2] = [0u8, 0u8];
-    |ep|::compute_reaches_unranked_cycle(
-        2u64,
-        @is_unranked[..],
-        @has_self_loop[..],
-        @offsets[..],
-        @targets[..],
-        @mutable discovery[..],
-        @mutable lowlink[..],
-        @mutable stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_edge[..],
-        @mutable out_reaches[..]
-    );
-    expect_true(out_reaches[0u64] == 1u8 && out_reaches[1u64] == 0u8);
-
     // policies.omg through facade
     let all_axes: |pol|::KnownAxes = |ep|::axes_all();
     expect_true(|ep|::axes_is_complete(all_axes));

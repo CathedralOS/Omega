@@ -13,48 +13,6 @@ use service_memberships.omg as mem;
 
 // envelopes.omg
 
-public machine compute_reaches_unranked_cycle(
-    n: u64,
-    is_unranked: @[u8],
-    has_self_loop: @[u8],
-    offsets: @[u64],
-    targets: @[u64],
-    discovery: @mutable [u64],
-    lowlink: @mutable [u64],
-    stack: @mutable [u64],
-    dfs_node: @mutable [u64],
-    dfs_edge: @mutable [u64],
-    out_reaches: @mutable [u8]
-)
-    requires n <= is_unranked.length && n <= has_self_loop.length && n < offsets.length
-    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
-    requires n <= dfs_node.length && n <= dfs_edge.length
-    requires n <= out_reaches.length
-    requires targets.length <= 18446744073709551615u64 - n {
-    |env|::compute_reaches_unranked_cycle(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches);
-}
-
-public machine settle_open_progress(
-    n: u64,
-    is_unranked: @[u8],
-    has_self_loop: @[u8],
-    offsets: @[u64],
-    targets: @[u64],
-    discovery: @mutable [u64],
-    lowlink: @mutable [u64],
-    stack: @mutable [u64],
-    dfs_node: @mutable [u64],
-    dfs_edge: @mutable [u64],
-    out_reaches: @mutable [u8]
-)
-    requires n <= is_unranked.length && n <= has_self_loop.length && n < offsets.length
-    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
-    requires n <= dfs_node.length && n <= dfs_edge.length
-    requires n <= out_reaches.length
-    requires targets.length <= 18446744073709551615u64 - n {
-    |env|::settle_open_progress(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches);
-}
-
 public machine compute_callback_downgrades(
     n: u64,
     has_binder_instance: @[u8],
