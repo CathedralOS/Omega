@@ -87,6 +87,34 @@ with protocol test events.
 
 ## Direct X11 and XWayland
 
+For X11 clipboard text, import [selection.omg](platforms/linux/selection.omg)
+and pin the X11 provider. This opt-in API links Xlib. Cache `clipboard(@window)`
+after opening. Use `named` for a different X selection.
+
+- Copy: `claim` takes ownership. Keep the bytes in your application and call
+  `respond` on each matching `SELECTION_REQUEST` until `SELECTION_LOST` or
+  close. Supports TARGETS and UTF8_STRING, not incremental transfers.
+  Supply nonempty, NUL-free UTF-8 of at most 16,360 bytes.
+- Paste: call `request`, then `read` on the matching `SELECTION_NOTIFY`.
+  One request at a time per window. Negative means failure, including
+  insufficient space; ignore the output on failure. Keep pumping and let
+  the application decide when to stop waiting for another client.
+
+The [two-window fixture](../../../source-rust/application/tests/fixtures/linux_window/run/selection)
+uses a private selection. Admit `ClipboardRead` and/or `ClipboardWrite` from
+`{system}/window/desktop.omg` on the window dependency as needed.
+
+## Wayland paste
+
+Call [watch](platforms/linux/wayland/paste.omg) once the seat and data device
+manager are available. Keep polling. While focused, `request` borrows the
+current text offer and returns a pipe reader. A closed reader means no
+transfer was started. Read through EOF, check UTF-8 before treating the bytes
+as text, and close the reader. The producer controls the length and timing;
+avoid blocking the UI on it. See the [socket pair test](../../../source-rust/application/tests/fixtures/linux_window/run/paste).
+
+## Native Xlib
+
 On Linux, `Xlib::open_display(0)` connects to the default X display and returns zero if unavailable. Keep the connection and its `protocols` on the owning thread. Use `create_window` for each top-level, set its title, then map it. Wait with `next_event`, or call `pending` before taking an event when doing other work. Reuse one `Event`; check the window ID and event type before interpreting it. A close request is advisory. Destroy each live window once and close the display last. See the [native example](../../../source-rust/application/tests/fixtures/linux_window/run/x11/main.omg). This backend needs `libX11.so.6` and an X server, not a native Wayland connection.
 
 For [software presentation](platforms/linux/surface.omg), keep the default surface alongside the display. Pass your own native 32-bit pixel words, row width in pixels, height and damaged rectangle to `present`. It supports the default depth-24 visual. Flush once after submitting the batch. The wrapper allocates no framebuffer and does not wait for completion; Xlib can still copy or convert data for transport.

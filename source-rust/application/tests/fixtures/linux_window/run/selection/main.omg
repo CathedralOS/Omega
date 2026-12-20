@@ -1,0 +1,109 @@
+use {window}/window.omg as api;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+use {window}/platforms/linux/selection.omg;
+use {system}/window/desktop.omg;
+
+boundary trait Test {
+    machine sync(
+        display: u64,
+        discard: i32
+    ) -> i32
+        reaches |presentation|::WindowEventDispatch;
+}
+
+public machine main()
+    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit + |desktop|::ClipboardRead + |desktop|::ClipboardWrite
+    crashes? Trap
+    terminates? {
+    mutable owner: |api|::Window;
+    mutable reader: |api|::Window;
+    transition |api|::WindowHost::open(@mutable owner, 64, 48) {
+        false -> |process|::ProcessExit::exit_process(77),
+        true -> {
+            transition |api|::WindowHost::open(@mutable reader, 64, 48) {
+                false -> {
+                    |api|::WindowHost::close(@mutable owner);
+                    crash Trap;
+                },
+                true -> {
+                    let ok: bool = round_trip(@mutable owner, @mutable reader);
+                    |api|::WindowHost::close(@mutable reader);
+                    |api|::WindowHost::close(@mutable owner);
+                    transition ok {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Never replace the user's CLIPBOARD. Both windows use a private selection.
+machine round_trip(
+    owner: @mutable |api|::Window,
+    reader: @mutable |api|::Window
+) -> bool
+    terminates? {
+    let name: [u8; 32] = "_OMEGA_SELECTION_TEST\0\0\0\0\0\0\0\0\0\0\0";
+    let atoms: |selection|::Selection = |selection|::named(owner, @name);
+    let payload: [u8; 3] = [65, 206, 169];
+    let invalid: [u8; 3] = [65, 255, 1];
+    mutable output: [u8; 3];
+    |selection|::claim(owner, @atoms) && transfer(owner, reader, @atoms, @payload[..], @mutable output[..], true) == 3 && output[0] == 65 && output[1] == 206
+        && output[2] == 169 && transfer(owner, reader, @atoms, @payload[..], @mutable output[0..2], true) < 0 && transfer(
+        owner,
+        reader,
+        @atoms,
+        @invalid[..],
+        @mutable output[..],
+        false
+    ) < 0 && transfer(owner, reader, @atoms, @payload[..], @mutable output[..], true) == 3
+}
+
+machine transfer(
+    owner: @mutable |api|::Window,
+    reader: @mutable |api|::Window,
+    atoms: @|selection|::Selection,
+    text: @[u8],
+    output: @mutable [u8],
+    accepted: bool
+) -> i64
+    terminates? {
+    mutable event: |api|::Event;
+    let requested: bool = |selection|::request(reader, atoms);
+    _ = Test::sync(reader.display, 0);
+    transition requested && take(owner, @mutable event, |api|::SELECTION_REQUEST, 128) && |selection|::respond(owner, atoms, @event, text) == accepted {
+        true -> {
+            _ = Test::sync(owner.display, 0);
+            transition take(reader, @mutable event, |api|::SELECTION_NOTIFY, 128) {
+                true -> |selection|::read(reader, atoms, @event, output),
+                false -> 0
+            }
+        },
+        false -> 0
+    }
+}
+
+machine take(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    kind: u32,
+    remaining: u32
+) -> bool
+    terminates? {
+    transition {
+        |api|::WindowHost::poll(window, event) && event.kind == kind -> true,
+        remaining > 0 -> take(window, event, kind, remaining - 1),
+        _ -> false
+    }
+}

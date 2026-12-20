@@ -12,7 +12,17 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg;
 
+public data WaylandSelection {
+    manager: u32;
+    device: u32;
+    pending: u32;
+    pending_mime: u32;
+    offer: u32;
+    mime: u32;
+}
+
 public data Window {
+    selection: WaylandSelection;
     input: |input|::State;
     width: u32;
     height: u32;
@@ -58,7 +68,20 @@ public data Window {
     client_height: u32;
 }
 
+public const SELECTION_REQUEST: u32 = 11;
+public const SELECTION_NOTIFY: u32 = 12;
+public const SELECTION_LOST: u32 = 13;
+
+public data SelectionEvent {
+    name: u64;
+    requestor: u64;
+    target: u64;
+    property: u64;
+    time: u64;
+}
+
 public data Event {
+    selection: SelectionEvent;
     input: |input|::Details;
     kind: u32;
     width: u32;

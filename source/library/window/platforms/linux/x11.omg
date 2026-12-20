@@ -1,3 +1,4 @@
+use window.omg as api;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 
 // Linux LP64 XEvent is a union padded to 24 longs. Only the first four
@@ -185,5 +186,42 @@ public machine create_window(
                 }
             }
         }
+    }
+}
+
+// Selection requests and clears originate at the server. A notification
+// normally comes from another client, and its property must be checked.
+public machine selection_event(
+    native: @Event,
+    owner: u64,
+    event: @mutable |api|::Event
+) -> bool {
+    transition {
+        native.words[4] != owner -> false,
+        event_type(native) == 30 && (native.words[2] & 0xFFFF_FFFF) == 0 -> {
+            event.kind = |api|::SELECTION_REQUEST;
+            event.selection.requestor = native.words[5];
+            event.selection.name = native.words[6];
+            event.selection.target = native.words[7];
+            event.selection.property = native.words[8];
+            event.selection.time = native.words[9];
+            true
+        },
+        event_type(native) == 31 -> {
+            event.kind = |api|::SELECTION_NOTIFY;
+            event.selection.requestor = owner;
+            event.selection.name = native.words[5];
+            event.selection.target = native.words[6];
+            event.selection.property = native.words[7];
+            event.selection.time = native.words[8];
+            true
+        },
+        event_type(native) == 29 && (native.words[2] & 0xFFFF_FFFF) == 0 -> {
+            event.kind = |api|::SELECTION_LOST;
+            event.selection.name = native.words[5];
+            event.selection.time = native.words[6];
+            true
+        },
+        _ -> false
     }
 }

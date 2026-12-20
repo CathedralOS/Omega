@@ -227,6 +227,7 @@ machine native_poll(
                         delete_window: window.delete_window
                     };
                     transition {
+                        |x11|::selection_event(@native, window.handle, event) -> true,
                         |x11|::event_type(@native) == 12 -> {
                             event.kind = |api|::REDRAW;
                             true
