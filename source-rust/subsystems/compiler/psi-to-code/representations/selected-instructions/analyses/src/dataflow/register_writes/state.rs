@@ -113,6 +113,8 @@ impl ModifiedUnitWitnesses {
 pub struct DirectTraversal<'model> {
     // Target model and callee-saved membership filter.
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,
+    native_saved: &'model [RegisterUnitId],
+    private_windows_x64: bool,
     callee_saved_mask: u128, // Bitset for `RegisterUnitId < 128` so hot-path membership checks stay a single shift-and-mask.
     callee_saved_high: Vec<RegisterUnitId>, // Sorted, deduplicated overflow list for any callee-saved unit ID `>= 128`.
 
@@ -129,8 +131,27 @@ pub struct DirectTraversal<'model> {
 impl<'model> DirectTraversal<'model> {
     pub fn new(
         physical: &'model ValidatedPhysicalRegisterModel,
-        callee_saved: &[RegisterUnitId],
+        callee_saved: &'model [RegisterUnitId],
     ) -> Self {
+        let mut traversal = Self {
+            physical,
+            native_saved: callee_saved,
+            private_windows_x64: false,
+            callee_saved_mask: 0,
+            callee_saved_high: Vec::new(),
+            functions: Vec::new(),
+            function_count: 0,
+            block_count: 0,
+            instruction_count: 0,
+            operand_count: 0,
+            write_count: 0,
+            witness_count: 0,
+        };
+        traversal.set_preserved_units(callee_saved);
+        traversal
+    }
+
+    fn set_preserved_units(&mut self, callee_saved: &[RegisterUnitId]) {
         let mut callee_saved_mask = 0u128;
         let mut callee_saved_high = Vec::new();
         for &unit in callee_saved {
@@ -144,18 +165,8 @@ impl<'model> DirectTraversal<'model> {
             callee_saved_high.sort_unstable();
             callee_saved_high.dedup();
         }
-        Self {
-            physical,
-            callee_saved_mask,
-            callee_saved_high,
-            functions: Vec::new(),
-            function_count: 0,
-            block_count: 0,
-            instruction_count: 0,
-            operand_count: 0,
-            write_count: 0,
-            witness_count: 0,
-        }
+        self.callee_saved_mask = callee_saved_mask;
+        self.callee_saved_high = callee_saved_high;
     }
 
     #[inline]
@@ -212,7 +223,18 @@ impl<'model> DirectTraversal<'model> {
         &mut self,
         function: &selected_instructions::SelectedFunction,
         homes: &register_homes::FunctionRegisterHomes,
+        private_windows_x64: bool,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
+        if private_windows_x64 != self.private_windows_x64 {
+            let saved = if private_windows_x64 {
+                register_environment::private_x64_saved_units(self.physical)
+                    .ok_or(AllocatedCalleeSavedRequirementError::UnsupportedTargetConvention)?
+            } else {
+                self.native_saved
+            };
+            self.set_preserved_units(saved);
+            self.private_windows_x64 = private_windows_x64;
+        }
         if function.machine != homes.machine {
             return Err(AllocatedCalleeSavedRequirementError::HomeRosterMismatch);
         }

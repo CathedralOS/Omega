@@ -79,6 +79,15 @@ fn every_selected_call_rule_binds_the_declared_abi_call_contract() {
         let stack_pointer = stack_pointer_view(model, case);
 
         for (key, semantic) in &call_rules {
+            let convention = if case.target == target::NativeTarget::windows_x64()
+                && target_x86_64::x86_64_call_bank(target_x86_64::X86_64SelectedAbi::SystemV)
+                    .invoke_no_normal
+                    .contains(key)
+            {
+                model.convention_named("system-v-amd64").unwrap()
+            } else {
+                convention
+            };
             let supervisor = key.family == register_model::RegisterConstraintFamily::SystemCall;
             let (row, declaration) = row_and_declaration(&environment, &catalog, *key, *semantic);
             assert_eq!(declaration.semantic, *semantic, "{key:?}");

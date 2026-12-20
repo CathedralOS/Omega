@@ -166,6 +166,13 @@ pub(super) fn check_ordinary_exit_roster(
         .zip(&selected.functions)
         .enumerate()
     {
+        let callee_saved = function_preservation(
+            machine,
+            function_index,
+            function.machine,
+            physical,
+            &context.callee_saved,
+        )?;
         let inserted = seen.insert(claimed.machine);
         require_artifact(
             claimed.machine == function.machine
@@ -390,7 +397,7 @@ pub(super) fn check_ordinary_exit_roster(
                     validate_preservation_writes(
                         actual,
                         encoding_row,
-                        &context.callee_saved,
+                        &callee_saved,
                         &context.link_units,
                         &allowed,
                         link_write,

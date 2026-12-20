@@ -17,6 +17,7 @@ pub(crate) fn is_owned_parameter(
 }
 
 pub(crate) fn argument(
+    destination_policy: calling_conventions::CallingPolicy,
     argument: &terminal_psi::StructuralArgument,
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
@@ -39,7 +40,7 @@ pub(crate) fn argument(
     let expected_storage_shape = expected_layout.shape();
     let expected_shape = types.internal_owned_value_shape(
         declaration.structural_type,
-        prepared.call_plan.policy,
+        destination_policy,
         expected_storage_shape,
     );
     if declaration.access != StructuralAccess::Owned
@@ -107,7 +108,12 @@ pub(crate) fn argument(
             let (offset, indices) = if argument.path.is_empty() {
                 if parameter.multiplicity != declaration.multiplicity
                     || parameter.structural_type != declaration.structural_type
-                    || parameter.shape != expected_shape
+                    || parameter.shape
+                        != types.internal_owned_value_shape(
+                            declaration.structural_type,
+                            prepared.call_plan.policy,
+                            expected_storage_shape,
+                        )
                 {
                     return Err(invalid(
                         "source parameter custody, type or layout differs from its formal",

@@ -154,7 +154,11 @@ pub(crate) mod replay {
             {
                 traversal.walk_hardware_entry_function(function, homes)?;
             } else {
-                traversal.walk_function(function, homes)?;
+                traversal.walk_function(
+                    function,
+                    homes,
+                    selected.uses_private_windows_x64(function.machine),
+                )?;
             }
         }
         let usage = work::usage(&traversal)?;

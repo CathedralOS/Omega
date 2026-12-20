@@ -54,7 +54,7 @@ fn expected_result_views(
         Vec::new()
     } else {
         let vector_result = match case.target.architecture {
-            Architecture::X86_64 if case.target.object_format != ObjectFormat::Coff => Some((
+            Architecture::X86_64 => Some((
                 target_x86_64::x86_64_system_v_vector128_return_key(),
                 "xmm0",
             )),
@@ -70,6 +70,15 @@ fn expected_result_views(
             return vec![name];
         }
 
+        if case.target == target::NativeTarget::windows_x64()
+            && let Some(ordinal) =
+                target_x86_64::x86_64_call_bank(target_x86_64::X86_64SelectedAbi::SystemV)
+                    .return_aggregate
+                    .iter()
+                    .position(|entry| *entry == key)
+        {
+            return ["rax", "rdx"][..=ordinal].to_vec();
+        }
         let ordinal = keys
             .return_aggregate
             .iter()

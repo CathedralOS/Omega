@@ -1048,6 +1048,18 @@ pub fn is_native_view_descriptor(shape: &StructuralTypeShape) -> bool {
         && !matches!(shape, StructuralTypeShape::ElementView { access: None, .. })
 }
 
+/// Only a slice formal can replace a descriptor address with its two words.
+/// In particular, a borrow of a two-word record still aliases that record.
+pub fn direct_slice_parameter(
+    shape: &StructuralTypeShape,
+    access: terminal_psi::StructuralAccess,
+    logical: ValueShape,
+) -> bool {
+    access != terminal_psi::StructuralAccess::Owned
+        && logical == ValueShape::borrowed_reference(16, 8)
+        && (shape.is_borrowed_byte_carrier() || borrowed_slice_element(shape, access).is_some())
+}
+
 /// A descriptor copy must distinguish a borrowed formal from inline owned storage,
 /// even when both occurrences have the same logical element sequence type.
 pub fn is_native_view_descriptor_at(

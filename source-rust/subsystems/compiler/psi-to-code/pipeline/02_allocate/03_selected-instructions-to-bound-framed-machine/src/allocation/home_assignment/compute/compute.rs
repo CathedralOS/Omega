@@ -541,9 +541,13 @@ pub(crate) fn compute_terminal_register_homes(
                         avoid_views,
                     )?;
                     if ipra_eligible && let Some(sel) = selected {
-                        reuse
-                            .ipra_mut()
-                            .record_function(sel, &homes, environment.physical(), &ctx);
+                        reuse.ipra_mut().record_function(
+                            sel,
+                            &homes,
+                            environment.physical(),
+                            &ctx,
+                            selected_plan.uses_private_windows_x64(sel.machine),
+                        );
                     }
                     homes
                 }
@@ -573,7 +577,13 @@ pub(crate) fn compute_terminal_register_homes(
                         &mut local_scratch,
                     )?;
                     if ipra_eligible && let Some(sel) = selected {
-                        local_ipra.record_function(sel, &homes, environment.physical(), &ctx);
+                        local_ipra.record_function(
+                            sel,
+                            &homes,
+                            environment.physical(),
+                            &ctx,
+                            selected_plan.uses_private_windows_x64(sel.machine),
+                        );
                     }
                     homes
                 }

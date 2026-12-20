@@ -612,5 +612,28 @@ fn stored_argument_placement<'call>(
     call.call_plan
         .parameters
         .get(argument_index)
-        .filter(|placement| placement.shape == shape)
+        .filter(|placement| {
+            if placement.shape == shape {
+                return true;
+            }
+            let LegalizedScalarArgument::Structural {
+                semantic, target, ..
+            } = &call.arguments[argument_index]
+            else {
+                return false;
+            };
+            call.target.machine().is_some()
+                && call.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
+                && placement.shape == ValueShape::integer(16, 8)
+                && source
+                    .geometry()
+                    .declaration(target.structural_type)
+                    .is_ok_and(|declaration| {
+                        calling_conventions::terminal_layout::direct_slice_parameter(
+                            &declaration.shape,
+                            semantic.access,
+                            shape,
+                        )
+                    })
+        })
 }

@@ -10,8 +10,8 @@
 //      the machine plan, callee-saved requirements, and abstract callee-save
 //      storage, then runs `function_layout` per function (in parallel when the
 //      worker budget allows).
-//   3. Inside `function_layout`, we validate outgoing ABI slots (plus the 32-byte
-//      Microsoft x64 shadow area on calling functions), place locals/spills with
+//   3. Inside `function_layout`, we validate outgoing ABI slots (plus the maximum
+//      shadow area required by any call in the function), place locals/spills with
 //      padding reuse and overlay sharing via `place_storage`, align the total
 //      frame to the ABI stack residue (or keep leaf spill-only System V frames
 //      inside the 128-byte red zone), top-align x86-64 callee-save slots above
@@ -171,7 +171,7 @@ fn derive_frame_layout(
             requirement_plan.abi,
             policy,
             machine_function.machine,
-            demand.contains_call,
+            demand.call_shadow_bytes,
             demand.writes_link_register,
             demand.uses_uncommitted_stack,
             &machine_function.outgoing_arguments,
@@ -225,7 +225,7 @@ fn function_layout(
     abi: FrameAbiPreservationConvention,
     policy: TargetFrameLayoutPolicy,
     machine: semantic_vocabulary::MachineId,
-    contains_call: bool,
+    call_shadow_bytes: Option<u16>,
     writes_link_register: bool,
     uses_uncommitted_stack: bool,
     outgoing_arguments: &[selected_instructions::SelectedOutgoingArgumentSlot],
@@ -237,17 +237,14 @@ fn function_layout(
 ) -> Result<FunctionTargetFrameLayout, TargetFrameLayoutError> {
     let call_site = call_site_stack_contract(environment, abi)
         .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
-    let shadow_bytes = if contains_call && abi == FrameAbiPreservationConvention::MicrosoftX64 {
-        32
-    } else {
-        0
-    };
+    let contains_call = call_shadow_bytes.is_some();
+    let shadow_bytes = call_shadow_bytes.unwrap_or(0);
     let mut outgoing_extent = u64::from(shadow_bytes);
     for (index, slot) in outgoing_arguments.iter().enumerate() {
         // Each call's own calling policy validates its stack offsets against its
         // own `shadow_bytes`; an authored policy on Windows x86-64 may use
         // `shadow_bytes = 0` and place an outgoing argument below 32 while
-        // `outgoing_extent` still reserves at least the caller ABI's shadow area.
+        // `outgoing_extent` still reserves the maximum shadow space of all calls.
         if !contains_call
             || slot.byte_size == 0
             || !slot.alignment.is_power_of_two()

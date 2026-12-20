@@ -113,6 +113,19 @@ pub(crate) fn read(
         LegalizedScalarInstructionKind::ElementViewLength { source, .. }
         | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
         if source.path.is_empty());
+    if observes_descriptor_home && let Some([_, length]) = builder.transport.slice_words(place) {
+        let output = builder.register(
+            definition.value,
+            definition.definition_site,
+            definition.scalar_type,
+        )?;
+        builder.emit_copy_i64(
+            length,
+            output,
+            operation_provenance(row, vec![definition.value]),
+        )?;
+        return Ok(output);
+    }
     let (pointer, pointer_slots) = if observes_descriptor_home {
         (
             Some(super::super::place_pointer(builder, row, place, 0)?),

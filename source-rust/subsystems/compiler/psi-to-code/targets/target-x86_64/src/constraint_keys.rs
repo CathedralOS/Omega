@@ -30,6 +30,15 @@ pub fn x86_64_selected_abi(target: NativeTarget) -> Option<X86_64SelectedAbi> {
     }
 }
 
+/// A call must search just one ABI bank, even when two rows have the same
+/// fixed operands (e.g. no arguments) but different clobbers.
+pub fn x86_64_call_bank(abi: X86_64SelectedAbi) -> &'static SelectedConstraintKeys {
+    static BANKS: [std::sync::OnceLock<SelectedConstraintKeys>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    BANKS[usize::from(abi == X86_64SelectedAbi::Microsoft)]
+        .get_or_init(|| build_x86_64_selected_constraint_keys(abi, false, false))
+}
+
 pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedConstraintKeys> {
     let abi = x86_64_selected_abi(target)?;
     let is_elf = target.object_format == ObjectFormat::Elf;
@@ -43,7 +52,24 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
         [const { std::sync::OnceLock::new() }; 8];
     Some(
         CACHE[slot]
-            .get_or_init(|| build_x86_64_selected_constraint_keys(abi, is_elf, is_hosted))
+            .get_or_init(|| {
+                let mut keys = build_x86_64_selected_constraint_keys(abi, is_elf, is_hosted);
+                if abi == X86_64SelectedAbi::Microsoft {
+                    // The effect catalog must cover both sets of ordinary calls.
+                    // Foreign calls and process entry only use the native bank.
+                    let private = x86_64_call_bank(X86_64SelectedAbi::SystemV);
+                    keys.call_unit.extend_from_slice(&private.call_unit);
+                    keys.call_unit_mixed
+                        .extend_from_slice(&private.call_unit_mixed);
+                    keys.call_scalar.extend_from_slice(&private.call_scalar);
+                    keys.call_aggregate
+                        .extend_from_slice(&private.call_aggregate);
+                    keys.return_aggregate
+                        .extend_from_slice(&private.return_aggregate);
+                    keys.invoke_no_normal = keys.ordinary_call_constraints();
+                }
+                keys
+            })
             .clone(),
     )
 }

@@ -87,7 +87,8 @@ pub(crate) fn entry(
         {
             return Err(invalid());
         }
-        if parameter.semantic.access == StructuralAccess::Owned
+        let direct_slice = parameter.target.shape != parameter.target.placement.shape;
+        if (parameter.semantic.access == StructuralAccess::Owned || direct_slice)
             && inline_argument_fragments(&parameter.target.placement)
         {
             if let Some(ValueLocation::Stack {
@@ -129,9 +130,10 @@ pub(crate) fn entry(
                     }
                 }
                 builder.transport.pointers.push((place, address));
-                retain_owned_home(source, parameter, builder)?;
+                retain_parameter_home(source, parameter, builder)?;
                 continue;
             }
+            let fragment_start = builder.transport.fragments.len();
             for location in &parameter.target.placement.locations {
                 let ValueLocation::Register {
                     register,
@@ -201,7 +203,27 @@ pub(crate) fn entry(
                     register: output,
                 });
             }
-            retain_owned_home(source, parameter, builder)?;
+            if direct_slice && !builder.transport.parameter_homes[parameter_index] {
+                let [data, length] = &builder.transport.fragments[fragment_start..] else {
+                    return Err(invalid());
+                };
+                if (
+                    data.byte_offset,
+                    data.byte_size,
+                    length.byte_offset,
+                    length.byte_size,
+                ) != (0, 8, 8, 8)
+                {
+                    return Err(invalid());
+                }
+                builder
+                    .transport
+                    .direct_slices
+                    .push((place, [data.register, length.register]));
+                builder.transport.fragments.truncate(fragment_start);
+            } else {
+                retain_parameter_home(source, parameter, builder)?;
+            }
             continue;
         }
         let used =
@@ -241,7 +263,7 @@ pub(crate) fn entry(
             )?;
             builder.transport.pointers.push((place, pointer));
             if parameter.semantic.access == StructuralAccess::Owned {
-                retain_owned_home(source, parameter, builder)?;
+                retain_parameter_home(source, parameter, builder)?;
             }
             continue;
         }
@@ -277,7 +299,7 @@ pub(crate) fn entry(
         builder.emit_copy_i64(input, output, SelectedInstructionProvenance::default())?;
         builder.transport.pointers.push((place, output));
         if parameter.semantic.access == StructuralAccess::Owned {
-            retain_owned_home(source, parameter, builder)?;
+            retain_parameter_home(source, parameter, builder)?;
         }
     }
     Ok(())
@@ -332,7 +354,7 @@ fn fixed_vector128_input_register(
 
 // Copies an incoming owned structural parameter into a dedicated local stack slot when
 // `parameter_homes` marks it as needing a stable addressable/mutable home in the function body.
-fn retain_owned_home(
+fn retain_parameter_home(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     parameter: &legalized_operations::LegalizedCallUnitParameter,
     builder: &mut Builder<'_>,

@@ -22,12 +22,16 @@ pub enum LegalizedScalarCallShapeError {
 }
 
 impl LegalizedScalarCall {
-    /// Whether this call follows the calling plan stored on it: the plan uses
-    /// the caller's policy, and every argument and the result sit where the
-    /// plan puts them. This reads the stored plan; it does not compute it
-    /// again. Stage 02's validator compares the stored plan with the callee's.
+    /// Only a direct machine can receive the private x64 ABI. Selection
+    /// checks the target bank, and stage 02 compares the plan with the callee.
     pub fn stored_plan_placements(&self, caller: calling_conventions::CallingPolicy) -> Option<()> {
-        (self.call_plan.policy == caller
+        use calling_conventions::CallingPolicy::{MicrosoftX64, SystemVAMD64};
+        let bridge = match (caller, self.call_plan.policy) {
+            (MicrosoftX64, SystemVAMD64) => self.target.machine().is_some(),
+            (SystemVAMD64, MicrosoftX64) => true,
+            _ => false,
+        };
+        ((self.call_plan.policy == caller || bridge)
             && self.arguments.len() == self.call_plan.parameters.len()
             && self
                 .arguments

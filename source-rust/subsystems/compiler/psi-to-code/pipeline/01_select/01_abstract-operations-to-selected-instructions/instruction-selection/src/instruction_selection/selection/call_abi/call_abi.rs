@@ -43,9 +43,17 @@ pub(crate) fn owned_value_shape(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     structural_type: semantic_vocabulary::StructuralTypeId,
 ) -> Option<ValueShape> {
+    owned_transport_shape(source, structural_type, source.call_plan.policy)
+}
+
+fn owned_transport_shape(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    policy: CallingPolicy,
+) -> Option<ValueShape> {
     let types = source.geometry();
     let referent = owned_storage_shape(structural_type, types)?;
-    Some(types.internal_owned_value_shape(structural_type, source.call_plan.policy, referent))
+    Some(types.internal_owned_value_shape(structural_type, policy, referent))
 }
 
 pub(crate) fn accepts_stack_parameter_entry(
@@ -245,7 +253,7 @@ pub(crate) fn tail_call_key(
             )?);
         }
     }
-    let keys = environment.selected_keys();
+    let keys = environment.call_keys(call.call_plan.policy, call.target.machine().is_some())?;
     let mut matches = keys
         .call_unit
         .iter()
@@ -343,7 +351,7 @@ fn invocation_key(
             views.push(result_fixed_view(environment, *register, result)?);
         }
     }
-    let keys = environment.selected_keys();
+    let keys = environment.call_keys(call.call_plan.policy, call.target.machine().is_some())?;
     let wide_scalar_result = call
         .result_placement
         .as_ref()
@@ -479,7 +487,10 @@ pub(crate) fn validate(
                 site
             }
         };
-        if source.call_plan.policy != CallingPolicy::native_for_target(environment.target()) {
+        if environment
+            .call_keys(source.call_plan.policy, true)
+            .is_none()
+        {
             return Err(invalid());
         }
         if call.arguments.iter().any(|argument| matches!(argument, LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)) {

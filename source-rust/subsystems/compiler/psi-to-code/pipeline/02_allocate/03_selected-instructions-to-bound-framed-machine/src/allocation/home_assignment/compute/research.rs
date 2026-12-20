@@ -106,7 +106,13 @@ pub(crate) fn capture(retained: &crate::RetainedAllocation) {
         if entry.ipra_eligible
             && let Some(ctx) = &context
         {
-            summaries.record_function(function, homes, physical, ctx);
+            summaries.record_function(
+                function,
+                homes,
+                physical,
+                ctx,
+                selected.uses_private_windows_x64(function.machine),
+            );
         }
     }
 }

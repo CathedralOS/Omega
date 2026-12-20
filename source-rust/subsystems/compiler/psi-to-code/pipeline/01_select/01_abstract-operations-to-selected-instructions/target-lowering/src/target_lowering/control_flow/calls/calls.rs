@@ -284,6 +284,7 @@ pub(crate) fn lower_call(
                 &call,
                 callee_function.ok_or(LoweringError::unsupported_control_flow(function.machine))?,
                 target,
+                types,
                 scalar_abis,
             )?
             .into(),
@@ -508,6 +509,7 @@ fn published_scalar_contract(
     call: &Invocation<'_>,
     callee_function: &AbstractFunction,
     target: NativeTarget,
+    types: &StructuralTypeLookup<'_>,
     scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
 ) -> Result<PreparedFunctionSignature, LoweringError> {
     let callee = call.diagnostic_owner;
@@ -546,9 +548,12 @@ fn published_scalar_contract(
         [],
         Some(result_shape),
         &calling_conventions::terminal_layout::StructuralLayouts::default(),
-        calling_conventions::CallingPolicy::native_for_target(target),
+        calling_conventions::CallingPolicy::for_machine(
+            target,
+            types.permits_extended_arguments(callee),
+        ),
     )?
-    .bind_scalar_plan(&target_abi.call_plan, target)
+    .bind_scalar_plan(&target_abi.call_plan)
     .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?;
     if call.scalar_arguments.len() != callee_function.parameters.len()
         || call.scalar_arguments.len() != call_plan.parameters.len()
@@ -859,6 +864,7 @@ pub(crate) fn structural_argument(
     }
     if super::owned_arguments::is_owned_parameter(declaration, types) {
         return super::owned_arguments::argument(
+            placement.policy,
             argument,
             declaration,
             destination,
@@ -1025,6 +1031,7 @@ pub(crate) fn lower_cleanup_calls(
                 .zip(&signature.parameters)
             {
                 arguments.push(super::owned_arguments::argument(
+                    signature.call_plan.policy,
                     &cleanup.subject,
                     parameter,
                     destination,

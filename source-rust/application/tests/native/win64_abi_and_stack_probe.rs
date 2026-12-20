@@ -113,6 +113,44 @@ machine build(builder: @mutable BuildPlan) {{
     )
 }
 
+#[test]
+fn private_slices_cross_the_register_limit_and_forward_both_words() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+
+data Buffers { first: [u8; 1]; second: [u8; 2]; third: [u8; 3]; fourth: [u8; 4]; }
+
+machine inspect(view: @[u8]) -> u64 {
+    transition view.length > 0 {
+        true -> (view[0] as u64) +% view.length,
+        false -> 0
+    }
+}
+
+machine combine(first: @[u8], second: @[u8], third: @[u8], fourth: @[u8]) -> u64 {
+    inspect(first) +% (inspect(second) *% 10) +% (inspect(third) *% 100) +% (inspect(fourth) *% 1000)
+}
+
+public machine main() reaches |process_exit|::ProcessExit {
+    let buffers: Buffers = Buffers { first: [1], second: [2, 0], third: [3, 0, 0], fourth: [4, 0, 0, 0] };
+    let value: u64 = combine(@buffers.first[..], @buffers.second[..], @buffers.third[..], @buffers.fourth[..]);
+    transition value == 8642 {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = pure_omega_build_plan("win64_private_slices");
+    let scratch = project::stage(
+        "win64-private-slices",
+        &[("build.omg", &build), ("main.omg", source)],
+    );
+    run_psi(scratch.path(), "private-slices");
+    for (mode, no_opt) in [("no-opt", true), ("opt", false)] {
+        let executable = build_windows_x64(scratch.path(), mode, no_opt, "private-slices");
+        run_windows_x64_if_host(&executable, "private-slices");
+    }
+}
+
 /// 1. Guard-page stack probing (`>4 KiB` frames):
 ///    Each size (8 KiB, 16 KiB, 64 KiB, 256 KiB) runs in its own fresh process so
 ///    the lowest byte (`buffer[0]`) lies beyond the initial 4 KiB committed page

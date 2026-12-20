@@ -420,8 +420,21 @@ pub struct NativeExecutionScope {
 }
 
 impl NativeExecutionScope {
+    /// Shared library exports remain externally reachable even if their
+    /// last internal caller disappears during optimization.
+    pub fn additional_exports(&self) -> &[MachineId] {
+        if self.program_entry {
+            self.source.root.extra_roots()
+        } else {
+            &[]
+        }
+    }
+
     pub fn permits_extended_arguments(&self, machine: MachineId) -> bool {
-        self.program_entry && self.direct_only.binary_search(&machine).is_ok()
+        // UEFI shares COFF geometry with Windows, but has no private Win64 ABI.
+        self.program_entry
+            && self.source.root.target() != target::TargetProfile::UefiX64
+            && self.direct_only.binary_search(&machine).is_ok()
     }
 
     pub fn prepared_worker(

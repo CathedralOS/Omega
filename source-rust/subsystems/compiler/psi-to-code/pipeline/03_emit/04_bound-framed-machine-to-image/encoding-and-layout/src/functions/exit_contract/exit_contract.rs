@@ -161,6 +161,31 @@ enum EntryAssumptionKind {
     LinkRegister,
 }
 
+/// Exit evidence is checked against the function's own promised saves.
+fn function_preservation(
+    demands: &machine_code::frame_demands::MachineFrameDemands,
+    index: usize,
+    machine: MachineId,
+    physical: &ValidatedPhysicalRegisterModel,
+    native: &UnitSet,
+) -> Result<UnitSet, WholeFunctionExitContractError> {
+    let demand = demands
+        .functions
+        .get(index)
+        .filter(|row| row.machine == machine)
+        .or_else(|| demands.functions.iter().find(|row| row.machine == machine))
+        .ok_or(WholeFunctionExitContractError::FunctionRosterMismatch(
+            machine,
+        ))?;
+    if !demand.private_windows_x64 {
+        return Ok(native.clone());
+    }
+    let private = register_environment::private_x64_saved_units(physical)
+        .filter(|_| demands.target == NativeTarget::windows_x64())
+        .ok_or(WholeFunctionExitContractError::InvalidConvention)?;
+    Ok(UnitSet::from_slice(private))
+}
+
 struct ValidationInputs<'a> {
     selected: &'a FragmentOrigins,
     machine: &'a machine_code::frame_demands::MachineFrameDemands,

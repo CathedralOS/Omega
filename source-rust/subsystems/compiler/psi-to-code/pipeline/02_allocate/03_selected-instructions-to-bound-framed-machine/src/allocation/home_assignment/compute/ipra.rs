@@ -789,6 +789,7 @@ impl IpraClobberTable {
         homes: &FunctionRegisterHomes,
         physical: &ValidatedPhysicalRegisterModel,
         ctx: &IpraContext,
+        private_windows_x64: bool,
     ) {
         let model = physical.model();
         let max_reg_id = func
@@ -868,7 +869,17 @@ impl IpraClobberTable {
         //    (On AArch64, `d8..d15` low 64-bit units are in `callee_saved`, while
         //    the high 64-bit units of `q8..q15` are NOT, so writing `q8` remains
         //    clobbered for 128-bit callers while `d8` stays preserved.)
-        clobbered.subtract(&ctx.callee_saved);
+        if private_windows_x64 {
+            let Some(units) = register_environment::private_x64_saved_units(physical) else {
+                self.remove(func.machine);
+                return;
+            };
+            let mut preserved = UnitBitSet::default();
+            preserved.extend_slice(units);
+            clobbered.subtract(&preserved);
+        } else {
+            clobbered.subtract(&ctx.callee_saved);
+        }
 
         self.insert(func.machine, clobbered.to_sorted_vec());
     }
@@ -1333,6 +1344,7 @@ mod tests {
                 leaf,
                 environment.physical(),
                 &context,
+                false,
             );
             let chosen = probe(&summaries);
             assert!(!is_callee_saved_view(&environment, chosen));
@@ -1844,7 +1856,13 @@ mod tests {
         .unwrap();
         let ctx = IpraContext::with_availability(&env, &availability).unwrap();
         let mut table = IpraClobberTable::default();
-        table.record_function(&leaf, &homes.plan().functions[0], env.physical(), &ctx);
+        table.record_function(
+            &leaf,
+            &homes.plan().functions[0],
+            env.physical(),
+            &ctx,
+            false,
+        );
         let clobbers = table.get(leaf_id).unwrap();
         for scratch_name in ["x16", "x17"] {
             let view = env
@@ -2182,7 +2200,7 @@ mod tests {
             machine: callee_id,
             assignments: Vec::new(),
         };
-        table.record_function(&leaf, &empty_homes, env.physical(), &ctx);
+        table.record_function(&leaf, &empty_homes, env.physical(), &ctx, false);
         assert!(
             table.get(callee_id).is_none(),
             "incomplete homes missing a Def operand must fail closed instead of recording an empty clobber set"

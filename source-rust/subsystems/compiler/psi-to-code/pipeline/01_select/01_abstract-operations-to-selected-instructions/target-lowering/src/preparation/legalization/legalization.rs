@@ -364,7 +364,7 @@ pub fn verify_execution_plan(
             .map_err(|reason| LegalizationError::CallableValueProvenance { reason })?;
     let main = terminal_semantics::callable_values::reachable_callable_invocations_with_roots(
         &callable_program,
-        [unit.entry],
+        callable_bindings.roots(unit.entry),
         callable_bindings.private_entries(),
     )
     .map_err(|reason| LegalizationError::CallableValueProvenance { reason })?;

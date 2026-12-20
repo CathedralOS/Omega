@@ -165,14 +165,32 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
             assert!(!row.clobbers.is_empty());
         }
         eq!(unit_keys => &environment.allocation_constraint_keys().call_unit);
-        assert!(unit_keys.len() < environment.selected_keys().call_scalar.len());
-        for (arity, key) in environment
-            .selected_keys()
-            .call_scalar
-            .iter()
-            .take(unit_keys.len())
-            .enumerate()
-        {
+        let native = environment
+            .call_keys(
+                calling_conventions::CallingPolicy::native_for_target(target),
+                false,
+            )
+            .unwrap();
+        if microsoft {
+            let private = environment
+                .call_keys(calling_conventions::CallingPolicy::SystemVAMD64, true)
+                .unwrap();
+            assert!(
+                environment
+                    .call_keys(calling_conventions::CallingPolicy::SystemVAMD64, false)
+                    .is_none()
+            );
+            assert_eq!(
+                unit_keys.strip_prefix(native.call_unit.as_slice()),
+                Some(private.call_unit.as_slice())
+            );
+            for (arity, key) in private.call_unit.iter().enumerate() {
+                assert_eq!(environment.constraint(*key).unwrap().operands.len(), arity);
+            }
+        }
+        let unit_keys = &native.call_unit;
+        assert!(unit_keys.len() < native.call_scalar.len());
+        for (arity, key) in native.call_scalar.iter().take(unit_keys.len()).enumerate() {
             eq!(environment.constraint(*key).unwrap().operands.len() => arity + 1);
         }
         if microsoft {

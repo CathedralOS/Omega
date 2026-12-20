@@ -11,7 +11,12 @@ use target::ObjectFormat;
 fn every_register_call_arity_retains_exact_target_abi() {
     for case in scalar_abi_cases() {
         let environment = baseline_target_register_environment(case.target).unwrap();
-        let selected_keys = environment.selected_keys();
+        let selected_keys = environment
+            .call_keys(
+                calling_conventions::CallingPolicy::native_for_target(case.target),
+                false,
+            )
+            .unwrap();
         let mut integer_arguments = case.arguments.to_vec();
         let darwin = case.target.object_format != ObjectFormat::Elf;
         let (vector_units, expected_vector_keys) =

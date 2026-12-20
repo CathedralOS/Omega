@@ -133,7 +133,7 @@ pub(crate) fn shared_owner_view(
         || declaration.multiplicity != StructuralMultiplicity::Unrestricted
         || !declaration.projected_qualifications.is_empty()
         || destination.shape != ValueShape::borrowed_reference(16, 8)
-        || destination.placement.shape != destination.shape
+        || (destination.placement.shape != destination.shape && destination.placement.shape != ValueShape::integer(16, 8))
         // A bounded owned byte sequence stores an 8-byte length prefix before
         // its inline `capacity` bytes; both must fit inside the root storage.
         || u64::from(offset)

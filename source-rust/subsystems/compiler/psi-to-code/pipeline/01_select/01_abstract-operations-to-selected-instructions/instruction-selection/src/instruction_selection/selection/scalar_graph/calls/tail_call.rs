@@ -7,7 +7,7 @@
 use super::super::{SelectedFunction, SelectedInstructionKind, ValueLocation, row};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::scalar_call_abi::tail_call_key;
-use calling_conventions::{CallingPolicy, IndirectPointerLocation, ValuePlacement};
+use calling_conventions::{IndirectPointerLocation, ValuePlacement};
 use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -288,8 +288,8 @@ pub(crate) fn promote_with_register_flags(
     {
         return Ok(());
     }
-    let native_policy = CallingPolicy::native_for_target(environment.target());
-    if source.call_plan.policy != native_policy
+    let caller_policy = source.call_plan.policy;
+    if environment.call_keys(caller_policy, true).is_none()
         || !source
             .call_plan
             .parameters
@@ -509,7 +509,7 @@ pub(crate) fn promote_with_register_flags(
             };
 
         let call = &contract.call;
-        if call.call_plan.policy != native_policy
+        if call.call_plan.policy != caller_policy
             || !matches!(call.source, target_vocabulary::NativeCallOrigin::Authored)
             || call.target.machine() != Some(callee)
             || call.suspension_crossing.is_some()

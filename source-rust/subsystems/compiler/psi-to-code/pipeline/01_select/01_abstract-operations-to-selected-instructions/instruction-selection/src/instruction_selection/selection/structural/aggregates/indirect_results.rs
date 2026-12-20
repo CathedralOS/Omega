@@ -24,8 +24,9 @@ pub(crate) fn entry(
     let Some(register) = indirect_result(placement) else {
         return Ok(());
     };
-    if source.call_plan.policy
-        != calling_conventions::CallingPolicy::native_for_target(environment.target())
+    if environment
+        .call_keys(source.call_plan.policy, true)
+        .is_none()
     {
         return Err(invalid());
     }

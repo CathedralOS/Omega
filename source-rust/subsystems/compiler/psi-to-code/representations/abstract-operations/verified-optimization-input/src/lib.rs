@@ -575,6 +575,12 @@ pub struct AdmittedLoweringFacts {
 }
 
 impl AdmittedLoweringFacts {
+    pub fn additional_exports(&self) -> &[semantic_vocabulary::MachineId] {
+        self.native_execution_scope
+            .as_deref()
+            .map_or(&[], NativeExecutionScope::additional_exports)
+    }
+
     pub fn permits_extended_arguments(&self, machine: semantic_vocabulary::MachineId) -> bool {
         self.native_execution_scope
             .as_ref()

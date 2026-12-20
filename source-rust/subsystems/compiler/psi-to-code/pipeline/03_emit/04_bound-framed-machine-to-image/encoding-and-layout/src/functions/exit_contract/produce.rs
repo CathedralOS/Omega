@@ -232,6 +232,13 @@ pub(crate) fn check_exits(
             return Err(FunctionRosterMismatch(function.machine));
         }
         let (allowed_callee_saved, allow_link_write) = frame_permissions(physical, function_frame)?;
+        let callee_saved = function_preservation(
+            machine,
+            function_index,
+            function.machine,
+            physical,
+            &callee_saved,
+        )?;
         let mut modified_callee_saved = UnitSet::default();
         let machine_function = match &machine_functions {
             None => &machine_fns_slice[function_index],

@@ -26,23 +26,24 @@ pub(crate) fn parameter_homes(
         .iter()
         .enumerate()
         .filter(|(_, parameter)| {
-            parameter.semantic.access == StructuralAccess::Owned
-                && source
-                    .geometry()
-                    .declaration(parameter.semantic.structural_type)
-                    .is_ok_and(|declaration| {
-                        matches!(
-                            declaration.shape,
-                            StructuralTypeShape::Reference { .. }
-                                | StructuralTypeShape::Record { .. }
-                                | terminal_psi::sum_or_mixed_shape_pattern!()
-                                | StructuralTypeShape::FixedArray { .. }
-                                | StructuralTypeShape::ByteSequence(
-                                    terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
-                                )
-                                | StructuralTypeShape::ElementView { access: None, .. }
-                        )
-                    })
+            parameter.target.shape != parameter.target.placement.shape
+                || parameter.semantic.access == StructuralAccess::Owned
+                    && source
+                        .geometry()
+                        .declaration(parameter.semantic.structural_type)
+                        .is_ok_and(|declaration| {
+                            matches!(
+                                declaration.shape,
+                                StructuralTypeShape::Reference { .. }
+                                    | StructuralTypeShape::Record { .. }
+                                    | terminal_psi::sum_or_mixed_shape_pattern!()
+                                    | StructuralTypeShape::FixedArray { .. }
+                                    | StructuralTypeShape::ByteSequence(
+                                        terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                                    )
+                                    | StructuralTypeShape::ElementView { access: None, .. }
+                            )
+                        })
         })
         .map(|(position, parameter)| (parameter.semantic.place, position))
         .collect();
@@ -167,6 +168,21 @@ pub(crate) fn parameter_homes(
                     ) {
                         mark(arg.place);
                     }
+                }
+                LegalizedScalarInstructionKind::ElementViewLength { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewRead { source, .. }
+                | LegalizedScalarInstructionKind::EstablishElementView { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. }
+                    if source.path.is_empty()
+                        && eligible
+                            .binary_search_by_key(&source.place, |entry| entry.0)
+                            .is_ok_and(|index| {
+                                let parameter = &signature.parameters[eligible[index].1];
+                                parameter.target.shape != parameter.target.placement.shape
+                            }) =>
+                {
+                    // Direct descriptors already provide both words in registers.
                 }
                 LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
                     source,
@@ -524,7 +540,13 @@ fn call_arguments_requiring_home(
         } = argument
         {
             if semantic.access != StructuralAccess::Owned {
-                record(semantic.place, None);
+                let forward_slice = semantic.path.is_empty()
+                    && target.shape != target.destination.shape
+                    && matches!(&target.source, target_vocabulary::TargetStructuralArgumentSource::Placement(source)
+                        if source.shape == target.destination.shape);
+                if !forward_slice {
+                    record(semantic.place, None);
+                }
             } else if let target_vocabulary::TargetStructuralArgumentSource::Placement(source) =
                 &target.source
                 && (source.shape.class == calling_conventions::ValueClass::Vector128

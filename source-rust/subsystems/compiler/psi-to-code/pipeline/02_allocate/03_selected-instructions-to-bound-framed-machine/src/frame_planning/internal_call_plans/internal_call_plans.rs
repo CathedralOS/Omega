@@ -3,7 +3,7 @@
 //
 // `capture` walks every function in the post-allocation program and:
 //   1. Records incoming structural parameter descriptors and indirect homes (for
-//      non-hardware-entry functions, skipping inline-owned register/stack values).
+//      non-hardware-entry functions, skipping inline register/stack values).
 //   2. Splits each function's call contracts into `unpublished_calls` and the
 //      published calls admitted by `published_call`.
 //   3. For each published call, resolves every structural argument's concrete
@@ -110,7 +110,13 @@ fn prepare(
                 access: target.access,
                 shape: target.shape,
             });
-            if inline_owned_placement(target.access, &target.placement) {
+            if inline_value_placement(
+                selected,
+                target.structural_type,
+                target.access,
+                target.shape,
+                &target.placement,
+            ) {
                 continue;
             }
             homes.push(UnitParameterHomeRecord {
@@ -382,7 +388,13 @@ fn published_call(
             let LegalizedScalarArgument::Structural { target, .. } = argument else {
                 return false;
             };
-            if inline_owned_placement(target.access, &target.destination) {
+            if inline_value_placement(
+                selected,
+                target.structural_type,
+                target.access,
+                target.shape,
+                &target.destination,
+            ) {
                 return true;
             }
             use target_vocabulary::TargetStructuralArgumentSource;
@@ -392,7 +404,13 @@ fn published_call(
                         signature.parameters.iter().any(|parameter| {
                             parameter.target.place == target.place
                                 && parameter.target.placement == *placement
-                                && inline_owned_placement(parameter.target.access, placement)
+                                && inline_value_placement(
+                                    selected,
+                                    parameter.target.structural_type,
+                                    parameter.target.access,
+                                    parameter.target.shape,
+                                    placement,
+                                )
                         })
                     })
                 }
@@ -434,11 +452,29 @@ fn published_call(
                 .any(|argument| matches!(argument, LegalizedScalarArgument::Structural { .. })))
 }
 
-fn inline_owned_placement(
+// This publication table describes incoming pointers and value copies.
+// Inline descriptors, like inline owned aggregates, live in the selected
+// call contract and have no indirect pointer home to publish.
+fn inline_value_placement(
+    selected: &SelectedFunction,
+    structural_type: semantic_vocabulary::StructuralTypeId,
     access: terminal_psi::StructuralAccess,
+    logical: calling_conventions::ValueShape,
     placement: &ValuePlacement,
 ) -> bool {
-    access == terminal_psi::StructuralAccess::Owned
+    let direct_slice = placement.shape == calling_conventions::ValueShape::integer(16, 8)
+        && selected
+            .structural
+            .as_ref()
+            .and_then(|signature| signature.structural_type(structural_type))
+            .is_some_and(|declaration| {
+                calling_conventions::terminal_layout::direct_slice_parameter(
+                    &declaration.shape,
+                    access,
+                    logical,
+                )
+            });
+    (access == terminal_psi::StructuralAccess::Owned || direct_slice)
         && ((placement.shape == calling_conventions::ValueShape::integer(0, 1)
             && placement.locations.is_empty())
             || !placement.locations.is_empty()

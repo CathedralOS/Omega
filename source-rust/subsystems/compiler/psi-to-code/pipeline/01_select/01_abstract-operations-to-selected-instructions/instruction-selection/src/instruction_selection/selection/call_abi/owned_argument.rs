@@ -28,7 +28,8 @@ pub(crate) fn validate_owned_arguments(
         if semantic.access != StructuralAccess::Owned {
             continue;
         }
-        let shape = super::owned_value_shape(source, target.structural_type)?;
+        let shape =
+            super::owned_transport_shape(source, target.structural_type, call.call_plan.policy)?;
         let types = source.geometry();
         let (selected, offset, elements) =
             runtime_projection(target.root_structural_type, &semantic.path, types)?;
