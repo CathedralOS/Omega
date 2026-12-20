@@ -128,7 +128,31 @@ pub(crate) fn access_result_contract_with<'module>(
                 .ok_or("borrowed placement return record is absent")?;
             if returned.owns_linear_claim
                 || !matches!(&returned.shape, StructuralTypeShape::Record { fields, .. } if fields.is_empty())
-                || !result.projected_qualifications.is_empty()
+                || !result.projected_qualifications.iter().all(|qualification| {
+                    // A shared, target-laid borrow may carry a vacuous marker on
+                    // its Ready referent. It cannot mint a seal, authorize an
+                    // operation, prove data-dependent facts or claim content.
+                    plan.target.is_some()
+                        && *referent == plan.schema
+                        && *access == terminal_psi::StructuralAccess::SharedBorrow
+                        && qualification.path
+                            == [
+                                StructuralPathSegment::Case(ready.id),
+                                StructuralPathSegment::Field(view.identity),
+                                StructuralPathSegment::Referent,
+                            ]
+                        && module
+                            .structural_domain(qualification.domain)
+                            .is_some_and(|domain| {
+                                domain.carrier == *referent
+                                    && domain.is_pure_predicate()
+                                    && domain.byte_predicate.is_none()
+                                    && domain.predicate.as_ref().is_some_and(|predicate| {
+                                        predicate.proposition
+                                            == semantic_vocabulary::Proposition::Truth
+                                    })
+                            })
+                })
             {
                 return Err(
                     "borrowed placement must not manufacture returned storage or qualifications",
