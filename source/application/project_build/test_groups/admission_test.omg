@@ -4,7 +4,6 @@ use {build_evaluation_host_results}/group_streams.omg as streams;
 use comparison_diagnostic.omg as diagnostic;
 use admission.omg;
 use entries.omg;
-use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -16,6 +15,8 @@ use {build_entry}/host/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as lowering;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
@@ -56,6 +57,7 @@ machine prepare(
     build: bool,
     output: @mutable Entry
 )
+    requires pool.length > 165
     crashes? Trap {
     // The Build has two additional toolchain pages. The Product entry
     // resolves its logical filename in the package's own storage.
@@ -92,8 +94,7 @@ machine prepare(
         },
         false -> {
             output.file.path = |custody|::TextSpan { start: 12, len: 12 };
-            check(pool.length == 322);
-            output.file.source = |custody|::TextSpan { start: 165, len: 157 };
+            output.file.source = |custody|::TextSpan { start: 165, len: pool.length - 165 };
             output.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
         }
     };
@@ -215,6 +216,32 @@ machine run(
     )
 }
 
+// The fixture owns one already parsed local Product. Revoke its old
+// verdict even when the next preparation cannot proceed.
+machine prepare_test_product(
+    pool: @[u8],
+    file: @|custody|::SourceFile,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    pages: @[|typing|::TypedPage]
+) -> bool {
+    workspace.verdict.admitted = false;
+    let additional: [|batch|::ParsedSource; 0] = [];
+    let bindings: [|resolution|::ResolvedPage; 0] = [];
+    mutable facts: [|preparation|::PreparedPage; 1];
+    let start: u64 = file.source.start;
+    let len: u64 = file.source.len;
+    transition {
+        start > pool.length || len > pool.length - start || pages.length != 1 || binding.source_id != file.source_id.index -> false,
+        !(|preparation|::prepare_with_entry(@workspace.parsed.roots, binding, @additional[..], @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts[..]) in |preparation|::ModuleResult::Complete) ->
+            false,
+        !(|lowering|::lower_with_entry(@pool[start..start + len], @workspace.parsed, binding, pool, @additional[..], @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
+            false,
+        !|frontend|::load_application_entry(binding, @pages[0], @facts[0], workspace) -> false,
+        _ -> |frontend|::check_workspace_lowered(workspace)
+    }
+}
+
 machine machine_symbol(
     product: @Entry,
     name: @[u8]
@@ -234,23 +261,27 @@ machine publish(
     bytes: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
     crashes? Trap {
-    |entries|::publish(
-        session,
-        pool,
-        @build.file,
-        @build.workspace.parsed.roots,
-        @build.workspace.resolved,
-        @build.workspace.typed,
-        @product.file,
-        @product.workspace,
-        @product.binding,
-        @product.page[0],
-        group,
-        symbol,
-        2,
-        workspace,
-        bytes
-    )
+    // Probe the same checked publisher as the runner with mismatched
+    // symbols as well as the real ones. The roster never emits bad pairs.
+    mutable rows: [|policy|::AdmittedTestGroupRow; 2];
+    let admitted: |policy|::DeclarationAdmission = run(session, pool, build, product, @mutable rows[..]);
+    let start: u64 = product.file.source.start;
+    let len: u64 = product.file.source.len;
+    transition {
+        admitted.status != |policy|::DECL_OK || group >= admitted.count || group >= rows.length -> |frontend|::ApplicationPublication { .. },
+        rows[group].requirement_symbol_id > 4294967295 || start > pool.length || len > pool.length - start -> |frontend|::ApplicationPublication { .. },
+        _ ->
+            |frontend|::publish_checked_test(
+                @pool[start..start + len],
+                @product.binding,
+                rows[group].requirement_symbol_id as u32,
+                symbol,
+                2,
+                @product.workspace,
+                workspace,
+                bytes
+            )
+    }
 }
 
 machine check_selection(
@@ -333,10 +364,10 @@ machine check_entries(
 )
     terminates?
     crashes? Trap {
-    check(|entries|::prepare(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
+    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
     let left: u32 = machine_symbol(product, "left");
     let right: u32 = machine_symbol(product, "right");
-    let helper: u32 = machine_symbol(product, "helper");
+    let helper: u32 = machine_symbol(product, "test_helper");
     check(left != 0 && right != 0 && helper != 0 && left != right);
     mutable workspace: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -380,30 +411,8 @@ machine check_entries(
             ) in |native_admission|::Result::Invalid);
         }
     };
-    let outcome: |engine|::RunEvent = |entries|::interpret(
-        session,
-        pool,
-        @build.file,
-        @build.workspace.parsed.roots,
-        @build.workspace.resolved,
-        @build.workspace.typed,
-        @product.file,
-        @product.workspace,
-        @product.binding,
-        @product.page[0],
-        1,
-        left,
-        2,
-        @mutable workspace,
-        @mutable bytes[..],
-        10000,
-        @mutable identities[..],
-        @mutable declarations[..],
-        @mutable metadata,
-        @mutable tables,
-        @mutable vm
-    );
-    check(outcome in |engine|::RunEvent::CompleteUnit);
+    // Check the real execution path. Neither registered satisfier has
+    // a test_ prefix, and the unregistered test_helper must never run.
     let both: [bool; 2] = [true, true];
     let alpha_only: [bool; 2] = [false, true];
     check_selection(session, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable vm);
@@ -417,7 +426,7 @@ machine check_entries(
     // A missing input page rejects preparation before lowering. The old
     // test must no longer publish, even with its original binding.
     check(product.workspace.verdict.admitted);
-    check(!|entries|::prepare(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..0]));
+    check(!prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..0]));
     check(!product.workspace.verdict.admitted);
     let stale: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);
     check(!stale.ok && stale.written == 0);
@@ -427,7 +436,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     satisfies RegistrationTests::run
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta(); } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta {} machine helper() {}";
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta(); } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta {} machine test_helper() {}";
     mutable build: Entry;
     mutable product: Entry;
     prepare(pool, true, @mutable build);
