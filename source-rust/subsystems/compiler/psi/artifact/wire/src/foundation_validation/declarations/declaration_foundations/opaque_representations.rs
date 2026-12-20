@@ -4,8 +4,8 @@
 use crate::codec_error::{CodecError, malformed};
 use application_identity::opaque_representations::OpaqueRepresentationCopyDisposition;
 use terminal_psi::{
-    StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralRecordStorage,
-    StructuralTypeShape, TerminalModule,
+    LayoutApplicationId, StructuralCaseDeclaration, StructuralFieldDeclaration,
+    StructuralRecordStorage, StructuralSumStorage, StructuralTypeShape, TerminalModule,
 };
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
@@ -268,6 +268,30 @@ fn same_shape(
                 cases: right_cases,
             },
         ) => same_fields(left, right) && same_cases(left_cases, right_cases),
+        (
+            StructuralTypeShape::TargetSum {
+                fields: left,
+                cases: left_cases,
+                storage: left_storage,
+            },
+            StructuralTypeShape::TargetSum {
+                fields: right,
+                cases: right_cases,
+                storage: right_storage,
+            },
+        ) => {
+            same_fields(left, right)
+                && same_cases(left_cases, right_cases)
+                && same_sum_storage(
+                    module,
+                    left,
+                    left_cases,
+                    left_storage,
+                    right,
+                    right_cases,
+                    right_storage,
+                )
+        }
         _ => left == right,
     }
 }
@@ -279,16 +303,53 @@ fn same_record_storage(
     right_fields: &[StructuralFieldDeclaration],
     right: StructuralRecordStorage,
 ) -> bool {
-    use terminal_psi::{
-        TargetLayoutApplication, TargetLayoutFieldStorage, TargetLayoutRealization,
-        TargetLayoutSchemaArgument, TargetLayoutSchemaField,
-    };
-
     let (StructuralRecordStorage::TargetLayout(left), StructuralRecordStorage::TargetLayout(right)) =
         (left, right)
     else {
         return left == right;
     };
+    same_target_layout_application(module, left_fields, &[], left, right_fields, &[], right)
+}
+
+fn same_sum_storage(
+    module: &TerminalModule,
+    left_fields: &[StructuralFieldDeclaration],
+    left_cases: &[StructuralCaseDeclaration],
+    left: &StructuralSumStorage,
+    right_fields: &[StructuralFieldDeclaration],
+    right_cases: &[StructuralCaseDeclaration],
+    right: &StructuralSumStorage,
+) -> bool {
+    let (StructuralSumStorage::Target(left), StructuralSumStorage::Target(right)) = (left, right)
+    else {
+        return left == right;
+    };
+    same_target_layout_application(
+        module,
+        left_fields,
+        left_cases,
+        *left,
+        right_fields,
+        right_cases,
+        *right,
+    )
+}
+
+fn same_target_layout_application(
+    module: &TerminalModule,
+    left_fields: &[StructuralFieldDeclaration],
+    left_cases: &[StructuralCaseDeclaration],
+    left: LayoutApplicationId,
+    right_fields: &[StructuralFieldDeclaration],
+    right_cases: &[StructuralCaseDeclaration],
+    right: LayoutApplicationId,
+) -> bool {
+    use terminal_psi::{
+        TargetLayoutApplication, TargetLayoutFieldStorage, TargetLayoutRealization,
+        TargetLayoutSchemaArgument, TargetLayoutSchemaField, TargetOverlayMember, TargetSumCase,
+        TargetTaggedLayout,
+    };
+
     let Some(left_app) = module
         .layouts
         .target_layout_applications
@@ -331,11 +392,53 @@ fn same_record_storage(
     {
         return false;
     }
-    // Opaque and carrier records assign distinct local `StructuralFieldId`s, so rebase left
-    // field IDs onto right field IDs by declaration ordinal before comparing placements.
+    // Opaque and carrier declarations assign distinct local `StructuralFieldId` and
+    // `StructuralCaseId` values, so rebase left IDs onto right IDs by declaration ordinal
+    // before comparing schema fields, placements, overlay members, and tagged sum cases.
     let map_field_id = |identity| {
-        let ordinal = left_fields.iter().position(|field| field.id == identity)?;
-        right_fields.get(ordinal).map(|field| field.id)
+        let ordinal = left_fields
+            .iter()
+            .chain(left_cases.iter().flat_map(|case| &case.fields))
+            .position(|field| field.id == identity)?;
+        right_fields
+            .iter()
+            .chain(right_cases.iter().flat_map(|case| &case.fields))
+            .nth(ordinal)
+            .map(|field| field.id)
+    };
+    let map_case_id = |identity| {
+        let ordinal = left_cases.iter().position(|case| case.id == identity)?;
+        right_cases.get(ordinal).map(|case| case.id)
+    };
+    let same_schema_field = |lf: &TargetLayoutSchemaField, rf: &TargetLayoutSchemaField| {
+        let TargetLayoutSchemaField {
+            record_field: lr,
+            schema_field: ls,
+            key: lk,
+            identity: li,
+            byte_size: lbs,
+            byte_alignment: lba,
+            kind: lkind,
+            layout_source: lsrc,
+        } = lf;
+        let TargetLayoutSchemaField {
+            record_field: rr,
+            schema_field: rs,
+            key: rk,
+            identity: ri,
+            byte_size: rbs,
+            byte_alignment: rba,
+            kind: rkind,
+            layout_source: rsrc,
+        } = rf;
+        map_field_id(*lr) == Some(*rr)
+            && ls == rs
+            && lk == rk
+            && li == ri
+            && lbs == rbs
+            && lba == rba
+            && lkind == rkind
+            && lsrc == rsrc
     };
     left_realizations
         .iter()
@@ -377,6 +480,60 @@ fn same_record_storage(
                 tagged: right_tagged,
                 overlay_members: right_overlays,
             } = right_r;
+            let tagged_matches = match (left_tagged, right_tagged) {
+                (None, None) => true,
+                (
+                    Some(TargetTaggedLayout {
+                        tag_byte_offset: loff,
+                        tag_byte_size: lsize,
+                        cases: lcases,
+                    }),
+                    Some(TargetTaggedLayout {
+                        tag_byte_offset: roff,
+                        tag_byte_size: rsize,
+                        cases: rcases,
+                    }),
+                ) => {
+                    loff == roff
+                        && lsize == rsize
+                        && lcases.len() == rcases.len()
+                        && lcases.iter().zip(rcases).all(|(lc, rc)| {
+                            let TargetSumCase {
+                                record_case: lrc,
+                                schema_case: lsc,
+                                key: lkey,
+                                identity: lid,
+                                ordinal: lord,
+                                tag: ltag,
+                                fields: lcfields,
+                                retired_payload_identities: lret,
+                            } = lc;
+                            let TargetSumCase {
+                                record_case: rrc,
+                                schema_case: rsc,
+                                key: rkey,
+                                identity: rid,
+                                ordinal: rord,
+                                tag: rtag,
+                                fields: rcfields,
+                                retired_payload_identities: rret,
+                            } = rc;
+                            map_case_id(*lrc) == Some(*rrc)
+                                && lsc == rsc
+                                && lkey == rkey
+                                && lid == rid
+                                && lord == rord
+                                && ltag == rtag
+                                && lret == rret
+                                && lcfields.len() == rcfields.len()
+                                && lcfields
+                                    .iter()
+                                    .zip(rcfields)
+                                    .all(|(lf, rf)| same_schema_field(lf, rf))
+                        })
+                }
+                _ => false,
+            };
             left_abi == right_abi
                 && left_retired == right_retired
                 && left_target == right_target
@@ -386,43 +543,26 @@ fn same_record_storage(
                 && left_tag_align == right_tag_align
                 && left_le == right_le
                 && left_storage == right_storage
-                && left_tagged == right_tagged
-                && left_overlays == right_overlays
+                && tagged_matches
+                && left_overlays.len() == right_overlays.len()
+                && left_overlays.iter().zip(right_overlays).all(
+                    |(
+                        TargetOverlayMember {
+                            field: lf,
+                            group: lg,
+                        },
+                        TargetOverlayMember {
+                            field: rf,
+                            group: rg,
+                        },
+                    )| { map_field_id(*lf) == Some(*rf) && lg == rg },
+                )
                 && left_schema_fields.len() == right_schema_fields.len()
                 && left_placements.len() == right_placements.len()
                 && left_schema_fields
                     .iter()
                     .zip(right_schema_fields)
-                    .all(|(lf, rf)| {
-                        let TargetLayoutSchemaField {
-                            record_field: lr,
-                            schema_field: ls,
-                            key: lk,
-                            identity: li,
-                            byte_size: lbs,
-                            byte_alignment: lba,
-                            kind: lkind,
-                            layout_source: lsrc,
-                        } = lf;
-                        let TargetLayoutSchemaField {
-                            record_field: rr,
-                            schema_field: rs,
-                            key: rk,
-                            identity: ri,
-                            byte_size: rbs,
-                            byte_alignment: rba,
-                            kind: rkind,
-                            layout_source: rsrc,
-                        } = rf;
-                        map_field_id(*lr) == Some(*rr)
-                            && ls == rs
-                            && lk == rk
-                            && li == ri
-                            && lbs == rbs
-                            && lba == rba
-                            && lkind == rkind
-                            && lsrc == rsrc
-                    })
+                    .all(|(lf, rf)| same_schema_field(lf, rf))
                 && left_placements
                     .iter()
                     .zip(right_placements)
@@ -572,5 +712,165 @@ mod tests {
             !matches(&module),
             "all independent target facts remain exact"
         );
+    }
+
+    #[test]
+    fn opaque_target_sum_and_overlays_compare_after_coordinate_rebase() {
+        use semantic_vocabulary::StructuralCaseId;
+        use terminal_psi::{TargetOverlayMember, TargetSumCase, TargetTaggedLayout};
+
+        let make_field = |raw_id: u64, name: u32| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(raw_id).unwrap(),
+            identity: TerminalIdentityIndex(name),
+            relevance: BindingRelevance::Relevant,
+            storage: None,
+            inline_carrier: None,
+            field_type: StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Boolean),
+        };
+        let make_case = |raw_case: u64, raw_payload_field: u64| StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralCaseId::new(raw_case).unwrap(),
+            identity: TerminalIdentityIndex(100),
+            fields: vec![make_field(raw_payload_field, 102)],
+        };
+
+        let left_direct = vec![make_field(1, 101)];
+        let left_cases = vec![make_case(1, 2)];
+        let right_direct = vec![make_field(10, 101)];
+        let right_cases = vec![make_case(5, 11)];
+
+        let input = TargetLayoutInput {
+            target: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        };
+        let schema_field =
+            |record_field: StructuralFieldId, schema_raw: u64, key: u64| TargetLayoutSchemaField {
+                record_field,
+                schema_field: StructuralFieldId::new(schema_raw).unwrap(),
+                key,
+                identity: None,
+                layout_source: terminal_psi::TargetLayoutFieldLayoutSource::Scalar,
+                byte_size: 1,
+                byte_alignment: 1,
+                kind: TargetLayoutSchemaFieldKind::Scalar,
+            };
+        let make_app = |app_id: u32,
+                        direct: &[StructuralFieldDeclaration],
+                        cases: &[StructuralCaseDeclaration]| {
+            TargetLayoutApplication {
+                id: LayoutApplicationId(app_id),
+                record: StructuralTypeId::new(u64::from(app_id)).unwrap(),
+                schema: StructuralTypeId::new(99).unwrap(),
+                policy_identity: TerminalIdentityIndex(1),
+                plan_identity: TerminalIdentityIndex(2),
+                target_inputs: vec![input.clone()],
+                realizations: vec![TargetLayoutRealization {
+                    target: input.target.clone(),
+                    pointer_size: 8,
+                    pointer_alignment: 8,
+                    case_tag_size: 4,
+                    case_tag_alignment: 4,
+                    little_endian: true,
+                    storage: AuthoredRecordStorage {
+                        byte_size: 16,
+                        byte_alignment: 8,
+                    },
+                    schema_argument: TargetLayoutSchemaArgument {
+                        abi_version: 3,
+                        retired_field_identities: vec![],
+                        fields: vec![schema_field(direct[0].id, 5, 1)],
+                    },
+                    fields: vec![
+                        TargetLayoutFieldStorage {
+                            field: direct[0].id,
+                            storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                        },
+                        TargetLayoutFieldStorage {
+                            field: cases[0].fields[0].id,
+                            storage: AuthoredFieldStorage::Direct { byte_offset: 8 },
+                        },
+                    ],
+                    tagged: Some(TargetTaggedLayout {
+                        tag_byte_offset: 4,
+                        tag_byte_size: 4,
+                        cases: vec![TargetSumCase {
+                            record_case: cases[0].id,
+                            schema_case: StructuralCaseId::new(1).unwrap(),
+                            key: 1,
+                            identity: None,
+                            ordinal: 0,
+                            tag: 0,
+                            fields: vec![schema_field(cases[0].fields[0].id, 6, 2)],
+                            retired_payload_identities: vec![],
+                        }],
+                    }),
+                    overlay_members: vec![TargetOverlayMember {
+                        field: direct[0].id,
+                        group: 7,
+                    }],
+                }],
+            }
+        };
+
+        let left_shape = StructuralTypeShape::TargetSum {
+            fields: left_direct.clone(),
+            cases: left_cases.clone(),
+            storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+        };
+        let right_shape = StructuralTypeShape::TargetSum {
+            fields: right_direct.clone(),
+            cases: right_cases.clone(),
+            storage: StructuralSumStorage::Target(LayoutApplicationId(2)),
+        };
+
+        let mut module = TerminalModule::declarations();
+        module.layouts.target_layout_applications = vec![
+            make_app(1, &left_direct, &left_cases),
+            make_app(2, &right_direct, &right_cases),
+        ];
+        assert!(same_shape(&module, &left_shape, &right_shape));
+
+        let original = module.clone();
+
+        // Mutating overlay group must fail.
+        module.layouts.target_layout_applications[1].realizations[0].overlay_members[0].group = 8;
+        assert!(!same_shape(&module, &left_shape, &right_shape));
+
+        // Swapping overlay member to payload field must fail.
+        let mut module = original.clone();
+        module.layouts.target_layout_applications[1].realizations[0].overlay_members[0].field =
+            right_cases[0].fields[0].id;
+        assert!(!same_shape(&module, &left_shape, &right_shape));
+
+        // Mutating tagged case discriminant must fail.
+        let mut module = original.clone();
+        module.layouts.target_layout_applications[1].realizations[0]
+            .tagged
+            .as_mut()
+            .unwrap()
+            .cases[0]
+            .tag = 1;
+        assert!(!same_shape(&module, &left_shape, &right_shape));
+
+        // Unknown local case ID in tagged layout must fail.
+        let mut module = original.clone();
+        module.layouts.target_layout_applications[0].realizations[0]
+            .tagged
+            .as_mut()
+            .unwrap()
+            .cases[0]
+            .record_case = StructuralCaseId::new(99).unwrap();
+        assert!(!same_shape(&module, &left_shape, &right_shape));
+
+        // Mutating payload field placement offset must fail.
+        let mut module = original;
+        module.layouts.target_layout_applications[1].realizations[0].fields[1].storage =
+            AuthoredFieldStorage::Direct { byte_offset: 12 };
+        assert!(!same_shape(&module, &left_shape, &right_shape));
     }
 }
