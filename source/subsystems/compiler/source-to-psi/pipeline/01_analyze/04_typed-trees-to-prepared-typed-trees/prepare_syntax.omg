@@ -104,8 +104,8 @@ data MachinePrepStack {
 }
 
 public data ConstDeclEntry [copy] {
-    declaration: |decl|::ConstSyntax;
     const_symbol: u32;
+    initializer: |rel|::PageHandle;
 }
 
 public machine is_ok(
@@ -4494,7 +4494,7 @@ machine drain_prep_worklist(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
 ) {
-    let empty: [|rel|::PageHandle; 0] = [];
+    let empty: [ConstDeclEntry; 0] = [];
     drain_with_initializers(caller, tables, resolved, typed, context, @empty[..], stack, prepared, fuel);
 }
 
@@ -4549,7 +4549,7 @@ machine drain_with_initializers(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     context: ExpressionUse,
-    initializers: @[|rel|::PageHandle],
+    initializers: @[ConstDeclEntry],
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
@@ -4585,12 +4585,12 @@ machine drain_with_initializers(
                                             match node {
                                                 |exprs|::ExpressionNode::Name { .. } -> {
                                                     let symbol: u32 = resolved.expr_syms[expr_slot];
-                                                    let slot: u64 = initializer_slot(symbol);
-                                                    match work.require_const && slot < initializers.length && |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_UNVISITED {
+                                                    match work.require_const && symbol != |rside|::SYMBOL_NONE && (symbol as u64) <= |rside|::MAX_SYMBOLS
+                                                            && |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_UNVISITED {
                                                         true -> {
-                                                            let initializer: |rel|::PageHandle = initializers[slot];
-                                                            match initializer.arena_index != 0 {
-                                                                true -> start_constant(stack, initializer, symbol, prepared),
+                                                            let slot: u64 = find_constant(initializers, symbol, 0, initializers.length);
+                                                            match slot < initializers.length {
+                                                                true -> start_constant(stack, initializers[slot].initializer, symbol, prepared),
                                                                 false -> {}
                                                             };
                                                         },
@@ -4738,12 +4738,27 @@ machine drain_with_initializers(
     }
 }
 
-public machine initializer_slot(
-    symbol: u32
-) -> u64 {
-    transition symbol == |rside|::SYMBOL_NONE {
-        true -> |rside|::MAX_SYMBOLS,
-        false -> (symbol - 1) as u64
+// Initializer handles belong to this syntax page. A dependency on another
+// page can only read a value already present in the prepared symbol table.
+machine find_constant(
+    declarations: @[ConstDeclEntry],
+    symbol: u32,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= declarations.length
+    terminates by hi - lo {
+    transition lo < hi {
+        false -> declarations.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            let candidate: u32 = declarations[mid].const_symbol;
+            transition {
+                candidate < symbol -> find_constant(declarations, symbol, mid + 1, hi),
+                candidate > symbol -> find_constant(declarations, symbol, lo, mid),
+                _ -> mid
+            }
+        }
     }
 }
 
@@ -4757,58 +4772,22 @@ machine start_constant(
     push_constant(stack, initializer, symbol, prepared);
 }
 
-public machine prepare_const_declaration(
+// This is the same (symbol, initializer) index used by Rust Stage 04.
+// Source-order symbols are normally increasing. Insert remapped symbols into
+// the sorted prefix before following any forward references.
+public machine prepare_constants(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    declaration: |decl|::ConstSyntax,
-    symbol: u32,
+    declarations: @mutable [ConstDeclEntry],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    let empty: [|rel|::PageHandle; 0] = [];
-    prepare_constant(tables, resolved, typed, declaration.initializer, symbol, @empty[..], prepared);
-}
-
-// Only initializers from this syntax page can be read through its expression handles.
-// A name finishes after its dependency, or sees an active ancestor and reports a cycle.
-public machine prepare_constant(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    initializer: |rel|::PageHandle,
-    symbol: u32,
-    initializers: @[|rel|::PageHandle],
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) {
-    transition {
-        !|pside|::is_ok(prepared) || symbol == |rside|::SYMBOL_NONE -> {},
-        initializer.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_EVALUATED -> {},
-        |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_IN_PROGRESS ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0, 0, symbol),
-        _ -> {
-            mutable stack: PrepWorkStack;
-            start_constant(@mutable stack, initializer, symbol, prepared);
-            drain_with_initializers(0, tables, resolved, typed, ExpressionUse::Runtime, initializers, @mutable stack, prepared, WORKLIST_FUEL);
-        }
-    }
-}
-
-public machine prepare_const_dependency_group(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    declarations: @[ConstDeclEntry],
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) {
-    mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
-    index_declarations(declarations, 0, @mutable initializers[..], prepared);
-    evaluate(tables, resolved, typed, declarations, 0, @initializers[..], prepared)
+    index_declarations(declarations, 0, prepared);
+    evaluate(tables, resolved, typed, @declarations[..], 0, prepared)
 
     machine index_declarations(
-        declarations: @[ConstDeclEntry],
+        declarations: @mutable [ConstDeclEntry],
         index: u64,
-        initializers: @mutable [|rel|::PageHandle],
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= declarations.length
@@ -4816,16 +4795,36 @@ public machine prepare_const_dependency_group(
         transition index < declarations.length && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
-                let symbol: u32 = declarations[index].const_symbol;
-                let initializer: |rel|::PageHandle = declarations[index].declaration.initializer;
-                let slot: u64 = initializer_slot(symbol);
-                match slot < initializers.length && initializer.arena_index > 0 {
-                    true -> {
-                        initializers[slot] = initializer;
-                    },
-                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
-                };
-                index_declarations(declarations, index + 1, initializers, prepared)
+                let record: ConstDeclEntry = declarations[index];
+                transition {
+                    record.const_symbol == |rside|::SYMBOL_NONE || (record.const_symbol as u64) > |rside|::MAX_SYMBOLS || record.initializer.arena_index == 0 ->
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, record.const_symbol),
+                    _ -> {
+                        insert(declarations, record, index, prepared);
+                        index_declarations(declarations, index + 1, prepared)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert(
+        declarations: @mutable [ConstDeclEntry],
+        record: ConstDeclEntry,
+        index: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires index < declarations.length
+        terminates by index {
+        transition {
+            index > 0 && declarations[index - 1].const_symbol > record.const_symbol -> {
+                declarations[index] = declarations[index - 1];
+                insert(declarations, record, index - 1, prepared)
+            },
+            index > 0 && declarations[index - 1].const_symbol == record.const_symbol ->
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, record.const_symbol),
+            _ -> {
+                declarations[index] = record;
             }
         }
     }
@@ -4836,7 +4835,6 @@ public machine prepare_const_dependency_group(
         typed: @|tside|::TypedSyntaxSideTable,
         declarations: @[ConstDeclEntry],
         index: u64,
-        initializers: @[|rel|::PageHandle],
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= declarations.length
@@ -4844,8 +4842,19 @@ public machine prepare_const_dependency_group(
         transition index < declarations.length && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
-                prepare_constant(tables, resolved, typed, declarations[index].declaration.initializer, declarations[index].const_symbol, initializers, prepared);
-                evaluate(tables, resolved, typed, declarations, index + 1, initializers, prepared)
+                let record: ConstDeclEntry = declarations[index];
+                let symbol: u32 = record.const_symbol;
+                let state: u8 = |pside|::get_const_eval_state(prepared, symbol);
+                match state {
+                    |pside|::CONST_STATE_EVALUATED -> {},
+                    |pside|::CONST_STATE_IN_PROGRESS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0, 0, symbol),
+                    _ -> {
+                        mutable stack: PrepWorkStack;
+                        start_constant(@mutable stack, record.initializer, symbol, prepared);
+                        drain_with_initializers(0, tables, resolved, typed, ExpressionUse::Runtime, declarations, @mutable stack, prepared, WORKLIST_FUEL);
+                    }
+                };
+                evaluate(tables, resolved, typed, declarations, index + 1, prepared)
             }
         }
     }
