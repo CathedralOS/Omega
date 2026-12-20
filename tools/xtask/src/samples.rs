@@ -1764,6 +1764,8 @@ pub fn verify_sample(
         foreign_fixture::prepare(
             &repo_root().map_err(|_| "missing repository")?,
             &evidence.join("fixture"),
+            cli,
+            library,
             std::slice::from_ref(project),
             target,
             GateMode::Full,
@@ -2359,8 +2361,15 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(share, |limit| share.min(limit.get()));
     let library = repo.join("source/library");
-    let fixtures =
-        foreign_fixture::prepare(&repo, &evidence.join("fixture"), &projects, &target, mode)
+    let fixtures = foreign_fixture::prepare(
+        &repo,
+        &evidence.join("fixture"),
+        &producer.cli,
+        &library,
+        &projects,
+        &target,
+        mode,
+    )
             .map_err(|e| {
                 eprintln!("sample-gate: {e}");
                 4u8

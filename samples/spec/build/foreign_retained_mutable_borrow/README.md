@@ -57,7 +57,7 @@ Run all nine programs on a host with matching native bindings.
 mbx xtask sample-gate --no-cache --filter samples/spec/build/foreign_retained_mutable_borrow
 ```
 
-The gate builds the [C writer](fixture/prepare.py) and [C reader](../foreign_retained_shared_borrow/fixture/prepare.py) and exercises each library’s lifecycle checks. Three programs run natively and in Psi. The mixed-issuer program checks that the reader sees 37, the writer and its original buffer both report 73, and the earlier copy still holds 37. The other six programs must fail with their pinned source diagnostics.
+The gate builds the C writer and C reader via `tools/spec_fixture_prepare/build.omg` and exercises each library’s lifecycle checks. Three programs run natively and in Psi. The mixed-issuer program checks that the reader sees 37, the writer and its original buffer both report 73, and the earlier copy still holds 37. The other six programs must fail with their pinned source diagnostics.
 
 ## Historical verification and remaining scope
 

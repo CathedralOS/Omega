@@ -1,0 +1,1048 @@
+// Pure-Omega matching-host C fixture compiler, self-test runner, trap-control
+// verifier, and JSON receipt emitter for `samples/spec/` foreign boundary tests.
+// Replaces all six `samples/spec/**/fixture/prepare.py` Python scripts.
+
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/cryptography/sha256.omg;
+use {omega}/language/core/memory/extent.omg as extent_mod;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg as cp;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const FILE_CAP: u64 = 1048576;
+const RECEIPT_CAP: u64 = 32768;
+const TIMEOUT_SECS: u64 = 60;
+const POLL_MILLIS: u32 = 2;
+
+const OS_LINUX: u8 = 0;
+const OS_DARWIN: u8 = 1;
+const OS_WINDOWS: u8 = 2;
+
+data CaptureOutcome [copy] {
+    ok: bool;
+    exited: bool;
+    exit_code: u32;
+    signaled: bool;
+    signal_num: u32;
+    stdout_len: u64;
+    stderr_len: u64;
+}
+
+data DrainProgress [copy] {
+    ok: bool;
+    length: u64;
+}
+
+domain PrepWorkspace::Storage;
+
+data PrepWorkspace {
+    file_buf: [u8; 1048576];
+    stdout_buf: [u8; 65536];
+    stderr_buf: [u8; 65536];
+    receipt_buf: [u8; 32768];
+    receipt_len: u64;
+    sha_state: |sha256|::Sha256;
+
+    fixture_dir: [u8; 512];
+    fixture_len: u64;
+    output_dir: [u8; 512];
+    output_len: u64;
+    stem_buf: [u8; 128];
+    stem_len: u64;
+    define_buf: [u8; 128];
+    define_len: u64;
+    cc_path: [u8; 512];
+    cc_len: u64;
+    target_name: [u8; 64];
+    target_len: u64;
+    host_os: u8;
+    is_arm64: bool;
+    has_controls: bool;
+    is_darwin_stat: bool;
+}
+
+machine slice_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> cmp(left, right, 0)
+    }
+
+    machine cmp(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition index < left.length {
+            true -> {
+                transition left[index] == right[index] {
+                    true -> cmp(left, right, index + 1),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine copy_to_512(
+    src: @[u8],
+    dst: @mutable [u8; 512]
+) -> u64
+    ensures result <= 512 {
+    let limit: u64 = match src.length <= 512 {
+        true -> src.length,
+        false -> 512
+    };
+    loop_c(src, dst, 0, limit);
+    limit
+
+    machine loop_c(
+        src: @[u8],
+        dst: @mutable [u8; 512],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 512 && limit <= src.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                dst[index] = src[index];
+                loop_c(src, dst, index + 1, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine copy_to_128(
+    src: @[u8],
+    dst: @mutable [u8; 128]
+) -> u64
+    ensures result <= 128 {
+    let limit: u64 = match src.length <= 128 {
+        true -> src.length,
+        false -> 128
+    };
+    loop_c(src, dst, 0, limit);
+    limit
+
+    machine loop_c(
+        src: @[u8],
+        dst: @mutable [u8; 128],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 128 && limit <= src.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                dst[index] = src[index];
+                loop_c(src, dst, index + 1, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine path_append(
+    dst: @mutable [u8; 512],
+    cur_len: u64,
+    part: @[u8]
+) -> u64
+    requires cur_len <= 512
+    ensures result <= 512 {
+    let avail: u64 = 512 - cur_len;
+    let count: u64 = match part.length <= avail {
+        true -> part.length,
+        false -> avail
+    };
+    loop_p(dst, cur_len, part, 0, count);
+    cur_len + count
+
+    machine loop_p(
+        dst: @mutable [u8; 512],
+        base: u64,
+        part: @[u8],
+        index: u64,
+        count: u64
+    )
+        requires base <= 512 && count <= 512 - base && count <= part.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            true -> {
+                dst[base + index] = part[index];
+                loop_p(dst, base, part, index + 1, count)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine receipt_push_byte(
+    ws: @mutable PrepWorkspace,
+    value: u8
+) {
+    let pos: u64 = ws.receipt_len;
+    transition pos < RECEIPT_CAP {
+        true -> {
+            ws.receipt_buf[pos] = value;
+            ws.receipt_len = pos + 1;
+        },
+        false -> {}
+    }
+}
+
+machine receipt_push_slice(
+    ws: @mutable PrepWorkspace,
+    text: @[u8]
+) {
+    loop_p(ws, text, 0);
+
+    machine loop_p(
+        ws: @mutable PrepWorkspace,
+        text: @[u8],
+        index: u64
+    )
+        requires index <= text.length
+        terminates by text.length - index {
+        transition index < text.length {
+            true -> {
+                receipt_push_byte(ws, text[index]);
+                loop_p(ws, text, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine receipt_push_json_escaped(
+    ws: @mutable PrepWorkspace,
+    text: @[u8]
+) {
+    receipt_push_byte(ws, 34u8);
+    loop_e(ws, text, 0);
+    receipt_push_byte(ws, 34u8);
+
+    machine loop_e(
+        ws: @mutable PrepWorkspace,
+        text: @[u8],
+        index: u64
+    )
+        requires index <= text.length
+        terminates by text.length - index {
+        transition index < text.length {
+            true -> {
+                let ch: u8 = text[index];
+                match ch {
+                    34u8 -> receipt_push_slice(ws, "\\\""),
+                    92u8 -> receipt_push_slice(ws, "\\\\"),
+                    10u8 -> receipt_push_slice(ws, "\\n"),
+                    13u8 -> receipt_push_slice(ws, "\\r"),
+                    9u8 -> receipt_push_slice(ws, "\\t"),
+                    _ -> receipt_push_byte(ws, ch)
+                };
+                loop_e(ws, text, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine receipt_push_hex32(
+    ws: @mutable PrepWorkspace,
+    digest: @[u8; 32]
+) {
+    let hex: [u8; 16] = [
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8
+    ];
+    loop_h(ws, digest, @hex, 0);
+
+    machine loop_h(
+        ws: @mutable PrepWorkspace,
+        digest: @[u8; 32],
+        hex: @[u8; 16],
+        index: u64
+    )
+        requires index <= 32
+        terminates by 32 - index {
+        transition index < 32 {
+            true -> {
+                let b: u64 = digest[index] as u64;
+                receipt_push_byte(ws, hex[(b >> 4) & 15]);
+                receipt_push_byte(ws, hex[b & 15]);
+                loop_h(ws, digest, hex, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine spawn_run(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    stdout_buf: @mutable [u8],
+    stderr_buf: @mutable [u8]
+) -> CaptureOutcome
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Pipe
+    };
+    let no_env: [@[u8]; 0] = [];
+    transition blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, "", @no_env[..], stdio) {
+        |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
+        |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdout_buf, stderr_buf)
+    }
+
+    machine drive(
+        child: |cp|::SpawnedChild,
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8]
+    ) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
+        let |cp|::SpawnedChild {
+            process as running,
+            stdin as input_pipe,
+            stdout as out_pipe,
+            stderr as err_pipe
+        } = move child;
+        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+        let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let max_ticks: u64 = freq *| TIMEOUT_SECS;
+        let outcome: CaptureOutcome = blocks? poll(move running, @out_pipe, @err_pipe, stdout_buf, stderr_buf, 0, 0, start, max_ticks);
+        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        outcome
+    }
+
+    machine poll(
+        child: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8],
+        out_len: u64,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
+        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
+        let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
+        let both_ok: bool = out_prog.ok && err_prog.ok;
+        transition state {
+            |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
+            |cp|::WaitPollOutcome::Exited { status } ->
+                match both_ok {
+                    true ->
+                        match status {
+                            |cp|::ExitStatus::Exited { code } ->
+                                CaptureOutcome {
+                                    ok: true,
+                                    exited: true,
+                                    exit_code: code,
+                                    signaled: false,
+                                    signal_num: 0,
+                                    stdout_len: out_prog.length,
+                                    stderr_len: err_prog.length
+                                },
+                            |cp|::ExitStatus::Signaled { signal } ->
+                                CaptureOutcome {
+                                    ok: true,
+                                    exited: false,
+                                    exit_code: 0,
+                                    signaled: true,
+                                    signal_num: signal,
+                                    stdout_len: out_prog.length,
+                                    stderr_len: err_prog.length
+                                },
+                            _ -> CaptureOutcome { .. }
+                        },
+                    false -> CaptureOutcome { .. }
+                },
+            |cp|::WaitPollOutcome::Running { child as live } -> {
+                let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+                transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
+                    true -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                        CaptureOutcome { .. }
+                    },
+                    false -> {
+                        match out_prog.length == out_len && err_prog.length == err_len {
+                            true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
+                            false -> {}
+                        };
+                        blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_pipe(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        offset: u64
+    ) -> DrainProgress
+        blocks?
+        requires offset <= buffer.length
+        ensures result.length <= buffer.length {
+        transition blocks? |cp|::PipeProbe::available(pipe) {
+            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+            |cp|::PipeTransferOutcome::Ok { count } -> {
+                transition count <= buffer.length - offset {
+                    false -> DrainProgress { .. },
+                    true -> blocks? read_exact(pipe, buffer, offset + count, count)
+                }
+            }
+        }
+    }
+
+    machine read_exact(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        end: u64,
+        remaining: u64
+    ) -> DrainProgress
+        blocks?
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> DrainProgress { ok: true, length: end },
+            false -> {
+                let offset: u64 = end - remaining;
+                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                    |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                        transition count > 0 && count <= remaining {
+                            true -> blocks? read_exact(pipe, buffer, end, remaining - count),
+                            false -> DrainProgress { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fs_read_file(
+    path: @[u8],
+    buffer: @mutable [u8]
+) -> |fs|::IoResult
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? do_read(path, buffer)
+    }
+
+    machine do_read(
+        path: @[u8],
+        buffer: @mutable [u8]
+    ) -> |fs|::IoResult
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, buffer, buffer.length)
+    }
+}
+
+machine fs_ensure_dir(
+    path: @[u8]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> false,
+        true -> blocks? do_mkdir(path)
+    }
+
+    machine do_mkdir(
+        path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? |fs|::Filesystem::create_dir(path as + |paths|::Path) {
+            |fs|::UnitResult::Ok -> true,
+            |fs|::UnitResult::Error { kind } ->
+                match kind {
+                    |fs|::ErrorKind::AlreadyExists -> true,
+                    _ -> false
+                }
+        }
+    }
+}
+
+machine digest_file(
+    ws: @mutable PrepWorkspace,
+    path: @[u8],
+    out_digest: @mutable [u8; 32]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    match blocks? fs_read_file(path, @mutable ws.file_buf[..]) {
+        |fs|::IoResult::Ok { count } -> {
+            transition count <= FILE_CAP {
+                false -> false,
+                true -> {
+                    |sha256|::digest_slice(@mutable ws.sha_state, @ws.file_buf[0..count]);
+                    $out_digest = ws.sha_state.out32;
+                    !ws.sha_state.bad
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_control_trap(
+    ws: @mutable PrepWorkspace,
+    exe_path: @[u8],
+    case_name: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let argv: [@[u8]; 1] = [case_name];
+    let cap: CaptureOutcome = blocks? spawn_run(exe_path, @argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
+    transition !cap.ok {
+        true -> false,
+        false -> {
+            match ws.host_os == OS_WINDOWS {
+                true -> cap.exited && cap.exit_code == 3221225501u32,
+                false ->
+                    match ws.is_arm64 {
+                        true -> cap.signaled && cap.signal_num == 5u32,
+                        false -> cap.signaled && cap.signal_num == 4u32
+                    }
+            }
+        }
+    }
+}
+
+machine run_all_controls(
+    ws: @mutable PrepWorkspace,
+    exe_path: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    blocks? check_control_trap(ws, exe_path, "exhausted") && blocks? check_control_trap(ws, exe_path, "null_root") && blocks? check_control_trap(
+        ws,
+        exe_path,
+        "stale"
+    ) && blocks? check_control_trap(ws, exe_path, "duplicate_register") && blocks? check_control_trap(ws, exe_path, "duplicate_complete") && blocks? check_control_trap(
+        ws,
+        exe_path,
+        "release_live"
+    ) && blocks? check_control_trap(ws, exe_path, "null_output") && blocks? check_control_trap(ws, exe_path, "duplicate_release") && blocks? check_control_trap(
+        ws,
+        exe_path,
+        "stale_pending"
+    )
+}
+
+machine execute_prepare(
+    ws: @mutable PrepWorkspace
+) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let flen: u64 = match ws.fixture_len <= 512 {
+        true -> ws.fixture_len,
+        false -> 512
+    };
+    let olen: u64 = match ws.output_len <= 512 {
+        true -> ws.output_len,
+        false -> 512
+    };
+    let clen: u64 = match ws.cc_len <= 512 {
+        true -> ws.cc_len,
+        false -> 512
+    };
+    let slen: u64 = match ws.stem_len <= 128 {
+        true -> ws.stem_len,
+        false -> 128
+    };
+    let dlen: u64 = match ws.define_len <= 128 {
+        true -> ws.define_len,
+        false -> 128
+    };
+    let dir_ok: bool = blocks? fs_ensure_dir(@ws.output_dir[0..olen]);
+    transition !dir_ok {
+        true -> {
+            |stderr|::ErrorConsole::write_line("failed to create output directory");
+            1
+        },
+        false -> {
+            mutable provider_c: [u8; 512];
+            let pc_len: u64 = path_append(@mutable provider_c, copy_to_512(@ws.fixture_dir[0..flen], @mutable provider_c), "/provider.c");
+
+            mutable provider_map: [u8; 512];
+            let pm_len: u64 = path_append(@mutable provider_map, copy_to_512(@ws.fixture_dir[0..flen], @mutable provider_map), "/provider.map");
+
+            mutable test_exe: [u8; 512];
+            let te0: u64 = copy_to_512(@ws.output_dir[0..olen], @mutable test_exe);
+            let te_len: u64 = match ws.host_os == OS_WINDOWS {
+                true -> path_append(@mutable test_exe, te0, "/provider-test.exe"),
+                false -> path_append(@mutable test_exe, te0, "/provider-test")
+            };
+
+            mutable lib_name: [u8; 512];
+            let ln_len: u64 = match ws.host_os {
+                1u8 -> {
+                    let l0: u64 = path_append(@mutable lib_name, 0, "lib");
+                    let l1: u64 = path_append(@mutable lib_name, l0, @ws.stem_buf[0..slen]);
+                    path_append(@mutable lib_name, l1, ".dylib")
+                },
+                2u8 -> {
+                    let l0: u64 = path_append(@mutable lib_name, 0, @ws.stem_buf[0..slen]);
+                    path_append(@mutable lib_name, l0, ".dll")
+                },
+                _ -> {
+                    let l0: u64 = path_append(@mutable lib_name, 0, "lib");
+                    let l1: u64 = path_append(@mutable lib_name, l0, @ws.stem_buf[0..slen]);
+                    path_append(@mutable lib_name, l1, ".so")
+                }
+            };
+
+            mutable lib_path: [u8; 512];
+            let lp0: u64 = path_append(@mutable lib_path, copy_to_512(@ws.output_dir[0..olen], @mutable lib_path), "/");
+            let lp_len: u64 = path_append(@mutable lib_path, lp0, @lib_name[0..ln_len]);
+
+            mutable def_flag: [u8; 512];
+            let df0: u64 = path_append(@mutable def_flag, 0, "-D");
+            let df_len: u64 = path_append(@mutable def_flag, df0, @ws.define_buf[0..dlen]);
+
+            let test_argv: [@[u8]; 9] = [
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                @def_flag[0..df_len],
+                @provider_c[0..pc_len],
+                "-o",
+                @test_exe[0..te_len]
+            ];
+            let c1: CaptureOutcome = blocks? spawn_run(@ws.cc_path[0..clen], @test_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
+            transition !c1.ok || !c1.exited || c1.exit_code != 0 {
+                true -> {
+                    |stderr|::ErrorConsole::write_line("C fixture test binary compilation failed");
+                    1
+                },
+                false -> {
+                    let c2: CaptureOutcome = match ws.host_os {
+                        1u8 -> {
+                            mutable inst_flag: [u8; 512];
+                            let if0: u64 = path_append(@mutable inst_flag, 0, "-Wl,-install_name,");
+                            let if_len: u64 = path_append(@mutable inst_flag, if0, @lib_name[0..ln_len]);
+                            let darwin_argv: [@[u8]; 10] = [
+                                "-std=c11",
+                                "-Wall",
+                                "-Wextra",
+                                "-Werror",
+                                "-O2",
+                                "-dynamiclib",
+                                @inst_flag[0..if_len],
+                                @provider_c[0..pc_len],
+                                "-o",
+                                @lib_path[0..lp_len]
+                            ];
+                            blocks? spawn_run(@ws.cc_path[0..clen], @darwin_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
+                        },
+                        2u8 -> {
+                            let win_argv: [@[u8]; 9] = [
+                                "-std=c11",
+                                "-Wall",
+                                "-Wextra",
+                                "-Werror",
+                                "-O2",
+                                "-shared",
+                                @provider_c[0..pc_len],
+                                "-o",
+                                @lib_path[0..lp_len]
+                            ];
+                            blocks? spawn_run(@ws.cc_path[0..clen], @win_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
+                        },
+                        _ -> {
+                            mutable vs_flag: [u8; 512];
+                            let vs0: u64 = path_append(@mutable vs_flag, 0, "-Wl,--version-script=");
+                            let vs_len: u64 = path_append(@mutable vs_flag, vs0, @provider_map[0..pm_len]);
+                            let linux_argv: [@[u8]; 11] = [
+                                "-std=c11",
+                                "-Wall",
+                                "-Wextra",
+                                "-Werror",
+                                "-O2",
+                                "-shared",
+                                "-fPIC",
+                                @vs_flag[0..vs_len],
+                                @provider_c[0..pc_len],
+                                "-o",
+                                @lib_path[0..lp_len]
+                            ];
+                            blocks? spawn_run(@ws.cc_path[0..clen], @linux_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
+                        }
+                    };
+                    transition !c2.ok || !c2.exited || c2.exit_code != 0 {
+                        true -> {
+                            |stderr|::ErrorConsole::write_line("C fixture shared library compilation failed");
+                            1
+                        },
+                        false -> {
+                            let no_args: [@[u8]; 0] = [];
+                            let c3: CaptureOutcome = blocks? spawn_run(
+                                @test_exe[0..te_len],
+                                @no_args[..],
+                                @mutable ws.stdout_buf[..],
+                                @mutable ws.stderr_buf[..]
+                            );
+                            transition !c3.ok || !c3.exited || c3.exit_code != 0 {
+                                true -> {
+                                    |stderr|::ErrorConsole::write_line("C fixture self-test failed");
+                                    1
+                                },
+                                false -> {
+                                    let ctrl_ok: bool = match ws.has_controls {
+                                        true -> blocks? run_all_controls(ws, @test_exe[0..te_len]),
+                                        false -> true
+                                    };
+                                    transition !ctrl_ok {
+                                        true -> {
+                                            |stderr|::ErrorConsole::write_line("C fixture trap control did not observe expected native trap");
+                                            1
+                                        },
+                                        false -> {
+                                            mutable lib_dig: [u8; 32];
+                                            mutable prov_dig: [u8; 32];
+                                            mutable test_dig: [u8; 32];
+                                            let d_ok: bool = blocks? digest_file(ws, @lib_path[0..lp_len], @mutable lib_dig) && blocks? digest_file(
+                                                ws,
+                                                @provider_c[0..pc_len],
+                                                @mutable prov_dig
+                                            ) && blocks? digest_file(ws, @test_exe[0..te_len], @mutable test_dig);
+                                            transition !d_ok {
+                                                true -> {
+                                                    |stderr|::ErrorConsole::write_line("failed to compute SHA-256 digests for fixture outputs");
+                                                    1
+                                                },
+                                                false -> {
+                                                    let tlen: u64 = match ws.target_len <= 64 {
+                                                        true -> ws.target_len,
+                                                        false -> 64
+                                                    };
+                                                    mutable tcopy: [u8; 512];
+                                                    let tc_len: u64 = copy_to_512(@ws.target_name[0..tlen], @mutable tcopy);
+                                                    receipt_push_slice(ws, "{\n  \"host\": ");
+                                                    receipt_push_json_escaped(ws, @tcopy[0..tc_len]);
+                                                    receipt_push_slice(ws, ",\n  \"library\": ");
+                                                    receipt_push_json_escaped(ws, @lib_path[0..lp_len]);
+                                                    receipt_push_slice(ws, ",\n  \"library_sha256\": \"");
+                                                    receipt_push_hex32(ws, @lib_dig);
+                                                    receipt_push_slice(ws, "\",\n  \"provider_sha256\": \"");
+                                                    receipt_push_hex32(ws, @prov_dig);
+                                                    receipt_push_slice(ws, "\",\n  \"selftest_sha256\": \"");
+                                                    receipt_push_hex32(ws, @test_dig);
+                                                    receipt_push_slice(ws, "\",\n  \"selftest_exit\": 0\n}\n");
+                                                    let rlen: u64 = match ws.receipt_len <= RECEIPT_CAP {
+                                                        true -> ws.receipt_len,
+                                                        false -> RECEIPT_CAP
+                                                    };
+                                                    |console|::Console::write(@ws.receipt_buf[0..rlen]);
+                                                    0
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_cli(
+    ws: @mutable PrepWorkspace
+) -> bool
+    terminates?
+    reaches |proc_auth|::ProcessArguments {
+    ws.host_os = OS_LINUX;
+    ws.is_arm64 = false;
+    mutable env_buf: [u8; 512];
+    match |args_svc|::ProcessEnvironmentReader::read_variable("CC", @mutable env_buf[..]) {
+        |args_svc|::EnvironmentRead::Ok { length } -> {
+            match length > 0 && length <= 512 {
+                true -> {
+                    ws.cc_len = copy_to_512(@env_buf[0..length], @mutable ws.cc_path);
+                },
+                false -> {}
+            };
+        },
+        _ -> {}
+    };
+
+    walk(ws, 1);
+
+    match ws.target_len == 0 {
+        true -> {
+            ws.target_len = copy_target("linux_x86_64", @mutable ws.target_name);
+        },
+        false -> {}
+    };
+    match ws.cc_len == 0 {
+        true -> {
+            match ws.host_os == OS_WINDOWS {
+                true -> {
+                    ws.cc_len = copy_to_512("clang", @mutable ws.cc_path);
+                },
+                false -> {
+                    ws.cc_len = copy_to_512("cc", @mutable ws.cc_path);
+                }
+            };
+        },
+        false -> {}
+    };
+    ws.output_len > 0 && ws.fixture_len > 0 && ws.stem_len > 0 && ws.define_len > 0
+
+    machine copy_target(
+        src: @[u8],
+        dst: @mutable [u8; 64]
+    ) -> u64
+        ensures result <= 64 {
+        let limit: u64 = match src.length <= 64 {
+            true -> src.length,
+            false -> 64
+        };
+        loop_t(src, dst, 0, limit);
+        limit
+
+        machine loop_t(
+            src: @[u8],
+            dst: @mutable [u8; 64],
+            index: u64,
+            limit: u64
+        )
+            requires limit <= 64 && limit <= src.length && index <= limit
+            terminates by limit - index {
+            transition index < limit {
+                true -> {
+                    dst[index] = src[index];
+                    loop_t(src, dst, index + 1, limit)
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine walk(
+        ws: @mutable PrepWorkspace,
+        idx: u64
+    )
+        requires idx <= 24
+        terminates?
+        reaches |proc_auth|::ProcessArguments {
+        transition idx < 24 {
+            false -> {},
+            true -> {
+                mutable buf: [u8; 512];
+                match |args_svc|::ProcessArgumentReader::read_argument(idx, @mutable buf[..]) {
+                    |args_svc|::ArgumentRead::Ok { length } -> {
+                        transition length <= 512 {
+                            false -> {},
+                            true -> {
+                                match slice_eq(@buf[0..length], "--controls") {
+                                    true -> {
+                                        ws.has_controls = true;
+                                        walk(ws, idx + 1)
+                                    },
+                                    false ->
+                                        match slice_eq(@buf[0..length], "--darwin-stat") {
+                                            true -> {
+                                                ws.is_darwin_stat = true;
+                                                walk(ws, idx + 1)
+                                            },
+                                            false ->
+                                                match idx + 1 < 24 {
+                                                    false -> {},
+                                                    true -> {
+                                                        mutable vbuf: [u8; 512];
+                                                        match |args_svc|::ProcessArgumentReader::read_argument(idx + 1, @mutable vbuf[..]) {
+                                                            |args_svc|::ArgumentRead::Ok { length as vlen } -> {
+                                                                transition vlen <= 512 {
+                                                                    false -> {},
+                                                                    true -> {
+                                                                        let key: @[u8] = @buf[0..length];
+                                                                        let val: @[u8] = @vbuf[0..vlen];
+                                                                        match slice_eq(key, "--output") {
+                                                                            true -> {
+                                                                                ws.output_len = copy_to_512(val, @mutable ws.output_dir);
+                                                                            },
+                                                                            false ->
+                                                                                match slice_eq(key, "--fixture") {
+                                                                                    true -> {
+                                                                                        ws.fixture_len = copy_to_512(val, @mutable ws.fixture_dir);
+                                                                                    },
+                                                                                    false ->
+                                                                                        match slice_eq(key, "--stem") {
+                                                                                            true -> {
+                                                                                                ws.stem_len = copy_to_128(val, @mutable ws.stem_buf);
+                                                                                            },
+                                                                                            false ->
+                                                                                                match slice_eq(key, "--define") {
+                                                                                                    true -> {
+                                                                                                        ws.define_len = copy_to_128(val, @mutable ws.define_buf);
+                                                                                                    },
+                                                                                                    false ->
+                                                                                                        match slice_eq(key, "--cc") {
+                                                                                                            true -> {
+                                                                                                                ws.cc_len = copy_to_512(
+                                                                                                                    val,
+                                                                                                                    @mutable ws.cc_path
+                                                                                                                );
+                                                                                                            },
+                                                                                                            false ->
+                                                                                                                match slice_eq(key, "--target") {
+                                                                                                                    true -> {
+                                                                                                                        ws.target_len = copy_target(
+                                                                                                                            val,
+                                                                                                                            @mutable ws.target_name
+                                                                                                                        );
+                                                                                                                        match slice_eq(val, "windows_x86_64")
+                                                                                                                                || slice_eq(
+                                                                                                                                val,
+                                                                                                                                "windows_arm64"
+                                                                                                                            ) {
+                                                                                                                            true -> {
+                                                                                                                                ws.host_os = OS_WINDOWS;
+                                                                                                                            },
+                                                                                                                            false ->
+                                                                                                                                match slice_eq(
+                                                                                                                                        val,
+                                                                                                                                        "macos_arm64"
+                                                                                                                                    ) || slice_eq(
+                                                                                                                                        val,
+                                                                                                                                        "macos_x86_64"
+                                                                                                                                    ) {
+                                                                                                                                    true -> {
+                                                                                                                                        ws.host_os = OS_DARWIN;
+                                                                                                                                    },
+                                                                                                                                    false -> {
+                                                                                                                                        ws.host_os = OS_LINUX;
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                        };
+                                                                                                                        ws.is_arm64 = slice_eq(
+                                                                                                                            val,
+                                                                                                                            "macos_arm64"
+                                                                                                                        ) || slice_eq(val, "linux_arm64")
+                                                                                                                            || slice_eq(val, "windows_arm64");
+                                                                                                                    },
+                                                                                                                    false -> {}
+                                                                                                                }
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        };
+                                                                        walk(ws, idx + 2)
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> {}
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let size: u64 = size_of::<PrepWorkspace>();
+    let capacity: u64 = |vm|::page_round_up_4k(size);
+    transition capacity == 0 || capacity < size {
+        true -> |proc_exit|::ProcessExit::exit_process(1),
+        false -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> |proc_exit|::ProcessExit::exit_process(1),
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run_mod|::Run<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace> in |run_mod|::Run::Live<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace> = |run_mod|::Run::initialize_zeroed::<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace>(move extent);
+                    let slots: @mutable [PrepWorkspace] = |run_mod|::Run::as_mut_slice::<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace>(@mutable storage);
+                    let exit_code: i32 = match slots.length > 0 {
+                        true -> {
+                            match parse_cli(@mutable slots[0]) {
+                                true -> blocks? execute_prepare(@mutable slots[0]),
+                                false -> {
+                                    |stderr|::ErrorConsole::write_line("usage: spec_fixture_prepare --fixture <dir> --output <dir> --stem <stem> --define <macro> [--target <target>] [--cc <compiler>] [--controls] [--darwin-stat]");
+                                    2
+                                }
+                            }
+                        },
+                        false -> 1
+                    };
+                    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    |proc_exit|::ProcessExit::exit_process(exit_code);
+                }
+            }
+        }
+    }
+}
