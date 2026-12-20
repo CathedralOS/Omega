@@ -3,10 +3,10 @@
 // validates the bytes here before calling source_syntax::parse_text.
 //
 // Directory map:
-// - root: UTF-8 validation (`utf8.omg`), keywords (`keywords.omg`), lexer
-//   (`lexer.omg`), requires-clause extraction (`requires.omg`)
+// - root: command-facing operations and requires-clause extraction (`requires.omg`)
 // - `format/`: source formatter (`format/format.omg`)
-// - `lexer-literals/`: identifier/number/quoted-byte literal scanning (`lexer_literals.omg`)
+// - `lexer-literals/`: UTF-8 validation, keywords, token windows (`lexer.omg`)
+//   and shared literal scanning (`lexer_literals.omg`)
 // - `rewrite/`: source rewrite rules, planning, and transactions (`rewrite.omg`)
 // - `complexity/`: symbolic work estimation and reports (`complexity.omg`)
 // - `analysis/`: advisory layout, access, and allocation analyses (`analysis.omg`)

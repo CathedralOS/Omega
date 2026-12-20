@@ -1,48 +1,16 @@
+// Bounded lexer for omega_source::source_lex_slice and source_lex_slice_small.
+// Both take source bytes and fill a caller-owned token window. Slot zero
+// stays empty. Successful scans expose source offsets in slots 1..=count.
+//
+// The compiler ingest cursor also imports the token kinds defined here.
+// Both paths use numbers.omg and quoted_bytes.omg for literal rules.
+// The public window tests live in ../lexer_test.omg.
+
 use numbers.omg;
+use quoted_bytes.omg as quoted;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use keywords.omg as keywords_mod;
 use {omega_source_text}/float_literal.omg as float_lit;
-/*
-Mechanism (Notes Last Updated: 2026-11-28)
-
-This file is the anchor for MARK III Layer 1: a single-pass, fixed-ASCII byte
-scanner that turns a contiguous source slice (`@[u8]`) into a flat array of
-24-byte `Token` records inside a caller-owned `TokenStream` (living in
-`ScratchArena`).
-
-Every token stores only `(kind, start, len)` pointing directly into the
-caller's `src` bytes â€” we never allocate or copy identifier or string text.
-Both Pass 1 (header scanning) and Pass 2 (per-machine body parsing) reuse the
-exact same `TokenStream` by calling `reset_tokens`, which resets `count = 0`
-in place without freeing or zeroing the backing array.
-
-// :SentinelSlotZero
-We reserve slot 0 of `TokenStream.tokens` as an all-zero ZII sentinel
-(`TOK_EOF`). Real tokens occupy `1 ..= count`, so index `0` always means
-"none / end of stream" without an `Option` wrapper.
-*/
-
-/*
-Scope Boundary
-
-This lexer intentionally classifies bytes by fixed ASCII rules and never
-queries the host OS for Unicode properties. It scans keywords, identifiers,
-integer literals (with optional alphanumeric suffixes like `u32`), double-quoted
-strings, line comments (`//`), nested block comments (`/* ... */`), and Omega's
-punctuation and multi-character operators.
-
-It does NOT decode escape sequences into a separate byte buffer, validate
-UTF-8 inside string literals, or evaluate numeric values â€” those belong to
-Pass 2 lowering. Any illegal byte, unterminated string, unterminated block
-comment, or capacity overflow fails closed (`ok = false`, exact `err_pos`).
-*/
-
-/*
-Provenance
-
-Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
-Positive and negative twin tests live in `source/mark3/main.omg`.
-*/
 
 // --- Token stream capacity ---
 
@@ -183,7 +151,7 @@ public const ERR_RETIRED_REAL: u16 = 6;
 
 public data TokenStream {
     // Caller-read output (valid only when ok == true):
-    tokens: [Token; 4096]; // :SentinelSlotZero â€” slot 0 is TOK_EOF; live tokens are 1..=count.
+    tokens: [Token; 4096]; // Slot zero holds TOK_EOF.
     count: u64; // Always <= 4095; reset to 0 between files/machines.
 
     // Status & diagnostics:
@@ -335,24 +303,6 @@ const SPLAT_BSLASH: [u8; 16] = [
     92u8,
     92u8
 ];
-const SPLAT_ZERO: [u8; 16] = [
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8
-];
 const SPLAT_CASE_BIT: [u8; 16] = [
     32u8,
     32u8,
@@ -472,12 +422,6 @@ machine is_digit(
     byte: u8
 ) -> bool {
     byte >= 48 && byte <= 57
-}
-
-machine is_hex_digit(
-    byte: u8
-) -> bool {
-    is_digit(byte) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
 }
 
 public const INT_SUF_NONE: u8 = 0;
@@ -1432,11 +1376,15 @@ machine scan(
         }
     }
 
-    machine ws_simd_stops(
+    // Both whitespace and quoted strings check CR and LF. The two other
+    // bytes to match are space/tab or quote/backslash.
+    machine line_break_or_pair_mask(
         source: @[u8],
-        byte_index: u64
+        byte_index: u64,
+        first: @[u8; 16],
+        second: @[u8; 16]
     ) -> u32
-        requires byte_index < 1000000000, byte_index + 16 <= source.length {
+        requires byte_index <= source.length, source.length - byte_index >= 16 {
         let window: @[u8] = @source[byte_index..byte_index + 16];
         let chunk_vec: [u8; 16] = [
             window[0],
@@ -1456,27 +1404,42 @@ machine scan(
             window[14],
             window[15]
         ];
-        mutable eq_sp: [u8; 16];
-        mutable eq_nl: [u8; 16];
-        mutable eq_tb: [u8; 16];
-        mutable eq_cr: [u8; 16];
-        mutable space_or_nl: [u8; 16];
-        mutable tab_or_cr: [u8; 16];
-        mutable is_ws: [u8; 16];
-        mutable mask_buf: [u32; 1];
-        let space_vec: [u8; 16] = SPLAT_SPACE;
-        vpcmpeqb(@write eq_sp, @chunk_vec, @space_vec);
-        let nl_vec: [u8; 16] = SPLAT_NL;
-        vpcmpeqb(@write eq_nl, @chunk_vec, @nl_vec);
-        vpor(@write space_or_nl, @eq_sp, @eq_nl);
-        let tab_vec: [u8; 16] = SPLAT_TAB;
-        vpcmpeqb(@write eq_tb, @chunk_vec, @tab_vec);
-        let cr_vec: [u8; 16] = SPLAT_CR;
-        vpcmpeqb(@write eq_cr, @chunk_vec, @cr_vec);
-        vpor(@write tab_or_cr, @eq_tb, @eq_cr);
-        vpor(@write is_ws, @space_or_nl, @tab_or_cr);
-        vpmovmskb(@write mask_buf, @is_ws);
-        mask_buf[0] ^ 65535u32
+        let newline: [u8; 16] = SPLAT_NL;
+        let carriage_return: [u8; 16] = SPLAT_CR;
+        mutable matches_first: [u8; 16];
+        mutable matches_second: [u8; 16];
+        mutable matches_newline: [u8; 16];
+        mutable matches_return: [u8; 16];
+        mutable matches_pair: [u8; 16];
+        mutable matches_break: [u8; 16];
+        mutable matches_any: [u8; 16];
+        mutable mask: [u32; 1];
+        vpcmpeqb(@write matches_first, @chunk_vec, first);
+        vpcmpeqb(@write matches_second, @chunk_vec, second);
+        vpcmpeqb(@write matches_newline, @chunk_vec, @newline);
+        vpcmpeqb(@write matches_return, @chunk_vec, @carriage_return);
+        vpor(@write matches_pair, @matches_first, @matches_second);
+        vpor(@write matches_break, @matches_newline, @matches_return);
+        vpor(@write matches_any, @matches_pair, @matches_break);
+        vpmovmskb(@write mask, @matches_any);
+        mask[0]
+    }
+
+    // The low 16 bits each select one byte. A mask outside the current
+    // window leaves the cursor at its first byte.
+    machine first_matching_position(
+        cursor: u64,
+        window_end: u64,
+        mask: u32
+    ) -> u64
+        requires cursor <= window_end, window_end - cursor >= 16, mask != 0
+        ensures result >= cursor && result <= window_end {
+        let lane: u64 = |int_ops|::trailing_zeros_u32(mask) as u64;
+        let position: u64 = cursor +| lane;
+        transition lane < 16 && position >= cursor && position < window_end {
+            true -> position,
+            false -> cursor
+        }
     }
 
     machine ws_loop(
@@ -1487,18 +1450,12 @@ machine scan(
         ensures result >= byte_index && result <= source.length
         terminates by source.length - byte_index {
         transition {
-            byte_index < 1000000000 && byte_index + 16 <= source.length -> {
-                let stops: u32 = ws_simd_stops(source, byte_index);
+            source.length - byte_index >= 16 -> {
+                let space: [u8; 16] = SPLAT_SPACE;
+                let tab: [u8; 16] = SPLAT_TAB;
+                let stops: u32 = line_break_or_pair_mask(source, byte_index, @space, @tab) ^ 65535u32;
                 transition stops != 0u32 {
-                    true -> {
-                        let stop_offset: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
-                        transition stop_offset < 16 && byte_index + stop_offset <= source.length {
-                            true -> {
-                                byte_index + stop_offset
-                            },
-                            _ -> byte_index
-                        }
-                    },
+                    true -> first_matching_position(byte_index, source.length, stops),
                     _ -> ws_loop(source, byte_index + 16)
                 }
             },
@@ -1671,140 +1628,57 @@ machine scan(
 
     // --- String literals ---
 
-    machine str_simd_mask(
+    machine skip_quoted_chunks(
         source: @[u8],
-        byte_index: u64
-    ) -> u32
-        requires byte_index < 1000000000, byte_index + 16 <= source.length {
-        let window: @[u8] = @source[byte_index..byte_index + 16];
-        let chunk_vec: [u8; 16] = [
-            window[0],
-            window[1],
-            window[2],
-            window[3],
-            window[4],
-            window[5],
-            window[6],
-            window[7],
-            window[8],
-            window[9],
-            window[10],
-            window[11],
-            window[12],
-            window[13],
-            window[14],
-            window[15]
-        ];
-        let quote_vec: [u8; 16] = SPLAT_QUOTE;
-        let bslash_vec: [u8; 16] = SPLAT_BSLASH;
-        let nl_vec: [u8; 16] = SPLAT_NL;
-        let nul_vec: [u8; 16] = SPLAT_ZERO;
-        mutable eq_q: [u8; 16];
-        mutable eq_bs: [u8; 16];
-        mutable eq_nl: [u8; 16];
-        mutable eq_nul: [u8; 16];
-        mutable quote_mask: [u32; 1];
-        mutable bslash_mask: [u32; 1];
-        mutable nl_mask: [u32; 1];
-        mutable nul_mask: [u32; 1];
-        vpcmpeqb(@write eq_q, @chunk_vec, @quote_vec);
-        vpcmpeqb(@write eq_bs, @chunk_vec, @bslash_vec);
-        vpcmpeqb(@write eq_nl, @chunk_vec, @nl_vec);
-        vpcmpeqb(@write eq_nul, @chunk_vec, @nul_vec);
-        vpmovmskb(@write quote_mask, @eq_q);
-        vpmovmskb(@write bslash_mask, @eq_bs);
-        vpmovmskb(@write nl_mask, @eq_nl);
-        vpmovmskb(@write nul_mask, @eq_nul);
-        quote_mask[0] | bslash_mask[0] | nl_mask[0] | nul_mask[0]
-    }
-
-    machine str_simd_find_special(
-        source: @[u8],
-        byte_index: u64
+        cursor: u64
     ) -> u64
-        requires byte_index <= source.length
-        ensures result >= byte_index && result <= source.length
-        terminates by source.length - byte_index {
-        transition byte_index < 1000000000 && byte_index + 16 <= source.length {
-            true -> {
-                let mask: u32 = str_simd_mask(source, byte_index);
-                transition mask != 0u32 {
-                    true -> {
-                        let stop_offset: u64 = ((|int_ops|::trailing_zeros_u32(mask)) as u64) & 15;
-                        transition stop_offset < 16 && byte_index + stop_offset <= source.length {
-                            true -> {
-                                byte_index + stop_offset
-                            },
-                            _ -> byte_index
-                        }
-                    },
-                    _ -> str_simd_find_special(source, byte_index + 16)
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        terminates by source.length - cursor {
+        transition source.length - cursor < 16 {
+            true -> cursor,
+            false -> {
+                let quote: [u8; 16] = SPLAT_QUOTE;
+                let backslash: [u8; 16] = SPLAT_BSLASH;
+                let stops: u32 = line_break_or_pair_mask(source, cursor, @quote, @backslash);
+                transition stops == 0 {
+                    true -> skip_quoted_chunks(source, cursor + 16),
+                    false -> first_matching_position(cursor, source.length, stops)
                 }
-            },
-            _ -> byte_index
+            }
         }
     }
 
     machine scan_string(
         source: @[u8],
         start: u64,
-        byte_index: u64
+        cursor: u64
     ) -> LexStep
-        requires start <= byte_index, byte_index <= source.length
-        terminates by source.length - byte_index {
-        let special_pos: u64 = str_simd_find_special(source, byte_index);
-        transition special_pos >= byte_index && special_pos < source.length {
-            true -> {
-                let byte: u8 = source[special_pos];
-                transition {
-                    byte == 34 -> emit_step(start, special_pos + 1, TOK_STRING),
-                    byte == 92 -> {
-                        let esc_pos: u64 = special_pos + 1;
-                        transition esc_pos < source.length {
-                            true -> {
-                                let escape_byte: u8 = source[esc_pos];
-                                transition {
-                                    escape_byte == 34 || escape_byte == 92 || escape_byte == 110 || escape_byte == 114 || escape_byte == 116 || escape_byte == 48 -> {
-                                        let next_idx: u64 = esc_pos + 1;
-                                        transition next_idx <= source.length && source.length - next_idx < source.length - byte_index {
-                                            true -> scan_string(source, start, next_idx),
-                                            _ -> fail_step(start)
-                                        }
-                                    },
-                                    escape_byte == 120 -> {
-                                        transition esc_pos + 1 < source.length && esc_pos + 2 < source.length {
-                                            true -> {
-                                                transition is_hex_digit(source[esc_pos + 1]) && is_hex_digit(source[esc_pos + 2]) {
-                                                    true -> {
-                                                        let next_idx: u64 = esc_pos + 3;
-                                                        transition next_idx <= source.length && source.length - next_idx < source.length - byte_index {
-                                                            true -> scan_string(source, start, next_idx),
-                                                            _ -> fail_step(start)
-                                                        }
-                                                    },
-                                                    _ -> fail_step(esc_pos)
-                                                }
-                                            },
-                                            _ -> fail_step(esc_pos)
-                                        }
-                                    },
-                                    _ -> fail_step(esc_pos)
-                                }
-                            },
-                            _ -> fail_step(start)
+        requires start <= cursor, cursor <= source.length
+        terminates by source.length - cursor {
+        let position: u64 = skip_quoted_chunks(source, cursor);
+        transition {
+            position == source.length -> LexStep { status: STEP_FAIL, kind: 0, start: start, end: position },
+            source[position] == 34 -> emit_step(start, position + 1, TOK_STRING),
+            source[position] == 10 || source[position] == 13 -> LexStep {
+                    status: STEP_FAIL,
+                    kind: 0,
+                    start: position,
+                    end: position + 1
+                },
+            source[position] == 92 -> {
+                let escape: |quoted|::QuotedEscape = |quoted|::read_escape(source, start, position);
+                transition escape.status == |quoted|::QUOTED_OK && escape.after > position && escape.after <= source.length {
+                    true -> scan_string(source, start, escape.after),
+                    false -> LexStep {
+                            status: STEP_FAIL,
+                            kind: 0,
+                            start: escape.start,
+                            end: escape.after
                         }
-                    },
-                    byte == 10 || byte == 0 -> fail_step(special_pos),
-                    _ -> {
-                        let next_idx: u64 = special_pos + 1;
-                        transition next_idx <= source.length && source.length - next_idx < source.length - byte_index {
-                            true -> scan_string(source, start, next_idx),
-                            _ -> fail_step(start)
-                        }
-                    }
                 }
             },
-            _ -> fail_step(start)
+            _ -> scan_string(source, start, position + 1)
         }
     }
 

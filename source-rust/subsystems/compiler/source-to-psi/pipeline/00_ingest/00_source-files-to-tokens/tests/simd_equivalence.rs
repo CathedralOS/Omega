@@ -417,6 +417,38 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
 }
 
 #[test]
+fn quoted_bytes_preserve_nul_and_refuse_raw_line_breaks_at_their_byte() {
+    let mut token_scratch = TokenScratch::default();
+    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut offset_scratch = SimdCompactOffsetsScratch::default();
+    for position in [1usize, 15, 16, 17, 63, 64, 65] {
+        let prefix = "a".repeat(position - 1);
+        let source = format!("\"{prefix}\0\\r\\x00abcdefghijklmnop\"");
+        let stream = lex_unit_reusing(&source, &mut token_scratch).unwrap();
+        let expected = format!("{prefix}\0\r\0abcdefghijklmnop");
+        assert_eq!(stream.literal_slice(0), Some(expected.as_bytes()));
+        let indexed = index_unit_bitmask_reusing(&source, &mut bitmask_scratch).unwrap();
+        assert_bitmask_matches_scalar(&indexed, &stream, &source);
+        let offsets = lex_unit_simd_compact_offsets_reusing(&source, &mut offset_scratch).unwrap();
+        assert_simd_compact_matches_scalar(&offsets, &stream, &source);
+
+        for newline in ['\r', '\n'] {
+            let source = format!("\"{prefix}{newline}abcdefghijklmnop\"");
+            let error = lex_unit_reusing(&source, &mut token_scratch).unwrap_err();
+            assert_eq!((error.span.start, error.span.end), (position, position + 1));
+            assert_eq!(
+                index_unit_bitmask_reusing(&source, &mut bitmask_scratch).unwrap_err(),
+                error
+            );
+            assert_eq!(
+                lex_unit_simd_compact_offsets_reusing(&source, &mut offset_scratch).unwrap_err(),
+                error
+            );
+        }
+    }
+}
+
+#[test]
 fn quoted_escape_refusals_agree_across_chunk_boundaries() {
     use diagnostics::LexRefusalKind::{
         InvalidHexEscapeDigit, UnsupportedEscapeSequence, UnterminatedHexEscape,
