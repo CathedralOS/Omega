@@ -374,7 +374,7 @@ machine collect(
                                 is_first: entry.first,
                                 entry_kind: entry.kind,
                                 atom_id: sym - 1,
-                                ..
+                                is_policy: false
                             };
                             collect(source, tables, resolved, carrier, expression.value, base, typed, sites, remaining - 1)
                         }
