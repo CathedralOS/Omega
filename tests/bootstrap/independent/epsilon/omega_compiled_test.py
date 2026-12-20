@@ -30,6 +30,19 @@ def identity(data):
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
+def check_refusal(label, observation):
+    # Epsilon wraps the exit status in five bytes. Unassigned compiler
+    # diagnostics have no wire code and must leave the output empty.
+    assert observation[:5] in (b"\x00\x01\x00\x00\x00", b"\x00\x02\x00\x00\x00"), label
+    frame = observation[5:]
+    if label.startswith("refuse-local-build-"):
+        assert frame, label
+    if frame:
+        assert frame[:8] == b"\xffOCOUT\x01\x00", (label, frame[:40].hex())
+        assert frame[8] == observation[1], label
+        assert len(frame) == (48 if frame[9] == 4 else 40), label
+
+
 def run(work, vm, producer, realize, seconds):
     work = Path(work) / "compiled-omega"
     work.mkdir(parents=True, exist_ok=True)
@@ -123,9 +136,7 @@ def run(work, vm, producer, realize, seconds):
             vm.stamp(tape_path, prog_path)
             assert vm.execute(prog_path, timeout=seconds) == (expected_guest_exit, b""), label
         else:
-            assert obs[5:13] == b"\xffOCOUT\x01\x00", (label, obs[:45].hex())
-            assert obs[0] == 0 and int.from_bytes(obs[1:5], "little") == obs[13] in (1, 2), label
-            assert len(obs) == (53 if obs[14] == 4 else 45), label
+            check_refusal(label, obs)
         control_reports.append({"name": label, "elapsed_seconds": round(dt_ctrl, 4),
                                 "output": identity(obs)})
 
