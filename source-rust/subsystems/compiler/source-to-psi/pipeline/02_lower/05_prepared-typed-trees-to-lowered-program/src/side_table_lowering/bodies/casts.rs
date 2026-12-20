@@ -1157,15 +1157,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let desired_scalar = target_type.and_then(ValueType::scalar).or_else(|| {
                     let domain = selected?;
                     let ty = self.context.type_reference_type(domain.target_type)?;
-                    if ty == TypeId::BOOL {
-                        Some(ScalarType::Boolean)
-                    } else if ty == TypeId::F32 {
-                        Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32))
-                    } else if ty == TypeId::F64 {
-                        Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64))
-                    } else {
-                        self.context.integer_type(ty).map(ScalarType::Integer)
-                    }
+                    self.context.domain_scalar(ty)
                 });
                 if let Some(target_scalar) = desired_scalar
                     && operand.result.and_then(ValueType::scalar) != Some(target_scalar)

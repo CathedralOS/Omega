@@ -11,6 +11,8 @@ use publish_canonical_psiart.omg as canonical_stage07;
 use cleanup.omg;
 use production/build_requests.omg as requests;
 use production/storage_types.omg;
+use production/publication/block_state.omg;
+use production/publication/scalar_operations.omg;
 use production/root_bindings.omg as roots;
 use production/provider_options.omg as options;
 use production/provider_bindings.omg as providers;
@@ -596,15 +598,22 @@ machine check_destination(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_sized_booleans_do_not_publish_as_plain_truth()
+public machine test_boolean_scalar_publication_preserves_exact_byte_width()
     satisfies PublishCanonicalPsiartTests::scalar_views
     crashes? Trap {
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     |typed_table|::init_typed_side_table(@mutable typed);
     require_ok(|scalar_body|::is_boolean(|storage_types|::scalar_type_for_type_id(@typed, |typed_table|::TYPE_BOOL)));
+    let byte: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 8);
+    require_ok(byte != |typed_table|::TYPE_BOOL && byte != |typed_table|::TYPE_NONE);
+    require_ok(|scalar_body|::is_boolean(|storage_types|::scalar_type_for_type_id(@typed, byte)));
+    require_ok(|storage_types|::scalar_referent(@typed, byte));
+    require_ok(|storage_types|::scalar_field(@typed, byte));
     refuse(@mutable typed, 1);
-    refuse(@mutable typed, 8);
+    refuse(@mutable typed, 7);
+    refuse(@mutable typed, 9);
     refuse(@mutable typed, 24);
+    refuse(@mutable typed, 4294967304u64);
     refuse(@mutable typed, 18446744073709551615u64);
 
     machine refuse(
@@ -616,7 +625,35 @@ public machine test_sized_booleans_do_not_publish_as_plain_truth()
         require_ok(id != |typed_table|::TYPE_NONE);
         let scalar: |scalar_body|::ScalarType = |storage_types|::scalar_type_for_type_id(table, id);
         require_ok(scalar.tag == |scalar_body|::unknown_type().tag);
+        require_ok(!|storage_types|::scalar_referent(table, id));
+        require_ok(!|storage_types|::scalar_field(table, id));
     }
+}
+
+public machine test_logical_edges_require_a_supported_boolean_width()
+    satisfies PublishCanonicalPsiartTests::scalar_views
+    crashes? Trap {
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    |typed_table|::init_typed_side_table(@mutable typed);
+    mutable workspace: |canonical_stage07|::CanonicalPsiPublishWorkspace;
+    workspace.val_remap[0] = 1;
+    workspace.val_remap[1] = 2;
+    workspace.val_types[0] = |scalar_body|::boolean_type();
+    workspace.val_types[1] = |scalar_body|::boolean_type();
+    let state: |block_state|::MachineBlockState = |block_state|::MachineBlockState { next_value_id: 3, next_edge_id: 1, .. };
+    mutable op: |lowered_ir|::LoweredInst = |lowered_ir|::LoweredInst { op: |lowered_ir|::OP_LOG_AND, arg_a: 1, arg_b: 2, .. };
+
+    op.type_id = |typed_table|::intern_boolean(@mutable typed.pool, 4294967304u64);
+    let failed: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(@typed, op, 2, state, @mutable workspace);
+    require_ok(failed.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+    require_ok(workspace.input.blocks.count == 0 && workspace.input.arg_count == 0 && workspace.val_remap[2] == 0);
+
+    op.type_id = |typed_table|::intern_boolean(@mutable typed.pool, 8);
+    let next: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(@typed, op, 2, state, @mutable workspace);
+    require_ok(next.error_code == |canonical_stage07|::CANONICAL_PUB_OK);
+    require_ok(workspace.input.blocks.count == 1 && workspace.input.arg_count == 2);
+    require_ok(workspace.input.args[0] == 2 && workspace.input.args[1] == 1);
+    require_ok(workspace.val_remap[2] == 3 && |scalar_body|::is_boolean(workspace.val_types[2]));
 }
 
 public machine test_scalar_call_carriers_survive_signatures_and_edges()

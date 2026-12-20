@@ -1,0 +1,26 @@
+// Expected exit: 0
+machine copy_flag(
+    value: bool < 8 >
+) -> bool8 {
+    value
+}
+
+machine main()
+    crashes? Trap {
+    let byte: u8 = 128u8;
+    let flag: @bool8 = @byte as @bool8;
+    let observed: bool8 = copy_flag($flag);
+    let encoded: @u8 = @observed as @u8;
+    transition observed && byte == 128u8 && $encoded == 1u8 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
+}

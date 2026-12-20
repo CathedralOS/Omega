@@ -1,7 +1,7 @@
-domain bool::FalseOnly requires self == false;
+domain bool8::FalseOnly requires self == false;
 
 machine main() {
     let byte: u8 = 2u8;
-    let flag: @bool = @byte as @bool;
-    let seen: bool in FalseOnly = $flag as + FalseOnly;
+    let flag: @bool8 = @byte as @bool8;
+    let seen: bool8 in FalseOnly = $flag as + FalseOnly;
 }

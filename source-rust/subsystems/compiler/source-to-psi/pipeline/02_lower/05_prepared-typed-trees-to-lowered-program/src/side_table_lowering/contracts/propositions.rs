@@ -2265,12 +2265,12 @@ pub(in super::super) fn scalar_type_from_type_id(
     type_id: TypeId,
 ) -> Option<ScalarType> {
     match type_id {
-        TypeId::BOOL => Some(ScalarType::Boolean),
         TypeId::F32 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)),
         TypeId::F64 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
         _ => {
             let row = context.typed.type_pool.row(type_id)?;
             match row.kind {
+                typed_trees::side_table::TypeKind::Bool => context.boolean_scalar(type_id),
                 typed_trees::side_table::TypeKind::Int => {
                     context.integer_type(type_id).map(ScalarType::Integer)
                 }

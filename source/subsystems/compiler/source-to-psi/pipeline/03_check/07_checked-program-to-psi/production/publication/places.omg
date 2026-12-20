@@ -47,7 +47,8 @@ machine emit_projection(
     let valid: bool = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], target_slot, @mutable path);
     let root: u64 = path.root;
     transition {
-        membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || inst.type_id != |typed_table|::TYPE_BOOL) -> invalid,
+        membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || !|scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, inst.type_id))) ->
+            invalid,
         !valid || (!membership && path.count == 0) || root >= program.insts.length || root >= workspace.value_places.length -> invalid,
         _ -> {
             let place: u64 = |projection|::projected_root(@workspace.input, workspace.value_places[root], @mutable path);
@@ -125,7 +126,7 @@ machine emit_projection(
                         membership -> |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
                         write && bytes -> |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN,
                         write -> |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
-                        inst.type_id == |typed_table|::TYPE_BOOL -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
+                        |scalar_body|::is_boolean(scalar) -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
                         _ -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
                     };
                     workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {

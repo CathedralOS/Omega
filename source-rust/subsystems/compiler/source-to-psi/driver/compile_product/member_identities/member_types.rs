@@ -932,7 +932,7 @@ impl Encoder<'_> {
                 ));
             }
             let primitive = match carrier {
-                TypeId::BOOL => Some("bool".to_owned()),
+                _ if row.kind == TypeKind::Bool => pool.scalar_name(carrier),
                 TypeId::ADDRESS => Some("address".to_owned()),
                 TypeId::F32 => Some("f32".to_owned()),
                 TypeId::F64 => Some("f64".to_owned()),

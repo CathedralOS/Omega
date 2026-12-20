@@ -1078,11 +1078,7 @@ impl<'a> SideTableContext<'a> {
                 let Some(inner_ty) = self.type_reference_type(arg_ref) else {
                     continue;
                 };
-                let scalar = if inner_ty == TypeId::BOOL {
-                    ScalarType::Boolean
-                } else if let Some(int_ty) = self.integer_type(inner_ty) {
-                    ScalarType::Integer(int_ty)
-                } else {
+                let Some(scalar) = self.integer_or_boolean_scalar(inner_ty) else {
                     continue;
                 };
                 let concrete_scalar_domain = (0..constraints.len()).all(|ordinal| {
@@ -1140,11 +1136,7 @@ impl<'a> SideTableContext<'a> {
             let Some(inner_ty) = self.type_reference_type(arg_ref) else {
                 continue;
             };
-            let scalar = if inner_ty == TypeId::BOOL {
-                ScalarType::Boolean
-            } else if let Some(int_ty) = self.integer_type(inner_ty) {
-                ScalarType::Integer(int_ty)
-            } else {
+            let Some(scalar) = self.integer_or_boolean_scalar(inner_ty) else {
                 continue;
             };
             let concrete_scalar_domain = (0..constraints.len()).all(|ordinal| {
@@ -1224,11 +1216,7 @@ impl<'a> SideTableContext<'a> {
             let Some(inner_ty) = self.type_reference_type(arg_ref) else {
                 continue;
             };
-            let scalar = if inner_ty == TypeId::BOOL {
-                ScalarType::Boolean
-            } else if let Some(int_ty) = self.integer_type(inner_ty) {
-                ScalarType::Integer(int_ty)
-            } else {
+            let Some(scalar) = self.integer_or_boolean_scalar(inner_ty) else {
                 continue;
             };
             let mut has_predicate = false;
@@ -2512,6 +2500,27 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(in super::super) fn boolean_scalar(&self, type_id: TypeId) -> Option<ScalarType> {
+        let row = self.typed.type_pool.row(type_id)?;
+        if row.is_truth_only_boolean() {
+            return Some(ScalarType::Boolean);
+        }
+        ScalarType::boolean_storage_type(row.boolean_width()?)
+    }
+
+    fn integer_or_boolean_scalar(&self, ty: TypeId) -> Option<ScalarType> {
+        self.boolean_scalar(ty)
+            .or_else(|| self.integer_type(ty).map(ScalarType::Integer))
+    }
+
+    pub(in super::super) fn domain_scalar(&self, ty: TypeId) -> Option<ScalarType> {
+        match ty {
+            TypeId::F32 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)),
+            TypeId::F64 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            _ => self.integer_or_boolean_scalar(ty),
+        }
+    }
+
     pub(in super::super) fn integer_type(&self, type_id: TypeId) -> Option<IntegerType> {
         let row = self.typed.type_pool.row(type_id)?;
         if row.kind != TypeKind::Int {
@@ -2863,14 +2872,16 @@ impl<'a> SideTableContext<'a> {
         };
         match row.kind {
             TypeKind::Unit | TypeKind::Never => Ok(None),
-            TypeKind::Bool if row.is_truth_only_boolean() => {
-                Ok(Some(ValueType::plain(ScalarType::Boolean)))
-            }
-            TypeKind::Bool => Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("scalar lowering does not yet preserve a Boolean storage width"),
-            )),
+            TypeKind::Bool => self
+                .boolean_scalar(type_id)
+                .map(|scalar| Some(ValueType::plain(scalar)))
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("unsupported Boolean storage width in scalar lowering"),
+                    )
+                }),
             TypeKind::Int => {
                 let scalar = self.integer_type(type_id).ok_or_else(|| {
                     let message = if row.data_second > u32::from(u16::MAX) {

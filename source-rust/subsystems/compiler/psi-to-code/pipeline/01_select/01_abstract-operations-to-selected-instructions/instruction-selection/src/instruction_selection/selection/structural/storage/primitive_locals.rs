@@ -527,6 +527,10 @@ fn read_from_fragments(
 }
 
 fn needs_storage_load_normalization(scalar: semantic_vocabulary::ClosedScalarType) -> bool {
+    // A Boolean load must not alias the raw byte, even for register fragments.
+    if scalar == semantic_vocabulary::ClosedScalarType::Boolean {
+        return true;
+    }
     // Signed sub-64-bit integers need sign-extension after an unsigned load, and
     // non-byte-aligned bit widths need masking to their exact semantic width.
     matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
@@ -541,6 +545,15 @@ pub(crate) fn normalize_storage_load(
     let scalar = definition.scalar_type;
     if !needs_storage_load_normalization(scalar) {
         return Ok(output);
+    }
+    if scalar == semantic_vocabulary::ClosedScalarType::Boolean {
+        return builder.emit_nonzero_boolean(
+            output,
+            definition,
+            crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
+                definition.value,
+            ),
+        );
     }
     let normalized = builder.register(
         definition.value,
@@ -788,4 +801,44 @@ pub(crate) fn global_descriptor_table(
         super::super::provenance(row),
     )?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::instruction_selection::selection::structural::access_lifecycles::tests::{
+        execute, targets, with_builder,
+    };
+    use legalized_operations::LegalizedValueDefinition;
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use semantic_vocabulary::{ClosedScalarType, ValueId};
+
+    #[test]
+    fn boolean_storage_loads_preserve_the_byte_and_materialize_truth() {
+        for target in targets() {
+            with_builder(target, |builder, _| {
+                let definition = LegalizedValueDefinition {
+                    value: ValueId::new(1).unwrap(),
+                    definition_site: ValueDefinitionSite::FunctionParameter(0),
+                    scalar_type: ClosedScalarType::Boolean,
+                };
+                let raw = builder
+                    .register(
+                        definition.value,
+                        definition.definition_site,
+                        definition.scalar_type,
+                    )
+                    .unwrap();
+                let truth = super::normalize_storage_load(builder, definition, raw).unwrap();
+                assert_ne!(raw, truth);
+                let mut registers = vec![0; builder.registers.len() + 1];
+                for bits in u8::MIN..=u8::MAX {
+                    registers[raw.0 as usize] = u64::from(bits);
+                    registers[truth.0 as usize] = u64::MAX;
+                    execute(&builder.instructions, &mut registers, &mut []);
+                    assert_eq!(registers[truth.0 as usize], u64::from(bits != 0));
+                    assert_eq!(registers[raw.0 as usize], u64::from(bits));
+                }
+            });
+        }
+    }
 }

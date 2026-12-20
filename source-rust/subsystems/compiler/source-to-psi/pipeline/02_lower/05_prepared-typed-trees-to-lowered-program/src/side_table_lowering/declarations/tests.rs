@@ -1335,8 +1335,8 @@ fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
     let dense = syntax.dense_index();
     let resolved = ResolvedSideTable::from_dense_index(&dense);
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
-    let flags =
-        [1, 8, 24, u64::MAX].map(|width| (width, typed.type_pool.intern_boolean(width).unwrap()));
+    let flags = [1, 7, 8, 9, 24, (1 << 32) + 8, u64::MAX]
+        .map(|width| (width, typed.type_pool.intern_boolean(width).unwrap()));
     let prepared = PreparedSideTable::new();
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     let machine = MachineId::new(1).unwrap();
@@ -1352,6 +1352,16 @@ fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
             context.nominal_index_label(&index),
             Some(format!("bool{width}"))
         );
-        assert!(context.lower_type(machine, flag, &[]).is_err());
+        let lowered = context.lower_type(machine, flag, &[]);
+        if width == 8 {
+            let scalar = lowered.unwrap().unwrap().scalar().unwrap();
+            assert_eq!(scalar, semantic_vocabulary::ScalarType::Boolean);
+            assert_eq!(
+                terminal_semantics::reference_storage_byte_width(scalar),
+                Some(1)
+            );
+        } else {
+            assert!(lowered.is_err(), "silently narrowed bool{width}");
+        }
     }
 }

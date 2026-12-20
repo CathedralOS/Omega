@@ -356,6 +356,7 @@ machine map_scalar_op_kind(
 }
 
 machine emit_logical(
+    typed: @|typed_table|::TypedSyntaxSideTable,
     instruction: |lowered_ir|::LoweredInst,
     slot: u64,
     state: |block_state|::MachineBlockState,
@@ -369,7 +370,7 @@ machine emit_logical(
     let param: u64 = workspace.input.blocks.param_count;
     let arg: u64 = workspace.input.arg_count;
     transition {
-        instruction.type_id != |typed_table|::TYPE_BOOL || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
+        !|scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, instruction.type_id)) || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         block >= |scalar_body|::MAX_BLOCKS - 1 || param >= workspace.input.blocks.params.length || arg >= |canonical_publish|::CANONICAL_MAX_ARGS - 1 || slot >= workspace.val_remap.length || slot >= workspace.val_types.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),

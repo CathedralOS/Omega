@@ -521,14 +521,8 @@ impl<'a> SideTableContext<'a> {
                                 == Some(row.data_first)
                     }) || (row.data_first == symbol
                         && (row.data_second as usize) < domain_type_parameters.len())
-                } else if ty == TypeId::BOOL {
-                    scalar == ScalarType::Boolean
-                } else if ty == TypeId::F32 {
-                    scalar == ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)
-                } else if ty == TypeId::F64 {
-                    scalar == ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)
                 } else {
-                    self.integer_type(ty).map(ScalarType::Integer) == Some(scalar)
+                    self.domain_scalar(ty) == Some(scalar)
                 }
             })
     }

@@ -2318,6 +2318,21 @@ impl Inventory<'_> {
             } => {
                 use application_identity::type_identity::vocabulary::{Label, NameForm};
                 use syntax_trees::item::{Item, TypeParameterKind};
+                // A closed bool<N> has the same scalar identity as boolN.
+                // Its width is already checked, with no nominal owner to resolve.
+                if syntax
+                    .type_reference_type(reference)
+                    .and_then(|ty| syntax.typed.type_pool.row(ty))
+                    .and_then(|row| row.boolean_width())
+                    .is_some()
+                {
+                    return declared_type(
+                        self.declarations,
+                        self.files,
+                        reference,
+                        regions.public_owner,
+                    );
+                }
                 if let Some(builtin_name) = self.declarations.builtin_generic_constructor(reference)
                 {
                     match builtin_name {

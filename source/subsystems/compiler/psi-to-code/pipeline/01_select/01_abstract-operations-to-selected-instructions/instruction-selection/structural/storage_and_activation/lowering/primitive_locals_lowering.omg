@@ -30,6 +30,8 @@ public data PrimLocalInstKind [copy] {
     case MaskLowBits;
     case CopyI64;
     case ExtendIntegerCarrier;
+    case CompareI64Zero;
+    case MaterializeBooleanNotEqual;
     case AddressOffset;
     case MaterializeI64;
     case BitwiseOrI64;
@@ -58,6 +60,8 @@ public data PrimLocalKeys [copy] {
     word_binary: u32;
     copy_i64: u32;
     extend_integer_word: u32;
+    compare_i64_zero: u32;
+    materialize_boolean: u32;
     address_offset: u32;
     materialize_i64: u32;
     global_descriptor_table: u32;
@@ -96,9 +100,15 @@ public data PrimLocalState [copy] {
     pending_len: u64;
 }
 
+public data PrimScalarKind [copy] {
+    case Other;
+    case Integer;
+    case Boolean;
+}
+
 public data PrimScalarDef [copy] {
     value_id: u64;
-    is_integer: bool;
+    kind: PrimScalarKind;
     bits: u16;
     is_signed: bool;
     shape_bytes: u32;
@@ -412,7 +422,47 @@ machine pl_find_fragment_loop(
 public machine needs_storage_load_normalization(
     def: PrimScalarDef
 ) -> bool {
-    def.is_integer && def.bits < 64u16 && (def.is_signed || (def.bits % 8u16) != 0u16)
+    match def.kind {
+        PrimScalarKind::Boolean -> true,
+        PrimScalarKind::Integer -> def.bits < 64u16 && (def.is_signed || (def.bits % 8u16) != 0u16),
+        PrimScalarKind::Other -> false
+    }
+}
+
+// Both direct and encoded reads leave the loaded byte intact. Compare
+// the extended byte with zero before it can escape as a Boolean value.
+machine emit_boolean_load(
+    st: @mutable PrimLocalState,
+    insts: @mutable [PrimLocalInst],
+    def: PrimScalarDef,
+    raw: u32
+) -> |als|::VregEmitResult {
+    let compare: u32 = st.keys.compare_i64_zero;
+    let materialize: u32 = st.keys.materialize_boolean;
+    transition {
+        def.bits != 8 || def.shape_bytes != 1 || compare == 0 || materialize == 0 -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0 },
+        insts.length -| st.inst_len < 2 || st.next_vreg == 4294967295u32 -> |als|::VregEmitResult { status: |als|::ST_ERR_CAPACITY, vreg: 0 },
+        _ -> {
+            let truth: u32 = pl_alloc_vreg(st);
+            let status: u8 = pl_push_inst(st, insts, PrimLocalInst { kind: PrimLocalInstKind::CompareI64Zero, constraint_key: compare, op0: raw,.. });
+            transition status == |als|::ST_OK {
+                false -> |als|::VregEmitResult { status: status, vreg: 0 },
+                true -> {
+                    let emitted: u8 = pl_push_inst(
+                        st,
+                        insts,
+                        PrimLocalInst {
+                            kind: PrimLocalInstKind::MaterializeBooleanNotEqual,
+                            constraint_key: materialize,
+                            op0: truth,
+                            ..
+                        }
+                    );
+                    |als|::VregEmitResult { status: emitted, vreg: truth }
+                }
+            }
+        }
+    }
 }
 
 public machine emit_normalize_storage_load(
@@ -421,9 +471,10 @@ public machine emit_normalize_storage_load(
     def: PrimScalarDef,
     output_vreg: u32
 ) -> |als|::VregEmitResult {
-    transition !needs_storage_load_normalization(def) {
-        true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: output_vreg },
-        false -> {
+    transition {
+        !needs_storage_load_normalization(def) -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: output_vreg },
+        def.kind in PrimScalarKind::Boolean -> emit_boolean_load(st, insts, def, output_vreg),
+        _ -> {
             let k_ext: u32 = st.keys.extend_integer_word;
             transition k_ext == 0u32 {
                 true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
@@ -1039,12 +1090,14 @@ machine emit_prim_read_with_pointer(
                         true -> {
                             transition spec.byte_offset != 0u32 {
                                 true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
-                                false -> emit_encoded_or_fragmented_read(st, insts, PrimLocalInstKind::EncodedScalarRead, spec.scalar_ref_address, 0u32)
+                                false ->
+                                    emit_encoded_or_fragmented_read(st, insts, spec.def, PrimLocalInstKind::EncodedScalarRead, spec.scalar_ref_address, 0u32)
                             }
                         },
                         false -> {
                             transition spec.has_storage_fragments {
-                                true -> emit_encoded_or_fragmented_read(st, insts, PrimLocalInstKind::FragmentedScalarRead, ptr_r.vreg, spec.byte_offset),
+                                true ->
+                                    emit_encoded_or_fragmented_read(st, insts, spec.def, PrimLocalInstKind::FragmentedScalarRead, ptr_r.vreg, spec.byte_offset),
                                 false -> emit_prim_read_canonical_or_encoded(st, insts, fps, spec, ptr_r.vreg)
                             }
                         }
@@ -1058,6 +1111,7 @@ machine emit_prim_read_with_pointer(
 machine emit_encoded_or_fragmented_read(
     st: @mutable PrimLocalState,
     insts: @mutable [PrimLocalInst],
+    def: PrimScalarDef,
     kind: PrimLocalInstKind,
     addr: u32,
     byte_offset: u32
@@ -1085,7 +1139,10 @@ machine emit_encoded_or_fragmented_read(
                     op2: 0u32
                 }
             );
-            |als|::VregEmitResult { status: s, vreg: out }
+            transition s == |als|::ST_OK && def.kind in PrimScalarKind::Boolean {
+                true -> emit_boolean_load(st, insts, def, out),
+                false -> |als|::VregEmitResult { status: s, vreg: out }
+            }
         }
     }
 }
@@ -1102,7 +1159,7 @@ machine emit_prim_read_canonical_or_encoded(
         false -> {
             let odd_width: bool = spec.codec_bytes == 3u32 || spec.codec_bytes == 5u32 || spec.codec_bytes == 6u32 || spec.codec_bytes == 7u32;
             transition !spec.codec_matches_canonical || odd_width {
-                true -> emit_encoded_or_fragmented_read(st, insts, PrimLocalInstKind::EncodedScalarRead, ptr, spec.byte_offset),
+                true -> emit_encoded_or_fragmented_read(st, insts, spec.def, PrimLocalInstKind::EncodedScalarRead, ptr, spec.byte_offset),
                 false -> {
                     let is_pow2: bool = spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32;
                     let use_indexed: bool = st.scaled_loads && spec.index_count >= 1u32 && spec.last_index_stride == spec.def.shape_bytes && is_pow2;

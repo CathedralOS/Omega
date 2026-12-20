@@ -751,6 +751,13 @@ Row fields are read in the order given. `u8`, `u16`, `u32`, `u64`, `u128`, and
 order. `string` is a `count` plus UTF-8 content bounded by the content-identity
 byte limit. Any tag value absent from a closed-sum table rejects.
 
+Scalar type tag 1 denotes truth in proofs. For storage and calls it implies
+exactly eight Boolean value bits, with no separate width field. Other widths
+cannot use this tag, even if their storage rounds up to one byte. A read
+tests the whole byte for nonzero. A Boolean assignment stores 0 or 1.
+The restriction on wire `bool` fields above applies to serialized flags
+and literals, independently of the bytes in program storage.
+
 | Field form | Encoding |
 | --- | --- |
 | optional identity | `u8`: 0 absent; 1 + `id` |

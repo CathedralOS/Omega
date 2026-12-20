@@ -612,7 +612,7 @@ machine view_scalar_bytes(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
     let bits: u16 = match scalar.tag == |places|::SCALAR_BOOLEAN {
-        true -> 1u16,
+        true -> |places|::BOOLEAN_STORAGE_BITS,
         false -> scalar.width_bits
     };
     transition bits == 0 || bits > 64 {

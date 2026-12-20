@@ -33,6 +33,14 @@ pub enum ScalarType {
 }
 
 impl ScalarType {
+    /// Boolean terms denote truth. The materialized Boolean scalar has
+    /// exactly eight value bits, implicit in the scalar tag.
+    pub const BOOLEAN_STORAGE_BITS: u16 = 8;
+
+    pub fn boolean_storage_type(width: u64) -> Option<Self> {
+        (width == u64::from(Self::BOOLEAN_STORAGE_BITS)).then_some(Self::Boolean)
+    }
+
     /// The scalar representation of a retained numeric operand or result.
     pub fn from_numeric_type(value: numerics::intrinsics::NumericType) -> Option<Self> {
         use numerics::intrinsics::NumericType;

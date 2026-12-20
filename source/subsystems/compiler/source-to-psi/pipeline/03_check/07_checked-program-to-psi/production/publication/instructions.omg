@@ -1025,7 +1025,7 @@ machine emit_block_ops(
                     }
                 },
                 |boolean_edges|::logical(opcode) -> {
-                    let next: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(instruction, inst_slot, state, workspace);
+                    let next: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(typed, instruction, inst_slot, state, workspace);
                     transition next.error_code == |publisher|::CANONICAL_PUB_OK {
                         false -> next,
                         true -> emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)

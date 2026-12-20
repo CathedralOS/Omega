@@ -93,8 +93,7 @@ public machine scalar_type_for_type_id(
             let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
             match {
                 kind == |typed_table|::TY_KIND_UNIT || kind == |typed_table|::TY_KIND_NEVER -> |scalar_body|::unit_result_type(),
-                // Only the seeded truth type above has a widthless scalar encoding.
-                kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::unknown_type(),
+                kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::boolean_storage_type(|typed_table|::boolean_width(@typed.pool, type_id)),
                 kind == |typed_table|::TY_KIND_UNTYPED_INT -> |scalar_body|::unsigned_type(64u16),
                 kind == |typed_table|::TY_KIND_FLOAT -> {
                     let raw_width: u32 = |typed_table|::type_data_a(@typed.pool, type_id);
@@ -153,7 +152,7 @@ public machine scalar_referent(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool {
-    ty == |typed_table|::TYPE_BOOL || fixed_integer(typed, ty)
+    |scalar_body|::is_boolean(scalar_type_for_type_id(typed, ty)) || fixed_integer(typed, ty)
 }
 
 public machine scalar_field(
