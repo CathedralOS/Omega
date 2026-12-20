@@ -35,29 +35,61 @@ machine Main::main(@mutable self) {
     self.run(self.console.remaining_input, "", "");
 }
 
-// This view retains request-relative offsets without copying the input.
-// Match the streaming Alpha reader's first excess byte on overflow.
-// Only a compiler deployment can supply an immutable core image. Its exact
-// copy follows the request in the source arena so both use ordinary spans.
-// The bare entry has no image and checks the entire input as a single frame.
+// Both the core and a bundled owner use a u32 length followed by
+// the BLAKE3 digest of the complete encoded bytes.
+machine Main::matches_digest(@mutable self, records: @[u8], start: i32) -> i32 {
+    transition true { true -> matches(0) }
+    machine matches(index: i32) {
+        transition index == 32 {
+            true -> 1
+            _ -> digest_byte(index)
+        }
+    }
+    machine digest_byte(index: i32) {
+        transition self.hasher.digest[index] == records[start + index] {
+            true -> matches(index + 1)
+            _ -> 0
+        }
+    }
+}
+
+// Only a deployment supplies a core record. The bare entry checks the
+// entire input. A deployed entry authenticates the private suffix before
+// reading any revision, name or file span from it.
 machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
-    let limit: i32 = omega_compiler_resource_limit(26);
-    let end: i32 = request.len - core.len;
-    transition end >= 0 {
-        true -> extent(end, limit)
+    transition core.len {
+        0 -> extent(request.len)
+        36 -> image(omega_request_u32(core, 0))
         _ -> internal()
     }
-    machine extent(size: i32, maximum: i32) {
+    machine image(length: i32) {
+        transition (length >= 68) && (length <= request.len) {
+            true -> authenticate(request.len - length)
+            _ -> internal()
+        }
+    }
+    machine authenticate(start: i32) {
+        self.hasher.init();
+        self.hasher.update_slice(request, start, request.len);
+        self.hasher.finalize();
+        transition self.matches_digest(core, 4) {
+            1 -> extent(start)
+            _ -> internal()
+        }
+    }
+
+    machine extent(size: i32) {
+        let maximum: i32 = omega_compiler_resource_limit(26);
         transition size > maximum {
             true -> incomplete(maximum)
-            _ -> check_request()
+            _ -> check_request(size)
         }
     }
 
     // The envelope and field/tag shape passes are D's own; a refusal already
     // carries the canonical malformed_request tuple.
-    machine check_request() {
-        self.structure.check(request[0..request.len - core.len]);
+    machine check_request(size: i32) {
+        self.structure.check(request[0..size]);
         transition self.structure.complete {
             1 -> extract()
             _ -> refuse(self.structure.outcome_coordinate)
@@ -98,7 +130,7 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
         }
     }
     machine compare(pkg: i32, start: i32, length: i32, index: i32) {
-        transition request[start + index] == core[index] {
+        transition request[start + index] == request[request.len - omega_request_u32(core, 0) + index] {
             true -> revision(pkg, start, length, index + 1)
             _ -> refuse(start + index)
         }
@@ -134,19 +166,13 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     }
     machine row_length(pkg: i32, length: i32, cursor: i32) {
         transition omega_request_u32(catalog, cursor) == length {
-            true -> compare_row(pkg, length, cursor, 0)
+            true -> compare_row(pkg, length, cursor)
             _ -> installed_row(pkg, length, cursor + 36)
         }
     }
-    machine compare_row(pkg: i32, length: i32, cursor: i32, index: i32) {
-        transition index == 32 {
-            true -> installed_package(pkg, self.compiler.parser.sources.packages[pkg].name)
-            _ -> row_byte(pkg, length, cursor, index)
-        }
-    }
-    machine row_byte(pkg: i32, length: i32, cursor: i32, index: i32) {
-        transition self.hasher.digest[index] == catalog[cursor + 4 + index] {
-            true -> compare_row(pkg, length, cursor, index + 1)
+    machine compare_row(pkg: i32, length: i32, cursor: i32) {
+        transition self.matches_digest(catalog, cursor + 4) {
+            1 -> installed_package(pkg, self.compiler.parser.sources.packages[pkg].name)
             _ -> installed_row(pkg, length, cursor + 36)
         }
     }
@@ -189,18 +215,12 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     machine toolchain() {
         transition core.len {
             0 -> finish_sources()
-            _ -> authenticate(self.structure.package_count)
-        }
-    }
-    machine authenticate(pkg: i32) {
-        transition self.compiler.span_equals(request, request.len - core.len, request.len, core) {
-            1 -> capacity(pkg, request.len - core.len + 68)
-            _ -> internal()
+            _ -> capacity(self.structure.package_count, request.len - omega_request_u32(core, 0) + 68)
         }
     }
     machine capacity(pkg: i32, name: i32) {
         transition pkg < 2048 {
-            true -> install(pkg, name, name + omega_request_u32(core, 64))
+            true -> install(pkg, name, name + omega_request_u32(request, name - 4))
             _ -> build_incomplete()
         }
     }

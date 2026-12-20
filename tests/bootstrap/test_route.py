@@ -192,6 +192,11 @@ class FixedPointTests(unittest.TestCase):
                 self.gate.core_deployment(entry, root)
             (core / "defaults/build.omg").write_bytes(b"default")
             driver, image = self.gate.core_deployment(entry, root)
+            from independent.services.process_domain import epsilon_literal
+            pin = struct.pack("<I", len(image)) + self.gate.blake3_digest(image)
+            self.assertEqual(len(pin), 36)
+            self.assertIn(b"self.run(self.console.remaining_input, " + epsilon_literal(pin) + b', "");', driver)
+            self.assertNotIn(epsilon_literal(image), driver)
             self.assertEqual(image[:64], request[28:92])
             self.assertNotIn(b"application", image)
             self.assertNotIn(b"outside the core", image)
@@ -255,7 +260,8 @@ class FixedPointTests(unittest.TestCase):
                 catalog += struct.pack("<I", len(row)) + self.gate.blake3_digest(row)
             self.assertEqual(len(catalog), 2 * 36)
             self.assertNotIn(b"non-source", driver)
-            self.assertIn(b"self.run(self.console.remaining_input, " + epsilon_literal(image)
+            pin = struct.pack("<I", len(image)) + self.gate.blake3_digest(image)
+            self.assertIn(b"self.run(self.console.remaining_input, " + epsilon_literal(pin)
                           + b", " + epsilon_literal(catalog) + b");", driver)
             self.assertNotIn(b"lib/data", image)
 
