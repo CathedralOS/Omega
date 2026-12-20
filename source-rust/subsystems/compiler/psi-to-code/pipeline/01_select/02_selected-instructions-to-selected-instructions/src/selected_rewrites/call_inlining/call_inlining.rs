@@ -1138,7 +1138,24 @@ fn check_inline_eligibility(
         .local_storage_slots
         .iter()
         .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
-    let site_limit = if callee_call_count > 1 {
+    // Repeated calls clone private aggregate homes at every site. Keep large
+    // aggregate buffers (> 64 bytes) and non-packed scalar callees bounded to
+    // MAX_REPEATED_INLINE_LOCAL_BYTES, while allowing register-sized (<= 64 B)
+    // SIMD temporaries in packed-vector callees that SelectedPackedVectorPromotion
+    // promotes out of stack storage.
+    let callee_large_local_bytes: u64 = callee
+        .local_storage_slots
+        .iter()
+        .filter(|slot| slot.byte_size > 64)
+        .fold(0u64, |acc, slot| {
+            acc.saturating_add(u64::from(slot.byte_size))
+        });
+    if callee_call_count > 1 && callee_large_local_bytes > MAX_REPEATED_INLINE_LOCAL_BYTES {
+        return None;
+    }
+    let site_limit = if callee_call_count > 1
+        && !crate::selected_rewrites::vector_promotion::function_has_packed_op(callee)
+    {
         MAX_REPEATED_INLINE_LOCAL_BYTES
     } else {
         MAX_INLINED_CALLEE_LOCAL_BYTES
