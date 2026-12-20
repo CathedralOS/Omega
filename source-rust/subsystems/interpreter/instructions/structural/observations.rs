@@ -123,7 +123,7 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => ScalarStructuralField { source, ref path, field });
-        let scalar_type = operation.result.expect_scalar().scalar_type;
+        let scalar_type = operation.result.scalar().ok_or_else(malformed)?.scalar_type;
         let value = self.read_observed_field(source, path, field, scalar_type)?;
         self.store_scalar(operation, value)
     }
@@ -218,7 +218,7 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => ByteSequenceRead { ref source, index, length, .. });
-        let result = operation.result.expect_scalar();
+        let result = operation.result.scalar().ok_or_else(malformed)?;
         let ScalarType::Integer(result_int_type) = result.scalar_type else {
             return Err(malformed());
         };
@@ -276,7 +276,7 @@ impl TerminalExecution<'_> {
         let OperationKind::ByteSequenceLength { source } = &operation.kind else {
             unreachable!("dispatched execute_byte_sequence_length")
         };
-        let result = operation.result.expect_scalar();
+        let result = operation.result.scalar().ok_or_else(malformed)?;
         let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
         if result.scalar_type != ScalarType::Integer(integer_type) {
             return Err(malformed());

@@ -1237,10 +1237,14 @@ impl<'artifact> TerminalExecution<'artifact> {
         dispatched_operation!(operation => Call { callee, ref arguments, .. });
         let callee_id = callee;
         let callee = program.verified_machine(callee_id)?;
+        let TerminalMachineResult::Scalar(expected_result) = &callee.result else {
+            return Err(malformed());
+        };
+        let result = operation.result.scalar().ok_or_else(malformed)?;
         if !callee.structural_parameters.is_empty()
             || !callee.entry_claims.is_empty()
             || !callee.content_entry_claims.is_empty()
-            || !matches!(callee.result, TerminalMachineResult::Scalar(_))
+            || result.scalar_type != expected_result.scalar_type
         {
             return Err(malformed());
         }
@@ -1259,11 +1263,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.account.as_ref(),
             recycled_slab,
         )?;
-        self.suspend_with_values(
-            SuspendedCallResult::Scalar(operation.result.expect_scalar().id),
-            Vec::new(),
-            values,
-        )?;
+        self.suspend_with_values(SuspendedCallResult::Scalar(result.id), Vec::new(), values)?;
         self.structural_values = RuntimeRows::new(self.account.as_ref());
         self.live_affine_frontier = crate::SortedIdSet::new();
         self.live_claims = crate::SortedIdMap::new();

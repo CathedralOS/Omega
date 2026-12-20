@@ -46,8 +46,14 @@ impl TerminalExecution<'_> {
             });
         }
         let index = usize::try_from(*index).map_err(|_| malformed())?;
+        if fields.len() != layout.leaves.len() {
+            return Err(malformed());
+        }
         let mut fields_to_publish = Vec::with_capacity(fields.len());
         for (declared, member) in fields.iter().zip(&layout.leaves) {
+            if declared.id != member.field {
+                return Err(malformed());
+            }
             if !field_qualifications(&self.program.catalogs, declared.id).is_empty() {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "raw bytes do not establish a declared scalar field domain",
@@ -56,9 +62,9 @@ impl TerminalExecution<'_> {
             let offset = index
                 .checked_add(usize::try_from(member.offset).map_err(|_| malformed())?)
                 .ok_or(malformed())?;
-            let size = usize::from(
+            let size = checked_decode_scalar_byte_width(usize::from(
                 reference_storage_byte_width(member.scalar_type).ok_or_else(malformed)?,
-            );
+            ))?;
             let end = offset.checked_add(size).ok_or(malformed())?;
             let window = if let Some(bytes) = self.structural_byte_storage.get(&array) {
                 bytes.read_window(offset, end)?
@@ -113,9 +119,37 @@ impl TerminalExecution<'_> {
         cells.bind_overlay_subtree(self, &copied)?;
         let mut result_row =
             RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+        self.structural_scalar_fields.validate_append(&cells)?;
+        self.structural_values.validate_append(&result_row)?;
         self.structural_scalar_fields.append(&mut cells)?;
         self.structural_values.append(&mut result_row)?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(OperationFlow::Advance)
+    }
+}
+
+fn checked_decode_scalar_byte_width(size: usize) -> Result<usize, TerminalInterpretError> {
+    if size == 0 || size > std::mem::size_of::<u128>() {
+        return Err(malformed());
+    }
+    Ok(size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_scalar_byte_width_rejects_zero_and_oversized_widths() {
+        assert_eq!(checked_decode_scalar_byte_width(1), Ok(1));
+        assert_eq!(checked_decode_scalar_byte_width(16), Ok(16));
+        assert!(matches!(
+            checked_decode_scalar_byte_width(0),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            checked_decode_scalar_byte_width(17),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
     }
 }
