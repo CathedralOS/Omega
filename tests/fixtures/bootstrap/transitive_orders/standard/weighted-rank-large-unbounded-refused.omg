@@ -1,0 +1,2 @@
+machine f(w: @mutable [u32], d: u64, r: u64) -> u64 requires w.length <= 1048577u64 && d <= w.length terminates by 1048577u64 * r + d { transition d == 0u64 { true -> 0u64, false -> f(w, d - 1u64, r) } }
+machine main() -> u8 { 42u8 }

@@ -845,7 +845,9 @@ mutable-slice-length-alias-refused	refuse	2	0	s[0u64] = 1u32; s[0u64] } } }
 missing-neq-chain-index-refused	refuse	2	0	s[c] } }
 missing-second-exclusion-slice-refused	refuse	2	0	s[1u64] } }
 sum-ceiling-without-peer-positive-refused	refuse	2	0	g(d + 1u32) }
-weighted-rank-large-b-exceeds-weight-refused	refuse	1	0	machine f(w: @mutable [u32], d: u64, r: u64) -> u64 requires w.length <= 1048577u64 && d <= w.length && r <= 16u64 terminates by 1048577u64 * r + d { transition d == 0u64 { true -> 0u64, false -> f(w, d - 1u64, r) } }
+weighted-rank-large-decreasing	exit	42
+weighted-rank-large-unbounded-refused	refuse	1	0	machine f(w: @mutable [u32], d: u64, r: u64) -> u64
+weighted-rank-large-reset-refused	refuse	2	0	f(w, w.length, r - 1u64)
 weighted-rank-large-u16-overflow-refused	refuse	2	0	terminates by 1048577u16 * a + b { transition b == 0u16 { true -> 0u16, false -> f(a, b - 1u16) } }
 weighted-rank-u16-exact-max-overflow-refused	refuse	1	0	machine f(a: u16, b: u16) -> u16 requires a <= 10u16 && b <= 10u16 terminates by 65535u16 * a + b { transition b == 0u16 { true -> 0u16, false -> f(a, b - 1u16) } }
 subrange-nonzero-start-length-refused	refuse	2	0	g(@k[1u64..], n) }
