@@ -1114,35 +1114,40 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         let prepared_bodies =
             crate::driver::frontend_stats::PreparedStageCounts::from_side_table(&prepared)
                 .machine_count;
-        if let Some(timings) = timings.as_deref_mut() {
-            timings.record_result_counted(
-                artifacts::compile_timings::source::LOWER,
-                || {
-                    let (elaboration, mathematics, ..) =
-                        prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
-                            input, files, &[], &symbols, &[], &providers, Default::default(),
-                        ).map_err(lowering_diagnostics)?;
-                    Ok((elaboration, mathematics))
-                },
-                |result: &Result<(Elaboration, MathematicalSignature), Vec<Diagnostic>>| match result {
-                    Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
-                        prepared_bodies,
-                        "prepared_bodies",
-                        elaboration.lowered_instruction_count(),
-                        "lowered_instructions",
-                    ),
-                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                        prepared_bodies,
-                        "prepared_bodies",
-                    ),
-                },
-            )?
-        } else {
-            let (elaboration, mathematics, ..) =
+        let lower = || {
+            let (mut elaboration, mathematics, roots, _) =
                 prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                     input, files, &[], &symbols, &[], &providers, Default::default(),
                 ).map_err(lowering_diagnostics)?;
-            (elaboration, mathematics)
+            // Resolve callable owners before dropping the standalone source map.
+            prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
+                &mut elaboration,
+                semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+                Some((&roots, files)),
+            );
+            Ok((elaboration, mathematics))
+        };
+        if let Some(timings) = timings.as_deref_mut() {
+            timings.record_result_counted(
+                artifacts::compile_timings::source::LOWER,
+                lower,
+                |result: &Result<(Elaboration, MathematicalSignature), Vec<Diagnostic>>| {
+                    match result {
+                        Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
+                            prepared_bodies,
+                            "prepared_bodies",
+                            elaboration.lowered_instruction_count(),
+                            "lowered_instructions",
+                        ),
+                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                            prepared_bodies,
+                            "prepared_bodies",
+                        ),
+                    }
+                },
+            )?
+        } else {
+            lower()?
         }
     } else {
         let prepared_bodies =
