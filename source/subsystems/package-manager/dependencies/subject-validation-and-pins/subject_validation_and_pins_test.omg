@@ -1279,3 +1279,65 @@ public machine test_unbounded_slice_pins_subject_and_catalog_validation()
     cat_rows[39u64].successor_id = 100u64;
     assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@cat_rows[..], 40u64, 1u64, 1u64, 200u64, 200u64) == |sv|::CAT_ERR_SUCCESSOR_CONFLICT);
 }
+
+public machine test_large_limit_overflow_arithmetic_and_csr_walk_edge_budget_hardening()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap {
+    let max_u64: u64 = 18446744073709551615u64;
+
+    // 1. `validate_subject_order_and_aliases_in_slice` accepts large limits > 1e9 (including u64::MAX)
+    //    and rejects overflowing authored counts cleanly with SUBJ_ERR_REQ_LIMIT.
+    let pkgs_ok: [|sv|::SubjectPackageRow; 1] = [|sv|::SubjectPackageRow { key_id: 10u64, product_authored_count: 1u64, build_authored_count: 0u64 }];
+    let edges_ok: [|sv|::SubjectEdgeRow; 1] = [|sv|::SubjectEdgeRow { requester_key: 10u64, purpose: 0u64, dependency_index: 0u64, alias_id: 100u64 }];
+    assert_true(|sv|::validate_subject_order_and_aliases_in_slice(@pkgs_ok[..], 1u64, @edges_ok[..], 1u64, max_u64, max_u64) == |sv|::SUBJ_OK);
+
+    let pkgs_overflow: [|sv|::SubjectPackageRow; 1] = [|sv|::SubjectPackageRow { key_id: 10u64, product_authored_count: max_u64, build_authored_count: 1u64 }];
+    assert_true(|sv|::validate_subject_order_and_aliases_in_slice(@pkgs_overflow[..], 1u64, @edges_ok[..], 1u64, max_u64, max_u64) == |sv|::SUBJ_ERR_REQ_LIMIT);
+
+    // 2. `validate_catalog_order_and_preparation_in_slice` accepts large limits > 1e9 (including u64::MAX)
+    //    and reports CAT_ERR_PACKAGE_LIMIT vs CAT_ERR_REQUEST_LIMIT accurately at u64::MAX boundary.
+    let cat_one: [|sv|::CatalogDependencyRow; 1] = [|sv|::CatalogDependencyRow { observer_id: 1u64, has_preparation: false, preparation_ordinal: 0u64, successor_id: 0u64, purpose: 1u64, ordinal: 0u64, provider_packages: 1u64, provider_requests: 1u64 }];
+    assert_true(|sv|::validate_catalog_order_and_preparation_in_slice(@cat_one[..], 1u64, 1u64, 1u64, max_u64, max_u64) == |sv|::CAT_OK);
+    // Exact package overflow (u64::MAX - 1 + 1 + 1) -> CAT_ERR_PACKAGE_LIMIT.
+    assert_true(|sv|::validate_catalog_order_and_preparation_in_slice(@cat_one[..], 1u64, max_u64 - 1u64, 1u64, max_u64, max_u64) == |sv|::CAT_ERR_PACKAGE_LIMIT);
+    // Exact request overflow (u64::MAX - 1 + 1 + 1) -> CAT_ERR_REQUEST_LIMIT (not CAT_ERR_PACKAGE_LIMIT!).
+    assert_true(|sv|::validate_catalog_order_and_preparation_in_slice(@cat_one[..], 1u64, 1u64, max_u64 - 1u64, max_u64, max_u64) == |sv|::CAT_ERR_REQUEST_LIMIT);
+
+    // 3. `validate_subject_csr_walk_with_scratch` handles valid 8-node transitive DAG sharing
+    //    overlapping edge_targets slices (28 edges + 7 pops = 35 steps > old budget 8*2 + 7 + 1 = 24).
+    let shared_targets: [u64; 7] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    let shared_ranges: [|sw|::PackageEdgeRange; 8] = [
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 7u64 },
+        |sw|::PackageEdgeRange { start_edge: 1u64, end_edge: 7u64 },
+        |sw|::PackageEdgeRange { start_edge: 2u64, end_edge: 7u64 },
+        |sw|::PackageEdgeRange { start_edge: 3u64, end_edge: 7u64 },
+        |sw|::PackageEdgeRange { start_edge: 4u64, end_edge: 7u64 },
+        |sw|::PackageEdgeRange { start_edge: 5u64, end_edge: 7u64 },
+        |sw|::PackageEdgeRange { start_edge: 6u64, end_edge: 7u64 },
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }
+    ];
+    mutable walk_states: [u8; 8];
+    mutable walk_stack: [|sw|::WalkFrame; 8];
+    assert_true(|sw|::validate_subject_csr_walk_with_scratch(
+        8u64,
+        0u64,
+        @shared_ranges[..],
+        @shared_targets[..],
+        @mutable walk_states[..],
+        @mutable walk_stack[..]
+    ) == |sw|::WALK_OK);
+
+    // 4. Corrupted non-root edge range is caught as WALK_ERR_INVALID_GRAPH even when root has no edges.
+    let bad_nonroot_ranges: [|sw|::PackageEdgeRange; 2] = [
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 },
+        |sw|::PackageEdgeRange { start_edge: 5u64, end_edge: 2u64 }
+    ];
+    assert_true(|sw|::validate_subject_csr_walk_with_scratch(
+        2u64,
+        0u64,
+        @bad_nonroot_ranges[..],
+        @shared_targets[..],
+        @mutable walk_states[..],
+        @mutable walk_stack[..]
+    ) == |sw|::WALK_ERR_INVALID_GRAPH);
+}
