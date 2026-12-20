@@ -10,6 +10,7 @@ public const SHAPE_MIXED: u8 = 2u8;
 public const SHAPE_FIXED_ARRAY: u8 = 3u8;
 public const SHAPE_REFERENCE: u8 = 4u8;
 public const SHAPE_SUM: u8 = 5u8;
+public const SHAPE_TARGET_SUM: u8 = 6u8;
 
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_FIXED_INDEX: u8 = 1u8;
@@ -269,7 +270,7 @@ public machine validate_access_view_referent(
             true -> {
                 let decl: StructuralTypeRow = declarations[cur_decl_idx];
                 let seg: PathSegment = path[seg_idx];
-                let next_type_id: u64 = match seg.kind == SEG_FIELD && (decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED) {
+                let next_type_id: u64 = match seg.kind == SEG_FIELD && (decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED || decl.shape_kind == SHAPE_TARGET_SUM) {
                     true -> {
                         let fm: FieldMatch = find_unique_field(
                             fields,
