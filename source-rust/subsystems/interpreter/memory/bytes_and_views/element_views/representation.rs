@@ -438,10 +438,7 @@ impl TerminalExecution<'_> {
                 offset,
                 length,
             } => {
-                if position.checked_add(width).is_none_or(|end| end > *length) {
-                    return Err(malformed());
-                }
-                let abs = offset.checked_add(position).ok_or(malformed())?;
+                let slice_bounds = provider_byte_slice_bounds(*offset, *length, position, width)?;
                 let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
                     self.provider_storage.allocations.get(*allocation)
                 else {
@@ -451,7 +448,7 @@ impl TerminalExecution<'_> {
                     .bytes()
                     .read()
                     .map_err(TerminalInterpretError::ResidentStorage)?;
-                let slice = bytes.get(abs..abs + width).ok_or(malformed())?;
+                let slice = bytes.get(slice_bounds).ok_or(malformed())?;
                 for (byte_index, &byte) in slice.iter().enumerate() {
                     bits |= u64::from(byte) << (byte_index * 8);
                 }
@@ -580,10 +577,7 @@ impl TerminalExecution<'_> {
                 offset,
                 length,
             } => {
-                if position.checked_add(width).is_none_or(|end| end > *length) {
-                    return Err(malformed());
-                }
-                let abs = offset.checked_add(position).ok_or(malformed())?;
+                let slice_bounds = provider_byte_slice_bounds(*offset, *length, position, width)?;
                 let bits = encode_scalar(scalar, closed)?;
                 let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
                     self.provider_storage.allocations.get_mut(*allocation)
@@ -594,7 +588,7 @@ impl TerminalExecution<'_> {
                     .bytes_mut()
                     .write()
                     .map_err(TerminalInterpretError::ResidentStorage)?;
-                let target = guard.get_mut(abs..abs + width).ok_or(malformed())?;
+                let target = guard.get_mut(slice_bounds).ok_or(malformed())?;
                 for (byte_index, slot) in target.iter_mut().enumerate() {
                     *slot = (bits >> (byte_index * 8)) as u8;
                 }
@@ -621,6 +615,20 @@ impl TerminalExecution<'_> {
             }
         }
     }
+}
+
+fn provider_byte_slice_bounds(
+    offset: usize,
+    length: usize,
+    position: usize,
+    width: usize,
+) -> Result<std::ops::Range<usize>, TerminalInterpretError> {
+    if position.checked_add(width).is_none_or(|end| end > length) {
+        return Err(malformed());
+    }
+    let abs = offset.checked_add(position).ok_or(malformed())?;
+    let abs_end = abs.checked_add(width).ok_or(malformed())?;
+    Ok(abs..abs_end)
 }
 
 fn representation_scalar_leaf(
@@ -916,5 +924,17 @@ mod closed_geometry_tests {
             ),
             "an unavailable sibling descriptor is not ignored"
         );
+    }
+
+    #[test]
+    fn provider_byte_slice_bounds_rejects_end_overflow_and_out_of_range() {
+        assert_eq!(
+            provider_byte_slice_bounds(usize::MAX - 4, 8, 0, 4).unwrap(),
+            (usize::MAX - 4)..usize::MAX
+        );
+        assert!(provider_byte_slice_bounds(usize::MAX - 2, 8, 0, 4).is_err());
+        assert!(provider_byte_slice_bounds(usize::MAX - 4, 8, 4, 4).is_err());
+        assert!(provider_byte_slice_bounds(0, 4, 2, 4).is_err());
+        assert!(provider_byte_slice_bounds(usize::MAX, 8, 1, 1).is_err());
     }
 }

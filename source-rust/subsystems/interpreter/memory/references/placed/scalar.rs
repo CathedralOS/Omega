@@ -108,6 +108,7 @@ impl TerminalExecution<'_> {
                         .is_none_or(|end| end > correspondence.source_byte_length)
                     || byte_offset
                         .checked_add(selected_projection.byte_offset)
+                        .and_then(|start| start.checked_add(width))
                         .is_none()
                 {
                     return Err(malformed());
@@ -132,7 +133,12 @@ impl TerminalExecution<'_> {
                     else {
                         return Err(malformed());
                     };
-                    let mut path = ram.source.path[allocation.path.len()..].to_vec();
+                    let mut path = ram
+                        .source
+                        .path
+                        .strip_prefix(allocation.path.as_slice())
+                        .ok_or(malformed())?
+                        .to_vec();
                     path.push(terminal_psi::StructuralPathSegment::Field(
                         source_field.identity,
                     ));
@@ -169,10 +175,11 @@ impl TerminalExecution<'_> {
                         ),
                     }
                 };
+                let selected_logical_scalar = selected_projection.logical_scalar;
                 let value_type = if ram.projection.is_empty() {
                     source_field.field_type.clone()
                 } else {
-                    terminal_psi::StructuralFieldType::Scalar(selected_projection.logical_scalar)
+                    terminal_psi::StructuralFieldType::Scalar(selected_logical_scalar)
                 };
                 let write = match (kind, arguments) {
                     (
@@ -184,7 +191,7 @@ impl TerminalExecution<'_> {
                         terminal_psi::TerminalAccessorKind::Write
                         | terminal_psi::TerminalAccessorKind::Swap,
                         [value],
-                    ) if value.scalar_type() == logical_scalar
+                    ) if value.scalar_type() == selected_logical_scalar
                         && value.satisfies_field(&value_type) =>
                     {
                         Some(value.clone())
@@ -207,8 +214,8 @@ impl TerminalExecution<'_> {
                     let value = self.read_primitive_storage(
                         argument.place,
                         storage.clone(),
-                        logical_scalar,
-                        logical_scalar,
+                        selected_logical_scalar,
+                        selected_logical_scalar,
                         false,
                     )?;
                     if !value.satisfies_field(&value_type) {
@@ -217,7 +224,12 @@ impl TerminalExecution<'_> {
                     crate::boundary::effects::results::TerminalEffectResult::Scalar(value)
                 };
                 if let Some(value) = write {
-                    self.store_primitive_storage(argument.place, storage, logical_scalar, value)?;
+                    self.store_primitive_storage(
+                        argument.place,
+                        storage,
+                        selected_logical_scalar,
+                        value,
+                    )?;
                 }
                 result
             }

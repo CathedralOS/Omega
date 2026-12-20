@@ -73,6 +73,7 @@ impl TerminalExecution<'_> {
         let unit = u64::from(source.transfer_width_bits / 8);
         if supplied.observation() != ObservationModel::Stable
             || unit == 0
+            || !source.transfer_width_bits.is_multiple_of(8)
             || !size.is_multiple_of(unit)
             || region.byte_offset < supplied.byte_offset()
             || end
