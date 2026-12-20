@@ -175,11 +175,10 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             .remaining_elements
             .checked_sub(element_count)
             .ok_or_else(|| self.error("sequence element limit exceeded"))?;
-        self.allocate(
-            element_count
-                .checked_mul(std::mem::size_of::<T>())
-                .ok_or_else(|| self.error("sequence allocation overflow"))?,
-        )?;
+        let allocation_bytes = std::alloc::Layout::array::<T>(element_count)
+            .map_err(|_| self.error("sequence allocation overflow"))?
+            .size();
+        self.allocate(allocation_bytes)?;
         Ok(element_count)
     }
 

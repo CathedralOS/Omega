@@ -926,6 +926,59 @@ fn zero_sized_and_truncated_hashed_collections_reject_without_large_preallocatio
 }
 
 #[test]
+fn truncated_and_layout_overflow_sequences_reject_without_large_preallocation_or_panic() {
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct LargeElement([u64; 16]);
+
+    // 3-byte varint declaring 1_000_000 elements with zero trailing payload bytes.
+    let mut writer = crate::RecordWriter::new(RecordLimits::default());
+    writer.write_var_u64(1_000_000).unwrap();
+    let truncated_sequence = writer.finish();
+
+    // Must fail immediately on truncated payload without preallocating 128 MiB for Vec<LargeElement>.
+    let default_limits = RecordLimits::default();
+    let vec_error = decode::<Vec<LargeElement>>(&truncated_sequence, default_limits).unwrap_err();
+    assert!(
+        vec_error.to_string().contains("truncated value"),
+        "{vec_error}"
+    );
+    let boxed_error = decode::<Box<[String]>>(&truncated_sequence, default_limits).unwrap_err();
+    assert!(
+        boxed_error.to_string().contains("truncated value"),
+        "{boxed_error}"
+    );
+
+    // Zero-sized element sequences (no per-element wire bytes) continue to roundtrip cleanly.
+    let unit_vec = vec![(); 128];
+    let encoded_units = encode(&unit_vec, default_limits).unwrap();
+    assert_eq!(
+        decode::<Vec<()>>(&encoded_units, default_limits).unwrap(),
+        unit_vec
+    );
+
+    // Sequence byte size exceeding `isize::MAX` (even under unbounded allocation limits)
+    // must fail cleanly with layout overflow rather than panicking in `Vec::with_capacity`.
+    let layout_overflow_count = (isize::MAX as usize / std::mem::size_of::<u64>()) + 1;
+    let mut overflow_writer = crate::RecordWriter::new(default_limits);
+    overflow_writer
+        .write_var_u64(layout_overflow_count as u64)
+        .unwrap();
+    let overflow_bytes = overflow_writer.finish();
+    let unbounded_limits = RecordLimits {
+        elements: usize::MAX,
+        allocation: usize::MAX,
+        ..default_limits
+    };
+    let overflow_error = decode::<Vec<u64>>(&overflow_bytes, unbounded_limits).unwrap_err();
+    assert!(
+        overflow_error
+            .to_string()
+            .contains("sequence allocation overflow"),
+        "{overflow_error}"
+    );
+}
+
+#[test]
 fn os_string_and_path_encode_and_decode_use_symmetric_depth() {
     let os_value = std::ffi::OsString::from("relative/module.omg");
     let path_value = std::path::PathBuf::from("relative/module.omg");

@@ -95,7 +95,12 @@ pub trait Record: Sized {
         length: usize,
         input: &mut RecordReader<'_, Context>,
     ) -> Result<Vec<Self>, RecordError> {
-        let mut values = Vec::with_capacity(length);
+        let initial_capacity = if std::mem::size_of::<Self>() == 0 {
+            length
+        } else {
+            length.min(input.remaining_bytes())
+        };
+        let mut values = Vec::with_capacity(initial_capacity);
         for _ in 0..length {
             values.push(Self::read(input)?);
         }
