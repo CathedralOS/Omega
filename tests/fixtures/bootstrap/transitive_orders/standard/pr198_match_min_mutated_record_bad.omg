@@ -1,0 +1,34 @@
+data SpanSpec {
+    path_start: u64;
+    path_length: u64;
+}
+machine consume_diff(
+    left: SpanSpec,
+    right: SpanSpec,
+    diff: u64
+) -> u64
+    requires diff < left.path_length
+    requires diff < right.path_length
+{
+    42u64
+}
+machine run_min_diff(left_in: SpanSpec, right: SpanSpec, diff: u64) -> u64 {
+    mutable left: SpanSpec = left_in;
+    let shared_length: u64 = match left.path_length <= right.path_length {
+        true -> left.path_length,
+        false -> right.path_length
+    };
+    left.path_length = 0u64;
+    match diff < shared_length {
+        true -> consume_diff(left, right, diff),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let a: SpanSpec = SpanSpec { path_start: 0u64, path_length: 5u64 };
+    let b: SpanSpec = SpanSpec { path_start: 1u64, path_length: 3u64 };
+    match run_min_diff(a, b, 2u64) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

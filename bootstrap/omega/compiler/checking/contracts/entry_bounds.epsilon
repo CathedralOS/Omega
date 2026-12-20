@@ -2582,7 +2582,37 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine reference(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition omega_slice_element(self.parameter_types[bound.root]) > 0 {
             true -> slice(index, bound, argument)
+            _ -> scalar_ref_or_record(index, bound, argument, self.scalar_referent(self.parameter_types[bound.root]))
+        }
+    }
+    machine scalar_ref_or_record(index: i32, bound: OmegaEntryBound, argument: i32, rkind: i32) {
+        transition (rkind > 0) && (bound.field < 0) && (bound.offset == 0) {
+            true -> scalar_ref_interval(index, bound, argument, rkind)
             _ -> record(index, bound, argument)
+        }
+    }
+    machine scalar_ref_interval(index: i32, bound: OmegaEntryBound, argument: i32, rkind: i32) {
+        transition (bound.minimum == 0) && (bound.maximum < 0) && (omega_unsigned_width(rkind) > 0) {
+            true -> requirement(index + 1)
+            _ -> scalar_ref_kind(index, bound, argument, rkind)
+        }
+    }
+    machine scalar_ref_kind(index: i32, bound: OmegaEntryBound, argument: i32, rkind: i32) {
+        transition self.value_kinds[argument] {
+            OmegaCheckedValueKind::ForwardedReference ->
+                proved_order(index, self.prove_place_bound(source, state_index, before,
+                    self.value_payloads[argument], 0, -1, rkind, bound.minimum, bound.maximum, guard, truth))
+            OmegaCheckedValueKind::Borrow ->
+                scalar_ref_borrow(index, bound, self.value_payloads[argument], rkind)
+            _ -> unsupported()
+        }
+    }
+    machine scalar_ref_borrow(index: i32, bound: OmegaEntryBound, inner: i32, rkind: i32) {
+        transition (inner >= 0) && (self.place_offsets[inner] >= 0) && (self.index_plans[inner].schema == 0) {
+            true -> proved_order(index, self.prove_place_bound(source, state_index, before,
+                self.place_roots[inner], self.place_offsets[inner], self.place_fields[inner],
+                rkind, bound.minimum, bound.maximum, guard, truth))
+            _ -> unsupported()
         }
     }
     machine slice(index: i32, bound: OmegaEntryBound, argument: i32) {
@@ -6876,6 +6906,29 @@ machine OmegaScalarCompiler::prove_call_slice_index(
         transition (strict == 0) &&
             (self.prove_bound(source, state_index, before, left, 0, 0, guard, truth) == 1) {
             true -> 1
+            _ -> check_zero_borrow()
+        }
+    }
+    machine check_zero_borrow() {
+        transition strict == 0 {
+            true -> check_zero_borrow_kind()
+            _ -> check_local_or_mut()
+        }
+    }
+    machine check_zero_borrow_kind() {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Borrow -> check_zero_borrow_place(self.value_payloads[left])
+            _ -> check_local_or_mut()
+        }
+    }
+    machine check_zero_borrow_place(inner: i32) {
+        transition (inner >= 0) && (self.place_offsets[inner] >= 0) &&
+            (self.index_plans[inner].schema == 0) &&
+            (omega_unsigned_width(self.place_types[inner]) > 0) &&
+            (self.prove_place_bound(source, state_index, before,
+                self.place_roots[inner], self.place_offsets[inner], self.place_fields[inner],
+                self.place_types[inner], 0, 0, guard, truth) == 1) {
+            true -> 1
             _ -> check_local_or_mut()
         }
     }
@@ -8050,22 +8103,32 @@ machine OmegaScalarCompiler::prove_local_slice_index(
     }
     machine check_left_kind(rslot: i32) {
         transition self.value_kinds[left] {
-            OmegaCheckedValueKind::Place -> check_left_place(rslot)
+            OmegaCheckedValueKind::Place -> check_left_place(rslot, left)
+            OmegaCheckedValueKind::Borrow -> check_left_borrow(rslot, self.value_payloads[left])
             _ -> 0
         }
     }
-    machine check_left_place(rslot: i32) {
-        transition (self.place_offsets[left] == 0) && (self.place_fields[left] < 0) &&
-            (self.place_indirect[left] == 0) && (self.place_roots[left] >= 65536) && (self.place_roots[left] < 81920) {
-            true -> check_local(self.place_roots[left], self.place_roots[left] - 65536, rslot)
+    machine check_left_borrow(rslot: i32, place_expr: i32) {
+        transition (place_expr >= 0) && (omega_unsigned_width(self.place_types[place_expr]) > 0) {
+            true -> check_left_place(rslot, place_expr)
             _ -> 0
         }
     }
-    machine check_local(root: i32, slot: i32, rslot: i32) {
+    machine check_left_place(rslot: i32, place_expr: i32) {
+        let ext: i32 = self.place_extent[place_expr];
+        transition (self.place_offsets[place_expr] == 0) && (self.place_fields[place_expr] < 0) &&
+            (self.place_indirect[place_expr] == 0) && (self.index_plans[place_expr].schema == 0) &&
+            (ext > 0) &&
+            (self.place_roots[place_expr] >= 65536) && (self.place_roots[place_expr] < 81920) {
+            true -> check_local(self.place_roots[place_expr], self.place_roots[place_expr] - 65536, rslot, ext)
+            _ -> 0
+        }
+    }
+    machine check_local(root: i32, slot: i32, rslot: i32, ext: i32) {
         let decl: OmegaLocalDataStatementSyntax = self.parser.local_data_statements[slot];
         transition decl.is_mutable == 0 {
             true -> imm_local(slot, decl)
-            _ -> mut_enclosing(root, rslot)
+            _ -> mut_enclosing(root, slot, rslot, ext)
         }
     }
     machine imm_local(slot: i32, decl: OmegaLocalDataStatementSyntax) {
@@ -8089,161 +8152,192 @@ machine OmegaScalarCompiler::prove_local_slice_index(
             _ -> 0
         }
     }
-    machine mut_enclosing(root: i32, rslot: i32) {
+    machine mut_enclosing(root: i32, slot: i32, rslot: i32, ext: i32) {
         transition (guard >= 0) &&
             (self.guard_proves_local_le_slice(root, rslot, strict, guard, truth, 0) == 1) {
             true -> 1
-            _ -> mut_op_facts(root, rslot, self.operand_fact_count)
+            _ -> mut_op_facts(root, slot, rslot, ext, self.operand_fact_count)
         }
     }
-    machine mut_op_facts(root: i32, rslot: i32, idx: i32) {
+    machine mut_op_facts(root: i32, slot: i32, rslot: i32, ext: i32, idx: i32) {
         transition idx > self.first_operand_fact {
-            true -> mut_op_fact_check(root, rslot, idx - 1, self.operand_facts[idx - 1])
-            _ -> mut_enc_edges(root, rslot)
+            true -> mut_op_fact_check(root, slot, rslot, ext, idx - 1, self.operand_facts[idx - 1])
+            _ -> mut_enc_edges(root, slot, rslot, ext)
         }
     }
-    machine mut_op_fact_check(root: i32, rslot: i32, idx: i32, row: OmegaBranchFact) {
+    machine mut_op_fact_check(root: i32, slot: i32, rslot: i32, ext: i32, idx: i32, row: OmegaBranchFact) {
         transition (row.condition >= 0) &&
             (self.guard_proves_local_le_slice(root, rslot, strict, row.condition, row.truth, 0) == 1) {
             true -> 1
-            _ -> mut_op_facts(root, rslot, idx)
+            _ -> mut_op_facts(root, slot, rslot, ext, idx)
         }
     }
-    machine mut_enc_edges(root: i32, rslot: i32) {
+    machine mut_enc_edges(root: i32, slot: i32, rslot: i32, ext: i32) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (before >= 0) && (before < body.statement_count) {
-            true -> enc_walk(root, rslot, body.first_statement, self.enclosing_match_edges[body.first_statement + before])
-            _ -> mut_recent_assign(root, rslot)
+            true -> enc_walk(root, slot, rslot, ext, body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> mut_recent_assign(root, slot, rslot, ext)
         }
     }
-    machine enc_walk(root: i32, rslot: i32, base: i32, edge: i32) {
+    machine enc_walk(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, edge: i32) {
         transition edge > 0 {
-            true -> enc_check(root, rslot, base, edge - 1, 1)
-            _ -> enc_neg(root, rslot, base, edge)
+            true -> enc_check(root, slot, rslot, ext, base, edge - 1, 1)
+            _ -> enc_neg(root, slot, rslot, ext, base, edge)
         }
     }
-    machine enc_neg(root: i32, rslot: i32, base: i32, edge: i32) {
+    machine enc_neg(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, edge: i32) {
         transition edge < 0 {
-            true -> enc_check(root, rslot, base, -1 - edge, 0)
-            _ -> mut_recent_assign(root, rslot)
+            true -> enc_check(root, slot, rslot, ext, base, -1 - edge, 0)
+            _ -> mut_recent_assign(root, slot, rslot, ext)
         }
     }
-    machine enc_check(root: i32, rslot: i32, base: i32, test: i32, ctruth: i32) {
+    machine enc_check(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, test: i32, ctruth: i32) {
         let cond: i32 = self.parser.statements[test].item_index;
         let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(root, 0, -1, rslot, 8, -1, strict);
-        transition (self.expr_unchanged_between(state_index, test - base, before, left) == 1) &&
+        transition (self.place_unchanged_between(state_index, test - base, before, root, 0, ext) == 1) &&
             ((self.guard_implies(goal, cond, ctruth) == 1) ||
              (self.guard_proves_local_le_slice(root, rslot, strict, cond, ctruth, 0) == 1)) {
             true -> 1
-            _ -> enc_walk(root, rslot, base, self.enclosing_match_edges[test])
+            _ -> enc_walk(root, slot, rslot, ext, base, self.enclosing_match_edges[test])
         }
     }
-    machine mut_recent_assign(root: i32, rslot: i32) {
+    machine mut_recent_assign(root: i32, slot: i32, rslot: i32, ext: i32) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (before > 0) && (before < body.statement_count) {
-            true -> ra_next(root, rslot, body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
+            true -> ra_next(root, slot, rslot, ext, body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
             _ -> 0
         }
     }
-    machine ra_next(root: i32, rslot: i32, base: i32, cursor: i32, active_edge: i32) {
+    machine ra_next(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32) {
         transition cursor >= 0 {
-            true -> ra_stmt(root, rslot, base, cursor, active_edge, self.parser.statements[base + cursor])
+            true -> ra_stmt(root, slot, rslot, ext, base, cursor, active_edge, self.parser.statements[base + cursor])
             _ -> 0
         }
     }
-    machine ra_stmt(root: i32, rslot: i32, base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+    machine ra_stmt(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
         transition row.kind {
-            OmegaStatementKind::LocalData -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::Call -> ra_call_barrier(root, rslot, base, cursor, active_edge)
-            OmegaStatementKind::UnitExpression -> ra_call_barrier(root, rslot, base, cursor, active_edge)
-            OmegaStatementKind::Discard -> ra_call_barrier(root, rslot, base, cursor, active_edge)
-            OmegaStatementKind::Transition -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::Expression -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::CrashTrap -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::ArmResult -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::MatchTest -> ra_mtest(root, rslot, base, cursor, active_edge)
-            OmegaStatementKind::MatchOtherwise -> ra_mother(root, rslot, base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::LocalData -> ra_local_data(root, slot, rslot, ext, base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::Call -> ra_call_barrier(root, slot, rslot, ext, base, cursor, active_edge)
+            OmegaStatementKind::UnitExpression -> ra_call_barrier(root, slot, rslot, ext, base, cursor, active_edge)
+            OmegaStatementKind::Discard -> ra_call_barrier(root, slot, rslot, ext, base, cursor, active_edge)
+            OmegaStatementKind::Transition -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            OmegaStatementKind::Expression -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            OmegaStatementKind::CrashTrap -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> ra_mtest(root, slot, rslot, ext, base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> ra_mother(root, slot, rslot, ext, base, cursor, active_edge, row.item_index)
             OmegaStatementKind::MatchEnd -> 0
-            OmegaStatementKind::JoinedResult -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::ArmJoin -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::CaseArmBody -> ra_next(root, rslot, base, cursor - 1, active_edge)
-            OmegaStatementKind::Assignment -> ra_assign(root, rslot, base, cursor, active_edge, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::JoinedResult -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            OmegaStatementKind::CaseArmBody -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            OmegaStatementKind::Assignment -> ra_assign(root, slot, rslot, ext, base, cursor, active_edge, self.parser.assignment_statements[row.item_index])
             _ -> 0
         }
     }
-    machine ra_call_barrier(root: i32, rslot: i32, base: i32, cursor: i32, active_edge: i32) {
-        transition self.expr_unchanged_between(state_index, cursor, before, left) {
-            1 -> ra_next(root, rslot, base, cursor - 1, active_edge)
+    machine ra_local_data(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32, item: i32) {
+        transition item == slot {
+            true -> ra_local_unchanged(root, slot, ext, cursor)
+            _ -> ra_call_barrier(root, slot, rslot, ext, base, cursor, active_edge)
+        }
+    }
+    machine ra_local_unchanged(root: i32, slot: i32, ext: i32, cursor: i32) {
+        transition self.place_unchanged_between(state_index, cursor + 1, before, root, 0, ext) {
+            1 -> ra_local_init(slot, cursor, self.parser.local_data_statements[slot])
             _ -> 0
         }
     }
-    machine ra_mtest(root: i32, rslot: i32, base: i32, cursor: i32, active_edge: i32) {
+    machine ra_local_init(slot: i32, cursor: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
+            true -> ra_local_init_try(slot, cursor, decl.initial_value, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot])
+            _ -> (strict == 0) && (decl.has_initial_value == 0)
+        }
+    }
+    machine ra_local_init_try(slot: i32, cursor: i32, init_e: i32, lg: i32, lt: i32) {
+        transition (lg >= 0) &&
+            (self.prove_call_slice_index(source, state_index, cursor, init_e, right, lg, lt, strict, depth - 1) == 1) {
+            true -> 1
+            _ -> self.prove_call_slice_index(source, state_index, cursor, init_e, right, -1, 0, strict, depth - 1)
+        }
+    }
+    machine ra_call_barrier(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32) {
+        transition self.place_unchanged_between(state_index, cursor, before, root, 0, ext) {
+            1 -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine ra_mtest(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32) {
         transition active_edge == base + cursor + 1 {
-            true -> ra_next(root, rslot, base, cursor - 1, self.enclosing_match_edges[base + cursor])
-            _ -> ra_next(root, rslot, base, cursor - 1, active_edge)
+            true -> ra_next(root, slot, rslot, ext, base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
         }
     }
-    machine ra_mother(root: i32, rslot: i32, base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+    machine ra_mother(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32, mtest: i32) {
         transition (active_edge == -1 - mtest) && (mtest >= base) {
-            true -> ra_next(root, rslot, base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
-            _ -> ra_next(root, rslot, base, cursor - 1, active_edge)
+            true -> ra_next(root, slot, rslot, ext, base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
         }
     }
-    machine ra_assign(root: i32, rslot: i32, base: i32, cursor: i32, active_edge: i32, arow: OmegaAssignmentStatementSyntax) {
+    machine ra_assign(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32, arow: OmegaAssignmentStatementSyntax) {
         let tgt: i32 = arow.target;
         transition (self.place_roots[tgt] == root) && (self.place_offsets[tgt] == 0) &&
             (self.place_fields[tgt] < 0) && (self.index_plans[tgt].schema == 0) {
-            true -> ra_check_rhs(cursor, arow.value)
-            _ -> ra_disjoint(root, rslot, base, cursor, active_edge, tgt)
+            true -> ra_check_rhs(root, ext, cursor, arow.value)
+            _ -> ra_disjoint(root, slot, rslot, ext, base, cursor, active_edge, tgt)
         }
     }
-    machine ra_disjoint(root: i32, rslot: i32, base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+    machine ra_disjoint(root: i32, slot: i32, rslot: i32, ext: i32, base: i32, cursor: i32, active_edge: i32, tgt: i32) {
         transition self.place_roots[tgt] != root {
-            true -> ra_next(root, rslot, base, cursor - 1, active_edge)
+            true -> ra_next(root, slot, rslot, ext, base, cursor - 1, active_edge)
             _ -> 0
         }
     }
-    machine ra_check_rhs(cursor: i32, rhs: i32) {
-        transition self.expr_unchanged_between(state_index, cursor + 1, before, left) {
-            1 -> ra_check_rhs_kind(cursor, rhs)
+    machine ra_check_rhs(root: i32, ext: i32, cursor: i32, rhs: i32) {
+        transition self.place_unchanged_between(state_index, cursor + 1, before, root, 0, ext) {
+            1 -> ra_check_rhs_kind(root, cursor, rhs)
             _ -> 0
         }
     }
-    machine ra_check_rhs_kind(cursor: i32, rhs: i32) {
+    machine ra_check_rhs_kind(root: i32, cursor: i32, rhs: i32) {
         transition self.value_kinds[rhs] {
             OmegaCheckedValueKind::Call -> ra_call_upper(cursor, self.value_payloads[rhs], self.parser.call_expressions[self.parser.expressions[rhs].payload0])
-            OmegaCheckedValueKind::ExactAddition -> ra_add_one(cursor, self.parser.binary_expressions[self.value_payloads[rhs]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> ra_add_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> ra_add_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            OmegaCheckedValueKind::ExactAddition -> ra_add_one(root, cursor, self.parser.binary_expressions[self.value_payloads[rhs]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> ra_add_word(root, cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> ra_add_word(root, cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            _ -> ra_rhs_general(cursor, rhs)
+        }
+    }
+    machine ra_rhs_general(cursor: i32, rhs: i32) {
+        transition (depth > 0) && (cursor < before) {
+            true -> self.prove_call_slice_index(source, state_index, cursor, rhs, right, -1, 0, strict, depth - 1)
             _ -> 0
         }
     }
-    machine ra_add_word(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+    machine ra_add_word(root: i32, cursor: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> ra_add_one(cursor, row)
+            OmegaBinaryOperatorKind::Add -> ra_add_one(root, cursor, row)
             _ -> 0
         }
     }
-    machine ra_add_one(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+    machine ra_add_one(root: i32, cursor: i32, row: OmegaBinaryExpressionSyntax) {
         transition (strict == 0) && (self.interval_literal(row.right) == 1) {
-            true -> ra_add_check(cursor, row.left)
-            _ -> ra_add_one_rev(cursor, row)
+            true -> ra_add_check(root, cursor, row.left)
+            _ -> ra_add_one_rev(root, cursor, row)
         }
     }
-    machine ra_add_one_rev(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+    machine ra_add_one_rev(root: i32, cursor: i32, row: OmegaBinaryExpressionSyntax) {
         transition (strict == 0) && (self.interval_literal(row.left) == 1) {
-            true -> ra_add_check(cursor, row.right)
+            true -> ra_add_check(root, cursor, row.right)
             _ -> 0
         }
     }
-    machine ra_add_check(cursor: i32, prev_expr: i32) {
+    machine ra_add_check(root: i32, cursor: i32, prev_expr: i32) {
         transition self.value_kinds[prev_expr] {
-            OmegaCheckedValueKind::Place -> ra_add_place(cursor, prev_expr)
+            OmegaCheckedValueKind::Place -> ra_add_place(root, cursor, prev_expr)
             _ -> 0
         }
     }
-    machine ra_add_place(cursor: i32, prev_expr: i32) {
-        transition (self.place_roots[prev_expr] == self.place_roots[left]) &&
+    machine ra_add_place(root: i32, cursor: i32, prev_expr: i32) {
+        transition (self.place_roots[prev_expr] == root) &&
             (self.place_offsets[prev_expr] == 0) && (self.place_fields[prev_expr] < 0) &&
             (self.place_indirect[prev_expr] == 0) && (self.index_plans[prev_expr].schema == 0) {
             true -> self.prove_call_slice_index(source, state_index, cursor, prev_expr, right, guard, truth, 1, depth - 1)

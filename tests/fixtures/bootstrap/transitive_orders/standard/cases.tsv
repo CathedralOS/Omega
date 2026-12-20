@@ -1640,3 +1640,15 @@ pr211_transition_arm_local_slice_read_mt_wrong_val_bad	refuse	2	0	bad_wrong_val(
 pr211_multi_slice_diff_guard_missing_second_bad	refuse	2	0	b[p2] = 2u64;
 pr211_multi_slice_diff_guard_mutated_top_bad	refuse	2	0	b[p2] = 2u64;
 pr211_multi_slice_diff_guard_overshoot_bad	refuse	2	0	b[p2] = 2u64;
+pr198_borrowed_local_scalar_slice_ok	exit	42
+pr198_match_min_guard_field_order_ok	exit	42
+pr198_match_min_direct_field_order_ok	exit	42
+pr198_borrowed_local_slice_mutated_assign_bad	refuse	2	0	write_if_room(out, @mutable out_count)
+pr198_borrowed_local_slice_mutated_call_bad	refuse	2	0	write_if_room(out, @mutable out_count)
+pr198_borrowed_local_slice_strict_bad	refuse	2	0	write_if_room(out, @mutable out_count)
+pr198_borrowed_local_slice_guard_mutated_bad	refuse	2	0	write_if_room(out, @mutable out_count) }
+pr198_borrowed_local_slice_interval_over_bad	refuse	2	0	check_small_ref(@mutable small)
+pr198_match_min_max_instead_bad	refuse	2	0	consume_diff(left, right, diff)
+pr198_match_min_nonstrict_guard_bad	refuse	2	0	consume_diff(left, right, diff)
+pr198_match_min_mutated_record_bad	refuse	2	0	consume_diff(left, right, diff)
+pr198_match_min_mutated_diff_bad	refuse	2	0	consume_diff(left, right, diff)
