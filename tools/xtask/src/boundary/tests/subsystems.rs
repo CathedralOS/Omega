@@ -27,6 +27,20 @@ fn portable_psi_package_edges_are_directional_for_imports_and_build_paths() {
             }
         }
     };
+    let linear = "psi/semantics/storage/synchronization/linear";
+    check(linear, "sync_model", "../model", true);
+    check(
+        linear,
+        "compiler_foundation",
+        "../../../../../foundation",
+        false,
+    );
+    check(
+        "psi/semantics/storage/synchronization/unrelated",
+        "sync_model",
+        "../model",
+        false,
+    );
     for (consumer, name) in [
         ("descriptors/lifetimes/regions", "descriptor_regions"),
         ("references/views", "psi_semantics_reference_views"),

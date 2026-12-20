@@ -123,12 +123,17 @@ pub(super) const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         &["omega", "psi_machine_calls"],
         "access RAM may only depend on omega and machine calls",
     ),
-    // Match the protocol adapter before its enclosing Psi subsystem. The
-    // standalone model has no dependency on its callers.
+    // Only these two Psi packages consume the portable protocol model.
+    // Match them before the enclosing Psi subsystem.
     (
         "source/subsystems/compiler/psi/semantics/storage/synchronization/adapter",
         &["omega", "sync_model"],
         "the synchronization adapter may only depend on omega and the portable protocol model",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/storage/synchronization/linear",
+        &["omega", "sync_model"],
+        "the linear synchronization verifier may only depend on omega and the portable protocol model",
     ),
     (
         "source/subsystems/compiler/psi/artifact/callable-encoding",
