@@ -26,9 +26,6 @@ public const PATH_ELEM_RECORD_FIELD: u8 = 1u8;
 public const MOVEMENT_ROLE_PARAMETER: u8 = 0u8;
 public const MOVEMENT_ROLE_RESULT: u8 = 1u8;
 
-public const MAX_OPAQUE_PATH_DEPTH: u64 = 16u64;
-public const MAX_PROJECTION_SEMANTIC_FORMALS: u64 = 64u64;
-
 public const OPAQUE_MOVE_OK: u32 = 0u32;
 public const OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE: u32 = 1u32;
 public const OPAQUE_MOVE_ERR_FIXED_ARRAY_NOT_POSTORDER: u32 = 2u32;
@@ -84,13 +81,6 @@ public data OpaquePathElement [copy] {
     field_ordinal: u16;
 }
 
-public data BoundaryShapePathOutcome [copy] {
-    status: u32;
-    found: bool;
-    path_len: u64;
-    path: [OpaquePathElement; 16];
-}
-
 public data NativeCallProjectionOutcome [copy] {
     status: u32;
     has_dispatch_only_native: bool;
@@ -101,16 +91,6 @@ public data WireOrdinalOutcome [copy] {
     status: u32;
     omitted: bool;
     wire_ordinal: u64;
-}
-
-public data OpaqueMovementOutcome [copy] {
-    status: u32;
-    role: u8;
-    formal_ordinal: u32;
-    native_ordinal: u32;
-    wire_ordinal: u64;
-    path_len: u64;
-    path: [OpaquePathElement; 16];
 }
 
 public data BoundaryShapePathSummary [copy] {
@@ -128,15 +108,9 @@ public data OpaqueMovementSummary [copy] {
     role: u8;
 }
 
-public machine zero_path_element(
+machine zero_path_element(
 ) -> OpaquePathElement {
     OpaquePathElement { kind: PATH_ELEM_FIXED_ARRAY_ELEMENT, field_ordinal: 0u16 }
-}
-
-public machine empty_opaque_path(
-) -> [OpaquePathElement; 16] {
-    let z: OpaquePathElement = zero_path_element();
-    [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
 }
 
 machine path_summary_error(
@@ -158,7 +132,6 @@ machine path_summary_found_empty(
     BoundaryShapePathSummary { path_len: 0u64, status: OPAQUE_MOVE_OK, found: true }
 }
 
-public const MAX_BOUNDARY_SHAPES: u64 = 256u64;
 const NODE_MISS: u8 = 1u8;
 const NODE_HIT: u8 = 2u8;
 
@@ -541,8 +514,6 @@ machine boundary_shape_path_dfs_into(
 }
 
 // Mirrors `boundary_shape_path` (`boundary_signatures.rs:111-122`) over
-// caller-owned DFS stack, path, and memoization slices (lifting the fixed
-// 256-shape and 16-depth limits).
 public machine boundary_shape_path_into(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryFieldEdge],
@@ -642,35 +613,6 @@ public machine boundary_shape_path_into(
                 _ -> path_summary_error(OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS)
             }
         }
-    }
-}
-
-// Legacy fixed-capacity facade delegating to `boundary_shape_path_into`.
-public machine boundary_shape_path(
-    shapes: @[BoundaryShapeNode],
-    fields: @[BoundaryFieldEdge],
-    root: u16,
-    target: u16
-) -> BoundaryShapePathOutcome {
-    mutable stack: [ShapeDfsFrame; 16];
-    mutable current_path: [OpaquePathElement; 16];
-    mutable out_path: [OpaquePathElement; 16];
-    mutable node_state: [u8; 256];
-    let summary: BoundaryShapePathSummary = boundary_shape_path_into(
-        shapes,
-        fields,
-        root,
-        target,
-        @mutable stack[..],
-        @mutable current_path[..],
-        @mutable out_path[..],
-        @mutable node_state[..]
-    );
-    BoundaryShapePathOutcome {
-        status: summary.status,
-        found: summary.found,
-        path_len: summary.path_len,
-        path: out_path
     }
 }
 
@@ -803,7 +745,7 @@ machine build_projection_into_loop(
 }
 
 // Validates native call projection over a caller-owned `seen_formals_scratch`
-// slice (lifting the 64-bit `MAX_PROJECTION_SEMANTIC_FORMALS` bitmask limit).
+// slice.
 public machine build_native_call_projection_into(
     native_parameters: @[NativeParamGeometryRow],
     semantic_parameter_count: u64,
@@ -839,17 +781,6 @@ public machine build_native_call_projection_into(
             )
         }
     }
-}
-
-// Legacy fixed-capacity facade delegating to `build_native_call_projection_into`.
-public machine build_native_call_projection(
-    native_parameters: @[NativeParamGeometryRow],
-    semantic_parameter_count: u64,
-    has_dispatch_only_formal: bool,
-    dispatch_only_formal: u32
-) -> NativeCallProjectionOutcome {
-    mutable seen_formals: [bool; 64];
-    build_native_call_projection_into(native_parameters, semantic_parameter_count, has_dispatch_only_formal, dispatch_only_formal, @mutable seen_formals[..])
 }
 
 // Mirrors `NativeCallProjection::parameter_ordinal` (`boundary_application.rs:211-222`).
@@ -1191,54 +1122,6 @@ public machine resolve_opaque_representation_movement_into(
     }
 }
 
-// Legacy fixed-capacity facade delegating to `resolve_opaque_representation_movement_into`.
-public machine resolve_opaque_representation_movement(
-    shapes: @[BoundaryShapeNode],
-    fields: @[BoundaryFieldEdge],
-    parameters: @[u16],
-    has_result_root: bool,
-    result_root: u16,
-    native_parameters: @[NativeParamGeometryRow],
-    shape_root: u16,
-    placements: ValidatedCallPlacements,
-    has_dispatch_only_formal: bool,
-    dispatch_only_formal: u32
-) -> OpaqueMovementOutcome {
-    mutable stack: [ShapeDfsFrame; 16];
-    mutable current_path: [OpaquePathElement; 16];
-    mutable scratch_path: [OpaquePathElement; 16];
-    mutable out_path: [OpaquePathElement; 16];
-    mutable node_state: [u8; 256];
-    mutable seen_formals: [bool; 64];
-    let summary: OpaqueMovementSummary = resolve_opaque_representation_movement_into(
-        shapes,
-        fields,
-        parameters,
-        has_result_root,
-        result_root,
-        native_parameters,
-        shape_root,
-        placements,
-        has_dispatch_only_formal,
-        dispatch_only_formal,
-        @mutable stack[..],
-        @mutable current_path[..],
-        @mutable scratch_path[..],
-        @mutable out_path[..],
-        @mutable node_state[..],
-        @mutable seen_formals[..]
-    );
-    OpaqueMovementOutcome {
-        status: summary.status,
-        role: summary.role,
-        formal_ordinal: summary.formal_ordinal,
-        native_ordinal: summary.native_ordinal,
-        wire_ordinal: summary.wire_ordinal,
-        path_len: summary.path_len,
-        path: out_path
-    }
-}
-
 // Mirrors `CanonicalCallingSignature::validate_opaque_movements` (`terminal_signature.rs:38-59`)
 // over caller-owned scratch slices.
 machine validate_opaque_movements_into_loop(
@@ -1346,43 +1229,5 @@ public machine validate_opaque_movements_into(
         out_path,
         node_state,
         seen_formals_scratch
-    )
-}
-
-public machine validate_opaque_movements(
-    shapes: @[BoundaryShapeNode],
-    fields: @[BoundaryFieldEdge],
-    parameters: @[u16],
-    has_result_root: bool,
-    result_root: u16,
-    native_parameters: @[NativeParamGeometryRow],
-    opaque_shape_roots: @[u16],
-    placements: ValidatedCallPlacements,
-    has_dispatch_only_formal: bool,
-    dispatch_only_formal: u32
-) -> u32 {
-    mutable stack: [ShapeDfsFrame; 16];
-    mutable current_path: [OpaquePathElement; 16];
-    mutable scratch_path: [OpaquePathElement; 16];
-    mutable out_path: [OpaquePathElement; 16];
-    mutable node_state: [u8; 256];
-    mutable seen_formals: [bool; 64];
-    validate_opaque_movements_into(
-        shapes,
-        fields,
-        parameters,
-        has_result_root,
-        result_root,
-        native_parameters,
-        opaque_shape_roots,
-        placements,
-        has_dispatch_only_formal,
-        dispatch_only_formal,
-        @mutable stack[..],
-        @mutable current_path[..],
-        @mutable scratch_path[..],
-        @mutable out_path[..],
-        @mutable node_state[..],
-        @mutable seen_formals[..]
     )
 }

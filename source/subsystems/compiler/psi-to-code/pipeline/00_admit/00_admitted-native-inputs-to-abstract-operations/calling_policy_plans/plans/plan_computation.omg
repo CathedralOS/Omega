@@ -5,13 +5,10 @@
 // 2. Direct private-callback materialization synthesis from projected native
 //    parameters (`synthesize_direct_callback_materializations`), without
 //    guessing private layout field bindings.
-// 3. End-to-end default calling-application evaluation
-//    (`evaluate_default_calling_application`,
-//    `evaluate_default_calling_application_with_owner`):
-//    projection -> wire-parameter & result classification -> direct callback
-//    materialization synthesis -> policy/callback validation -> opaque
-//    movement validation -> optional non-empty owner & closed-context build.
+// 3. Evaluate the default application against the projected signature and callback contract.
 
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {backend_calling_conventions}/plans/callback_materializations.omg as cm;
 use signatures/boundary_signatures.omg as bs;
 use signatures/build_time_decoding.omg as btd;
 use signatures/policy_signature.omg as ps;
@@ -257,7 +254,7 @@ machine classify_projected_params_loop(
 }
 
 machine mat_has_binder(
-    mats: @[|ps|::CallbackMatRow],
+    mats: @[|pi|::CallbackMatRef],
     mat_index: u64,
     binder_id: u64
 ) -> bool
@@ -266,7 +263,7 @@ machine mat_has_binder(
     match mat_index < mats.length {
         false -> false,
         true ->
-            match mats[mat_index].binder_id == binder_id {
+            match mats[mat_index].binder == binder_id {
                 true -> true,
                 false -> mat_has_binder(mats, mat_index + 1u64, binder_id)
             }
@@ -274,7 +271,7 @@ machine mat_has_binder(
 }
 
 machine mat_has_param_dest(
-    mats: @[|ps|::CallbackMatRow],
+    mats: @[|pi|::CallbackMatRef],
     mat_index: u64,
     parameter_id: u64
 ) -> bool
@@ -282,11 +279,10 @@ machine mat_has_param_dest(
     terminates by mats.length - mat_index {
     match mat_index < mats.length {
         false -> false,
-        true ->
-            match mats[mat_index].dest_kind == |btd|::TARGET_KIND_PARAMETER && mats[mat_index].dest_parameter_id == parameter_id {
-                true -> true,
-                false -> mat_has_param_dest(mats, mat_index + 1u64, parameter_id)
-            }
+        true -> {
+            let row: |pi|::CallbackMatRef = mats[mat_index];
+            (row.place_kind == |pi|::NATIVE_PLACE_PARAM && row.parameter == parameter_id) || mat_has_param_dest(mats, mat_index + 1, parameter_id)
+        }
     }
 }
 
@@ -295,7 +291,7 @@ machine synthesize_callback_mats_loop(
     param_index: u64,
     has_dispatch_only: bool,
     dispatch_only_formal: u32,
-    out_mats: @mutable [|ps|::CallbackMatRow],
+    out_mats: @mutable [|pi|::CallbackMatRef],
     written: u64
 ) -> SynthesizedCallbackMatsOutcome
     requires param_index <= params.length
@@ -317,14 +313,11 @@ machine synthesize_callback_mats_loop(
                             SynthesizedCallbackMatsOutcome { status: PC_ERR_DUPLICATE_CALLBACK_DEST, count: 0u64 },
                         written >= out_mats.length -> SynthesizedCallbackMatsOutcome { status: PC_ERR_CAP_CALLBACK_MATS, count: 0u64 },
                         _ -> {
-                            out_mats[written] = |ps|::CallbackMatRow {
-                                binder_id: row.callback_binder_id,
-                                dest_kind: |btd|::TARGET_KIND_PARAMETER,
-                                dest_parameter_id: geom.identity,
-                                dest_layout_id: 0u64,
-                                dest_steps_len: 0u64,
-                                dest_step0: 0u64,
-                                dest_step1: 0u64
+                            out_mats[written] = |pi|::CallbackMatRef {
+                                binder: row.callback_binder_id,
+                                place_kind: |pi|::NATIVE_PLACE_PARAM,
+                                parameter: geom.identity,
+                                ..
                             };
                             synthesize_callback_mats_loop(params, param_index + 1u64, has_dispatch_only, dispatch_only_formal, out_mats, written + 1u64)
                         }
@@ -338,23 +331,21 @@ public machine synthesize_direct_callback_materializations(
     params: @[DefaultNativeParamSpec],
     has_dispatch_only: bool,
     dispatch_only_formal: u32,
-    out_mats: @mutable [|ps|::CallbackMatRow]
+    out_mats: @mutable [|pi|::CallbackMatRef]
 ) -> SynthesizedCallbackMatsOutcome {
     synthesize_callback_mats_loop(params, 0u64, has_dispatch_only, dispatch_only_formal, out_mats, 0u64)
 }
 
-// Evaluates a default calling application over caller-owned scratch slices
-// (lifting fixed 32-parameter, 64-callback-materialization, 64-formal,
-// 16-depth, and 256-shape stack-array limits).
-public machine evaluate_default_calling_application_with_owner_into(
+public machine evaluate_default_calling_application_into(
     shapes: @[|bs|::BoundaryShapeNode],
     fields: @[|bs|::BoundaryFieldEdge],
     semantic_parameters: @[u16],
     has_result: bool,
     result_root: u16,
     native_params: @[DefaultNativeParamSpec],
-    callback_binders: @[|ps|::CallbackBinderRow],
-    callback_demands: @[|ps|::CallbackDemandRow],
+    callback_binders: @[|cm|::CallbackBinderRequirement],
+    callback_demands: @[|cm|::NativeCallbackDemand],
+    callback_slots: @[u64],
     opaque_shape_roots: @[u16],
     has_dispatch_only: bool,
     dispatch_only_formal: u32,
@@ -363,7 +354,7 @@ public machine evaluate_default_calling_application_with_owner_into(
     spec_scratch: @mutable [|ps|::NativeParamSpecRow],
     geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
     abi_scratch: @mutable [|ps|::PlanAbiShapeRow],
-    mat_scratch: @mutable [|ps|::CallbackMatRow],
+    mat_scratch: @mutable [|pi|::CallbackMatRef],
     dfs_stack: @mutable [|bs|::ShapeDfsFrame],
     current_path: @mutable [|bs|::OpaquePathElement],
     scratch_path: @mutable [|bs|::OpaquePathElement],
@@ -440,6 +431,7 @@ public machine evaluate_default_calling_application_with_owner_into(
                                                                 callback_binders,
                                                                 callback_demands,
                                                                 @mat_scratch[..mats_out.count],
+                                                                callback_slots,
                                                                 geom_scratch,
                                                                 seen_formals_scratch
                                                             );
@@ -504,87 +496,4 @@ public machine evaluate_default_calling_application_with_owner_into(
             }
         }
     }
-}
-
-// Legacy fixed-capacity facade delegating to `evaluate_default_calling_application_with_owner_into`.
-public machine evaluate_default_calling_application_with_owner(
-    shapes: @[|bs|::BoundaryShapeNode],
-    fields: @[|bs|::BoundaryFieldEdge],
-    semantic_parameters: @[u16],
-    has_result: bool,
-    result_root: u16,
-    native_params: @[DefaultNativeParamSpec],
-    callback_binders: @[|ps|::CallbackBinderRow],
-    callback_demands: @[|ps|::CallbackDemandRow],
-    opaque_shape_roots: @[u16],
-    has_dispatch_only: bool,
-    dispatch_only_formal: u32,
-    has_owner: bool,
-    owner_len: u64
-) -> DefaultCallingApplicationOutcome {
-    mutable spec_buf: [|ps|::NativeParamSpecRow; 32];
-    mutable geom_buf: [|bs|::NativeParamGeometryRow; 32];
-    mutable abi_buf: [|ps|::PlanAbiShapeRow; 32];
-    mutable mat_buf: [|ps|::CallbackMatRow; 64];
-    mutable dfs_stack: [|bs|::ShapeDfsFrame; 16];
-    mutable current_path: [|bs|::OpaquePathElement; 16];
-    mutable scratch_path: [|bs|::OpaquePathElement; 16];
-    mutable out_path: [|bs|::OpaquePathElement; 16];
-    mutable node_state: [u8; 256];
-    mutable seen_formals: [bool; 64];
-    evaluate_default_calling_application_with_owner_into(
-        shapes,
-        fields,
-        semantic_parameters,
-        has_result,
-        result_root,
-        native_params,
-        callback_binders,
-        callback_demands,
-        opaque_shape_roots,
-        has_dispatch_only,
-        dispatch_only_formal,
-        has_owner,
-        owner_len,
-        @mutable spec_buf[..],
-        @mutable geom_buf[..],
-        @mutable abi_buf[..],
-        @mutable mat_buf[..],
-        @mutable dfs_stack[..],
-        @mutable current_path[..],
-        @mutable scratch_path[..],
-        @mutable out_path[..],
-        @mutable node_state[..],
-        @mutable seen_formals[..]
-    )
-}
-
-public machine evaluate_default_calling_application(
-    shapes: @[|bs|::BoundaryShapeNode],
-    fields: @[|bs|::BoundaryFieldEdge],
-    semantic_parameters: @[u16],
-    has_result: bool,
-    result_root: u16,
-    native_params: @[DefaultNativeParamSpec],
-    callback_binders: @[|ps|::CallbackBinderRow],
-    callback_demands: @[|ps|::CallbackDemandRow],
-    opaque_shape_roots: @[u16],
-    has_dispatch_only: bool,
-    dispatch_only_formal: u32
-) -> DefaultCallingApplicationOutcome {
-    evaluate_default_calling_application_with_owner(
-        shapes,
-        fields,
-        semantic_parameters,
-        has_result,
-        result_root,
-        native_params,
-        callback_binders,
-        callback_demands,
-        opaque_shape_roots,
-        has_dispatch_only,
-        dispatch_only_formal,
-        false,
-        0u64
-    )
 }

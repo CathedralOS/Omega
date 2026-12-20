@@ -6,6 +6,8 @@
 // derivation, callback materialization target decoding, ABI value shape/location
 // decoding, register decoding, and state-plan decoding.
 // Capacity ceilings matching `build_time_decoding.rs` / `callback_declarations.rs` / `boundary_values.rs`.
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+
 public const PARAMETER_CAPACITY: u64 = 32u64;
 public const VALUE_FIELD_CAPACITY: u64 = 256u64;
 public const VALUE_SHAPE_CAPACITY: u64 = 256u64;
@@ -116,11 +118,7 @@ public data DecodedBoundaryPlanHeader [copy] {
 
 public data DecodedCallbackTarget [copy] {
     status: u8;
-    binder_id: u64;
-    target_kind: u8;
-    parameter_id: u64;
-    layout_id: u64;
-    step_count: u64;
+    materialization: |pi|::CallbackMatRef;
 }
 
 public data DecodedValueShape [copy] {
@@ -274,91 +272,64 @@ public machine decode_boundary_plan_header(
     }
 }
 
-machine check_nonzero_u64_prefix_loop(
-    slots: @[u64],
-    count: u64,
-    idx: u64
-) -> bool
-    requires count <= slots.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        false -> true,
-        true ->
-            match slots[idx] == 0u64 {
-                true -> false,
-                false -> check_nonzero_u64_prefix_loop(slots, count, idx + 1u64)
-            }
-    }
-}
-
-// Mirrors `decode_callback_materialization` and `decode_native_place`.
+// Retain the validated range into the same slot pool as the demands.
+// Inactive capacity following the counted path has no semantic meaning.
 public machine decode_callback_materialization_target(
     binder_id: u64,
     target_kind: u8,
     parameter_id: u64,
     layout_id: u64,
+    first_step: u64,
     field_step_count: u64,
-    field_steps: @[u64]
+    slot_pool: @[u64]
 ) -> DecodedCallbackTarget {
-    match binder_id == 0u64 || parameter_id == 0u64 {
-        true ->
+    transition {
+        binder_id == 0 || parameter_id == 0 -> DecodedCallbackTarget { status: DECODE_ERR_ZERO_IDENTITY, .. },
+        target_kind == TARGET_KIND_PARAMETER ->
             DecodedCallbackTarget {
-                status: DECODE_ERR_ZERO_IDENTITY,
-                binder_id: 0u64,
-                target_kind: 0u8,
-                parameter_id: 0u64,
-                layout_id: 0u64,
-                step_count: 0u64
+                status: DECODE_OK,
+                materialization: |pi|::CallbackMatRef {
+                    binder: binder_id,
+                    place_kind: |pi|::NATIVE_PLACE_PARAM,
+                    parameter: parameter_id,
+                    ..
+                }
             },
-        false ->
-            match target_kind == TARGET_KIND_PARAMETER {
+        target_kind != TARGET_KIND_FIELD -> DecodedCallbackTarget { status: DECODE_ERR_UNKNOWN_VARIANT, .. },
+        field_step_count > CALLBACK_FIELD_PATH_CAPACITY -> DecodedCallbackTarget { status: DECODE_ERR_COUNT_EXCEEDS_CAPACITY, .. },
+        first_step > slot_pool.length || field_step_count > slot_pool.length - first_step -> DecodedCallbackTarget { status: DECODE_ERR_COUNT_EXCEEDS_CELLS, .. },
+        field_step_count == 0 -> DecodedCallbackTarget { status: DECODE_ERR_EMPTY_FIELD_STEPS, .. },
+        _ -> {
+            let end: u64 = first_step + field_step_count;
+            match layout_id != 0 && valid_slots(slot_pool, first_step, end) {
+                false -> DecodedCallbackTarget { status: DECODE_ERR_ZERO_IDENTITY, .. },
                 true ->
                     DecodedCallbackTarget {
                         status: DECODE_OK,
-                        binder_id: binder_id,
-                        target_kind: TARGET_KIND_PARAMETER,
-                        parameter_id: parameter_id,
-                        layout_id: 0u64,
-                        step_count: 0u64
-                    },
-                false ->
-                    match target_kind == TARGET_KIND_FIELD {
-                        true ->
-                            match field_step_count > CALLBACK_FIELD_PATH_CAPACITY {
-                                true -> DecodedCallbackTarget { status: DECODE_ERR_COUNT_EXCEEDS_CAPACITY, .. },
-                                false ->
-                                    match field_step_count > field_steps.length {
-                                        true -> DecodedCallbackTarget { status: DECODE_ERR_COUNT_EXCEEDS_CELLS, .. },
-                                        false ->
-                                            match field_step_count == 0u64 {
-                                                true -> DecodedCallbackTarget { status: DECODE_ERR_EMPTY_FIELD_STEPS, .. },
-                                                false ->
-                                                    match layout_id == 0u64 || !check_nonzero_u64_prefix_loop(field_steps, field_step_count, 0u64) {
-                                                        true -> DecodedCallbackTarget { status: DECODE_ERR_ZERO_IDENTITY, .. },
-                                                        false ->
-                                                            DecodedCallbackTarget {
-                                                                status: DECODE_OK,
-                                                                binder_id: binder_id,
-                                                                target_kind: TARGET_KIND_FIELD,
-                                                                parameter_id: parameter_id,
-                                                                layout_id: layout_id,
-                                                                step_count: field_step_count
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            },
-                        false ->
-                            DecodedCallbackTarget {
-                                status: DECODE_ERR_UNKNOWN_VARIANT,
-                                binder_id: 0u64,
-                                target_kind: 0u8,
-                                parameter_id: 0u64,
-                                layout_id: 0u64,
-                                step_count: 0u64
-                            }
+                        materialization: |pi|::CallbackMatRef {
+                            binder: binder_id,
+                            place_kind: |pi|::NATIVE_PLACE_FIELD,
+                            parameter: parameter_id,
+                            layout: layout_id,
+                            field_path: |pi|::SliceRange { start: first_step, end: end }
+                        }
                     }
             }
+        }
+    }
+
+    machine valid_slots(
+        slots: @[u64],
+        index: u64,
+        end: u64
+    ) -> bool
+        requires index <= end && end <= slots.length
+        terminates by end - index {
+        transition {
+            index == end -> true,
+            slots[index] == 0 -> false,
+            _ -> valid_slots(slots, index + 1, end)
+        }
     }
 }
 
