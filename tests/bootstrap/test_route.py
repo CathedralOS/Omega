@@ -281,6 +281,9 @@ class FixedPointTests(unittest.TestCase):
         from independent.construct import scoped_graph
 
         packages, product, build = scoped_graph()
+        for name, path, role in packages:
+            if role == 0:
+                self.assertTrue((ROOT / path / 'build.omg').is_file(), name)
         suppliers = [[] for _ in packages]
         for owner, target, alias in product + build:
             self.assertEqual(alias, packages[target][0])
@@ -303,6 +306,7 @@ class FixedPointTests(unittest.TestCase):
         edges = {(packages[owner][0], alias) for owner, _, alias in product}
         self.assertIn(('application_test_groups', 'psi_declaration_encoding'), edges)
         self.assertIn(('compiler_build_providers', 'omega_source_text'), edges)
+        self.assertIn(('compiler_build_providers', 'backend_target'), edges)
         for supplier in ('build_provider_closure_recovery', 'build_providers_settled_roster'):
             self.assertIn(('compiler_build_providers', supplier), edges)
             self.assertNotIn(('compiler_project_build_driver', supplier), edges)
