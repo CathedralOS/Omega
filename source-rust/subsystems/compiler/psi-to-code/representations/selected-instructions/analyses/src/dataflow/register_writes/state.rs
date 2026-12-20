@@ -1,6 +1,8 @@
 // Walks selected functions and assigned register homes to collect sorted callee-saved modification witnesses and traversal counts.
 
-use register_model::{RegisterOperandAccess, RegisterUnitId, ValidatedPhysicalRegisterModel};
+use register_model::{
+    RegisterMask, RegisterOperandAccess, RegisterUnitId, UnitBitSet, ValidatedPhysicalRegisterModel,
+};
 use selected_instructions::{SelectedBlockId, SelectedInstruction, terminator_instruction};
 
 use super::{
@@ -60,17 +62,17 @@ impl<'homes> HomeIndex<'homes> {
 }
 
 /// Accumulates callee-saved modification witnesses keyed by `RegisterUnitId`
-/// using a stack-resident O(1) dense lookup table for units `< 128` and a
+/// using a stack-resident O(1) dense lookup table for units `< RegisterMask::CAPACITY` and a
 /// single sort at finalization instead of per-unit sorted-vector shifts.
 pub(crate) struct ModifiedUnitWitnesses {
-    dense_slots: [u16; 128], // Maps `unit.0 < 128` to its index in `units`; `u16::MAX` means not yet seen.
+    dense_slots: [u16; RegisterMask::CAPACITY], // Maps `unit.0 < RegisterMask::CAPACITY` to its index in `units`; `u16::MAX` means not yet seen.
     units: Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>, // Appended in first-seen order, sorted once by `RegisterUnitId` in `into_sorted_units`.
 }
 
 impl ModifiedUnitWitnesses {
     fn new() -> Self {
         Self {
-            dense_slots: [u16::MAX; 128],
+            dense_slots: [u16::MAX; RegisterMask::CAPACITY],
             units: Vec::new(),
         }
     }
@@ -115,8 +117,7 @@ pub struct DirectTraversal<'model> {
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,
     native_saved: &'model [RegisterUnitId],
     private_windows_x64: bool,
-    callee_saved_mask: u128, // Bitset for `RegisterUnitId < 128` so hot-path membership checks stay a single shift-and-mask.
-    callee_saved_high: Vec<RegisterUnitId>, // Sorted, deduplicated overflow list for any callee-saved unit ID `>= 128`.
+    callee_saved: UnitBitSet,
 
     // Accumulated outputs and checked work-accounting counters.
     pub(crate) functions: Vec<FunctionAllocatedCalleeSavedRequirements>,
@@ -137,8 +138,7 @@ impl<'model> DirectTraversal<'model> {
             physical,
             native_saved: callee_saved,
             private_windows_x64: false,
-            callee_saved_mask: 0,
-            callee_saved_high: Vec::new(),
+            callee_saved: UnitBitSet::default(),
             functions: Vec::new(),
             function_count: 0,
             block_count: 0,
@@ -152,31 +152,12 @@ impl<'model> DirectTraversal<'model> {
     }
 
     fn set_preserved_units(&mut self, callee_saved: &[RegisterUnitId]) {
-        let mut callee_saved_mask = 0u128;
-        let mut callee_saved_high = Vec::new();
-        for &unit in callee_saved {
-            if (unit.0 as usize) < 128 {
-                callee_saved_mask |= 1u128 << unit.0;
-            } else {
-                callee_saved_high.push(unit);
-            }
-        }
-        if callee_saved_high.len() > 1 {
-            callee_saved_high.sort_unstable();
-            callee_saved_high.dedup();
-        }
-        self.callee_saved_mask = callee_saved_mask;
-        self.callee_saved_high = callee_saved_high;
+        self.callee_saved = UnitBitSet::from_units(callee_saved);
     }
 
     #[inline]
     fn is_callee_saved(&self, unit: RegisterUnitId) -> bool {
-        if (unit.0 as usize) < 128 {
-            (self.callee_saved_mask & (1u128 << unit.0)) != 0
-        } else {
-            !self.callee_saved_high.is_empty()
-                && self.callee_saved_high.binary_search(&unit).is_ok()
-        }
+        self.callee_saved.contains(unit)
     }
 
     pub fn into_functions(self) -> Vec<FunctionAllocatedCalleeSavedRequirements> {

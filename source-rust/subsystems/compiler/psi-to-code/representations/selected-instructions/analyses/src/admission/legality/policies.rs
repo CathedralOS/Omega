@@ -88,28 +88,8 @@ pub(super) fn frameless_leaf_caller_saved_views(
         | target::Architecture::Wasm64 => None,
     }
     .ok_or(OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention)?;
-    // Pack caller-saved unit IDs < 128 into a `u128` bitmask for O(1) testing,
-    // spilling any higher unit IDs into a sorted overflow vec.
-    let mut caller_saved_mask = 0u128;
-    let mut high_caller_saved = Vec::new();
-    for &unit in &convention.caller_saved {
-        if unit.0 < 128 {
-            caller_saved_mask |= 1u128 << unit.0;
-        } else {
-            high_caller_saved.push(unit);
-        }
-    }
-    if high_caller_saved.len() > 1 {
-        high_caller_saved.sort_unstable();
-        high_caller_saved.dedup();
-    }
-    let is_caller_saved = |unit: &register_model::RegisterUnitId| {
-        if unit.0 < 128 {
-            (caller_saved_mask & (1u128 << unit.0)) != 0
-        } else {
-            high_caller_saved.binary_search(unit).is_ok()
-        }
-    };
+    let caller_saved = register_model::UnitBitSet::from_units(&convention.caller_saved);
+    let is_caller_saved = |unit: &register_model::RegisterUnitId| caller_saved.contains(*unit);
     let views = environment
         .physical()
         .model()

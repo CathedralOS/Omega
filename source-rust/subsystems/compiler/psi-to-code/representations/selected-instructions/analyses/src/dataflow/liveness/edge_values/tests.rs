@@ -466,3 +466,57 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
         .is_none()
     );
 }
+
+#[test]
+fn architectural_unit_permutations_preserve_loop_flow_and_ranges() {
+    use crate::liveness::compute;
+    use register_model::RegisterUnitId;
+    use selected_instructions::terminator_instruction_mut;
+
+    let boundaries = [63, 64, 65, 127, 128, 129, 163, 164, 169, 255, 256, 257];
+    for used in boundaries.map(RegisterUnitId) {
+        for killed in boundaries.map(RegisterUnitId) {
+            if used == killed {
+                continue;
+            }
+            let mut selected = function();
+            let entry = terminator_instruction_mut(&mut selected.blocks[0].terminator);
+            entry.implicit_defs.push(killed);
+            let exit = terminator_instruction_mut(&mut selected.blocks[2].terminator);
+            exit.implicit_uses.extend([used, killed, used]);
+
+            let inline = used.0 < 256 && killed.0 < 256;
+            let (uses, upward, _, _, high, _) = selected.blocks.block_unit_masks(2).unwrap();
+            assert_eq!(high, !inline);
+            assert_eq!(uses, upward);
+            assert_eq!(uses.contains(usize::from(used.0)), used.0 < 256);
+            let flow = compute::compute_function_flow_compact(0, &selected).unwrap();
+            assert_eq!(flow.can_use_unit_masks, inline);
+            let mut both = [used, killed];
+            both.sort_unstable();
+            assert_eq!(flow.blocks[0].unit_entry, [used]);
+            assert_eq!(flow.blocks[0].unit_exit, both);
+            assert_eq!(flow.blocks[1].unit_entry, both);
+            let filtered =
+                compute::compute_function_units_filtered(0, &selected, &[used], &[true; 3])
+                    .unwrap();
+            assert_eq!(filtered.blocks[1].instructions[0].unit_live_out, [used]);
+            assert_eq!(filtered.blocks[0].instructions[0].unit_live_in, [used]);
+
+            let live = compute::compute_function(0, &selected).unwrap();
+            let full =
+                crate::live_ranges::compute::compute_function(0, &selected, &live, None).unwrap();
+            let compact =
+                crate::live_ranges::compute::compute_function_from_flow(0, &selected, &flow, None)
+                    .unwrap();
+            assert_eq!(full.architectural_units, compact.architectural_units);
+            assert_eq!(
+                full.architectural_units
+                    .iter()
+                    .map(|row| row.unit)
+                    .collect::<Vec<_>>(),
+                both
+            );
+        }
+    }
+}

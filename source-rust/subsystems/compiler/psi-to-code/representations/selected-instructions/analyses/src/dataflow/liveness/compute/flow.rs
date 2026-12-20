@@ -1,8 +1,8 @@
-// Solves backward fixpoint liveness over virtual registers (bounded word-range `u64` bitsets) and architectural register units (`u128` fast path with `FallbackUnitBitsets` above unit 127).
+// Solves backward fixpoint liveness over virtual registers (bounded word-range `u64` bitsets) and architectural register units (`RegisterMask` fast path with `FallbackUnitBitsets` above unit 255).
 
 use std::collections::VecDeque;
 
-use register_model::RegisterUnitId;
+use register_model::{RegisterMask, RegisterUnitId, UnitBitSet};
 use selected_instructions::{SelectedFunction, SelectedValueTransport, VirtualRegisterId};
 
 use super::{LivenessError, control};
@@ -13,11 +13,12 @@ pub(crate) struct BlockFlow {
     pub(crate) virtual_exit: Vec<VirtualRegisterId>, // Empty in compact mode; computed on demand via `for_each_virtual_exit`.
     pub(crate) unit_entry: Vec<RegisterUnitId>,
     pub(crate) unit_exit: Vec<RegisterUnitId>,
-    pub(super) unit_entry_mask: u128, // Valid when all architectural units in the function have ID < 128.
-    pub(super) unit_exit_mask: u128,
+    pub(super) unit_entry_mask: RegisterMask, // Valid when all architectural units in the function have ID < RegisterMask::CAPACITY.
+    pub(super) unit_exit_mask: RegisterMask,
 }
 
 pub(crate) struct FunctionFlow {
+    pub(in crate::dataflow::liveness) can_use_unit_masks: bool,
     pub(crate) blocks: Vec<BlockFlow>,
     edge_offsets: Vec<u32>, // CSR offsets into `edge_targets` / `edge_sub_offsets` per block.
     edge_targets: Vec<u32>, // Target block ordinal for each outgoing edge.
@@ -36,8 +37,8 @@ struct BlockTransfer<'a> {
     virtual_kills_words: &'a [(u32, u64)], // Sparse `(word_index, mask)` virtual defs/kills.
     use_lo: usize, // Lowest word index in `virtual_uses_words` (`word_count` if empty).
     use_hi: usize, // One past highest word index in `virtual_uses_words` (`0` if empty).
-    unit_uses_mask: u128,
-    unit_kills_mask: u128,
+    unit_uses_mask: RegisterMask,
+    unit_kills_mask: RegisterMask,
 }
 
 #[inline]
@@ -108,22 +109,13 @@ fn apply_transfer_range(
     }
 }
 
-pub(super) fn mask_to_units(mut mask: u128) -> Vec<RegisterUnitId> {
-    if mask == 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(mask.count_ones() as usize);
-    while mask != 0 {
-        let bit = mask.trailing_zeros() as u16;
-        mask &= mask - 1;
-        out.push(RegisterUnitId(bit));
-    }
-    out
+pub(super) fn mask_to_units(mask: RegisterMask) -> Vec<RegisterUnitId> {
+    let mut units = Vec::with_capacity(mask.count_ones() as usize);
+    units.extend(mask.iter_ones().map(RegisterUnitId));
+    units
 }
 
-/// Coordinate-compressed dense flat `u64` bitset storage for the >128-unit
-/// fallback liveness path, replacing `vec![Vec::new(); num_blocks]` entry/exit
-/// sets and per-iteration sorting/deduping.
+/// Coordinate-compressed storage for functions with units outside the inline mask.
 struct FallbackUnitBitsets {
     catalog: Vec<RegisterUnitId>,
     word_count: usize,
@@ -299,7 +291,7 @@ impl FunctionFlow {
     pub(super) fn compute_units_filtered(
         function_index: usize,
         function: &SelectedFunction,
-        unit_filter: &[RegisterUnitId],
+        unit_filter: &UnitBitSet,
     ) -> Result<Self, LivenessError> {
         Self::compute_domains(function_index, function, false, Some(unit_filter), false)
     }
@@ -308,7 +300,7 @@ impl FunctionFlow {
         function_index: usize,
         function: &SelectedFunction,
         include_virtual: bool,
-        unit_filter: Option<&[RegisterUnitId]>,
+        unit_filter: Option<&UnitBitSet>,
         materialize_virtual: bool,
     ) -> Result<Self, LivenessError> {
         let mismatch = || LivenessError::FunctionMismatch {
@@ -387,24 +379,8 @@ impl FunctionFlow {
         } else {
             0
         };
-        let mut filter_mask = u128::MAX;
-        let mut filter_high: Vec<RegisterUnitId> = Vec::new();
-        let mut can_use_unit_masks = true;
-        if let Some(filter) = unit_filter {
-            filter_mask = 0;
-            for &u in filter {
-                if (u.0 as usize) < 128 {
-                    filter_mask |= 1u128 << u.0;
-                } else {
-                    can_use_unit_masks = false;
-                    filter_high.push(u);
-                }
-            }
-            if filter_high.len() > 1 {
-                filter_high.sort_unstable();
-                filter_high.dedup();
-            }
-        }
+        let filter_mask = unit_filter.map_or(RegisterMask::ALL, UnitBitSet::inline);
+        let mut can_use_unit_masks = !unit_filter.is_some_and(UnitBitSet::has_high_units);
         let num_blocks = function.blocks.len();
         let mut pred_counts = vec![0u32; num_blocks];
         let mut total_edges = 0usize;
@@ -480,8 +456,8 @@ impl FunctionFlow {
                 virtual_kills_words,
                 use_lo,
                 use_hi,
-                unit_uses_mask: 0,
-                unit_kills_mask: 0,
+                unit_uses_mask: RegisterMask::EMPTY,
+                unit_kills_mask: RegisterMask::EMPTY,
             };
             if let Some((_, upward_mask, kills_mask, _, has_high_units, _)) =
                 function.blocks.block_unit_masks(block_index)
@@ -530,21 +506,14 @@ impl FunctionFlow {
                 if let Some((upward_unit_uses, unit_kills)) =
                     function.blocks.block_unit_transfer(block_index)
                 {
-                    if unit_filter.is_some() {
-                        let filter_contains = |unit: RegisterUnitId| -> bool {
-                            if usize::from(unit.0) < 128 {
-                                (filter_mask & (1u128 << unit.0)) != 0
-                            } else {
-                                filter_high.binary_search(&unit).is_ok()
-                            }
-                        };
+                    if let Some(filter) = unit_filter {
                         for &unit in upward_unit_uses {
-                            if filter_contains(unit) {
+                            if filter.contains(unit) {
                                 fallback_uses.push(unit);
                             }
                         }
                         for &unit in unit_kills {
-                            if filter_contains(unit) {
+                            if filter.contains(unit) {
                                 fallback_kills.push(unit);
                             }
                         }
@@ -612,6 +581,7 @@ impl FunctionFlow {
         }
         let mut flow = Self {
             blocks: (0..num_blocks).map(|_| BlockFlow::default()).collect(),
+            can_use_unit_masks,
             edge_offsets,
             edge_targets,
             edge_sub_offsets,
@@ -623,7 +593,10 @@ impl FunctionFlow {
             word_count,
         };
         if !include_virtual
-            && ((can_use_unit_masks && transfers.iter().all(|t| t.unit_uses_mask == 0))
+            && ((can_use_unit_masks
+                && transfers
+                    .iter()
+                    .all(|t| t.unit_uses_mask == RegisterMask::EMPTY))
                 || (!can_use_unit_masks && fallback_uses.is_empty()))
         {
             return Ok(flow);
@@ -677,7 +650,7 @@ impl FunctionFlow {
             let e_start = flow.edge_offsets[block_index] as usize;
             let e_end = flow.edge_offsets[block_index + 1] as usize;
             if include_virtual {
-                let mut unit_exit_mask = 0u128;
+                let mut unit_exit_mask = RegisterMask::EMPTY;
                 let transfer = &transfers[block_index];
                 let old_lo = entry_lo[block_index] as usize;
                 let old_hi = entry_hi[block_index] as usize;
@@ -852,7 +825,7 @@ impl FunctionFlow {
                 };
                 schedule_predecessors(entry_changed);
             } else if can_use_unit_masks {
-                let mut unit_exit_mask = 0u128;
+                let mut unit_exit_mask = RegisterMask::EMPTY;
                 for &target in &flow.edge_targets[e_start..e_end] {
                     unit_exit_mask |= flow.blocks[target as usize].unit_entry_mask;
                 }
@@ -1183,7 +1156,7 @@ mod tests {
     #[test]
     fn fallback_unit_bitsets_propagate_sparse_high_units_across_diamond_loop() {
         // 4-block CFG: 0 -> [1, 2], 1 -> [3], 2 -> [3], 3 -> [1] (loop).
-        // Sparse units past the 128-unit inline mask limit, including u16::MAX.
+        // Sparse units past the 256-unit inline mask limit, including u16::MAX.
         let u0 = RegisterUnitId(0);
         let u130 = RegisterUnitId(130);
         let u500 = RegisterUnitId(500);

@@ -44,6 +44,8 @@ pub(crate) mod constraint_catalog;
 pub(crate) mod derived_rows;
 pub(crate) mod identities;
 pub(crate) mod preservation_storage;
+mod register_mask;
+pub use register_mask::{RegisterMask, UnitBitSet};
 pub(crate) mod register_vocabulary;
 pub(crate) mod reservation_profiles;
 #[cfg(feature = "test-support")]
