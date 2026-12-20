@@ -769,16 +769,18 @@ impl TerminalExecution<'_> {
             | terminal_semantics::CollectionExtent::LiveLength { .. } => return Err(malformed()),
         };
         let extent = usize::try_from(collection_length).map_err(|_| malformed())?;
+        let mut cursor = self.local_structural_identities.cursor();
         let descriptor_value = TerminalStructuralValue {
-            opaque_identity: self.local_structural_identities.allocate()?,
+            opaque_identity: self
+                .local_structural_identities
+                .allocate_staged(&mut cursor)?,
             structural_type: result.structural_type,
             qualifications: Vec::new(),
             projected_qualifications: result.projected_qualifications.clone(),
             path: Vec::new(),
         };
-        match descriptor {
+        let (byte_row, view_row) = match descriptor {
             StructuralTypeShape::ByteSequence(_) => {
-                let mut cursor = self.local_structural_identities.cursor();
                 let (value, binding) = self
                     .establish_byte_array_binding(
                         source,
@@ -799,8 +801,13 @@ impl TerminalExecution<'_> {
                     (value, binding)
                 };
                 let binding = binding.with_descriptor_home(descriptor_value.clone());
-                self.local_structural_identities.commit_cursor(cursor);
-                self.byte_sequence_values.insert(result.place, binding)?;
+                (
+                    Some(RuntimeRows::from_rows(
+                        self.account.as_ref(),
+                        [(result.place, binding)],
+                    )?),
+                    None,
+                )
             }
             StructuralTypeShape::Opaque
             | StructuralTypeShape::BorrowingOpaque { .. }
@@ -814,7 +821,6 @@ impl TerminalExecution<'_> {
             | StructuralTypeShape::TargetSum { .. }
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::TypeParameter => {
-                let mut cursor = self.local_structural_identities.cursor();
                 let view = if let Some(view) = borrowed_view {
                     view.with_descriptor_home(descriptor_value.clone())
                 } else {
@@ -844,12 +850,32 @@ impl TerminalExecution<'_> {
                 } else {
                     view
                 };
-                self.local_structural_identities.commit_cursor(cursor);
-                self.element_view_values.insert(result.place, view)?;
+                (
+                    None,
+                    Some(RuntimeRows::from_rows(
+                        self.account.as_ref(),
+                        [(result.place, view)],
+                    )?),
+                )
             }
+        };
+        let mut value_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, descriptor_value)])?;
+        if let Some(byte_row) = &byte_row {
+            self.byte_sequence_values.validate_append(byte_row)?;
         }
-        self.structural_values
-            .insert(result.place, descriptor_value)?;
+        if let Some(view_row) = &view_row {
+            self.element_view_values.validate_append(view_row)?;
+        }
+        self.structural_values.validate_append(&value_row)?;
+        if let Some(mut byte_row) = byte_row {
+            self.byte_sequence_values.append(&mut byte_row)?;
+        }
+        if let Some(mut view_row) = view_row {
+            self.element_view_values.append(&mut view_row)?;
+        }
+        self.structural_values.append(&mut value_row)?;
+        self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(OperationFlow::Advance)
     }
@@ -1389,21 +1415,30 @@ impl TerminalExecution<'_> {
             .subslice(0, length, access)
             .ok_or(malformed())?
             .with_descriptor_home(referent.clone());
-        self.local_structural_identities
-            .commit_cursor(identity_cursor);
         let carrier = crate::boundary::values::TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut identity_cursor)?,
             result.structural_type,
             Vec::new(),
         );
-        self.reference_referents.insert(
-            crate::boundary::values::StructuralRuntimePlace::from(&carrier),
-            crate::storage::reference::ReferenceReferent {
-                collection_loan: Some(loan),
-                ..crate::storage::reference::ReferenceReferent::from_view(referent)
-            },
+        let mut ref_row = RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(
+                crate::boundary::values::StructuralRuntimePlace::from(&carrier),
+                crate::storage::reference::ReferenceReferent {
+                    collection_loan: Some(loan),
+                    ..crate::storage::reference::ReferenceReferent::from_view(referent)
+                },
+            )],
         )?;
-        self.structural_values.insert(result.place, carrier)?;
+        let mut value_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, carrier)])?;
+        self.reference_referents.validate_append(&ref_row)?;
+        self.structural_values.validate_append(&value_row)?;
+        self.reference_referents.append(&mut ref_row)?;
+        self.structural_values.append(&mut value_row)?;
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
         self.live_affine_frontier
             .insert(crate::engine::custody::whole_path_discard(
                 result.place,
@@ -1475,19 +1510,22 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        match (
+        let replacing = match (
             self.structural_values.get(&result.place),
             self.element_view_values.get(&result.place),
         ) {
-            (None, None) => {}
+            (None, None) => false,
             (Some(previous), Some(previous_view))
                 if previous.structural_type == result.structural_type
                     && previous.qualifications.is_empty()
                     && previous.projected_qualifications == result.projected_qualifications
                     && previous.path.is_empty()
-                    && previous_view.matches_bound_descriptor_home(previous, previous) => {}
+                    && previous_view.matches_bound_descriptor_home(previous, previous) =>
+            {
+                true
+            }
             _ => return Err(malformed()),
-        }
+        };
         let mut identity_cursor = self.local_structural_identities.cursor();
         let mut destination = self.mint_staged(&mut identity_cursor, result.structural_type)?;
         destination.projected_qualifications = result.projected_qualifications.clone();
@@ -1495,10 +1533,21 @@ impl TerminalExecution<'_> {
             .subslice(start, end, access)
             .ok_or(malformed())?
             .with_descriptor_home(destination.clone());
+        if replacing {
+            self.element_view_values.insert(result.place, window)?;
+            self.structural_values.insert(result.place, destination)?;
+        } else {
+            let mut view_row =
+                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, window)])?;
+            let mut value_row =
+                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, destination)])?;
+            self.element_view_values.validate_append(&view_row)?;
+            self.structural_values.validate_append(&value_row)?;
+            self.element_view_values.append(&mut view_row)?;
+            self.structural_values.append(&mut value_row)?;
+        }
         self.local_structural_identities
             .commit_cursor(identity_cursor);
-        self.element_view_values.insert(result.place, window)?;
-        self.structural_values.insert(result.place, destination)?;
         self.track_affine_result(result);
         Ok(())
     }

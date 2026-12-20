@@ -69,13 +69,14 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        let mut cursor = self.local_structural_identities.cursor();
         let value = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
             result.structural_type,
             result.qualifications.clone(),
         );
         let mut storage = ConstructorStorage::new(self.account.as_ref());
-        let mut cursor = self.local_structural_identities.cursor();
         self.stage_structural_result_contents(
             result.place,
             &value,
@@ -83,9 +84,11 @@ impl TerminalExecution<'_> {
             &mut storage,
             &mut cursor,
         )?;
+        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+        self.structural_values.validate_append(&value_row)?;
         storage.publish(self)?;
+        self.structural_values.append(&mut value_row)?;
         self.local_structural_identities.commit_cursor(cursor);
-        self.structural_values.insert(result.place, value)?;
         self.track_affine_result(result);
         Ok(())
     }
@@ -115,23 +118,39 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let (referent, access) = self.reference_contract(result.structural_type)?;
+        let mut cursor = self.local_structural_identities.cursor();
         let value = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
             result.structural_type,
             result.qualifications.clone(),
         );
+        self.local_structural_identities.commit_cursor(cursor);
         let view = self.stage_host_referent(result.place, referent, access, &supply)?;
-        self.reference_referents.insert(
-            StructuralRuntimePlace::from(&value),
-            crate::storage::reference::ReferenceReferent::from_view(view),
+        let home = StructuralRuntimePlace::from(&value);
+        let mut ref_row = RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(
+                home.clone(),
+                crate::storage::reference::ReferenceReferent::from_view(view),
+            )],
         )?;
-        self.structural_host_atoms.insert(
-            StructuralRuntimePlace::from(&value),
-            crate::storage::structural_storage::HostStructuralPayload::Materialized(
-                value.opaque_identity,
-            ),
+        let mut atom_row = RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(
+                home,
+                crate::storage::structural_storage::HostStructuralPayload::Materialized(
+                    value.opaque_identity,
+                ),
+            )],
         )?;
-        self.structural_values.insert(result.place, value)?;
+        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+        self.reference_referents.validate_append(&ref_row)?;
+        self.structural_host_atoms.validate_append(&atom_row)?;
+        self.structural_values.validate_append(&value_row)?;
+        self.reference_referents.append(&mut ref_row)?;
+        self.structural_host_atoms.append(&mut atom_row)?;
+        self.structural_values.append(&mut value_row)?;
         self.track_affine_result(result);
         Ok(())
     }
@@ -485,8 +504,10 @@ impl TerminalExecution<'_> {
                 payload_active
                     .map(|declaration| (declaration, StructuralFieldNamespace::CasePayload)),
             );
+        let mut cursor = self.local_structural_identities.cursor();
         let mut value = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
             result.structural_type,
             result.qualifications.clone(),
         );
@@ -610,6 +631,7 @@ impl TerminalExecution<'_> {
             }),
         )?;
         storage.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
+        self.local_structural_identities.commit_cursor(cursor);
         Ok(())
     }
 
@@ -703,26 +725,36 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
         } else {
-            if self
-                .byte_sequence_values
-                .insert(
+            if self.byte_sequence_values.contains_key(&destination) {
+                return Err(malformed());
+            }
+            let mut cursor = self.local_structural_identities.cursor();
+            let mut byte_row = RuntimeRows::from_rows(
+                self.account.as_ref(),
+                [(
                     destination,
                     ByteSequenceBinding::Immutable(ByteSequenceView::new(
                         ByteSequenceStorage::copy(bytes, self.account.as_ref())?,
                     )),
-                )?
-                .is_some()
-            {
-                return Err(malformed());
-            }
-            self.structural_values.insert(
-                destination,
-                TerminalStructuralValue::minted(
-                    self.local_structural_identities.allocate()?,
-                    *structural_type,
-                    qualifications.clone(),
-                ),
+                )],
             )?;
+            let mut value_row = RuntimeRows::from_rows(
+                self.account.as_ref(),
+                [(
+                    destination,
+                    TerminalStructuralValue::minted(
+                        self.local_structural_identities
+                            .allocate_staged(&mut cursor)?,
+                        *structural_type,
+                        qualifications.clone(),
+                    ),
+                )],
+            )?;
+            self.byte_sequence_values.validate_append(&byte_row)?;
+            self.structural_values.validate_append(&value_row)?;
+            self.byte_sequence_values.append(&mut byte_row)?;
+            self.structural_values.append(&mut value_row)?;
+            self.local_structural_identities.commit_cursor(cursor);
         }
         Ok(OperationFlow::Advance)
     }
@@ -752,15 +784,22 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        let mut cursor = self.local_structural_identities.cursor();
         let value = TerminalStructuralValue {
-            opaque_identity: self.local_structural_identities.allocate()?,
+            opaque_identity: self
+                .local_structural_identities
+                .allocate_staged(&mut cursor)?,
             structural_type: result.structural_type,
             qualifications: result.qualifications.clone(),
             projected_qualifications: result.projected_qualifications.clone(),
             path: Vec::new(),
         };
+        let mut value_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value.clone())])?;
+        self.structural_values.validate_append(&value_row)?;
         self.materialize_zeroed_structural_storage(result.place, &value)?;
-        self.structural_values.insert(result.place, value)?;
+        self.structural_values.append(&mut value_row)?;
+        self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(OperationFlow::Advance)
     }
@@ -1147,8 +1186,10 @@ impl TerminalExecution<'_> {
         if self.result_place_in_use(result.place) {
             return Err(malformed());
         }
+        let mut cursor = self.local_structural_identities.cursor();
         let home = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
             result.structural_type,
             result.qualifications.clone(),
         );
@@ -1157,6 +1198,7 @@ impl TerminalExecution<'_> {
         } else {
             self.structural_values.insert(result.place, home)?;
         }
+        self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(OperationFlow::Advance)
     }
@@ -1167,7 +1209,8 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => EstablishTrivialAffineLocal { destination });
         if !matches!(operation.result, terminal_psi::OperationResult::Unit)
-            || self.structural_values.contains_key(&destination)
+            || self.result_place_in_use(destination)
+            || self.live_affine_discard_at(destination).is_some()
         {
             return Err(malformed());
         }
@@ -1182,14 +1225,15 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        self.structural_values.insert(
-            destination,
-            TerminalStructuralValue::minted(
-                self.local_structural_identities.allocate()?,
-                *structural_type,
-                Vec::new(),
-            ),
-        )?;
+        let mut cursor = self.local_structural_identities.cursor();
+        let value = TerminalStructuralValue::minted(
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
+            *structural_type,
+            Vec::new(),
+        );
+        self.structural_values.insert(destination, value)?;
+        self.local_structural_identities.commit_cursor(cursor);
         self.live_affine_frontier
             .insert(whole_path_discard(destination, *structural_type));
         Ok(OperationFlow::Advance)
@@ -1206,5 +1250,48 @@ impl TerminalExecution<'_> {
             fields,
         )?;
         Ok(OperationFlow::Advance)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::calls::frames::tests::empty_program;
+    use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
+    use terminal_psi::{Operation, OperationKind, OperationResult};
+
+    #[test]
+    fn trivial_affine_local_rejects_in_use_place_or_live_frontier_without_advancing_cursor() {
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let structural_type = StructuralTypeId::new(1).unwrap();
+        let cursor_before = execution.local_structural_identities.cursor();
+        execution
+            .live_affine_frontier
+            .insert(whole_path_discard(place, structural_type));
+        let operation = Operation {
+            static_reach_binding: None,
+            required_contract: None,
+            suspension_crossing: None,
+            id: OperationId::new(1).unwrap(),
+            result: OperationResult::Unit,
+            kind: OperationKind::EstablishTrivialAffineLocal { destination: place },
+        };
+        assert!(matches!(
+            execution.execute_establish_trivial_affine_local(&operation),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert_eq!(
+            execution.local_structural_identities.cursor(),
+            cursor_before
+        );
+        assert!(!execution.structural_values.contains_key(&place));
     }
 }

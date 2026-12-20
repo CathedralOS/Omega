@@ -72,8 +72,10 @@ impl TerminalExecution<'_> {
         if fields.len() != declarations.clone().count() {
             return Err(malformed());
         }
+        let mut cursor = self.local_structural_identities.cursor();
         let mut value = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
             result.structural_type,
             result.qualifications.clone(),
         );
@@ -261,6 +263,7 @@ impl TerminalExecution<'_> {
             }),
         )?;
         storage.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
+        self.local_structural_identities.commit_cursor(cursor);
         Ok(())
     }
     // Owned unrestricted arguments are passed by value: mint a fresh opaque

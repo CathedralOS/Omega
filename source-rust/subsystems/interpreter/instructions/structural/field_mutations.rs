@@ -752,11 +752,15 @@ impl TerminalExecution<'_> {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
         }
-        self.commit_constructor_operands(frontier, &consumed, claims)?;
+        let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
+        let mut result_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+        self.structural_values.validate_append(&result_row)?;
         storage.publish(self)?;
+        self.structural_values.append(&mut result_row)?;
+        retirement.commit(self)?;
         self.local_structural_identities
             .commit_cursor(identity_cursor);
-        self.structural_values.insert(result.place, value)?;
         Ok(OperationFlow::Advance)
     }
 
@@ -842,15 +846,22 @@ impl TerminalExecution<'_> {
         let hole = StructuralRuntimePlace::from(&selected);
         let mut frontier = self.live_affine_frontier.clone();
         let claims = self.stage_window_move_custody(source, path, &hole, result, &mut frontier)?;
+        let mut cursor = self.local_structural_identities.cursor();
         let moved = TerminalStructuralValue {
-            opaque_identity: self.local_structural_identities.allocate()?,
+            opaque_identity: self
+                .local_structural_identities
+                .allocate_staged(&mut cursor)?,
             structural_type: result.structural_type,
             qualifications: selected.qualifications,
             projected_qualifications: selected.projected_qualifications,
             path: Vec::new(),
         };
+        let mut moved_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, moved.clone())])?;
+        self.structural_values.validate_append(&moved_row)?;
         self.transplant_subtree(&hole, &StructuralRuntimePlace::from(&moved), true)?;
-        self.structural_values.insert(result.place, moved)?;
+        self.structural_values.append(&mut moved_row)?;
+        self.local_structural_identities.commit_cursor(cursor);
         self.live_affine_frontier = frontier;
         self.live_claims = claims;
         Ok(OperationFlow::Advance)
