@@ -303,37 +303,22 @@ machine scan_worker_batch_loop(
     ensures result.end_source_index >= first_source_index, result.end_source_index <= max_end_source_index
     terminates by max_end_source_index - end_source_index
 {
-    transition end_source_index < max_end_source_index {
-        false -> BatchScanResult {
-                end_source_index: end_source_index,
-                batch_byte_count: batch_byte_count
-            },
-        true -> {
-            let source_byte_count: u64 = weighted_source_bytes(source_lengths[end_source_index]);
-            let next_batch_bytes: u64 = batch_byte_count +| source_byte_count;
-            let overshoot: u64 = match next_batch_bytes > target_byte_count {
-                true -> next_batch_bytes - target_byte_count,
-                false -> 0u64
-            };
-            let undershoot: u64 = match target_byte_count > batch_byte_count {
-                true -> target_byte_count - batch_byte_count,
-                false -> 0u64
-            };
-            match end_source_index > first_source_index && next_batch_bytes > target_byte_count && overshoot > undershoot {
-                true -> BatchScanResult {
-                        end_source_index: end_source_index,
-                        batch_byte_count: batch_byte_count
-                    },
-                false -> {
-                    let next_end: u64 = end_source_index + 1u64;
-                    match next_batch_bytes >= target_byte_count {
-                        true -> BatchScanResult {
-                                end_source_index: next_end,
-                                batch_byte_count: next_batch_bytes
-                            },
-                        false -> scan_worker_batch_loop(source_lengths, first_source_index, next_end, max_end_source_index, target_byte_count, next_batch_bytes)
-                    }
-                }
+    let batch: BatchScanResult = BatchScanResult {
+        end_source_index: end_source_index,
+        batch_byte_count: batch_byte_count
+    };
+    let has_source: bool = end_source_index > first_source_index;
+    transition {
+        end_source_index == max_end_source_index || (has_source && batch_byte_count >= target_byte_count) -> batch,
+        _ -> {
+            let combined_bytes: u64 = batch_byte_count +| weighted_source_bytes(source_lengths[end_source_index]);
+            // Include the next source on a tie. Always take at least one.
+            let overshoot: u64 = combined_bytes -| target_byte_count;
+            let undershoot: u64 = target_byte_count -| batch_byte_count;
+            match has_source && overshoot > undershoot {
+                true -> batch,
+                false ->
+                    scan_worker_batch_loop(source_lengths, first_source_index, end_source_index + 1, max_end_source_index, target_byte_count, combined_bytes)
             }
         }
     }
@@ -365,6 +350,7 @@ machine partition_workers_loop(
                 },
                 true -> {
                     let target_byte_count: u64 = remaining_bytes / remaining_workers;
+                    // Reserve one source for each later worker.
                     let max_end_source_index: u64 = source_lengths.length - (remaining_workers - 1u64);
                     match first_source_index <= max_end_source_index {
                         false -> worker_index,
@@ -381,10 +367,7 @@ machine partition_workers_loop(
                                 first_source_index: first_source_index,
                                 end_source_index: batch.end_source_index
                             };
-                            let next_remaining_bytes: u64 = match remaining_bytes > batch.batch_byte_count {
-                                true -> remaining_bytes - batch.batch_byte_count,
-                                false -> 0u64
-                            };
+                            let next_remaining_bytes: u64 = remaining_bytes -| batch.batch_byte_count;
                             partition_workers_loop(source_lengths, worker_index + 1u64, workers, batch.end_source_index, next_remaining_bytes, output_ranges)
                         }
                     }
