@@ -736,6 +736,28 @@ mod selection_authority_tests {
         .unwrap();
 
         let component_closure = inputs.dependency_closure_for(component);
+        let product = DependencyPurpose::Product;
+        let build = DependencyPurpose::Build;
+        assert_eq!(
+            inputs.required_dependency_source_instances(),
+            [
+                (component, product),
+                (leaf, product),
+                (leaf, build),
+                (sibling, product),
+                (helper, build)
+            ]
+        );
+        let build_inputs = inputs.clone().with_compilation_purpose(build).unwrap();
+        assert_eq!(
+            build_inputs.required_dependency_source_instances(),
+            [
+                (component, build),
+                (leaf, build),
+                (sibling, build),
+                (helper, build)
+            ]
+        );
         assert_eq!(component_closure.packages(), &[component, leaf]);
         assert_eq!(
             component_closure

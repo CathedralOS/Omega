@@ -1,6 +1,5 @@
 // Reads a validated `(PathBuf, DependencyScope)` source frontier from
-// `SourceFileSystem` into `SourceContents` (parallelizing across workers when the
-// frontier has more than one file) and records `LOAD_FILES` boundary timings.
+// `SourceFileSystem` into `SourceContents` and records `LOAD_FILES` boundary timings.
 
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use build_consent::source_acquisition::capture::SourceFileSystem;
@@ -32,7 +31,10 @@ pub(crate) fn load_source_files(
                     scope,
                 })
             };
-            if frontier.len() > 1 && worker_budget::current_workers() > 1 {
+            // Captured reads usually just clone a retained UTF-8 view. As in
+            // logical inventory loading, keep small batches on the caller,
+            // which may already be one of several parallel dependency opens.
+            if frontier.len() >= 16 && worker_budget::current_workers() > 1 {
                 frontier
                     .into_par_iter()
                     .map(read_one)

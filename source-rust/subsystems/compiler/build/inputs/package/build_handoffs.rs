@@ -249,39 +249,53 @@ impl PackageCompilationInputs {
         }
     }
 
-    fn dependency_source_instances(&self) -> Vec<(PackageKeyIdentity, DependencyPurpose)> {
-        let mut instances: Vec<(PackageKeyIdentity, DependencyPurpose)> =
-            Vec::with_capacity(self.source.packages.len());
-        let mut pending = vec![(self.source.root, DependencyPurpose::Product)];
-        pending.extend(
-            self.build_dependencies()
-                .map(|(_, _, package)| (package, DependencyPurpose::Build)),
-        );
-        while let Some((package, scope)) = pending.pop() {
-            let key = (package, scope);
-            if instances.last().is_some_and(|last| *last < key) || instances.is_empty() {
-                instances.push(key);
-            } else {
-                match super::search_sorted(&instances, &key) {
-                    Ok(_) => continue,
-                    Err(index) => instances.insert(index, key),
+    // Cache only the source graph walk. Map the import scope to the actual
+    // compilation purpose at each use, including when a Build imports a Product.
+    fn dependency_source_instances(&self) -> &[(PackageKeyIdentity, DependencyPurpose)] {
+        self.source.dependency_instances.get_or_init(|| {
+            let packages = &self.source.packages;
+            let mut visited = vec![[false; DependencyPurpose::ALL.len()]; packages.len()];
+            let mut pending = vec![(self.source.root, DependencyPurpose::Product)];
+            pending.extend(
+                self.build_dependencies()
+                    .map(|(_, _, package)| (package, DependencyPurpose::Build)),
+            );
+            let mut missing = Vec::new();
+            while let Some((package, scope)) = pending.pop() {
+                let Some(index) = self.source.package_index(package) else {
+                    // Preserve unresolved requirements so handoff admission rejects them.
+                    missing.push((package, scope));
+                    continue;
+                };
+                let seen = &mut visited[index][scope.canonical_tag() as usize];
+                if !*seen {
+                    *seen = true;
+                    pending.extend(
+                        packages[index]
+                            .1
+                            .dependencies
+                            .iter()
+                            .map(|(_, dependency)| (dependency.target, scope)),
+                    );
                 }
             }
-            if let Some(record) = self.source.package(package) {
-                pending.extend(
-                    record
-                        .dependencies
-                        .iter()
-                        .map(|(_, dependency)| (dependency.target, scope)),
-                );
+            let mut instances = Vec::with_capacity(packages.len());
+            for ((package, _), scopes) in packages.iter().zip(visited) {
+                for scope in DependencyPurpose::ALL {
+                    if scopes[scope.canonical_tag() as usize]
+                        && (*package, scope) != (self.source.root, DependencyPurpose::Product)
+                    {
+                        instances.push((*package, scope));
+                    }
+                }
             }
-        }
-        if let Some(index) =
-            super::lookup_sorted(&instances, &(self.source.root, DependencyPurpose::Product))
-        {
-            instances.remove(index);
-        }
-        instances
+            if !missing.is_empty() {
+                instances.extend(missing);
+                instances.sort_unstable();
+                instances.dedup();
+            }
+            instances
+        })
     }
 
     pub fn execution_reach_policy(
@@ -342,7 +356,8 @@ impl PackageCompilationInputs {
     ) -> Vec<(PackageKeyIdentity, DependencyPurpose)> {
         let mut required: Vec<(PackageKeyIdentity, DependencyPurpose)> = self
             .dependency_source_instances()
-            .into_iter()
+            .iter()
+            .copied()
             .map(|(package, scope)| (package, self.instance_purpose(scope)))
             .collect();
         if required.len() > 1 {
@@ -422,7 +437,8 @@ impl PackageCompilationInputs {
         &self,
     ) -> impl Iterator<Item = (DependencyPurpose, &PackageBuildHandoff)> {
         self.dependency_source_instances()
-            .into_iter()
+            .iter()
+            .copied()
             .filter_map(|(package, scope)| {
                 let key = (package, self.instance_purpose(scope));
                 super::lookup_sorted_by(&self.target.dependency_build_handoffs, |(existing, _)| {

@@ -154,7 +154,7 @@ pub fn list_build_profiles(root: &Path) -> Result<Vec<String>, Vec<Diagnostic>> 
     };
     let source = std::fs::read_to_string(&path)
         .map_err(|error| profile_error(format!("cannot read {}: {error}", path.display())))?;
-    let syntax = parse_entry(&path, source.into())?;
+    let syntax = parse_entry(&path, source.into(), &mut CompileTimings::default())?;
     let profiles = build_profiles(&syntax, &path)?;
     Ok(profiles
         .into_iter()
@@ -162,7 +162,11 @@ pub fn list_build_profiles(root: &Path) -> Result<Vec<String>, Vec<Diagnostic>> 
         .collect())
 }
 
-fn parse_entry(path: &Path, source: Arc<str>) -> Result<RetainedSourceParse, Vec<Diagnostic>> {
+fn parse_entry(
+    path: &Path,
+    source: Arc<str>,
+    timings: &mut CompileTimings,
+) -> Result<RetainedSourceParse, Vec<Diagnostic>> {
     let unit = LoadedSource {
         source_id: SourceId(usize::MAX),
         path: path.to_owned(),
@@ -171,7 +175,7 @@ fn parse_entry(path: &Path, source: Arc<str>) -> Result<RetainedSourceParse, Vec
         scope: DependencyScope::Build,
     };
     SourceInput([unit].into_iter().collect())
-        .into_parsed_units(&mut CompileTimings::default())?
+        .into_parsed_units(timings)?
         .pop()
         .ok_or_else(|| {
             vec![
@@ -190,7 +194,7 @@ pub(crate) fn matches_build_entry(path: &Path, source: &str, span: source_text::
     if name == "build" {
         return true;
     }
-    let Ok(syntax) = parse_entry(path, source.into()) else {
+    let Ok(syntax) = parse_entry(path, source.into(), &mut CompileTimings::default()) else {
         return false;
     };
     build_profiles(&syntax, path).is_ok_and(|profiles| {
@@ -250,6 +254,7 @@ impl StageRoots {
     pub fn prepare(
         entry: CapturedBuildEntry<'_>,
         storage: &mut SourceStorage,
+        timings: &mut CompileTimings,
     ) -> Result<Self, Vec<Diagnostic>> {
         let root = entry.path();
         let successor = matches!(entry, CapturedBuildEntry::Successor { .. });
@@ -288,7 +293,9 @@ impl StageRoots {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        let syntax = parse_entry(&path, source)?;
+        // Assembly adopts this retained parse. Charge the entry here, where
+        // it is actually lexed and parsed, alongside the imported files.
+        let syntax = parse_entry(&path, source, timings)?;
         let requested = match entry {
             CapturedBuildEntry::Profile { name, .. } => name,
             CapturedBuildEntry::Initial(_) | CapturedBuildEntry::Successor { .. } => "default",

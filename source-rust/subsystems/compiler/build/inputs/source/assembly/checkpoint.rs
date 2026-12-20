@@ -490,7 +490,7 @@ impl ImmutableSourceParseCheckpoint {
         if let CapturedBuildEntry::Successor { source_owner, .. } = entry {
             source_storage.build_owner = source_owner.map(|source| source.owner());
         }
-        let project = StageRoots::prepare(entry, &mut source_storage)?;
+        let project = StageRoots::prepare(entry, &mut source_storage, timings)?;
         let predecessors = match entry {
             CapturedBuildEntry::Initial(_) | CapturedBuildEntry::Profile { .. } => &[][..],
             CapturedBuildEntry::Successor {

@@ -12,14 +12,14 @@ use package_compilation::{
     PackageBuildHandoff,
     bundled_record::{read_build_handoff, write_build_handoff},
 };
-use record_storage::{RecordLimits, RecordReader, RecordWriter};
+use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
 use source_compiler::{CoreArtifactBackend, compiler_binary_identity, core_artifact_digest};
 
 // @Volatile: bump `KEY` or `PAYLOAD` whenever `write_build_handoff` or
 // `write_handoff_policy` changes wire layout so old cache entries cannot decode
 // against a new schema.
 const LANE: &str = "handoff";
-const KEY: &[u8] = b"omega-admitted-handoff-v5";
+const KEY: &[u8] = b"omega-admitted-handoff-v6";
 const PAYLOAD: &[u8] = b"omega-admitted-handoff-payload-v2";
 
 thread_local! {
@@ -48,24 +48,57 @@ pub(super) struct Entry<'store> {
     key: [u8; 32], // Domain hash binding source key, initial handoff, and Build handoff policy.
 }
 
-fn entry_key(compiler: &str, source: [u8; 32], bytes: &[u8]) -> [u8; 32] {
-    core_artifact_digest(KEY, &[compiler.as_bytes(), &source, bytes])
+fn entry_key(compiler: &str, bytes: &[u8]) -> [u8; 32] {
+    core_artifact_digest(KEY, &[compiler.as_bytes(), bytes])
+}
+
+// The catalogue prefix is shared by every dependency. Keep every coordinate
+// and selection bit, but use the digest computed at admission instead of
+// hashing all preceding packages' source text again for each handoff.
+fn write_declaration_sources(
+    parsed: &source_compiler::ParsedStageSources,
+    output: &mut RecordWriter,
+) -> Option<()> {
+    let files = &parsed.files;
+    output.sequence(files.len()).ok()?;
+    for (index, file) in files.files().enumerate() {
+        if file.source_id.0 != index {
+            return None;
+        }
+        files
+            .source_is_selected(file.source_id)
+            .write(output)
+            .ok()?;
+        for path in [&file.path, &file.package_root] {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            output.sequence(bytes.len()).ok()?;
+            output.extend(bytes).ok()?;
+        }
+        file.origin.write(output).ok()?;
+        file.resolution_stratum.write(output).ok()?;
+        file.dependency_scope.write(output).ok()?;
+        file.package_identity.write(output).ok()?;
+        output.extend(&files.content_digest(file.source_id)?).ok()?;
+    }
+    parsed.roots.write(output).ok()?;
+    parsed.imports.write(output).ok()
 }
 
 impl<'store> Entry<'store> {
     pub(super) fn new(
         backend: &'store dyn CoreArtifactBackend,
-        source: [u8; 32],
+        parsed: &source_compiler::ParsedStageSources,
         initial: &PackageBuildHandoff,
         build: &ComputedBuildConfig,
     ) -> Option<Self> {
         let mut writer = handoff_writer();
+        write_declaration_sources(parsed, &mut writer)?;
         // The initial handoff binds both profiles, package, closure, generated
         // sources, source consumption commitment and enabled unsafe atoms.
         write_build_handoff(initial, &mut writer).ok()?;
         write_handoff_policy(build, &mut writer).ok()?;
         let bytes = writer.finish();
-        let key = entry_key(compiler_binary_identity(), source, &bytes);
+        let key = entry_key(compiler_binary_identity(), &bytes);
         recycle(bytes);
         Some(Self { backend, key })
     }
@@ -85,7 +118,7 @@ impl<'store> Entry<'store> {
         Some(handoff)
     }
 
-    pub(super) fn save(&self, handoff: &PackageBuildHandoff) {
+    pub(super) fn save(&self, handoff: &PackageBuildHandoff, writes: &super::HandoffWrites) {
         if !self.backend.is_writable() {
             return;
         }
@@ -98,8 +131,14 @@ impl<'store> Entry<'store> {
         // The digest is outside the payload's byte budget. Prefix it only
         // after encoding so record offsets and bounds stay payload-relative.
         bytes.splice(..0, digest);
-        self.backend
-            .write_entry(LANE, &format_hex_digest(&self.key), &bytes);
+        let key = format_hex_digest(&self.key);
+        if let Some(writes) = writes.upgrade() {
+            // The scratch buffer can still have room for the whole catalogue
+            // key. Retain only the encoded handoff until the batch is written.
+            writes.submit(key, bytes.clone());
+        } else {
+            self.backend.write_entry(LANE, &key, &bytes);
+        }
         recycle(bytes);
     }
 }
@@ -124,10 +163,49 @@ fn package_writers_isolate_nested_records_and_reuse_capacity() {
 
 #[test]
 fn handoff_cache_key_changes_with_compiler_binary_identity() {
-    let key_a = entry_key("compiler-a", [3; 32], b"handoff");
-    let key_b = entry_key("compiler-b", [3; 32], b"handoff");
+    let key_a = entry_key("compiler-a", b"handoff");
+    let key_b = entry_key("compiler-b", b"handoff");
     assert_ne!(key_a, key_b);
-    assert_eq!(key_a, entry_key("compiler-a", [3; 32], b"handoff"));
-    assert_ne!(key_a, entry_key("compiler-a", [4; 32], b"handoff"));
-    assert_ne!(key_a, entry_key("compiler-a", [3; 32], b"other"));
+    assert_eq!(key_a, entry_key("compiler-a", b"handoff"));
+    assert_ne!(key_a, entry_key("compiler-a", b"other"));
+}
+
+#[test]
+fn declaration_key_binds_contents_selection_and_root_order() {
+    use source_compiler::representations::source_inputs::SourceMap;
+    let key = |text: &str, select_second: bool, reverse: bool| {
+        let mut files = SourceMap::default();
+        let first = files
+            .add("first.omg".into(), "data First {}".into())
+            .source_id;
+        let second = files.add("second.omg".into(), text.into()).source_id;
+        if !select_second {
+            files.retain_selected_sources(|file| file.source_id == first);
+        }
+        let mut roots = vec![first];
+        if select_second {
+            roots.push(second);
+        }
+        if reverse {
+            roots.reverse();
+        }
+        let parsed = source_compiler::ParsedStageSources {
+            files: std::sync::Arc::new(files),
+            roots,
+            syntax: Default::default(),
+            imports: Vec::new(),
+        };
+        let mut writer = handoff_writer();
+        write_declaration_sources(&parsed, &mut writer).unwrap();
+        entry_key("compiler", &writer.finish())
+    };
+    let original = key("data Right {}", true, false);
+    assert_eq!(original, key("data Right {}", true, false));
+    assert_ne!(original, key("data Wrong {}", true, false));
+    assert_ne!(original, key("data Right {}", false, false));
+    assert_ne!(original, key("data Right {}", true, true));
+    assert_ne!(
+        key("data Right {}", false, false),
+        key("data Wrong {}", false, false)
+    );
 }
