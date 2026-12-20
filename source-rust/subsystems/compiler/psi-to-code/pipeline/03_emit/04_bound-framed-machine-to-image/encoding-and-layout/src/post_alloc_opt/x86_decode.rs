@@ -40,18 +40,44 @@ pub(super) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
             4,
         );
     }
-    if let &[0xc4, map, control, 0xf7, m] = bytes
-        && map & 31 == 2
-        && control & 4 == 0
-        && control & 3 != 0
-        && m >> 6 == 3
+    if let &[0xc4, map, 0xfb, 0xf0, operands, _] = bytes
+        && map & 0x5f == 0x43
+        && operands >> 6 == 3
     {
-        let dst = ((m >> 3) & 7) | ((!map >> 4) & 8);
-        let src = (m & 7) | ((!map >> 2) & 8);
-        let count = (!control >> 3) & 15;
-        return DecodedInsn::pure(x86_gpr(src) | x86_gpr(count), x86_gpr(dst), 1);
+        let source = (operands & 7) | ((!map >> 2) & 8);
+        let destination = ((operands >> 3) & 7) | ((!map >> 4) & 8);
+        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination), 1);
+    }
+    if let Some(shift) = bmi2_register_shift(bytes) {
+        return DecodedInsn::pure(
+            x86_gpr(shift.value) | x86_gpr(shift.count),
+            x86_gpr(shift.destination),
+            1,
+        );
     }
     decode_x86_64(bytes)
+}
+
+pub(super) struct Bmi2Shift {
+    pub value: u8,
+    pub count: u8,
+    pub destination: u8,
+}
+
+/// VEX.LZ.0F38.F7 with 66/F3/F2 selects SHLX/SARX/SHRX. With no
+/// mandatory prefix the opcode is BEXTR, which has different flag effects.
+pub(super) fn bmi2_register_shift(bytes: &[u8]) -> Option<Bmi2Shift> {
+    let &[0xc4, map, control, 0xf7, operands] = bytes else {
+        return None;
+    };
+    if map & 31 != 2 || control & 4 != 0 || control & 3 == 0 || operands >> 6 != 3 {
+        return None;
+    }
+    Some(Bmi2Shift {
+        value: (operands & 7) | ((!map >> 2) & 8),
+        count: (!control >> 3) & 15,
+        destination: ((operands >> 3) & 7) | ((!map >> 4) & 8),
+    })
 }
 
 /// Decode a single x86-64 instruction byte slice into its register/flag

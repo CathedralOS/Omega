@@ -175,6 +175,80 @@ fn shifted_gpr_pair_stays_in_registers_on_sse2_and_avx() {
 }
 
 #[test]
+fn bmi2_releases_cl_and_allows_either_input_to_be_the_result_without_writing_flags() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let baseline = environment.constraint(keys.shift_i64).unwrap();
+    let registers = [
+        VirtualRegisterId(0),
+        VirtualRegisterId(1),
+        VirtualRegisterId(2),
+    ];
+    let mut function = base_function(
+        vec![],
+        vec![],
+        vec![instruction(
+            SelectedInstructionId(0),
+            Kind::WrappingShiftLeftI64,
+            baseline,
+            &registers,
+        )],
+        SelectedInstructionId(1),
+        keys.return_unit,
+    );
+    let plan = selected_instructions::test_support::placeholder_plan(1);
+    for feature in [Feature::Bmi1, Feature::Bmi2] {
+        let contracts = (*plan.contracts)
+            .clone()
+            .with_x86_deployment_features(X86FeatureSet::from_feature(feature));
+        promote_bmi2_shifts(
+            std::slice::from_mut(&mut function),
+            Some(&contracts),
+            &environment,
+            &keys,
+        );
+        let shift = &function.blocks[0].instructions[0];
+        if feature == Feature::Bmi1 {
+            assert_eq!(shift.kind, Kind::WrappingShiftLeftI64);
+            assert!(shift.operands[1].fixed_view.is_some());
+            assert!(shift.operands[2].early_clobber);
+            continue;
+        }
+        assert!(matches!(shift.kind, Kind::Bmi2WrappingShiftI64 { .. }));
+        assert!(!shift.kind.effect().touches_flags);
+        assert!(
+            shift.clobbers.is_empty()
+                && shift.implicit_defs.is_empty()
+                && shift.implicit_uses.is_empty()
+        );
+        let constraint = environment.constraint(shift.constraint).unwrap();
+        assert!(
+            constraint.clobbers.is_empty()
+                && constraint.implicit_defs.is_empty()
+                && constraint.implicit_uses.is_empty()
+        );
+        assert_eq!(constraint.operands.len(), 3);
+        for (index, register) in registers.into_iter().enumerate() {
+            let operand = &shift.operands[index];
+            assert_eq!(*operand, op_from(constraint, index, register));
+            assert!(
+                operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+            );
+            assert_eq!(
+                operand.access,
+                if index == 2 {
+                    RegisterOperandAccess::Def
+                } else {
+                    RegisterOperandAccess::Use
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
     let target = NativeTarget::linux_x64();
     let environment = register_environment::baseline_target_register_environment(target).unwrap();

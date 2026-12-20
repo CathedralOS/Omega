@@ -3,6 +3,7 @@
 // dataflow, and local latency list scheduling.
 
 mod aarch64_control;
+mod x86_scalar;
 
 use super::aarch64_decode::{
     PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, encode_post_index_pair,
