@@ -104,7 +104,9 @@ fn oversized_storage_identifies_the_declared_type_or_its_generated_name() {
     };
     let error = TerminalLayoutError::StructuralTypeTooLarge(id);
     let plain = format!("native storage extent demand: {error:?}");
-    let describe = |row| storage_extent_error(error, &identities, std::slice::from_ref(row));
+    let describe = |row: &StructuralTypeDeclaration| {
+        storage_extent_error(error, &identities, std::slice::from_ref(row))
+    };
     assert_eq!(
         describe(&row),
         format!("{plain} for \"source/compile.omg::Workspace\"")
