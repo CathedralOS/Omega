@@ -1707,8 +1707,8 @@ pr214_assigned_record_field_slice_order_strict_bad	refuse	2	0	step_strict(counts
 pr214_assigned_record_field_slice_order_clobbered_bad	refuse	2	0	step_le(counts, out)
 pr214_assigned_record_field_slice_order_closed_match_bad	refuse	2	0	step_le(counts, out)
 pr214_match_expr_place_exit_mutating_arm_bad	refuse	2	0	ensures counts.int_count <= arr.length
-pr214_match_expr_place_exit_closed_clobber_bad	refuse	2	0	ensures counts.int_count <= arr.length
-pr214_match_expr_place_exit_wrong_slice_bad	refuse	2	0	ensures counts.int_count <= arr.length
+pr214_match_expr_place_exit_closed_clobber_bad	refuse	2	0	@590
+pr214_match_expr_place_exit_wrong_slice_bad	refuse	2	0	@566
 pr214_match_expr_place_exit_const_clobber_call_bad	refuse	2	0	ensures out.place_count <= 64u64
 pr214_match_expr_place_exit_const_bad_bound_bad	refuse	2	0	ensures out.place_count <= 64u64
 pr214_match_expr_place_exit_const_mut_subarg_bad	refuse	2	0	ensures out.place_count <= 64u64
