@@ -1,5 +1,5 @@
 // Unit tests for `source/subsystems/compiler/foundation/optimization-selections/`.
-// Ports all 12 unit tests from `psi/artifact/optimization-selections/src/lib.rs`
+// Ports unit tests from `psi/artifact/optimization-selections/src/lib.rs`
 // and `compiler/foundation/optimization-selections/tests.rs`.
 
 use {wire}/hashes/digest_encoder.omg as dde;
@@ -466,4 +466,50 @@ public machine test_every_rule_phase_projection(
         require_true((actual_phase == requested_phase) == (expected != 0u128));
         require_true(projected.mask == expected);
     }
+}
+
+public machine test_default_build_selection_identity(
+    bufs: @mutable OptSelTestBufs
+)
+    satisfies OptSelTests::run
+    crashes? Trap {
+    let defaults: |sel|::OptimizationSelections = |sel|::opt_selections_default_enabled();
+    require_true(|sel|::opt_selections_contains(defaults, |cat|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|sel|::opt_selections_contains(defaults, |cat|::OPT_TAIL_CALL_TRAMPOLINE_BYPASS));
+    require_true(!|sel|::opt_selections_contains(defaults, |cat|::OPT_INTERPROCEDURAL_REGISTER_ALLOCATION));
+    let expected: [u8; 32] = [
+        192u8,
+        158u8,
+        38u8,
+        29u8,
+        173u8,
+        144u8,
+        44u8,
+        46u8,
+        242u8,
+        247u8,
+        230u8,
+        198u8,
+        11u8,
+        173u8,
+        157u8,
+        42u8,
+        161u8,
+        77u8,
+        57u8,
+        253u8,
+        32u8,
+        58u8,
+        106u8,
+        255u8,
+        75u8,
+        206u8,
+        123u8,
+        168u8,
+        167u8,
+        58u8,
+        163u8,
+        74u8
+    ];
+    require_true(digest_eq(|sel|::opt_selections_identity(@mutable bufs.dde, defaults), expected));
 }

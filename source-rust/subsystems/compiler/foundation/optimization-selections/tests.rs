@@ -310,7 +310,14 @@ fn partition_subtract_splits_overlap_and_remainder_in_catalog_order() {
 #[test]
 fn default_enabled_includes_proven_suite_and_excludes_ipra_and_target_specific_rules() {
     let defaults = OptimizationSelections::default_enabled();
-    assert!(!defaults.is_empty());
+    // Shared with the hosted selection test. Includes every enabled rule in catalog order.
+    assert_eq!(
+        defaults.identity().bytes(),
+        [
+            192, 158, 38, 29, 173, 144, 44, 46, 242, 247, 230, 198, 11, 173, 157, 42, 161, 77, 57,
+            253, 32, 58, 106, 255, 75, 206, 123, 168, 167, 58, 163, 74
+        ]
+    );
     assert_eq!(
         defaults.as_slice().len(),
         Optimization::DEFAULT_ENABLED.len()

@@ -19,12 +19,11 @@ public machine decode_x86_deployment_claim(
 public machine strip_case_qualifier(
     variant: @[u8]
 ) -> u64
-    ensures result <= variant.length
-{
+    ensures result <= variant.length {
     |cpu_features|::strip_case_qualifier(variant)
 }
 
-public machine initial_optimization_counters(
-) -> |optimization|::OptimizationCounters {
-    |optimization|::initial_optimization_counters()
+public machine initial_optimization_slots(
+) -> |optimization|::OptimizationSlots {
+    |optimization|::initial_optimization_slots()
 }

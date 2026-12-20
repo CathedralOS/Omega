@@ -58,6 +58,13 @@ public data PostTerminalOptimizationSelectionProjection [copy] {
     selected: PostTerminalOptimizationSelections;
 }
 
+// Build starts with Optimization::DEFAULT_ENABLED in catalog order. Identity
+// phases and rollback requests still start empty.
+public machine opt_selections_default_enabled(
+) -> OptimizationSelections {
+    OptimizationSelections { mask: |cat|::OPT_DEFAULT_ENABLED_MASK }
+}
+
 public machine opt_selections_empty(
 ) -> OptimizationSelections {
     OptimizationSelections { mask: 0u128 }

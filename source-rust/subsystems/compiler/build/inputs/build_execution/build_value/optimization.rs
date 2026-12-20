@@ -46,8 +46,7 @@ pub(super) fn extract(
             "Build.optimizations.human_report must be an integer counter, got {report_count:?}"
         ));
     };
-    // Counters are `0` (off) or `1` (on); `> 1` and `< 0` fail closed so
-    // duplicate or malformed enablement in `build.omg` cannot silently stick.
+    // Only human_report counts requests. Rule slots store the last override.
     let report = match *report_count {
         0 => crate::optimization_requests::OptimizationReportRequest::Suppressed,
         1 => crate::optimization_requests::OptimizationReportRequest::EmitHumanText,
@@ -60,51 +59,47 @@ pub(super) fn extract(
             ));
         }
     };
-    let Some((_, counters)) = fields.iter().find(|(field, _)| field == "selected") else {
-        return Err("Build.optimizations carries no `selected` counter array".to_owned());
+    let Some((_, slots)) = fields.iter().find(|(field, _)| field == "selected") else {
+        return Err("Build.optimizations carries no `selected` slot array".to_owned());
     };
-    let BuildTimeValue::Array(counters) = counters else {
+    let BuildTimeValue::Array(slots) = slots else {
         return Err(format!(
-            "Build.optimizations.selected must be an array of counters, got {counters:?}"
+            "Build.optimizations.selected must be an array of slots, got {slots:?}"
         ));
     };
-    if counters.len() != Optimization::ALL.len() {
+    if slots.len() != Optimization::ALL.len() {
         return Err(format!(
-            "Build.optimizations.selected has {} counters, expected {}",
-            counters.len(),
+            "Build.optimizations.selected has {} slots, expected {}",
+            slots.len(),
             Optimization::ALL.len()
         ));
     }
-    let mut selected = Vec::new();
-    for (optimization, value) in Optimization::ALL.into_iter().zip(counters) {
+    // Each catalog entry has exactly one slot. Compact enabled entries in place.
+    let mut selected = Optimization::ALL;
+    let mut selected_count = 0;
+    for (optimization, value) in Optimization::ALL.into_iter().zip(slots) {
         let name = optimization.build_case_name();
-        let BuildTimeValue::Int(count) = value else {
+        let BuildTimeValue::Int(state) = value else {
             return Err(format!(
-                "Build.optimizations.selected counter for `{name}` must be an integer, got {value:?}"
+                "Build.optimizations.selected state for `{name}` must be an integer, got {value:?}"
             ));
         };
-        match *count {
-            0 => {
-                if optimization.is_default_enabled() {
-                    selected.push(optimization);
-                }
-            }
-            1 => selected.push(optimization),
-            2 => {}
-            count if count > 2 => {
+        let enabled = match *state {
+            0 => optimization.is_default_enabled(),
+            1 => true,
+            2 => false,
+            invalid => {
                 return Err(format!(
-                    "Build.optimizations.selected state for `{name}` has invalid value {count}"
+                    "Build.optimizations.selected state for `{name}` has invalid value {invalid}"
                 ));
             }
-            count => {
-                return Err(format!(
-                    "Build.optimizations.selected counter for `{name}` has invalid negative count {count}"
-                ));
-            }
+        };
+        if enabled {
+            selected[selected_count] = optimization;
+            selected_count += 1;
         }
     }
-    Ok((
-        OptimizationSelections::new(selected).map_err(|error| error.to_string())?,
-        report,
-    ))
+    let selections = OptimizationSelections::new(selected[..selected_count].iter().copied())
+        .map_err(|error| error.to_string())?;
+    Ok((selections, report))
 }

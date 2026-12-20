@@ -171,6 +171,13 @@ fn compare(rules: &str, catalog: &str) -> Result<Value, String> {
             .filter(|rule| phase.is_none_or(|wanted| wanted == rule.execution_phase()))
             .fold(0u128, |total, rule| total | bits[*rule as usize])
     };
+    let default_mask = Optimization::DEFAULT_ENABLED
+        .iter()
+        .fold(0u128, |mask, rule| mask | bits[*rule as usize]);
+    declarations.check(
+        "OPT_DEFAULT_ENABLED_MASK",
+        format!("u128={default_mask}u128"),
+    )?;
     declarations.check("OPT_ALL_MASK", format!("u128={}u128", mask(None)))?;
     declarations.check(
         "OPT_POST_TERMINAL_MASK",
@@ -354,6 +361,10 @@ mod tests {
             (
                 "OPT_PHASE_MASK_PSI: u128 = ",
                 "OPT_PHASE_MASK_PSI: u128 = 1",
+            ),
+            (
+                "OPT_DEFAULT_ENABLED_MASK: u128 = ",
+                "OPT_DEFAULT_ENABLED_MASK: u128 = 1",
             ),
             ("18u16", "19u16"),
             ("34u8, 35u8", "35u8, 34u8"),

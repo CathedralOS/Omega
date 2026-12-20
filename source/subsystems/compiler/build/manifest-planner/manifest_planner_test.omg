@@ -23,8 +23,7 @@ public trait ManifestPlannerTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -38,8 +37,7 @@ machine digest_is_nonzero(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> false,
         true ->
@@ -64,8 +62,7 @@ machine init_single_product_manifest(
     product_kind: u8,
     product_name: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |planner|::manifest_init(manifest);
     manifest.free_build_machine_count = 1u64;
     manifest.product_count = 1u64;
@@ -77,8 +74,7 @@ machine init_single_product_manifest(
 
 public machine test_workspace_member_path_components()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|planner|::manifest_directory_slice("build.omg").length == 0);
     let base: @[u8] = |planner|::manifest_directory_slice("source/application/stage.omg");
     require_true(|target_prof|::bytes_eq(base, "source/application"));
@@ -96,8 +92,7 @@ public machine test_workspace_member_path_components()
 
 public machine test_external_parent_components_keep_their_identity_and_budget()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable output: [u8; 64];
     let sibling: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "../tmp/../lib", @mutable output[..]);
     require_true(sibling.status == |planner|::PLAN_OK && sibling.normalized_len == 6 && !sibling.is_self_directory);
@@ -114,8 +109,7 @@ public machine test_external_parent_components_keep_their_identity_and_budget()
 
 public machine test_deep_member_preserves_the_entire_requester()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable output: [u8; 256];
     // The two member paths have 64 and 65 components respectively.
     let last: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
@@ -140,8 +134,7 @@ public machine test_deep_member_preserves_the_entire_requester()
 
 public machine test_positive_package_and_application_manifests()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Package manifest with Path + Bundled dependencies, settings, optimizations, and tests.
     mutable parsed_manifest: |planner|::ParsedBuildManifest;
     mutable validated_plan: |planner|::ValidatedBuildPlan;
@@ -286,8 +279,7 @@ public machine test_positive_package_and_application_manifests()
 
 public machine test_default_build_selects_named_file_and_target()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -340,8 +332,7 @@ public machine test_default_build_selects_named_file_and_target()
 
 public machine test_negative_malformed_and_missing_product_twins()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed_manifest: |planner|::ParsedBuildManifest;
     mutable validated_plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -386,10 +377,34 @@ public machine test_negative_malformed_and_missing_product_twins()
     require_true(validated_plan.status == |planner|::PLAN_ERR_WORKSPACE_NO_PRODUCT);
 }
 
+public machine test_optimization_overrides_precede_rollback()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap {
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "overrides");
+    |planner|::plan_build_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK);
+    require_true(|opt_sel|::opt_selections_eq(plan.evaluated_settings.optimizations, |opt_sel|::opt_selections_default_enabled()));
+
+    manifest.optimization_slots.selected[0u64] = 2i64;
+    require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
+    require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
+    |planner|::plan_build_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK);
+    require_true(!|opt_sel|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|opt_sel|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION));
+
+    request.disable_all_optimizations = true;
+    |planner|::plan_build_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK);
+    require_true(|opt_sel|::opt_selections_is_empty(plan.evaluated_settings.optimizations));
+}
+
 public machine test_negative_targets_paths_and_settings_twins()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed_manifest: |planner|::ParsedBuildManifest;
     mutable validated_plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -464,12 +479,12 @@ public machine test_negative_targets_paths_and_settings_twins()
     |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_OPTIMIZATION);
 
-    // Duplicate optimization rule.
-    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_opt");
-    require_true(|planner|::manifest_enable_optimization(@mutable parsed_manifest, "ControlFlowCleanup"));
-    require_true(|planner|::manifest_enable_optimization(@mutable parsed_manifest, "ControlFlowCleanup"));
+    // Repeated report requests remain invalid even though rule selection is idempotent.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "duplicate_report");
+    |planner|::manifest_emit_optimization_report(@mutable parsed_manifest);
+    |planner|::manifest_emit_optimization_report(@mutable parsed_manifest);
     |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_OPTIMIZATION);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT);
 
     // Zero proof index expansion terms rejected.
     init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_proof");
@@ -481,8 +496,7 @@ public machine test_negative_targets_paths_and_settings_twins()
 
 public machine test_package_graph_acyclic_and_cyclic_twins()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let digest_root: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_root");
     let digest_mid: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_mid");
     let digest_leaf: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_leaf");
@@ -548,8 +562,7 @@ public machine test_package_graph_acyclic_and_cyclic_twins()
 
 public machine test_target_identity_through_manifest_planning()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
@@ -575,8 +588,7 @@ public machine test_target_identity_through_manifest_planning()
     )
         crashes? Trap
         requires index <= 15
-        terminates by 15 - index
-    {
+        terminates by 15 - index {
         transition index < 15 {
             false -> {},
             true -> {
@@ -593,8 +605,7 @@ public machine test_target_identity_through_manifest_planning()
 
 public machine test_binding_occurrences_are_target_specific()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -624,8 +635,7 @@ public machine test_binding_occurrences_are_target_specific()
 
 public machine test_standalone_test_build_keeps_the_product()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -648,8 +658,7 @@ public machine test_standalone_test_build_keeps_the_product()
 
 public machine test_product_source_contract_handoff()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -688,8 +697,7 @@ public machine test_product_source_contract_handoff()
 // individual edges, even when the other purpose reuses the same name.
 public machine test_parallel_aliases_share_a_package_and_keep_their_service_ranges()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
@@ -725,8 +733,7 @@ public machine test_parallel_aliases_share_a_package_and_keep_their_service_rang
 
 public machine test_acquired_keys_survive_aliases_and_cannot_outlive_their_registration()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
@@ -758,8 +765,7 @@ public machine test_acquired_keys_survive_aliases_and_cannot_outlive_their_regis
 // closure and normalized text, including the last row and its alias.
 public machine test_compiler_sized_direct_dependency_set()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "compiler_package");
@@ -789,8 +795,7 @@ public machine test_compiler_sized_direct_dependency_set()
     )
         requires index <= 256
         terminates by 256 - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < 256 {
             true -> {
                 let letters: @[u8] = "abcdefghijklmnop";
@@ -807,8 +812,7 @@ public machine test_compiler_sized_direct_dependency_set()
 
 public machine test_graph_across_manifest_capacity_boundaries()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable packages: [|dep_graph|::PackageKeyDigest; 66];
     mutable edges: [|planner|::GraphEdgeInput; 65];
     fill(@mutable packages, @mutable edges, 0);
@@ -824,8 +828,7 @@ public machine test_graph_across_manifest_capacity_boundaries()
         index: u64
     )
         requires index <= 65
-        terminates by 65 - index
-    {
+        terminates by 65 - index {
         packages[index].bytes[0] = (index + 1) as u8;
         transition index < 65 {
             true -> {
@@ -844,8 +847,7 @@ public machine test_graph_across_manifest_capacity_boundaries()
 
 public machine test_plan_package_graph_slices_above_257_packages()
     satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 264 packages (> MAX_GRAPH_PACKAGES = 257) and 263 reverse-ordered edges (> MAX_GRAPH_EDGES = 256).
     mutable packages: [|dep_graph|::PackageKeyDigest; 264];
     mutable edges: [|planner|::GraphEdgeInput; 263];
@@ -921,8 +923,7 @@ public machine test_plan_package_graph_slices_above_257_packages()
         index: u64
     )
         requires packages.length == 264u64 && edges.length == 263u64 && index <= 264u64
-        terminates by 264u64 - index
-    {
+        terminates by 264u64 - index {
         transition index < 264u64 {
             false -> {},
             true -> {
