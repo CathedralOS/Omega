@@ -425,18 +425,20 @@ machine exposed_name(
     crashes? Trap {
     let carrier: |ids|::Identifier = declaration.carrier;
     let base: u64 = table.generated_names.owned_len;
+    let node_count: u64 = table.count;
+    let name_count: u64 = table.used;
     let generic: bool = carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32;
     transition {
         generic && ancestors.length == 0 -> member,
-        base >= table.generated_names.owned_bytes.length || table.count > table.nodes.length || table.used > table.names.length -> |ids|::ident_missing(),
+        base >= table.generated_names.owned_bytes.length || node_count > table.nodes.length || name_count > table.names.length -> |ids|::ident_missing(),
         _ -> {
             let prefix: u64 = match {
                 generic -> 0u64,
                 carrier.kind == |ids|::IDENT_KIND_MISSING ->
                     type_reference_target_label(
                         source,
-                        @table.nodes[..table.count],
-                        @table.names[..table.used],
+                        @table.nodes[..node_count],
+                        @table.names[..name_count],
                         declaration.target_type,
                         0,
                         @mutable table.generated_names.owned_bytes[base..]
