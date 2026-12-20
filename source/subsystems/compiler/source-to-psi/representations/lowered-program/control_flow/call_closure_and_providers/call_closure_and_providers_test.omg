@@ -77,7 +77,7 @@ public machine test_call_closure_traversal_and_fail_closed()
     require_true(bad_res.status == |ccp|::CLOSURE_UNANALYZABLE);
 }
 
-public machine test_service_names_provider_masking_and_binder_renaming()
+public machine test_service_names_and_binder_renaming()
     satisfies CallClosureAndProvidersTests::run
     crashes? Trap {
     // Unique non-zero name vs duplicate name vs empty (0) name.
@@ -85,18 +85,6 @@ public machine test_service_names_provider_masking_and_binder_renaming()
     require_true(!|ccp|::service_display_name_is_unique(@names[..], 0u64));
     require_true(|ccp|::service_display_name_is_unique(@names[..], 1u64));
     require_true(!|ccp|::service_display_name_is_unique(@names[..], 3u64));
-
-    // External provider masking.
-    mutable candidates: [|ccp|::ProviderCandidateRow; 3] = [
-        |ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 100u32 },
-        |ccp|::ProviderCandidateRow { boundary: 2u32, provider_identity: 200u32 },
-        |ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 0u32 }
-    ];
-    let external: [u32; 1] = [1u32];
-    let masked: u64 = |ccp|::mask_external_provider_candidates(@mutable candidates[..], @external[..], 0u32);
-    require_true(masked == 1u64);
-    require_true(candidates[0u64].provider_identity == 0u32);
-    require_true(candidates[1u64].provider_identity == 200u32);
 
     // Binder renaming skips identical machines and same binders, returns distinct pairs.
     let binders: [|ccp|::BinderEntry; 3] = [
@@ -122,4 +110,55 @@ public machine test_service_names_provider_masking_and_binder_renaming()
     require_true(pair.found);
     require_true(pair.callee_index == 5u32 && pair.callee_generation == 1u32);
     require_true(pair.caller_index == 7u32 && pair.caller_generation == 2u32);
+}
+
+public machine test_prepared_provider_candidates_are_scoped_to_the_consumer()
+    satisfies CallClosureAndProvidersTests::run
+    crashes? Trap {
+    let external: [u32; 2] = [1u32, 1u32];
+    let published: [|ccp|::ProviderCandidateRow; 1] = [|ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 500u32 }];
+    let intents: [|ccp|::ProviderCandidateRow; 2] = [
+        |ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 100u32 },
+        |ccp|::ProviderCandidateRow { boundary: 2u32, provider_identity: 200u32 }
+    ];
+    let resolved: [|ccp|::ProviderCandidateRow; 1] = [|ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 0u32 }];
+    mutable scratch: [|ccp|::CandidateRef; 3];
+    scratch[0u64].provider_identity = 500u32;
+    let short: |ccp|::CandidateView = |ccp|::prepare_provider_candidates(
+        @published[..0u64],
+        @intents[..],
+        @resolved[..],
+        @external[..],
+        @mutable scratch[..2u64]
+    );
+    require_true(!short.ok && short.count == 0u64 && scratch[0u64].provider_identity == 500u32);
+    let prepared: |ccp|::CandidateView = |ccp|::prepare_provider_candidates(
+        @published[..0u64],
+        @intents[..],
+        @resolved[..],
+        @external[..],
+        @mutable scratch[..]
+    );
+    require_true(prepared.ok && prepared.count == 3u64);
+    require_true(scratch[0u64].provider_identity == 0u32 && scratch[0u64].source == |ccp|::INTENT && scratch[0u64].index == 0u64);
+    require_true(scratch[1u64].index == 1u64 && scratch[1u64].provider_identity == 200u32 && scratch[2u64].source == |ccp|::STATIC && scratch[2u64].index == 0u64
+        && scratch[2u64].provider_identity == 0u32);
+    require_true(intents[0u64].provider_identity == 100u32);
+    let final_rows: |ccp|::CandidateView = |ccp|::prepare_provider_candidates(
+        @published[..],
+        @intents[..],
+        @resolved[..],
+        @external[..],
+        @mutable scratch[..1u64]
+    );
+    require_true(final_rows.ok && final_rows.count == 1u64 && scratch[0u64].source == |ccp|::PUBLISHED && scratch[0u64].index == 0u64);
+    require_true(scratch[0u64].provider_identity == 0u32 && published[0u64].provider_identity == 500u32);
+    let unmasked: |ccp|::CandidateView = |ccp|::prepare_provider_candidates(
+        @published[..],
+        @intents[..],
+        @resolved[..],
+        @external[..0u64],
+        @mutable scratch[..]
+    );
+    require_true(unmasked.ok && unmasked.count == 1u64 && scratch[0u64].provider_identity == 500u32);
 }
