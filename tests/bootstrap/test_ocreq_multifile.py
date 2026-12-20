@@ -18,6 +18,8 @@ class OcreqMultifileTests(unittest.TestCase):
         self.assertEqual(
             positives,
             [
+                "local-build-first",
+                "local-build-second",
                 "multifile-same-pkg",
                 "multifile-cross-pkg-anon-root",
                 "cross-pkg-named-subdir",
