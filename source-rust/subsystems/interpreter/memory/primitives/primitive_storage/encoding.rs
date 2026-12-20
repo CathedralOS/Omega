@@ -723,7 +723,7 @@ pub(crate) fn convert_scalar(
             target,
         )
         && let Some(terminal_semantics::ScalarViewValue::Boolean(value)) =
-            pair.view(terminal_semantics::ScalarViewValue::Integer(*value))
+            pair.view_exact(terminal_semantics::ScalarViewValue::Integer(*value))
     {
         return Ok(TerminalScalarValue::Boolean(value));
     }

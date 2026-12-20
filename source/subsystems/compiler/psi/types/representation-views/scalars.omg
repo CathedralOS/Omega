@@ -127,6 +127,8 @@ public machine view_pair_classify(
     }
 }
 
+// Truth conversion can lose the original byte. It cannot establish
+// permission for a reference or prove a replacement preserves the bits.
 public machine view_pair_requires_landing(
     pair: ViewPairResult
 ) -> bool {
@@ -226,11 +228,11 @@ public machine view_pair_apply(
                 !word.present -> invalid_view_value(),
                 pair.kind == PAIR_BITS_FLOAT && binary32 -> ScalarViewValue { present: true, kind: SCALAR_FLOAT32, u_bits: word.u_bits, .. },
                 pair.kind == PAIR_BITS_FLOAT && binary64 -> ScalarViewValue { present: true, kind: SCALAR_FLOAT64, u_bits: word.u_bits, .. },
-                pair.kind == PAIR_BYTE_BOOLEAN && pair.int_bits == 8u16 && word.u_bits <= 1u64 ->
+                pair.kind == PAIR_BYTE_BOOLEAN && pair.int_bits == 8u16 ->
                     ScalarViewValue {
                         present: true,
                         kind: SCALAR_BOOLEAN,
-                        bool_val: word.u_bits == 1u64,
+                        bool_val: word.u_bits != 0u64,
                         ..
                     },
                 _ -> invalid_view_value()

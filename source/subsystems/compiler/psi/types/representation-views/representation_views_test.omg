@@ -157,26 +157,8 @@ public machine scalar_view_value_test(
     let v_neg1: |sc|::ScalarViewValue = |sc|::scalar_reference_view_value(t_u8, t_i8, v_255);
     require_true(v_neg1.present && v_neg1.i_val == -1i64);
 
-    // ByteBoolean landing: 0 -> false, 1 -> true, 2 -> none; scalar_reference_view_value refuses non-total u8 -> bool.
-    let p_bb: |sc|::ViewPairResult = |sc|::view_pair_classify(t_u8, t_bool);
-    let v_1: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
-        present: true,
-        kind: |sc|::SCALAR_INTEGER,
-        bool_val: false,
-        u_bits: 1u64,
-        i_val: 0i64
-    };
-    let v_2: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
-        present: true,
-        kind: |sc|::SCALAR_INTEGER,
-        bool_val: false,
-        u_bits: 2u64,
-        i_val: 0i64
-    };
-    let r_true: |sc|::ScalarViewValue = |sc|::view_pair_apply(p_bb, v_1);
-    require_true(r_true.present && r_true.bool_val);
-    require_true(!|sc|::view_pair_apply(p_bb, v_2).present);
-    require_true(!|sc|::scalar_reference_view_value(t_u8, t_bool, v_1).present);
+    // A value conversion alone does not authorize a reference.
+    require_true(!|sc|::scalar_reference_view_value(t_u8, t_bool, v_255).present);
     bufs.decls[0u64].id = 2u32;
 }
 
@@ -207,6 +189,53 @@ public machine declaration_resolution_test(
     require_true(|rv|::resolve_view_declaration(@bufs.decls[..], 3u64, 2u32, false, t_bool) == 2u64);
 }
 
+machine check_boolean_views(
+    byte: |sc|::ScalarTypeDesc,
+    bits: u64
+)
+    requires bits <= 256u64
+    terminates by 256u64 - bits
+    crashes? Trap {
+    transition bits < 256u64 {
+        false -> {},
+        true -> {
+            let signed: i64 = match bits < 128u64 {
+                true -> bits as i64,
+                false -> (bits as i64) - 256i64
+            };
+            let input: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
+                present: true,
+                kind: |sc|::SCALAR_INTEGER,
+                u_bits: bits,
+                i_val: signed,
+                ..
+            };
+            let read: |sc|::ViewPairResult = |sc|::view_pair_classify(byte, mk_bool());
+            let observed: |sc|::ScalarViewValue = |sc|::view_pair_apply(read, input);
+            require_true(observed.present && observed.kind == |sc|::SCALAR_BOOLEAN && observed.bool_val == (bits != 0u64));
+            let write: |sc|::ViewPairResult = |sc|::view_pair_classify(mk_bool(), byte);
+            let assigned: |sc|::ScalarViewValue = |sc|::view_pair_apply(write, observed);
+            let expected: u64 = match bits == 0u64 {
+                true -> 0u64,
+                false -> 1u64
+            };
+            require_true(assigned.present && assigned.kind == |sc|::SCALAR_INTEGER && assigned.u_bits == expected);
+            require_true(!byte.is_signed || assigned.i_val == expected as i64);
+            check_boolean_views(byte, bits + 1u64)
+        }
+    }
+}
+
+public machine boolean_views_read_every_signed_and_unsigned_byte(
+    bufs: @mutable TestBufs
+)
+    satisfies RepresentationViewsTests::run
+    crashes? Trap {
+    check_boolean_views(mk_int(false, 8u16), 0u64);
+    check_boolean_views(mk_int(true, 8u16), 0u64);
+    bufs.decls[0u64].id = 7u32;
+}
+
 public machine signed_input_uses_its_own_value(
     bufs: @mutable TestBufs
 )
@@ -223,7 +252,8 @@ public machine signed_input_uses_its_own_value(
     let landing: |sc|::ViewPairResult = |sc|::view_pair_classify(mk_int(true, 8u16), mk_bool());
     let landed: |sc|::ScalarViewValue = |sc|::view_pair_apply(landing, one);
     require_true(landed.present && landed.bool_val);
-    require_true(!|sc|::view_pair_apply(landing, negative).present);
+    let truth: |sc|::ScalarViewValue = |sc|::view_pair_apply(landing, negative);
+    require_true(truth.present && truth.bool_val);
     bufs.decls[0u64].id = 4u32;
 }
 
@@ -239,6 +269,7 @@ public machine integer_views_check_the_source_before_conversion(
     require_true(!|sc|::scalar_reference_view_value(byte, byte, large).present);
     require_true(!|sc|::scalar_reference_view_value(byte, signed, large).present);
     let small: |sc|::ScalarViewValue = |sc|::ScalarViewValue { present: true, kind: |sc|::SCALAR_INTEGER, i_val: -129i64, .. };
+    require_true(!|sc|::view_pair_apply(|sc|::view_pair_classify(signed, mk_bool()), small).present);
     require_true(!|sc|::scalar_reference_view_value(signed, byte, small).present);
     require_true(!|sc|::scalar_reference_view_value(signed, signed, small).present);
     let oversized_float: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
