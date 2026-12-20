@@ -101,14 +101,6 @@ public const SEG_CASE: u8 = 2u8;
 public const SEG_FIXED_INDEX: u8 = 3u8;
 public const SEG_REFERENT: u8 = 4u8;
 
-public const MAX_PATH_SEGS: u64 = 8u64;
-public const MAX_LIVE_HOMES: u64 = 16u64;
-public const MAX_LIVE_VIEWS: u64 = 16u64;
-public const MAX_LIVE_REFS: u64 = 16u64;
-public const MAX_LIVE_TRIVIAL: u64 = 16u64;
-public const MAX_OPERANDS: u64 = 16u64;
-public const MAX_ORIGINS: u64 = 16u64;
-
 const REF_SCAN_NONE: u8 = 0u8;
 const REF_SCAN_FOUND: u8 = 1u8;
 const REF_SCAN_INVALID: u8 = 2u8;
@@ -116,11 +108,6 @@ const REF_SCAN_INVALID: u8 = 2u8;
 public data PathSegment [copy] {
     kind: u8;
     id: u64;
-}
-
-public data SmallPath [copy] {
-    segs: [PathSegment; 8];
-    len: u64;
 }
 
 public data ValueShapeKey [copy] {
@@ -153,15 +140,6 @@ public data LiveViewEntry [copy] {
 }
 
 public data LiveRefEntry [copy] {
-    active: bool;
-    carrier_place: u64;
-    path: SmallPath;
-    carrier_type: u64;
-    referent_type: u64;
-    referent_access: u8;
-}
-
-public data FlatLiveRefEntry [copy] {
     carrier_place: u64;
     path_offset: u64;
     path_len: u64;
@@ -176,21 +154,6 @@ public data LiveTrivialEntry [copy] {
     place: u64;
     producer_op: u64;
     structural_type: u64;
-}
-
-public data LiveStorageState [copy] {
-    homes: [HomeRequirement; 16];
-    home_count: u64;
-    views: [LiveViewEntry; 16];
-    view_count: u64;
-    refs: [LiveRefEntry; 16];
-    ref_count: u64;
-    trivials: [LiveTrivialEntry; 16];
-    trivial_count: u64;
-    retained_scalar_count: u64;
-    last_retained_op: u64;
-    last_retained_value: u64;
-    last_retained_shape: ValueShapeKey;
 }
 
 public data LiveStorageCounts [copy] {
@@ -332,7 +295,7 @@ public machine native_scalar_shape(
 }
 
 // ---------------------------------------------------------------------------
-// Unbounded path slice helpers + SmallPath legacy wrappers
+// Access path relations
 // ---------------------------------------------------------------------------
 
 machine seg_eq(
@@ -340,22 +303,6 @@ machine seg_eq(
     b: PathSegment
 ) -> bool {
     a.kind == b.kind && a.id == b.id
-}
-
-machine copy_path_segs_loop(
-    src: @[PathSegment],
-    dst: @mutable [PathSegment],
-    idx: u64
-)
-    requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
-        false -> {},
-        true -> {
-            dst[idx] = src[idx];
-            copy_path_segs_loop(src, dst, idx + 1u64)
-        }
-    }
 }
 
 machine path_slice_starts_with_loop(
@@ -375,7 +322,7 @@ machine path_slice_starts_with_loop(
     }
 }
 
-public machine path_slice_starts_with(
+public machine path_starts_with(
     haystack: @[PathSegment],
     prefix: @[PathSegment]
 ) -> bool {
@@ -385,26 +332,9 @@ public machine path_slice_starts_with(
     }
 }
 
-public machine path_starts_with(
-    haystack: @SmallPath,
-    prefix: @SmallPath
-) -> bool {
-    match prefix.len <= haystack.len && haystack.len <= MAX_PATH_SEGS {
-        false -> false,
-        true -> path_slice_starts_with(@haystack.segs[0u64..haystack.len], @prefix.segs[0u64..prefix.len])
-    }
-}
-
-public machine paths_slice_overlap(
+public machine paths_overlap(
     a: @[PathSegment],
     b: @[PathSegment]
-) -> bool {
-    path_slice_starts_with(a, b) || path_slice_starts_with(b, a)
-}
-
-public machine paths_overlap(
-    a: @SmallPath,
-    b: @SmallPath
 ) -> bool {
     path_starts_with(a, b) || path_starts_with(b, a)
 }
@@ -425,27 +355,17 @@ machine path_slice_contains_referent_from_loop(
     }
 }
 
-public machine path_slice_contains_referent(
+public machine path_contains_referent(
     p: @[PathSegment]
 ) -> bool {
     path_slice_contains_referent_from_loop(p, 0u64)
 }
 
-public machine path_contains_referent(
-    p: @SmallPath
-) -> bool {
-    let eff_len: u64 = match p.len <= MAX_PATH_SEGS {
-        true -> p.len,
-        false -> MAX_PATH_SEGS
-    };
-    path_slice_contains_referent(@p.segs[0u64..eff_len])
-}
-
-public machine path_slice_has_non_referent_suffix_under(
+public machine path_has_non_referent_suffix_under(
     entry_path: @[PathSegment],
     custody_path: @[PathSegment]
 ) -> bool {
-    match custody_path.length <= entry_path.length && path_slice_starts_with(entry_path, custody_path) {
+    match custody_path.length <= entry_path.length && path_starts_with(entry_path, custody_path) {
         false -> false,
         true -> !path_slice_contains_referent_from_loop(entry_path, custody_path.length)
     }
@@ -494,7 +414,7 @@ machine find_view_slice_loop(
 }
 
 machine has_any_flat_ref_for_carrier_loop(
-    refs: @[FlatLiveRefEntry],
+    refs: @[LiveRefEntry],
     ref_count: u64,
     carrier: u64,
     idx: u64
@@ -512,7 +432,7 @@ machine has_any_flat_ref_for_carrier_loop(
 }
 
 machine find_root_reading_flat_ref_loop(
-    refs: @[FlatLiveRefEntry],
+    refs: @[LiveRefEntry],
     ref_count: u64,
     carrier: u64,
     idx: u64
@@ -531,7 +451,7 @@ machine find_root_reading_flat_ref_loop(
 }
 
 machine has_non_referent_flat_ref_under_loop(
-    refs: @[FlatLiveRefEntry],
+    refs: @[LiveRefEntry],
     ref_count: u64,
     path_segs: @[PathSegment],
     path_seg_count: u64,
@@ -544,14 +464,14 @@ machine has_non_referent_flat_ref_under_loop(
     transition idx < ref_count {
         false -> REF_SCAN_NONE,
         true -> {
-            let r: FlatLiveRefEntry = refs[idx];
+            let r: LiveRefEntry = refs[idx];
             match !r.active {
                 true -> has_non_referent_flat_ref_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, idx + 1u64),
                 false ->
                     match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
                         false -> REF_SCAN_INVALID,
                         true ->
-                            match r.carrier_place == carrier && path_slice_has_non_referent_suffix_under(
+                            match r.carrier_place == carrier && path_has_non_referent_suffix_under(
                                     @path_segs[r.path_offset..r.path_offset + r.path_len],
                                     custody_path
                                 ) {
@@ -565,7 +485,7 @@ machine has_non_referent_flat_ref_under_loop(
 }
 
 machine discard_flat_refs_under_loop(
-    refs: @mutable [FlatLiveRefEntry],
+    refs: @mutable [LiveRefEntry],
     ref_count: u64,
     path_segs: @[PathSegment],
     path_seg_count: u64,
@@ -578,14 +498,14 @@ machine discard_flat_refs_under_loop(
     transition idx < ref_count {
         false -> true,
         true -> {
-            let r: FlatLiveRefEntry = refs[idx];
+            let r: LiveRefEntry = refs[idx];
             match !r.active {
                 true -> discard_flat_refs_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, idx + 1u64),
                 false ->
                     match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
                         false -> false,
                         true -> {
-                            match r.carrier_place == carrier && path_slice_has_non_referent_suffix_under(
+                            match r.carrier_place == carrier && path_has_non_referent_suffix_under(
                                     @path_segs[r.path_offset..r.path_offset + r.path_len],
                                     custody_path
                                 ) {
@@ -705,144 +625,6 @@ machine retain_scalar_result_into(
 }
 
 // ---------------------------------------------------------------------------
-// Legacy LiveStorageState <-> flat slice bridge helpers
-// ---------------------------------------------------------------------------
-
-machine counts_from_legacy_live(
-    live: @LiveStorageState,
-    path_seg_count: u64
-) -> LiveStorageCounts {
-    let h_lim: u64 = match live.home_count <= MAX_LIVE_HOMES {
-        true -> live.home_count,
-        false -> MAX_LIVE_HOMES
-    };
-    let v_lim: u64 = match live.view_count <= MAX_LIVE_VIEWS {
-        true -> live.view_count,
-        false -> MAX_LIVE_VIEWS
-    };
-    let r_lim: u64 = match live.ref_count <= MAX_LIVE_REFS {
-        true -> live.ref_count,
-        false -> MAX_LIVE_REFS
-    };
-    let t_lim: u64 = match live.trivial_count <= MAX_LIVE_TRIVIAL {
-        true -> live.trivial_count,
-        false -> MAX_LIVE_TRIVIAL
-    };
-    LiveStorageCounts {
-        home_count: h_lim,
-        view_count: v_lim,
-        ref_count: r_lim,
-        path_seg_count: path_seg_count,
-        trivial_count: t_lim,
-        retained_scalar_count: live.retained_scalar_count,
-        last_retained_op: live.last_retained_op,
-        last_retained_value: live.last_retained_value,
-        last_retained_shape: live.last_retained_shape
-    }
-}
-
-machine sync_counts_to_legacy_live(
-    live: @mutable LiveStorageState,
-    counts: @LiveStorageCounts
-) {
-    live.home_count = counts.home_count;
-    live.view_count = counts.view_count;
-    live.ref_count = counts.ref_count;
-    live.trivial_count = counts.trivial_count;
-    live.retained_scalar_count = counts.retained_scalar_count;
-    live.last_retained_op = counts.last_retained_op;
-    live.last_retained_value = counts.last_retained_value;
-    live.last_retained_shape = counts.last_retained_shape;
-}
-
-data UnpackLiveRefsOutcome [copy] {
-    counts: LiveStorageCounts;
-    ok: bool;
-}
-
-machine unpack_legacy_live_refs_loop(
-    live: @LiveStorageState,
-    ref_limit: u64,
-    flat_refs: @mutable [FlatLiveRefEntry],
-    path_segs: @mutable [PathSegment],
-    idx: u64,
-    seg_cursor: u64
-) -> UnpackLiveRefsOutcome
-    requires ref_limit <= MAX_LIVE_REFS && ref_limit <= flat_refs.length && idx <= ref_limit && seg_cursor <= path_segs.length
-    terminates by ref_limit - idx {
-    transition idx < ref_limit {
-        false -> UnpackLiveRefsOutcome { counts: counts_from_legacy_live(live, seg_cursor), ok: true },
-        true -> {
-            let r: LiveRefEntry = live.refs[idx];
-            match !r.active {
-                true -> {
-                    flat_refs[idx] = FlatLiveRefEntry {
-                        carrier_place: r.carrier_place,
-                        path_offset: seg_cursor,
-                        path_len: 0u64,
-                        carrier_type: r.carrier_type,
-                        referent_type: r.referent_type,
-                        referent_access: r.referent_access,
-                        active: false
-                    };
-                    unpack_legacy_live_refs_loop(live, ref_limit, flat_refs, path_segs, idx + 1u64, seg_cursor)
-                },
-                false ->
-                    match r.path.len <= MAX_PATH_SEGS && r.path.len <= path_segs.length - seg_cursor {
-                        false -> UnpackLiveRefsOutcome { counts: live_storage_counts_init(), ok: false },
-                        true -> {
-                            copy_path_segs_loop(@r.path.segs[0u64..r.path.len], @mutable path_segs[seg_cursor..seg_cursor + r.path.len], 0u64);
-                            flat_refs[idx] = FlatLiveRefEntry {
-                                carrier_place: r.carrier_place,
-                                path_offset: seg_cursor,
-                                path_len: r.path.len,
-                                carrier_type: r.carrier_type,
-                                referent_type: r.referent_type,
-                                referent_access: r.referent_access,
-                                active: true
-                            };
-                            unpack_legacy_live_refs_loop(live, ref_limit, flat_refs, path_segs, idx + 1u64, seg_cursor + r.path.len)
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine unpack_legacy_live_refs(
-    live: @LiveStorageState,
-    flat_refs: @mutable [FlatLiveRefEntry],
-    path_segs: @mutable [PathSegment]
-) -> UnpackLiveRefsOutcome
-    requires flat_refs.length == MAX_LIVE_REFS {
-    let ref_limit: u64 = match live.ref_count <= MAX_LIVE_REFS {
-        true -> live.ref_count,
-        false -> MAX_LIVE_REFS
-    };
-    unpack_legacy_live_refs_loop(live, ref_limit, flat_refs, path_segs, 0u64, 0u64)
-}
-
-machine sync_legacy_ref_active_loop(
-    flat_refs: @[FlatLiveRefEntry],
-    ref_count: u64,
-    live: @mutable LiveStorageState,
-    idx: u64
-)
-    requires ref_count <= MAX_LIVE_REFS && ref_count <= flat_refs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
-        false -> {},
-        true -> {
-            live.refs[idx].active = flat_refs[idx].active;
-            sync_legacy_ref_active_loop(flat_refs, ref_count, live, idx + 1u64)
-        }
-    }
-}
-
-// =========================================================================
-// 1. aggregate_results.rs
-// =========================================================================
-
 public data ValueInputSpec [copy] {
     place: u64;
     access: u8;
@@ -859,7 +641,7 @@ public data ValueInputSpec [copy] {
     projected_type: u64;
 }
 
-public machine resolve_value_input_from(
+public machine resolve_value_input(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
@@ -961,14 +743,6 @@ public machine resolve_value_input_from(
     }
 }
 
-public machine resolve_value_input(
-    live: @LiveStorageState,
-    spec: ValueInputSpec
-) -> StorageLoweringOut {
-    let counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    resolve_value_input_from(@counts, @live.homes[..], @live.views[..], spec)
-}
-
 public data HomeLayoutSpec [copy] {
     type_known: bool;
     structural_type: u64;
@@ -1064,7 +838,7 @@ public machine build_block_home(
     }
 }
 
-public machine publish_established_home_into(
+public machine publish_established_home(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     op_id: u64,
@@ -1118,35 +892,6 @@ public machine publish_established_home_into(
     }
 }
 
-public machine publish_established_home(
-    live: @mutable LiveStorageState,
-    op_id: u64,
-    place: u64,
-    multiplicity: u8,
-    has_claims: bool,
-    quals_empty: bool,
-    proj_quals_empty: bool,
-    layout_spec: HomeLayoutSpec
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = publish_established_home_into(
-        @mutable counts,
-        @mutable live.homes[..],
-        op_id,
-        place,
-        multiplicity,
-        has_claims,
-        quals_empty,
-        proj_quals_empty,
-        layout_spec
-    );
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
 // =========================================================================
 // 2. primitive_storage.rs
 // =========================================================================
@@ -1189,7 +934,7 @@ public data FieldRootOut [copy] {
     access: u8;
 }
 
-public machine resolve_field_root_from(
+public machine resolve_field_root(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
@@ -1262,14 +1007,6 @@ public machine resolve_field_root_from(
     }
 }
 
-public machine resolve_field_root(
-    live: @LiveStorageState,
-    spec: FieldRootSpec
-) -> FieldRootOut {
-    let counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    resolve_field_root_from(@counts, @live.homes[..], @live.views[..], spec)
-}
-
 public data ByteFieldOpSpec [copy] {
     op_id: u64;
     result_value: u64;
@@ -1285,7 +1022,7 @@ public data ByteFieldOpSpec [copy] {
     length_is_live_u64: bool;
 }
 
-public machine lower_byte_sequence_field_op_into(
+public machine lower_byte_sequence_field_op(
     counts: @mutable LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
@@ -1295,7 +1032,7 @@ public machine lower_byte_sequence_field_op_into(
         true -> SCALAR_U64,
         false -> SCALAR_U8
     };
-    let root: FieldRootOut = resolve_field_root_from(counts, homes, views, spec.root_spec);
+    let root: FieldRootOut = resolve_field_root(counts, homes, views, spec.root_spec);
     match root.err != SOL_OK || !spec.projected_field_ok || !spec.field_allows_observation || !spec.indices_ok || spec.result_scalar_kind != expected_scalar {
         true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
@@ -1332,19 +1069,6 @@ public machine lower_byte_sequence_field_op_into(
     }
 }
 
-public machine lower_byte_sequence_field_op(
-    live: @mutable LiveStorageState,
-    spec: ByteFieldOpSpec
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_byte_sequence_field_op_into(@mutable counts, @live.homes[..], @live.views[..], spec);
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
 public data ScalarFieldReadSpec [copy] {
     op_id: u64;
     result_value: u64;
@@ -1364,11 +1088,11 @@ public data ScalarFieldReadSpec [copy] {
     trailing_case_id: u64;
 }
 
-public machine lower_structural_scalar_field_read_into(
+public machine lower_structural_scalar_field_read(
     counts: @mutable LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
-    refs: @[FlatLiveRefEntry],
+    refs: @[LiveRefEntry],
     spec: ScalarFieldReadSpec
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length && counts.view_count <= views.length && counts.ref_count <= refs.length {
@@ -1454,27 +1178,6 @@ public machine lower_structural_scalar_field_read_into(
     }
 }
 
-public machine lower_structural_scalar_field_read(
-    live: @mutable LiveStorageState,
-    spec: ScalarFieldReadSpec
-) -> StorageLoweringOut {
-    mutable flat_refs: [FlatLiveRefEntry; 16];
-    mutable path_segs: [PathSegment; 128];
-    let unpacked: UnpackLiveRefsOutcome = unpack_legacy_live_refs(live, @mutable flat_refs[..], @mutable path_segs[..]);
-    match !unpacked.ok {
-        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-        false -> {
-            mutable counts: LiveStorageCounts = unpacked.counts;
-            let out: StorageLoweringOut = lower_structural_scalar_field_read_into(@mutable counts, @live.homes[..], @live.views[..], @flat_refs[..], spec);
-            match out.err == SOL_OK {
-                true -> sync_counts_to_legacy_live(live, @counts),
-                false -> {}
-            };
-            out
-        }
-    }
-}
-
 public data PrimitiveLocalSpec [copy] {
     op_id: u64;
     place: u64;
@@ -1488,7 +1191,7 @@ public data PrimitiveLocalSpec [copy] {
     source_scalar_matches: bool;
 }
 
-public machine lower_establish_primitive_local_into(
+public machine lower_establish_primitive_local(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     spec: PrimitiveLocalSpec
@@ -1542,20 +1245,7 @@ public machine lower_establish_primitive_local_into(
     }
 }
 
-public machine lower_establish_primitive_local(
-    live: @mutable LiveStorageState,
-    spec: PrimitiveLocalSpec
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_establish_primitive_local_into(@mutable counts, @mutable live.homes[..], spec);
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
-public machine lower_primitive_local_store_from(
+public machine lower_primitive_local_store(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     op_id: u64,
@@ -1592,18 +1282,7 @@ public machine lower_primitive_local_store_from(
     }
 }
 
-public machine lower_primitive_local_store(
-    live: @LiveStorageState,
-    op_id: u64,
-    destination: u64,
-    type_matches_scalar: bool,
-    source_scalar_matches: bool
-) -> StorageLoweringOut {
-    let counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    lower_primitive_local_store_from(@counts, @live.homes[..], op_id, destination, type_matches_scalar, source_scalar_matches)
-}
-
-public machine lower_observe_storage_location_into(
+public machine lower_observe_storage_location(
     counts: @mutable LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
@@ -1660,37 +1339,7 @@ public machine lower_observe_storage_location_into(
     }
 }
 
-public machine lower_observe_storage_location(
-    live: @mutable LiveStorageState,
-    op_id: u64,
-    result_value: u64,
-    result_scalar_kind: u8,
-    source_place: u64,
-    has_arrival_param: bool,
-    arrival_type: u64,
-    indices_ok: bool
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_observe_storage_location_into(
-        @mutable counts,
-        @live.homes[..],
-        @live.views[..],
-        op_id,
-        result_value,
-        result_scalar_kind,
-        source_place,
-        has_arrival_param,
-        arrival_type,
-        indices_ok
-    );
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
-public machine lower_primitive_scalar_read_into(
+public machine lower_primitive_scalar_read(
     counts: @mutable LiveStorageCounts,
     homes: @[HomeRequirement],
     op_id: u64,
@@ -1746,69 +1395,11 @@ public machine lower_primitive_scalar_read_into(
     }
 }
 
-public machine lower_primitive_scalar_read(
-    live: @mutable LiveStorageState,
-    op_id: u64,
-    result_value: u64,
-    result_scalar_kind: u8,
-    storage_scalar_kind: u8,
-    source_place: u64,
-    has_param_or_join_or_view: bool,
-    param_type: u64,
-    param_access: u8,
-    projection_ok: bool,
-    projection_scalar_kind: u8,
-    indices_ok: bool
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_primitive_scalar_read_into(
-        @mutable counts,
-        @live.homes[..],
-        op_id,
-        result_value,
-        result_scalar_kind,
-        storage_scalar_kind,
-        source_place,
-        has_param_or_join_or_view,
-        param_type,
-        param_access,
-        projection_ok,
-        projection_scalar_kind,
-        indices_ok
-    );
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
 // =========================================================================
 // 3. records.rs
 // =========================================================================
 
 public data RecordOperandSpec [copy] {
-    kind: u8;
-    field_id_matches: bool;
-    field_is_erased: bool;
-    // Scalar / PendingScalar
-    field_scalar_kind: u8;
-    source_scalar_kind: u8;
-    field_requires_evidence: bool;
-    has_range_obligation: bool;
-    // Structural / Element
-    field_category: u8;
-    expected_nested_type: u64;
-    carrier_matches: bool;
-    descriptor_presentation_unchanged: bool;
-    reference_bearing: bool;
-    arg_place: u64;
-    arg_access: u8;
-    arg_path: SmallPath;
-    val_input: ValueInputSpec;
-}
-
-public data FlatRecordOperandSpec [copy] {
     expected_nested_type: u64;
     arg_place: u64;
     arg_path_offset: u64;
@@ -1828,33 +1419,7 @@ public data FlatRecordOperandSpec [copy] {
     reference_bearing: bool;
 }
 
-public data EstablishStructuralSpec [copy] {
-    op_id: u64;
-    est_kind: u8;
-    result_place: u64;
-    result_type: u64;
-    result_multiplicity: u8;
-    result_has_claims: bool;
-    result_quals_empty: bool;
-    result_proj_quals_empty: bool;
-    layout_spec: HomeLayoutSpec;
-    // Shape admission
-    shape_kind: u8;
-    has_result_case: bool;
-    case_found: bool;
-    declared_field_count: u64;
-    provided_field_count: u64;
-    // FixedArray / ElementView bounds
-    array_element_count: u64;
-    fixed_array_len: u64;
-    elem_view_is_owned: bool;
-    elem_view_capacity: u64;
-    // Operands
-    operands: [RecordOperandSpec; 16];
-    operand_count: u64;
-}
-
-public data FlatEstablishStructuralHeader [copy] {
+public data EstablishStructuralHeader [copy] {
     op_id: u64;
     result_place: u64;
     result_type: u64;
@@ -1875,20 +1440,20 @@ public data FlatEstablishStructuralHeader [copy] {
     elem_view_is_owned: bool;
 }
 
-public data FlatConsumedPlace [copy] {
+public data ConsumedPlace [copy] {
     place: u64;
     path_offset: u64;
     path_len: u64;
 }
 
-data FlatRecordAcc [copy] {
+data RecordAcc [copy] {
     consumed_count: u64;
     reloc_count: u64;
     err: u8;
 }
 
 machine flat_consumed_overlaps_loop(
-    consumed: @[FlatConsumedPlace],
+    consumed: @[ConsumedPlace],
     consumed_count: u64,
     operand_path_segs: @[PathSegment],
     place: u64,
@@ -1900,11 +1465,11 @@ machine flat_consumed_overlaps_loop(
     transition idx < consumed_count {
         false -> REF_SCAN_NONE,
         true -> {
-            let c: FlatConsumedPlace = consumed[idx];
+            let c: ConsumedPlace = consumed[idx];
             match c.path_offset <= operand_path_segs.length && c.path_len <= operand_path_segs.length - c.path_offset {
                 false -> REF_SCAN_INVALID,
                 true ->
-                    match c.place == place && paths_slice_overlap(@operand_path_segs[c.path_offset..c.path_offset + c.path_len], path) {
+                    match c.place == place && paths_overlap(@operand_path_segs[c.path_offset..c.path_offset + c.path_len], path) {
                         true -> REF_SCAN_FOUND,
                         false -> flat_consumed_overlaps_loop(consumed, consumed_count, operand_path_segs, place, path, idx + 1u64)
                     }
@@ -1917,21 +1482,21 @@ machine check_flat_operands_loop(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
-    operands: @[FlatRecordOperandSpec],
+    operands: @[RecordOperandSpec],
     operand_path_segs: @[PathSegment],
-    consumed_scratch: @mutable [FlatConsumedPlace],
-    acc: FlatRecordAcc,
+    consumed_scratch: @mutable [ConsumedPlace],
+    acc: RecordAcc,
     idx: u64
-) -> FlatRecordAcc
+) -> RecordAcc
     requires acc.consumed_count <= consumed_scratch.length && acc.reloc_count <= idx && idx <= operands.length
     ensures result.consumed_count <= consumed_scratch.length
     terminates by operands.length - idx {
     transition idx < operands.length {
         false -> acc,
         true -> {
-            let op: FlatRecordOperandSpec = operands[idx];
+            let op: RecordOperandSpec = operands[idx];
             match !op.field_id_matches || op.field_is_erased {
-                true -> FlatRecordAcc {
+                true -> RecordAcc {
                         consumed_count: acc.consumed_count,
                         reloc_count: acc.reloc_count,
                         err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
@@ -1945,7 +1510,7 @@ machine check_flat_operands_loop(
                                     let sm: bool = op.field_scalar_kind == op.source_scalar_kind || (op.field_scalar_kind == SCALAR_CALLABLE && op.source_scalar_kind == SCALAR_CALLABLE);
                                     match !sm || op.field_requires_evidence != op.has_range_obligation {
                                         true ->
-                                            FlatRecordAcc {
+                                            RecordAcc {
                                                 consumed_count: acc.consumed_count,
                                                 reloc_count: acc.reloc_count,
                                                 err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
@@ -1959,7 +1524,7 @@ machine check_flat_operands_loop(
                                     let is_bounded_bytes: bool = op.field_category == FIELD_CAT_BOUNDED_OWNED_BYTES;
                                     match is_desc && !op.descriptor_presentation_unchanged {
                                         true ->
-                                            FlatRecordAcc {
+                                            RecordAcc {
                                                 consumed_count: acc.consumed_count,
                                                 reloc_count: acc.reloc_count,
                                                 err: SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT
@@ -1967,7 +1532,7 @@ machine check_flat_operands_loop(
                                         false ->
                                             match !op.carrier_matches {
                                                 true ->
-                                                    FlatRecordAcc {
+                                                    RecordAcc {
                                                         consumed_count: acc.consumed_count,
                                                         reloc_count: acc.reloc_count,
                                                         err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
@@ -1975,16 +1540,16 @@ machine check_flat_operands_loop(
                                                 false ->
                                                     match op.arg_path_offset <= operand_path_segs.length && op.arg_path_len <= operand_path_segs.length - op.arg_path_offset {
                                                         false ->
-                                                            FlatRecordAcc {
+                                                            RecordAcc {
                                                                 consumed_count: acc.consumed_count,
                                                                 reloc_count: acc.reloc_count,
                                                                 err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
                                                             },
                                                         true -> {
-                                                            let vi: StorageLoweringOut = resolve_value_input_from(counts, homes, views, op.val_input);
+                                                            let vi: StorageLoweringOut = resolve_value_input(counts, homes, views, op.val_input);
                                                             match vi.err != SOL_OK {
                                                                 true ->
-                                                                    FlatRecordAcc {
+                                                                    RecordAcc {
                                                                         consumed_count: acc.consumed_count,
                                                                         reloc_count: acc.reloc_count,
                                                                         err: vi.err
@@ -1996,7 +1561,7 @@ machine check_flat_operands_loop(
                                                                         || (is_bounded_bytes && mult != |usc|::MULT_UNRESTRICTED);
                                                                     match bad_basic {
                                                                         true ->
-                                                                            FlatRecordAcc {
+                                                                            RecordAcc {
                                                                                 consumed_count: acc.consumed_count,
                                                                                 reloc_count: acc.reloc_count,
                                                                                 err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
@@ -2016,7 +1581,7 @@ machine check_flat_operands_loop(
                                                                             };
                                                                             match overlap != REF_SCAN_NONE {
                                                                                 true ->
-                                                                                    FlatRecordAcc {
+                                                                                    RecordAcc {
                                                                                         consumed_count: acc.consumed_count,
                                                                                         reloc_count: acc.reloc_count,
                                                                                         err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
@@ -2030,18 +1595,18 @@ machine check_flat_operands_loop(
                                                                                         true ->
                                                                                             match acc.consumed_count < consumed_scratch.length {
                                                                                                 false ->
-                                                                                                    FlatRecordAcc {
+                                                                                                    RecordAcc {
                                                                                                         consumed_count: acc.consumed_count,
                                                                                                         reloc_count: acc.reloc_count,
                                                                                                         err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
                                                                                                     },
                                                                                                 true -> {
-                                                                                                    consumed_scratch[acc.consumed_count] = FlatConsumedPlace {
+                                                                                                    consumed_scratch[acc.consumed_count] = ConsumedPlace {
                                                                                                         place: op.arg_place,
                                                                                                         path_offset: op.arg_path_offset,
                                                                                                         path_len: op.arg_path_len
                                                                                                     };
-                                                                                                    let next_acc: FlatRecordAcc = FlatRecordAcc {
+                                                                                                    let next_acc: RecordAcc = RecordAcc {
                                                                                                         consumed_count: acc.consumed_count + 1u64,
                                                                                                         reloc_count: next_reloc,
                                                                                                         err: SOL_OK
@@ -2059,7 +1624,7 @@ machine check_flat_operands_loop(
                                                                                                 }
                                                                                             },
                                                                                         false -> {
-                                                                                            let next_acc: FlatRecordAcc = FlatRecordAcc {
+                                                                                            let next_acc: RecordAcc = RecordAcc {
                                                                                                 consumed_count: acc.consumed_count,
                                                                                                 reloc_count: next_reloc,
                                                                                                 err: SOL_OK
@@ -2097,7 +1662,7 @@ machine check_flat_operands_loop(
 machine remove_flat_consumed_homes_loop(
     homes: @mutable [HomeRequirement],
     home_count: u64,
-    consumed: @[FlatConsumedPlace],
+    consumed: @[ConsumedPlace],
     consumed_count: u64,
     idx: u64
 )
@@ -2115,15 +1680,15 @@ machine remove_flat_consumed_homes_loop(
     }
 }
 
-public machine lower_establish_structural_into(
+public machine lower_establish_structural(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     views: @[LiveViewEntry],
-    refs: @[FlatLiveRefEntry],
-    header: @FlatEstablishStructuralHeader,
-    operands: @[FlatRecordOperandSpec],
+    refs: @[LiveRefEntry],
+    header: @EstablishStructuralHeader,
+    operands: @[RecordOperandSpec],
     operand_path_segs: @[PathSegment],
-    consumed_scratch: @mutable [FlatConsumedPlace]
+    consumed_scratch: @mutable [ConsumedPlace]
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length && counts.view_count <= views.length && counts.ref_count <= refs.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -2151,14 +1716,14 @@ public machine lower_establish_structural_into(
                     match !shape_ok || header.declared_field_count != header.provided_field_count || existing_home < counts.home_count {
                         true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                         false -> {
-                            let acc: FlatRecordAcc = check_flat_operands_loop(
+                            let acc: RecordAcc = check_flat_operands_loop(
                                 counts,
                                 homes,
                                 views,
                                 operands,
                                 operand_path_segs,
                                 consumed_scratch,
-                                FlatRecordAcc { consumed_count: 0u64, reloc_count: 0u64, err: SOL_OK },
+                                RecordAcc { consumed_count: 0u64, reloc_count: 0u64, err: SOL_OK },
                                 0u64
                             );
                             match acc.err != SOL_OK {
@@ -2218,128 +1783,7 @@ public machine lower_establish_structural_into(
     }
 }
 
-data UnpackOperandsOutcome [copy] {
-    seg_count: u64;
-    ok: bool;
-}
-
-machine unpack_legacy_operands_loop(
-    operands: @[RecordOperandSpec; 16],
-    count: u64,
-    flat_operands: @mutable [FlatRecordOperandSpec],
-    op_segs: @mutable [PathSegment],
-    idx: u64,
-    seg_cursor: u64
-) -> UnpackOperandsOutcome
-    requires count <= MAX_OPERANDS && count <= flat_operands.length && idx <= count && seg_cursor <= op_segs.length
-    ensures result.seg_count <= op_segs.length
-    terminates by count - idx {
-    transition idx < count {
-        false -> UnpackOperandsOutcome { seg_count: seg_cursor, ok: true },
-        true -> {
-            let op: RecordOperandSpec = operands[idx];
-            match op.arg_path.len <= MAX_PATH_SEGS && op.arg_path.len <= op_segs.length - seg_cursor {
-                false -> UnpackOperandsOutcome { seg_count: seg_cursor, ok: false },
-                true -> {
-                    copy_path_segs_loop(@op.arg_path.segs[0u64..op.arg_path.len], @mutable op_segs[seg_cursor..seg_cursor + op.arg_path.len], 0u64);
-                    flat_operands[idx] = FlatRecordOperandSpec {
-                        expected_nested_type: op.expected_nested_type,
-                        arg_place: op.arg_place,
-                        arg_path_offset: seg_cursor,
-                        arg_path_len: op.arg_path.len,
-                        val_input: op.val_input,
-                        kind: op.kind,
-                        field_scalar_kind: op.field_scalar_kind,
-                        source_scalar_kind: op.source_scalar_kind,
-                        field_category: op.field_category,
-                        arg_access: op.arg_access,
-                        field_id_matches: op.field_id_matches,
-                        field_is_erased: op.field_is_erased,
-                        field_requires_evidence: op.field_requires_evidence,
-                        has_range_obligation: op.has_range_obligation,
-                        carrier_matches: op.carrier_matches,
-                        descriptor_presentation_unchanged: op.descriptor_presentation_unchanged,
-                        reference_bearing: op.reference_bearing
-                    };
-                    unpack_legacy_operands_loop(operands, count, flat_operands, op_segs, idx + 1u64, seg_cursor + op.arg_path.len)
-                }
-            }
-        }
-    }
-}
-
-public machine lower_establish_structural(
-    live: @mutable LiveStorageState,
-    spec: @EstablishStructuralSpec
-) -> StorageLoweringOut {
-    match spec.operand_count <= MAX_OPERANDS {
-        false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-        true -> {
-            mutable flat_refs: [FlatLiveRefEntry; 16];
-            mutable ref_segs: [PathSegment; 128];
-            let unpacked: UnpackLiveRefsOutcome = unpack_legacy_live_refs(live, @mutable flat_refs[..], @mutable ref_segs[..]);
-            match !unpacked.ok {
-                true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false -> {
-                    mutable flat_ops: [FlatRecordOperandSpec; 16];
-                    mutable op_segs: [PathSegment; 128];
-                    let uo: UnpackOperandsOutcome = unpack_legacy_operands_loop(
-                        @spec.operands,
-                        spec.operand_count,
-                        @mutable flat_ops[..],
-                        @mutable op_segs[..],
-                        0u64,
-                        0u64
-                    );
-                    match !uo.ok {
-                        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                        false -> {
-                            mutable counts: LiveStorageCounts = unpacked.counts;
-                            mutable consumed_scratch: [FlatConsumedPlace; 16];
-                            let header: FlatEstablishStructuralHeader = FlatEstablishStructuralHeader {
-                                op_id: spec.op_id,
-                                result_place: spec.result_place,
-                                result_type: spec.result_type,
-                                declared_field_count: spec.declared_field_count,
-                                provided_field_count: spec.provided_field_count,
-                                array_element_count: spec.array_element_count,
-                                fixed_array_len: spec.fixed_array_len,
-                                elem_view_capacity: spec.elem_view_capacity,
-                                layout_spec: spec.layout_spec,
-                                est_kind: spec.est_kind,
-                                result_multiplicity: spec.result_multiplicity,
-                                shape_kind: spec.shape_kind,
-                                result_has_claims: spec.result_has_claims,
-                                result_quals_empty: spec.result_quals_empty,
-                                result_proj_quals_empty: spec.result_proj_quals_empty,
-                                has_result_case: spec.has_result_case,
-                                case_found: spec.case_found,
-                                elem_view_is_owned: spec.elem_view_is_owned
-                            };
-                            let out: StorageLoweringOut = lower_establish_structural_into(
-                                @mutable counts,
-                                @mutable live.homes[..],
-                                @live.views[..],
-                                @flat_refs[..],
-                                @header,
-                                @flat_ops[0u64..spec.operand_count],
-                                @op_segs[0u64..uo.seg_count],
-                                @mutable consumed_scratch[..]
-                            );
-                            match out.err == SOL_OK {
-                                true -> sync_counts_to_legacy_live(live, @counts),
-                                false -> {}
-                            };
-                            out
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine lower_establish_trivial_affine_local_into(
+public machine lower_establish_trivial_affine_local(
     counts: @mutable LiveStorageCounts,
     homes: @[HomeRequirement],
     trivials: @mutable [LiveTrivialEntry],
@@ -2388,33 +1832,7 @@ public machine lower_establish_trivial_affine_local_into(
     }
 }
 
-public machine lower_establish_trivial_affine_local(
-    live: @mutable LiveStorageState,
-    op_id: u64,
-    place: u64,
-    structural_type: u64,
-    place_kind_matches: bool,
-    type_is_empty_record: bool
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_establish_trivial_affine_local_into(
-        @mutable counts,
-        @live.homes[..],
-        @mutable live.trivials[..],
-        op_id,
-        place,
-        structural_type,
-        place_kind_matches,
-        type_is_empty_record
-    );
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
-public machine lower_establish_structural_local_into(
+public machine lower_establish_structural_local(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     views: @mutable [LiveViewEntry],
@@ -2434,7 +1852,7 @@ public machine lower_establish_structural_local_into(
             match view_bad {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> {
-                    let out: StorageLoweringOut = publish_established_home_into(
+                    let out: StorageLoweringOut = publish_established_home(
                         counts,
                         homes,
                         op_id,
@@ -2471,39 +1889,7 @@ public machine lower_establish_structural_local_into(
     }
 }
 
-public machine lower_establish_structural_local(
-    live: @mutable LiveStorageState,
-    op_id: u64,
-    place: u64,
-    multiplicity: u8,
-    has_claims: bool,
-    quals_empty: bool,
-    proj_quals_empty: bool,
-    is_descriptor: bool,
-    layout_spec: HomeLayoutSpec
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_establish_structural_local_into(
-        @mutable counts,
-        @mutable live.homes[..],
-        @mutable live.views[..],
-        op_id,
-        place,
-        multiplicity,
-        has_claims,
-        quals_empty,
-        proj_quals_empty,
-        is_descriptor,
-        layout_spec
-    );
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
-public machine lower_establish_zeroed_structural_into(
+public machine lower_establish_zeroed_structural(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     op_id: u64,
@@ -2514,20 +1900,7 @@ public machine lower_establish_zeroed_structural_into(
     proj_quals_empty: bool,
     layout_spec: HomeLayoutSpec
 ) -> StorageLoweringOut {
-    publish_established_home_into(counts, homes, op_id, place, multiplicity, has_claims, quals_empty, proj_quals_empty, layout_spec)
-}
-
-public machine lower_establish_zeroed_structural(
-    live: @mutable LiveStorageState,
-    op_id: u64,
-    place: u64,
-    multiplicity: u8,
-    has_claims: bool,
-    quals_empty: bool,
-    proj_quals_empty: bool,
-    layout_spec: HomeLayoutSpec
-) -> StorageLoweringOut {
-    publish_established_home(live, op_id, place, multiplicity, has_claims, quals_empty, proj_quals_empty, layout_spec)
+    publish_established_home(counts, homes, op_id, place, multiplicity, has_claims, quals_empty, proj_quals_empty, layout_spec)
 }
 
 // =========================================================================
@@ -2553,7 +1926,7 @@ public data WindowRootSpec [copy] {
     in_block_views_matching: bool;
 }
 
-public machine validate_window_root_from(
+public machine validate_window_root(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     root: WindowRootSpec,
@@ -2587,15 +1960,6 @@ public machine validate_window_root_from(
     }
 }
 
-public machine validate_window_root(
-    live: @LiveStorageState,
-    root: WindowRootSpec,
-    required_access: u8
-) -> bool {
-    let counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    validate_window_root_from(@counts, @live.homes[..], root, required_access)
-}
-
 machine check_window_origins_slice_loop(
     origins: @[WindowOriginSpec],
     disposition: u8,
@@ -2625,7 +1989,7 @@ machine check_window_origins_slice_loop(
     }
 }
 
-public machine validate_root_window_loan_from(
+public machine validate_root_window_loan(
     selects_child: bool,
     path_empty: bool,
     path_has_referent: bool,
@@ -2648,59 +2012,7 @@ public machine validate_root_window_loan_from(
     }
 }
 
-public machine validate_root_window_loan(
-    selects_child: bool,
-    path_empty: bool,
-    path_has_referent: bool,
-    root_is_param: bool,
-    descriptors_ok: bool,
-    origins: @[WindowOriginSpec; 16],
-    origin_count: u64,
-    disposition: u8
-) -> bool {
-    let eff_len: u64 = match origin_count <= MAX_ORIGINS {
-        true -> origin_count,
-        false -> 0u64
-    };
-    validate_root_window_loan_from(selects_child, path_empty, path_has_referent, root_is_param, descriptors_ok, @origins[0u64..eff_len], disposition)
-}
-
-public data StoreStructuralFieldSpec [copy] {
-    op_id: u64;
-    disposition: u8;
-    destination: WindowRootSpec;
-    path: SmallPath;
-    has_field: bool;
-    selects_child: bool;
-    // Referent projection
-    referent_proj_ok: bool;
-    referent_carrier_type: u64;
-    field_path_ok: bool;
-    // Origins for root_window_loan
-    descriptors_ok: bool;
-    origins: [WindowOriginSpec; 16];
-    origin_count: u64;
-    // Projected target field & indices
-    field_type: u64;
-    field_shape: ValueShapeKey;
-    byte_offset: u64;
-    indices_ok: bool;
-    // Value input
-    value_access: u8;
-    value_path_empty: bool;
-    val_input: ValueInputSpec;
-    value_home_shape: ValueShapeKey;
-    has_opened_value_type: bool;
-    opened_value_type: u64;
-    opened_field_seal_ok: bool;
-    // Reference custody
-    field_contains_reference: bool;
-    is_native_window: bool;
-    storage_place: u64;
-    custody_path: SmallPath;
-}
-
-public data FlatStoreStructuralFieldHeader [copy] {
+public data StoreStructuralFieldHeader [copy] {
     op_id: u64;
     referent_carrier_type: u64;
     field_type: u64;
@@ -2726,13 +2038,13 @@ public data FlatStoreStructuralFieldHeader [copy] {
     is_native_window: bool;
 }
 
-public machine lower_store_structural_field_into(
+public machine lower_store_structural_field(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
-    refs: @mutable [FlatLiveRefEntry],
+    refs: @mutable [LiveRefEntry],
     path_segs: @[PathSegment],
-    header: @FlatStoreStructuralFieldHeader,
+    header: @StoreStructuralFieldHeader,
     path: @[PathSegment],
     origins: @[WindowOriginSpec],
     custody_path: @[PathSegment]
@@ -2744,12 +2056,12 @@ public machine lower_store_structural_field_into(
                 true -> |usc|::ACCESS_WRITE_ONLY_BORROW,
                 false -> |usc|::ACCESS_MUTABLE_BORROW
             };
-            let has_ref: bool = path_slice_contains_referent(path);
+            let has_ref: bool = path_contains_referent(path);
             let ref_bad: bool = has_ref && (!header.referent_proj_ok || header.referent_carrier_type != header.destination.structural_type);
             let root_is_param: bool = header.destination.root_kind == WROOT_PARAMETER;
             let whole_owned_store: bool = path.length == 0u64 && !header.has_field && !root_is_param;
-            let root_ok: bool = validate_window_root_from(counts, homes, header.destination, required_access);
-            let loan_ok: bool = whole_owned_store || validate_root_window_loan_from(
+            let root_ok: bool = validate_window_root(counts, homes, header.destination, required_access);
+            let loan_ok: bool = whole_owned_store || validate_root_window_loan(
                 header.selects_child,
                 path.length == 0u64,
                 has_ref,
@@ -2762,7 +2074,7 @@ public machine lower_store_structural_field_into(
                     || !header.indices_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> {
-                    let vi: StorageLoweringOut = resolve_value_input_from(counts, homes, views, header.val_input);
+                    let vi: StorageLoweringOut = resolve_value_input(counts, homes, views, header.val_input);
                     match vi.err != SOL_OK {
                         true -> err_out(vi.err),
                         false -> {
@@ -2859,70 +2171,6 @@ public machine lower_store_structural_field_into(
     }
 }
 
-public machine lower_store_structural_field(
-    live: @mutable LiveStorageState,
-    spec: @StoreStructuralFieldSpec
-) -> StorageLoweringOut {
-    match spec.path.len <= MAX_PATH_SEGS && spec.custody_path.len <= MAX_PATH_SEGS {
-        false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-        true -> {
-            mutable flat_refs: [FlatLiveRefEntry; 16];
-            mutable path_segs: [PathSegment; 128];
-            let unpacked: UnpackLiveRefsOutcome = unpack_legacy_live_refs(live, @mutable flat_refs[..], @mutable path_segs[..]);
-            match !unpacked.ok {
-                true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false -> {
-                    let eff_orig_len: u64 = match spec.origin_count <= MAX_ORIGINS {
-                        true -> spec.origin_count,
-                        false -> 0u64
-                    };
-                    let header: FlatStoreStructuralFieldHeader = FlatStoreStructuralFieldHeader {
-                        op_id: spec.op_id,
-                        referent_carrier_type: spec.referent_carrier_type,
-                        field_type: spec.field_type,
-                        byte_offset: spec.byte_offset,
-                        opened_value_type: spec.opened_value_type,
-                        storage_place: spec.storage_place,
-                        destination: spec.destination,
-                        field_shape: spec.field_shape,
-                        val_input: spec.val_input,
-                        value_home_shape: spec.value_home_shape,
-                        disposition: spec.disposition,
-                        value_access: spec.value_access,
-                        has_field: spec.has_field,
-                        selects_child: spec.selects_child,
-                        referent_proj_ok: spec.referent_proj_ok,
-                        field_path_ok: spec.field_path_ok,
-                        descriptors_ok: spec.descriptors_ok,
-                        indices_ok: spec.indices_ok,
-                        value_path_empty: spec.value_path_empty,
-                        has_opened_value_type: spec.has_opened_value_type,
-                        opened_field_seal_ok: spec.opened_field_seal_ok,
-                        field_contains_reference: spec.field_contains_reference,
-                        is_native_window: spec.is_native_window
-                    };
-                    let out: StorageLoweringOut = lower_store_structural_field_into(
-                        @unpacked.counts,
-                        @live.homes[..],
-                        @live.views[..],
-                        @mutable flat_refs[..],
-                        @path_segs[..],
-                        @header,
-                        @spec.path.segs[0u64..spec.path.len],
-                        @spec.origins[0u64..eff_orig_len],
-                        @spec.custody_path.segs[0u64..spec.custody_path.len]
-                    );
-                    match unpacked.counts.ref_count <= MAX_LIVE_REFS {
-                        true -> sync_legacy_ref_active_loop(@flat_refs[..], unpacked.counts.ref_count, live, 0u64),
-                        false -> {}
-                    };
-                    out
-                }
-            }
-        }
-    }
-}
-
 // =========================================================================
 // 5. leaf_copy.rs (+ borrowed_windows::move_field)
 // =========================================================================
@@ -2971,7 +2219,7 @@ public data CopyExtentSpec [copy] {
     shared_descriptor_copy_ok: bool;
 }
 
-public machine lower_copy_extent_into(
+public machine lower_copy_extent(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     spec: @CopyExtentSpec
@@ -3001,7 +2249,7 @@ public machine lower_copy_extent_into(
                     match !shape_eq(hl.shape, expected_shape) {
                         true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                         false -> {
-                            let out: StorageLoweringOut = publish_established_home_into(
+                            let out: StorageLoweringOut = publish_established_home(
                                 counts,
                                 homes,
                                 spec.op_id,
@@ -3040,19 +2288,6 @@ public machine lower_copy_extent_into(
     }
 }
 
-public machine lower_copy_extent(
-    live: @mutable LiveStorageState,
-    spec: @CopyExtentSpec
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_copy_extent_into(@mutable counts, @mutable live.homes[..], spec);
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
 public data LeafTransportSpec [copy] {
     transport_kind: u8;
     root_type_found: bool;
@@ -3062,7 +2297,7 @@ public data LeafTransportSpec [copy] {
     copy_spec: CopyExtentSpec;
 }
 
-public machine lower_leaf_transport_into(
+public machine lower_leaf_transport(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     spec: @LeafTransportSpec
@@ -3078,40 +2313,13 @@ public machine lower_leaf_transport_into(
             let pkg_block: bool = !is_transfer && spec.copy_spec.has_package_storage_type && !spec.opened_package_valid;
             match !valid_kind || !spec.root_type_found || claim_block || pkg_block || !spec.leaves_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false -> lower_copy_extent_into(counts, homes, @spec.copy_spec)
+                false -> lower_copy_extent(counts, homes, @spec.copy_spec)
             }
         }
     }
 }
 
-public machine lower_leaf_transport(
-    live: @mutable LiveStorageState,
-    spec: @LeafTransportSpec
-) -> StorageLoweringOut {
-    mutable counts: LiveStorageCounts = counts_from_legacy_live(live, 0u64);
-    let out: StorageLoweringOut = lower_leaf_transport_into(@mutable counts, @mutable live.homes[..], spec);
-    match out.err == SOL_OK {
-        true -> sync_counts_to_legacy_live(live, @counts),
-        false -> {}
-    };
-    out
-}
-
-public data MoveStructuralFieldSpec [copy] {
-    source: WindowRootSpec;
-    path: SmallPath;
-    selects_child: bool;
-    referent_proj_ok: bool;
-    referent_carrier_type: u64;
-    field_path_ok: bool;
-    descriptors_ok: bool;
-    origins: [WindowOriginSpec; 16];
-    origin_count: u64;
-    subtree_leaves_ok: bool;
-    copy_spec: CopyExtentSpec;
-}
-
-public data FlatMoveStructuralFieldHeader [copy] {
+public data MoveStructuralFieldHeader [copy] {
     referent_carrier_type: u64;
     source: WindowRootSpec;
     copy_spec: CopyExtentSpec;
@@ -3122,21 +2330,21 @@ public data FlatMoveStructuralFieldHeader [copy] {
     subtree_leaves_ok: bool;
 }
 
-public machine lower_move_structural_field_into(
+public machine lower_move_structural_field(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
-    refs: @[FlatLiveRefEntry],
-    header: @FlatMoveStructuralFieldHeader,
+    refs: @[LiveRefEntry],
+    header: @MoveStructuralFieldHeader,
     path: @[PathSegment],
     origins: @[WindowOriginSpec]
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length && counts.ref_count <= refs.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let has_ref: bool = path_slice_contains_referent(path);
+            let has_ref: bool = path_contains_referent(path);
             let ref_bad: bool = has_ref && (!header.referent_proj_ok || header.referent_carrier_type != header.source.structural_type);
-            let root_ok: bool = validate_window_root_from(counts, homes, header.source, |usc|::ACCESS_MUTABLE_BORROW);
-            let loan_ok: bool = validate_root_window_loan_from(
+            let root_ok: bool = validate_window_root(counts, homes, header.source, |usc|::ACCESS_MUTABLE_BORROW);
+            let loan_ok: bool = validate_root_window_loan(
                 header.selects_child,
                 path.length == 0u64,
                 has_ref,
@@ -3148,54 +2356,7 @@ public machine lower_move_structural_field_into(
             let existing_refs: bool = has_any_flat_ref_for_carrier_loop(refs, counts.ref_count, header.copy_spec.result_place, 0u64);
             match ref_bad || !root_ok || !loan_ok || !header.field_path_ok || existing_refs || !header.subtree_leaves_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false -> lower_copy_extent_into(counts, homes, @header.copy_spec)
-            }
-        }
-    }
-}
-
-public machine lower_move_structural_field(
-    live: @mutable LiveStorageState,
-    spec: @MoveStructuralFieldSpec
-) -> StorageLoweringOut {
-    match spec.path.len <= MAX_PATH_SEGS {
-        false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-        true -> {
-            mutable flat_refs: [FlatLiveRefEntry; 16];
-            mutable path_segs: [PathSegment; 128];
-            let unpacked: UnpackLiveRefsOutcome = unpack_legacy_live_refs(live, @mutable flat_refs[..], @mutable path_segs[..]);
-            match !unpacked.ok {
-                true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false -> {
-                    let eff_orig_len: u64 = match spec.origin_count <= MAX_ORIGINS {
-                        true -> spec.origin_count,
-                        false -> 0u64
-                    };
-                    mutable counts: LiveStorageCounts = unpacked.counts;
-                    let header: FlatMoveStructuralFieldHeader = FlatMoveStructuralFieldHeader {
-                        referent_carrier_type: spec.referent_carrier_type,
-                        source: spec.source,
-                        copy_spec: spec.copy_spec,
-                        selects_child: spec.selects_child,
-                        referent_proj_ok: spec.referent_proj_ok,
-                        field_path_ok: spec.field_path_ok,
-                        descriptors_ok: spec.descriptors_ok,
-                        subtree_leaves_ok: spec.subtree_leaves_ok
-                    };
-                    let out: StorageLoweringOut = lower_move_structural_field_into(
-                        @mutable counts,
-                        @mutable live.homes[..],
-                        @flat_refs[..],
-                        @header,
-                        @spec.path.segs[0u64..spec.path.len],
-                        @spec.origins[0u64..eff_orig_len]
-                    );
-                    match out.err == SOL_OK {
-                        true -> sync_counts_to_legacy_live(live, @counts),
-                        false -> {}
-                    };
-                    out
-                }
+                false -> lower_copy_extent(counts, homes, @header.copy_spec)
             }
         }
     }

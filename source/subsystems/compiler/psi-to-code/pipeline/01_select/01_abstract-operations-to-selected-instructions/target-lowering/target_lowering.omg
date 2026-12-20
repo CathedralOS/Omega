@@ -131,8 +131,10 @@ machine check_lattice_meet(
 machine check_resolve_argument_root(
     expected_error: u8
 ) -> bool {
-    let zero_ctx: |tl_usc|::FunctionRootContext;
-    let root: |tl_usc|::ResolvedRoot = |tl_usc|::resolve_argument_root(@zero_ctx, 0u64, 0u64, 0u8);
+    let params: [|tl_usc|::ParamDecl; 0] = [];
+    let homes: [|tl_usc|::HomeEntry; 0] = [];
+    let blocks: [|tl_usc|::BlockParamEntry; 0] = [];
+    let root: |tl_usc|::ResolvedRoot = |tl_usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 0u64, 0u64, 0u8);
     root.error == expected_error && root.source_kind == |tl_usc|::SRC_NONE
 }
 

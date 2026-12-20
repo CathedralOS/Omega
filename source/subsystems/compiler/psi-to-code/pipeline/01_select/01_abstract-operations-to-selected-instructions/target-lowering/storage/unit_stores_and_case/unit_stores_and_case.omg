@@ -11,18 +11,6 @@
 //   - target-lowering/src/target_lowering/control_flow/blocks/structural_case.rs
 //   - target-lowering/src/target_lowering/control_flow/references/borrowed_arrivals.rs
 
-public const MAX_PARAMS: u64 = 16u64;
-public const MAX_HOMES: u64 = 16u64;
-public const MAX_BLOCKS: u64 = 16u64;
-public const MAX_LOCATIONS: u64 = 8u64;
-public const MAX_CALLS: u64 = 16u64;
-public const MAX_SLOTS: u64 = 16u64;
-public const MAX_CASES: u64 = 16u64;
-public const MAX_FIELDS: u64 = 16u64;
-public const MAX_PAYLOADS: u64 = 16u64;
-public const MAX_ARRIVAL_KEYS: u64 = 16u64;
-public const MAX_SOURCES_PER_KEY: u64 = 8u64;
-
 public const U32_MAX: u64 = 4294967295u64;
 
 // StructuralAccess tags
@@ -103,15 +91,6 @@ public data BlockParamEntry [copy] {
     in_block_views: bool;
 }
 
-public data FunctionRootContext [copy] {
-    params: [ParamDecl; 16];
-    param_count: u64;
-    homes: [HomeEntry; 16];
-    home_count: u64;
-    block_params: [BlockParamEntry; 16];
-    block_param_count: u64;
-}
-
 public data ResolvedRoot [copy] {
     error: u8;
     source_kind: u8;
@@ -176,8 +155,8 @@ machine find_block_param_slice_loop(
     }
 }
 
-// Unbounded caller-slice `unit/argument_roots.rs::resolve` with single `in_address_joins` check.
-public machine resolve_argument_root_from(
+// Mirrors `unit/argument_roots.rs::resolve` with single `in_address_joins` check.
+public machine resolve_argument_root(
     params: @[ParamDecl],
     homes: @[HomeEntry],
     block_params: @[BlockParamEntry],
@@ -299,29 +278,9 @@ public machine resolve_argument_root_from(
     }
 }
 
-// Mirrors `unit/argument_roots.rs::resolve` with single `in_address_joins` check.
-public machine resolve_argument_root(
-    ctx: @FunctionRootContext,
-    place: u64,
-    expected_type: u64,
-    expected_access: u8
-) -> ResolvedRoot
-    requires ctx.param_count <= MAX_PARAMS
-    requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS {
-    resolve_argument_root_from(
-        @ctx.params[0u64..ctx.param_count],
-        @ctx.homes[0u64..ctx.home_count],
-        @ctx.block_params[0u64..ctx.block_param_count],
-        place,
-        expected_type,
-        expected_access
-    )
-}
-
-// Unbounded caller-slice `unit/owned_store_home.rs::block_home`.
+// Mirrors `unit/owned_store_home.rs::block_home`.
 // Returns the matching index into `homes`, or `homes.length` when no owned home matches.
-public machine match_owned_block_home_from(
+public machine match_owned_block_home(
     homes: @[HomeEntry],
     block: u64,
     place: u64,
@@ -347,22 +306,6 @@ public machine match_owned_block_home_from(
     }
 }
 
-// Mirrors `unit/owned_store_home.rs::block_home`.
-public machine match_owned_block_home(
-    ctx: @FunctionRootContext,
-    block: u64,
-    place: u64,
-    structural_type: u64,
-    access: u8
-) -> u64
-    requires ctx.home_count <= MAX_HOMES {
-    let hidx: u64 = match_owned_block_home_from(@ctx.homes[0u64..ctx.home_count], block, place, structural_type, access);
-    match hidx < ctx.home_count {
-        true -> hidx,
-        _ -> MAX_HOMES
-    }
-}
-
 // ---------------------------------------------------------------------------
 // 2. Projected call-result store fragments (`unit/projected_result.rs`)
 // ---------------------------------------------------------------------------
@@ -374,21 +317,6 @@ public data PlacementLocation [copy] {
 }
 
 public data CallResultRow [copy] {
-    psi_operation: u64;
-    place: u64;
-    home_producer: u64;
-    is_aggregate: bool;
-    shape_byte_size: u64;
-    placement_byte_size: u64;
-    is_integer_class: bool;
-    multiplicity: u8;
-    has_qualifications: bool;
-    has_claims: bool;
-    locations: [PlacementLocation; 8];
-    location_count: u64;
-}
-
-public data FlatCallResultRow [copy] {
     psi_operation: u64;
     place: u64;
     home_producer: u64;
@@ -426,7 +354,7 @@ machine fold_fragments_range_loop(
     }
 }
 
-public machine has_store_fragments_slices(
+public machine covers_placement(
     is_integer_class: bool,
     placement_byte_size: u64,
     locs: @[PlacementLocation]
@@ -438,14 +366,7 @@ public machine has_store_fragments_slices(
 }
 
 public machine has_store_fragments(
-    row: @CallResultRow
-) -> bool
-    requires row.location_count <= MAX_LOCATIONS {
-    has_store_fragments_slices(row.is_integer_class, row.placement_byte_size, @row.locations[0u64..row.location_count])
-}
-
-public machine has_store_fragments_flat(
-    row: @FlatCallResultRow,
+    row: @CallResultRow,
     locations: @[PlacementLocation]
 ) -> bool {
     match row.is_integer_class && row.placement_byte_size > 0u64 && row.placement_byte_size <= U32_MAX && row.loc_start <= locations.length && row.loc_count <= locations.length - row.loc_start {
@@ -456,71 +377,19 @@ public machine has_store_fragments_flat(
 
 machine call_row_matches_projected(
     row: @CallResultRow,
-    place: u64
-) -> bool
-    requires row.location_count <= MAX_LOCATIONS {
-    match row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size && row.multiplicity == MULT_AFFINE
-            && !row.has_qualifications && !row.has_claims {
-        true -> has_store_fragments(row),
-        _ -> false
-    }
-}
-
-machine flat_call_row_matches_projected(
-    row: @FlatCallResultRow,
     locations: @[PlacementLocation],
     place: u64
 ) -> bool {
     match row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size && row.multiplicity == MULT_AFFINE
             && !row.has_qualifications && !row.has_claims {
-        true -> has_store_fragments_flat(row, locations),
+        true -> has_store_fragments(row, locations),
         _ -> false
     }
 }
 
+// Returns the unique matching CallResultRow index, or rows.length if none, ambiguous, or malformed.
 machine unique_projected_loop(
     rows: @[CallResultRow],
-    place: u64,
-    idx: u64,
-    matched_idx: u64,
-    match_count: u64
-) -> u64
-    requires idx <= rows.length
-    requires match_count <= idx
-    terminates by rows.length - idx {
-    transition idx < rows.length {
-        false ->
-            match match_count == 1u64 {
-                true -> matched_idx,
-                _ -> rows.length
-            },
-        true ->
-            match rows[idx].location_count <= MAX_LOCATIONS {
-                true ->
-                    match call_row_matches_projected(@rows[idx], place) {
-                        true ->
-                            match match_count == 0u64 {
-                                true -> unique_projected_loop(rows, place, idx + 1u64, idx, 1u64),
-                                _ -> rows.length
-                            },
-                        _ -> unique_projected_loop(rows, place, idx + 1u64, matched_idx, match_count)
-                    },
-                // Fail closed on malformed row location_count instead of silently skipping it.
-                _ -> rows.length
-            }
-    }
-}
-
-// Returns the unique matching CallResultRow index, or rows.length if none, ambiguous, or malformed.
-public machine find_unique_projected_result_source(
-    rows: @[CallResultRow],
-    place: u64
-) -> u64 {
-    unique_projected_loop(rows, place, 0u64, rows.length, 0u64)
-}
-
-machine unique_projected_flat_loop(
-    rows: @[FlatCallResultRow],
     locations: @[PlacementLocation],
     place: u64,
     idx: u64,
@@ -537,33 +406,30 @@ machine unique_projected_flat_loop(
                 _ -> rows.length
             },
         true -> {
-            let row: FlatCallResultRow = rows[idx];
+            let row: CallResultRow = rows[idx];
             match row.loc_start <= locations.length && row.loc_count <= locations.length - row.loc_start {
                 false -> rows.length,
                 true ->
-                    match flat_call_row_matches_projected(@row, locations, place) {
+                    match call_row_matches_projected(@row, locations, place) {
                         true ->
                             match match_count == 0u64 {
-                                true -> unique_projected_flat_loop(rows, locations, place, idx + 1u64, idx, 1u64),
+                                true -> unique_projected_loop(rows, locations, place, idx + 1u64, idx, 1u64),
                                 _ -> rows.length
                             },
-                        _ -> unique_projected_flat_loop(rows, locations, place, idx + 1u64, matched_idx, match_count)
+                        _ -> unique_projected_loop(rows, locations, place, idx + 1u64, matched_idx, match_count)
                     }
             }
         }
     }
 }
 
-// Unbounded flat-CSR version of `find_unique_projected_result_source`: lifts both
-// `MAX_CALLS` and `MAX_LOCATIONS` per call row. Fails closed (`rows.length`) if
-// any row has an out-of-bounds location range or if matches are absent/ambiguous.
-public machine find_unique_projected_result_source_from(
-    rows: @[FlatCallResultRow],
+public machine find_unique_projected_result_source(
+    rows: @[CallResultRow],
     locations: @[PlacementLocation],
     place: u64
 ) -> u64
     ensures result <= rows.length {
-    unique_projected_flat_loop(rows, locations, place, 0u64, rows.length, 0u64)
+    unique_projected_loop(rows, locations, place, 0u64, rows.length, 0u64)
 }
 
 // ---------------------------------------------------------------------------
@@ -603,7 +469,7 @@ machine is_writable_access(
     access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
-public machine validate_scalar_field_store_from(
+public machine validate_scalar_field_store(
     params: @[ParamDecl],
     homes: @[HomeEntry],
     block_params: @[BlockParamEntry],
@@ -761,7 +627,7 @@ public machine validate_scalar_field_store_from(
             }
         },
         2u8 -> {
-            let hidx: u64 = match_owned_block_home_from(homes, req.owner_block, req.place, req.structural_type, req.access);
+            let hidx: u64 = match_owned_block_home(homes, req.owner_block, req.place, req.structural_type, req.access);
             match hidx < homes.length {
                 true ->
                     ResolvedRoot {
@@ -851,19 +717,9 @@ public machine validate_scalar_field_store_from(
     }
 }
 
-public machine validate_scalar_field_store(
-    ctx: @FunctionRootContext,
-    req: @FieldStoreRequest
-) -> FieldStoreResult
-    requires ctx.param_count <= MAX_PARAMS
-    requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS {
-    validate_scalar_field_store_from(@ctx.params[0u64..ctx.param_count], @ctx.homes[0u64..ctx.home_count], @ctx.block_params[0u64..ctx.block_param_count], req)
-}
-
-// Unbounded caller-slice `unit/write_only_primitive_store.rs` destination resolution:
+// Mirrors `unit/write_only_primitive_store.rs` destination resolution:
 // skips block-parameter scan for Owned access and probes parameter table first.
-public machine validate_write_only_primitive_dest_from(
+public machine validate_write_only_primitive_dest(
     params: @[ParamDecl],
     homes: @[HomeEntry],
     block_params: @[BlockParamEntry],
@@ -1033,7 +889,7 @@ public machine validate_write_only_primitive_dest_from(
             }
         },
         2u8 -> {
-            let hidx: u64 = match_owned_block_home_from(homes, owner_block, place, structural_type, access);
+            let hidx: u64 = match_owned_block_home(homes, owner_block, place, structural_type, access);
             match hidx < homes.length {
                 true -> {
                     let h: HomeEntry = homes[hidx];
@@ -1085,39 +941,6 @@ public machine validate_write_only_primitive_dest_from(
     }
 }
 
-// Mirrors `unit/write_only_primitive_store.rs` destination resolution:
-// skips block-parameter scan for Owned access and probes parameter table first.
-public machine validate_write_only_primitive_dest(
-    ctx: @FunctionRootContext,
-    dest_kind: u8,
-    place: u64,
-    producer_op: u64,
-    owner_block: u64,
-    structural_type: u64,
-    access: u8,
-    multiplicity: u8,
-    expected_shape_size: u64,
-    path_empty: bool
-) -> ResolvedRoot
-    requires ctx.param_count <= MAX_PARAMS
-    requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS {
-    validate_write_only_primitive_dest_from(
-        @ctx.params[0u64..ctx.param_count],
-        @ctx.homes[0u64..ctx.home_count],
-        @ctx.block_params[0u64..ctx.block_param_count],
-        dest_kind,
-        place,
-        producer_op,
-        owner_block,
-        structural_type,
-        access,
-        multiplicity,
-        expected_shape_size,
-        path_empty
-    )
-}
-
 // ---------------------------------------------------------------------------
 // 4. Structural case terminator lowering (`control_flow/blocks/structural_case.rs`)
 // ---------------------------------------------------------------------------
@@ -1133,12 +956,6 @@ public data PreparedPointerSlot [copy] {
     index_start: u64;
     index_end: u64;
     scalar_descriptor: bool;
-}
-
-public data PointerSlotPlan [copy] {
-    error: u8;
-    slots: [PreparedPointerSlot; 16];
-    count: u64;
 }
 
 machine prepare_slots_loop(
@@ -1176,7 +993,7 @@ machine prepare_slots_loop(
     }
 }
 
-public machine prepare_pointer_slots_into(
+public machine prepare_pointer_slots(
     readable: bool,
     raw: @[RawPointerSlot],
     out: @mutable [PreparedPointerSlot]
@@ -1185,18 +1002,6 @@ public machine prepare_pointer_slots_into(
         !readable -> ERR_UNREADABLE_OR_SCALAR_DESC,
         raw.length > out.length -> ERR_PATH_OVERFLOW_OR_OOB,
         _ -> prepare_slots_loop(raw, 0u64, 0u64, out)
-    }
-}
-
-public machine prepare_pointer_slots(
-    readable: bool,
-    raw: @[RawPointerSlot]
-) -> PointerSlotPlan {
-    mutable out: [PreparedPointerSlot; 16];
-    let err: u8 = prepare_pointer_slots_into(readable, raw, @mutable out[..]);
-    match err == ERR_OK {
-        true -> PointerSlotPlan { error: ERR_OK, slots: out, count: raw.length },
-        _ -> PointerSlotPlan { error: err, slots: out, count: 0u64 }
     }
 }
 
@@ -1220,21 +1025,6 @@ public data CasePayloadBinding [copy] {
 }
 
 public data CaseArmSpec [copy] {
-    case_id: u64;
-    declared_case_id: u64;
-    target_structural_params: u64;
-    structural_bindings: u64;
-    cleanup_actions: u64;
-    target_scalar_params: u64;
-    declared_fields: [DeclaredCaseField; 16];
-    declared_field_count: u64;
-    layout_fields: [LayoutCaseField; 16];
-    layout_field_count: u64;
-    payloads: [CasePayloadBinding; 16];
-    payload_count: u64;
-}
-
-public data FlatCaseArmSpec [copy] {
     case_id: u64;
     declared_case_id: u64;
     target_structural_params: u64;
@@ -1357,8 +1147,8 @@ machine resolve_structural_case_parameter_root_from(
     }
 }
 
-// Unbounded caller-slice `control_flow/blocks/structural_case.rs::case_source`.
-public machine resolve_structural_case_source_from(
+// Mirrors `control_flow/blocks/structural_case.rs::case_source`.
+public machine resolve_structural_case_source(
     params: @[ParamDecl],
     homes: @[HomeEntry],
     block_params: @[BlockParamEntry],
@@ -1428,32 +1218,6 @@ public machine resolve_structural_case_source_from(
             }
         }
     }
-}
-
-// Mirrors `control_flow/blocks/structural_case.rs::case_source` and `parameter_root`.
-public machine resolve_structural_case_source(
-    context: @FunctionRootContext,
-    place: u64,
-    declared_access: u8,
-    declared_multiplicity: u8,
-    declared_structural_type: u64,
-    parameter_is_borrowed_reference_class: bool,
-    layout_shape_matches_parameter: bool
-) -> CaseSourceResolution
-    requires context.param_count <= MAX_PARAMS
-    requires context.home_count <= MAX_HOMES
-    requires context.block_param_count <= MAX_BLOCKS {
-    resolve_structural_case_source_from(
-        @context.params[0u64..context.param_count],
-        @context.homes[0u64..context.home_count],
-        @context.block_params[0u64..context.block_param_count],
-        place,
-        declared_access,
-        declared_multiplicity,
-        declared_structural_type,
-        parameter_is_borrowed_reference_class,
-        layout_shape_matches_parameter
-    )
 }
 
 machine count_non_erased_fields_range(
@@ -1606,126 +1370,6 @@ machine validate_payloads_range_loop(
 
 machine validate_cases_loop(
     arms: @[CaseArmSpec],
-    base_offset: u64,
-    idx: u64,
-    skipped: u64,
-    total_payloads: u64,
-    checksum: u64
-) -> CaseLoweringSummary
-    requires idx <= arms.length
-    requires skipped <= idx
-    requires base_offset <= U32_MAX
-    terminates by arms.length - idx {
-    transition idx < arms.length {
-        false ->
-            CaseLoweringSummary {
-                error: ERR_OK,
-                edge_clones_skipped: skipped,
-                all_edges_trivial: skipped == arms.length,
-                total_payloads: total_payloads,
-                payload_offset_checksum: checksum
-            },
-        true -> {
-            let arm: CaseArmSpec = arms[idx];
-            match arm.case_id != arm.declared_case_id || arm.target_structural_params != arm.structural_bindings || arm.payload_count != arm.target_scalar_params
-                    || arm.declared_field_count > MAX_FIELDS || arm.layout_field_count > MAX_FIELDS || arm.payload_count > MAX_PAYLOADS {
-                true ->
-                    CaseLoweringSummary {
-                        error: ERR_CASE_DECL_MISMATCH,
-                        edge_clones_skipped: 0u64,
-                        all_edges_trivial: false,
-                        total_payloads: 0u64,
-                        payload_offset_checksum: 0u64
-                    },
-                _ -> {
-                    let non_erased: u64 = count_non_erased_fields_range(@arm.declared_fields[..], 0u64, arm.declared_field_count, 0u64, 0u64);
-                    match non_erased != arm.layout_field_count {
-                        true ->
-                            CaseLoweringSummary {
-                                error: ERR_FIELD_COUNT_MISMATCH,
-                                edge_clones_skipped: 0u64,
-                                all_edges_trivial: false,
-                                total_payloads: 0u64,
-                                payload_offset_checksum: 0u64
-                            },
-                        _ -> {
-                            let next_skipped: u64 = match arm.structural_bindings == 0u64 && arm.cleanup_actions == 0u64 {
-                                true -> skipped + 1u64,
-                                _ -> skipped
-                            };
-                            match arm.payload_count == 0u64 {
-                                true -> validate_cases_loop(arms, base_offset, idx + 1u64, next_skipped, total_payloads, checksum),
-                                _ -> {
-                                    let psum: CaseLoweringSummary = validate_payloads_range_loop(
-                                        @arm.declared_fields[..],
-                                        0u64,
-                                        arm.declared_field_count,
-                                        @arm.layout_fields[..],
-                                        0u64,
-                                        arm.layout_field_count,
-                                        @arm.payloads[..],
-                                        0u64,
-                                        arm.payload_count,
-                                        base_offset,
-                                        0u64,
-                                        checksum
-                                    );
-                                    match psum.error != ERR_OK {
-                                        true -> psum,
-                                        _ ->
-                                            validate_cases_loop(
-                                                arms,
-                                                base_offset,
-                                                idx + 1u64,
-                                                next_skipped,
-                                                total_payloads +% arm.payload_count,
-                                                psum.payload_offset_checksum
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine validate_structural_case_terminator(
-    base_offset: u64,
-    sum_byte_size: u64,
-    region_byte_size: u64,
-    declared_case_count: u64,
-    layout_case_count: u64,
-    arms: @[CaseArmSpec]
-) -> CaseLoweringSummary {
-    match base_offset > U32_MAX || sum_byte_size > U32_MAX || base_offset + sum_byte_size > region_byte_size {
-        true ->
-            CaseLoweringSummary {
-                error: ERR_REGION_BOUNDS,
-                edge_clones_skipped: 0u64,
-                all_edges_trivial: false,
-                total_payloads: 0u64,
-                payload_offset_checksum: 0u64
-            },
-        _ ->
-            match arms.length != declared_case_count || arms.length != layout_case_count {
-                true ->
-                    CaseLoweringSummary {
-                        error: ERR_CASE_COUNT_MISMATCH,
-                        edge_clones_skipped: 0u64,
-                        all_edges_trivial: false,
-                        total_payloads: 0u64,
-                        payload_offset_checksum: 0u64
-                    },
-                _ -> validate_cases_loop(arms, base_offset, 0u64, 0u64, 0u64, 0u64)
-            }
-    }
-}
-
-machine validate_flat_cases_loop(
-    arms: @[FlatCaseArmSpec],
     declared_fields: @[DeclaredCaseField],
     layout_fields: @[LayoutCaseField],
     payloads: @[CasePayloadBinding],
@@ -1747,7 +1391,7 @@ machine validate_flat_cases_loop(
                 payload_offset_checksum: checksum
             },
         true -> {
-            let arm: FlatCaseArmSpec = arms[idx];
+            let arm: CaseArmSpec = arms[idx];
             match arm.case_id == arm.declared_case_id && arm.target_structural_params == arm.structural_bindings && arm.payload_count == arm.target_scalar_params
                     && arm.declared_field_start <= declared_fields.length && arm.declared_field_count <= declared_fields.length - arm.declared_field_start
                     && arm.layout_field_start <= layout_fields.length && arm.layout_field_count <= layout_fields.length - arm.layout_field_start
@@ -1778,7 +1422,7 @@ machine validate_flat_cases_loop(
                             };
                             match arm.payload_count == 0u64 {
                                 true ->
-                                    validate_flat_cases_loop(
+                                    validate_cases_loop(
                                         arms,
                                         declared_fields,
                                         layout_fields,
@@ -1807,7 +1451,7 @@ machine validate_flat_cases_loop(
                                     match psum.error != ERR_OK {
                                         true -> psum,
                                         _ ->
-                                            validate_flat_cases_loop(
+                                            validate_cases_loop(
                                                 arms,
                                                 declared_fields,
                                                 layout_fields,
@@ -1829,15 +1473,13 @@ machine validate_flat_cases_loop(
     }
 }
 
-// Unbounded flat-CSR version of `validate_structural_case_terminator`:
-// lifts `MAX_CASES`, `MAX_FIELDS`, and `MAX_PAYLOADS` per arm.
-public machine validate_structural_case_terminator_from(
+public machine validate_structural_case_terminator(
     base_offset: u64,
     sum_byte_size: u64,
     region_byte_size: u64,
     declared_case_count: u64,
     layout_case_count: u64,
-    arms: @[FlatCaseArmSpec],
+    arms: @[CaseArmSpec],
     declared_fields: @[DeclaredCaseField],
     layout_fields: @[LayoutCaseField],
     payloads: @[CasePayloadBinding]
@@ -1861,7 +1503,7 @@ public machine validate_structural_case_terminator_from(
                         total_payloads: 0u64,
                         payload_offset_checksum: 0u64
                     },
-                _ -> validate_flat_cases_loop(arms, declared_fields, layout_fields, payloads, base_offset, 0u64, 0u64, 0u64, 0u64)
+                _ -> validate_cases_loop(arms, declared_fields, layout_fields, payloads, base_offset, 0u64, 0u64, 0u64, 0u64)
             }
     }
 }
@@ -1877,25 +1519,12 @@ public data BorrowedOrigin [copy] {
 
 public data BorrowedArrivalSlot [copy] {
     place: u64;
-    has_sources: bool;
-    sources: [BorrowedOrigin; 8];
-    source_count: u64;
-}
-
-public data BorrowedArrivalTable [copy] {
-    identity_tag: u64;
-    slots: [BorrowedArrivalSlot; 16];
-    count: u64;
-}
-
-public data FlatBorrowedArrivalSlot [copy] {
-    place: u64;
     source_start: u64;
     source_count: u64;
     has_sources: bool;
 }
 
-public data FlatArrivalMergeResult [copy] {
+public data ArrivalMergeResult [copy] {
     merged_source_count: u64;
     merged: bool;
     ok: bool;
@@ -2138,6 +1767,7 @@ machine find_arrival_slot(
     idx: u64
 ) -> u64
     requires idx <= slots.length
+    ensures result <= slots.length
     terminates by slots.length - idx {
     transition idx < slots.length {
         false -> slots.length,
@@ -2149,168 +1779,49 @@ machine find_arrival_slot(
     }
 }
 
-machine merge_slot_origins(
-    left_slot: @mutable BorrowedArrivalSlot,
-    right_slot: @BorrowedArrivalSlot
-) {
-    let lc: u64 = left_slot.source_count;
-    let rc: u64 = right_slot.source_count;
-    match lc <= MAX_SOURCES_PER_KEY && rc <= MAX_SOURCES_PER_KEY {
-        true -> {
-            let res: AppendOriginsOutcome = append_unique_origins_range(
-                @mutable left_slot.sources[..],
-                0u64,
-                MAX_SOURCES_PER_KEY,
-                lc,
-                @right_slot.sources[..],
-                0u64,
-                rc,
-                0u64,
-                false
-            );
-            match res.ok {
-                true -> {
-                    left_slot.source_count = res.end;
-                },
-                _ -> {
-                    left_slot.has_sources = false;
-                    left_slot.source_count = 0u64;
-                }
-            };
-        },
-        _ -> {
-            left_slot.has_sources = false;
-            left_slot.source_count = 0u64;
-        }
-    };
-}
-
 machine merge_arrivals_loop(
-    left_slots: @mutable [BorrowedArrivalSlot],
-    right_slots: @[BorrowedArrivalSlot],
-    idx: u64
-) -> u8
-    requires idx <= left_slots.length
-    terminates by left_slots.length - idx {
-    transition idx < left_slots.length {
-        false -> 0u8,
-        true -> {
-            let slot_place: u64 = left_slots[idx].place;
-            let ridx: u64 = find_arrival_slot(right_slots, slot_place, 0u64);
-            match ridx < right_slots.length {
-                false -> {
-                    left_slots[idx].has_sources = false;
-                    left_slots[idx].source_count = 0u64;
-                },
-                true ->
-                    match !right_slots[ridx].has_sources {
-                        true -> {
-                            left_slots[idx].has_sources = false;
-                            left_slots[idx].source_count = 0u64;
-                        },
-                        _ ->
-                            match left_slots[idx].has_sources {
-                                true -> {
-                                    merge_slot_origins(@mutable left_slots[idx], @right_slots[ridx]);
-                                },
-                                _ -> {}
-                            }
-                    }
-            };
-            merge_arrivals_loop(left_slots, right_slots, idx + 1u64)
-        }
-    }
-}
-
-public machine merge_borrowed_arrival_slices(
-    left_slots: @mutable [BorrowedArrivalSlot],
-    right_slots: @[BorrowedArrivalSlot]
-) {
-    _ = merge_arrivals_loop(left_slots, right_slots, 0u64);
-}
-
-// Mirrors `borrowed_arrivals::merge` with O(1) identity-tag / empty fast path
-// and guarded in-place sort on newly inserted origins.
-public machine merge_borrowed_arrivals(
-    left: @mutable BorrowedArrivalTable,
-    right: @BorrowedArrivalTable
-) -> bool
-    requires left.count <= MAX_ARRIVAL_KEYS
-    requires right.count <= MAX_ARRIVAL_KEYS
-    ensures left.count <= MAX_ARRIVAL_KEYS {
-    let lcount: u64 = left.count;
-    let rcount: u64 = right.count;
-    match (left.identity_tag != 0u64 && left.identity_tag == right.identity_tag) || lcount == 0u64 {
-        true -> false,
-        _ -> {
-            merge_borrowed_arrival_slices(@mutable left.slots[0u64..lcount], @right.slots[0u64..rcount]);
-            left.identity_tag = 0u64;
-            true
-        }
-    }
-}
-
-machine find_flat_arrival_slot(
-    slots: @[FlatBorrowedArrivalSlot],
-    place: u64,
-    idx: u64
-) -> u64
-    requires idx <= slots.length
-    ensures result <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
-        false -> slots.length,
-        true ->
-            match slots[idx].place == place {
-                true -> idx,
-                _ -> find_flat_arrival_slot(slots, place, idx + 1u64)
-            }
-    }
-}
-
-machine merge_flat_arrivals_loop(
-    left_slots: @[FlatBorrowedArrivalSlot],
+    left_slots: @[BorrowedArrivalSlot],
     left_sources: @[BorrowedOrigin],
-    right_slots: @[FlatBorrowedArrivalSlot],
+    right_slots: @[BorrowedArrivalSlot],
     right_sources: @[BorrowedOrigin],
-    out_slots: @mutable [FlatBorrowedArrivalSlot],
+    out_slots: @mutable [BorrowedArrivalSlot],
     out_sources: @mutable [BorrowedOrigin],
     idx: u64,
     out_cursor: u64
-) -> FlatArrivalMergeResult
+) -> ArrivalMergeResult
     requires left_slots.length <= out_slots.length && idx <= left_slots.length && out_cursor <= out_sources.length
     terminates by left_slots.length - idx {
     transition idx < left_slots.length {
-        false -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: true, ok: true },
+        false -> ArrivalMergeResult { merged_source_count: out_cursor, merged: true, ok: true },
         true -> {
-            let lslot: FlatBorrowedArrivalSlot = left_slots[idx];
-            let ridx: u64 = find_flat_arrival_slot(right_slots, lslot.place, 0u64);
+            let lslot: BorrowedArrivalSlot = left_slots[idx];
+            let ridx: u64 = find_arrival_slot(right_slots, lslot.place, 0u64);
             match ridx < right_slots.length {
                 false -> {
-                    out_slots[idx] = FlatBorrowedArrivalSlot {
+                    out_slots[idx] = BorrowedArrivalSlot {
                         place: lslot.place,
                         source_start: out_cursor,
                         source_count: 0u64,
                         has_sources: false
                     };
-                    merge_flat_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, idx + 1u64, out_cursor)
+                    merge_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, idx + 1u64, out_cursor)
                 },
                 true -> {
-                    let rslot: FlatBorrowedArrivalSlot = right_slots[ridx];
+                    let rslot: BorrowedArrivalSlot = right_slots[ridx];
                     match !lslot.has_sources || !rslot.has_sources {
                         true -> {
-                            out_slots[idx] = FlatBorrowedArrivalSlot {
+                            out_slots[idx] = BorrowedArrivalSlot {
                                 place: lslot.place,
                                 source_start: out_cursor,
                                 source_count: 0u64,
                                 has_sources: false
                             };
-                            merge_flat_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, idx + 1u64, out_cursor)
+                            merge_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, idx + 1u64, out_cursor)
                         },
                         false ->
                             match lslot.source_start <= left_sources.length && lslot.source_count <= left_sources.length - lslot.source_start
                                     && rslot.source_start <= right_sources.length && rslot.source_count <= right_sources.length - rslot.source_start {
-                                false -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                false -> ArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
                                 true -> {
                                     let out_cap: u64 = out_sources.length;
                                     let left_res: AppendOriginsOutcome = append_unique_origins_range(
@@ -2325,7 +1836,7 @@ machine merge_flat_arrivals_loop(
                                         false
                                     );
                                     match !left_res.ok {
-                                        true -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                        true -> ArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
                                         false -> {
                                             let merged_res: AppendOriginsOutcome = append_unique_origins_range(
                                                 out_sources,
@@ -2339,15 +1850,15 @@ machine merge_flat_arrivals_loop(
                                                 false
                                             );
                                             match !merged_res.ok {
-                                                true -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                                true -> ArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
                                                 false -> {
-                                                    out_slots[idx] = FlatBorrowedArrivalSlot {
+                                                    out_slots[idx] = BorrowedArrivalSlot {
                                                         place: lslot.place,
                                                         source_start: out_cursor,
                                                         source_count: merged_res.end - out_cursor,
                                                         has_sources: true
                                                     };
-                                                    merge_flat_arrivals_loop(
+                                                    merge_arrivals_loop(
                                                         left_slots,
                                                         left_sources,
                                                         right_slots,
@@ -2370,25 +1881,22 @@ machine merge_flat_arrivals_loop(
     }
 }
 
-// Unbounded flat-CSR version of `merge_borrowed_arrivals`: lifts both
-// `MAX_ARRIVAL_KEYS` and `MAX_SOURCES_PER_KEY`, preserving the O(1)
-// identity-tag / empty fast path and sorted unique origin output.
-public machine merge_borrowed_arrivals_flat_into(
-    left_identity_tag: u64,
-    right_identity_tag: u64,
-    left_slots: @[FlatBorrowedArrivalSlot],
+// The result owns the written prefixes only when ok && merged. A fixed
+// point reuses the left side without touching either output buffer.
+public machine merge_borrowed_arrivals(
+    left_slots: @[BorrowedArrivalSlot],
     left_sources: @[BorrowedOrigin],
-    right_slots: @[FlatBorrowedArrivalSlot],
+    right_slots: @[BorrowedArrivalSlot],
     right_sources: @[BorrowedOrigin],
-    out_slots: @mutable [FlatBorrowedArrivalSlot],
+    out_slots: @mutable [BorrowedArrivalSlot],
     out_sources: @mutable [BorrowedOrigin]
-) -> FlatArrivalMergeResult {
-    match (left_identity_tag != 0u64 && left_identity_tag == right_identity_tag) || left_slots.length == 0u64 {
-        true -> FlatArrivalMergeResult { merged_source_count: 0u64, merged: false, ok: true },
+) -> ArrivalMergeResult {
+    match !arrivals_need_merge(left_slots, left_sources, right_slots, right_sources, 0u64) {
+        true -> ArrivalMergeResult { merged_source_count: 0u64, merged: false, ok: true },
         _ ->
             match left_slots.length > out_slots.length {
-                true -> FlatArrivalMergeResult { merged_source_count: 0u64, merged: false, ok: false },
-                false -> merge_flat_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, 0u64, 0u64)
+                true -> ArrivalMergeResult { merged_source_count: 0u64, merged: false, ok: false },
+                false -> merge_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, 0u64, 0u64)
             }
     }
 }
@@ -2416,10 +1924,10 @@ machine incoming_has_new_origin_loop(
     }
 }
 
-machine flat_arrivals_need_merge_loop(
-    left_slots: @[FlatBorrowedArrivalSlot],
+machine arrivals_need_merge(
+    left_slots: @[BorrowedArrivalSlot],
     left_sources: @[BorrowedOrigin],
-    right_slots: @[FlatBorrowedArrivalSlot],
+    right_slots: @[BorrowedArrivalSlot],
     right_sources: @[BorrowedOrigin],
     idx: u64
 ) -> bool
@@ -2428,15 +1936,15 @@ machine flat_arrivals_need_merge_loop(
     transition idx < left_slots.length {
         false -> false,
         true -> {
-            let lslot: FlatBorrowedArrivalSlot = left_slots[idx];
+            let lslot: BorrowedArrivalSlot = left_slots[idx];
             match !lslot.has_sources {
-                true -> flat_arrivals_need_merge_loop(left_slots, left_sources, right_slots, right_sources, idx + 1u64),
+                true -> arrivals_need_merge(left_slots, left_sources, right_slots, right_sources, idx + 1u64),
                 false -> {
-                    let ridx: u64 = find_flat_arrival_slot(right_slots, lslot.place, 0u64);
+                    let ridx: u64 = find_arrival_slot(right_slots, lslot.place, 0u64);
                     match ridx < right_slots.length {
                         false -> true,
                         true -> {
-                            let rslot: FlatBorrowedArrivalSlot = right_slots[ridx];
+                            let rslot: BorrowedArrivalSlot = right_slots[ridx];
                             match !rslot.has_sources {
                                 true -> true,
                                 false ->
@@ -2454,7 +1962,7 @@ machine flat_arrivals_need_merge_loop(
                                                     0u64
                                                 ) {
                                                 true -> true,
-                                                false -> flat_arrivals_need_merge_loop(left_slots, left_sources, right_slots, right_sources, idx + 1u64)
+                                                false -> arrivals_need_merge(left_slots, left_sources, right_slots, right_sources, idx + 1u64)
                                             }
                                     }
                             }
@@ -2469,16 +1977,3 @@ machine flat_arrivals_need_merge_loop(
 // 1:1 port of `borrowed_arrivals.rs::needs_merge`: read-only steady-state check
 // allowing callers to skip cloning/re-merging when `right` neither clears a
 // `has_sources` slot nor adds any new origin to `left`.
-public machine borrowed_arrivals_need_merge_flat(
-    left_identity_tag: u64,
-    right_identity_tag: u64,
-    left_slots: @[FlatBorrowedArrivalSlot],
-    left_sources: @[BorrowedOrigin],
-    right_slots: @[FlatBorrowedArrivalSlot],
-    right_sources: @[BorrowedOrigin]
-) -> bool {
-    match (left_identity_tag != 0u64 && left_identity_tag == right_identity_tag) || left_slots.length == 0u64 {
-        true -> false,
-        false -> flat_arrivals_need_merge_loop(left_slots, left_sources, right_slots, right_sources, 0u64)
-    }
-}
