@@ -160,13 +160,24 @@ impl<'a> SideTableContext<'a> {
         arguments: arena::HandleSpan<TypeReferenceHandle>,
         specialization: &[u32],
     ) -> Checked<Option<crate::body::DomainInstance>> {
+        // A fixed array carries its whole-byte predicate when copied out
+        // of a field. Give a cast and its destination the same instance.
+        let predicate = if matches!(
+            self.records.get(carrier).map(|record| &record.shape),
+            Some(StorageShape::FixedArray { .. })
+        ) && let Some(predicate) = self.whole_byte_predicate(machine, domain)?
+        {
+            crate::qualifications::NominalPredicate::Bytes(predicate)
+        } else {
+            crate::qualifications::NominalPredicate::Marker
+        };
         self.structural_instance(
             machine,
             carrier,
             domain,
             arguments,
             specialization,
-            crate::qualifications::NominalPredicate::Marker,
+            predicate,
         )
     }
 

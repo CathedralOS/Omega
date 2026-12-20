@@ -450,6 +450,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             .ok_or_else(|| self.index_error())?;
             let result = Some(ValueType::Record(carrier, qualification, regions));
+            if entry.kind == language_core::cast_form::CastEntryKind::Remove
+                && self
+                    .context
+                    .whole_byte_predicate(self.machine_id, domain)?
+                    .is_some()
+            {
+                // Keep the original place under the view. Indexing through a
+                // borrowed parameter must retain its storage and restoration debt.
+                if let ExpressionKind::Slot(slot) = operand.kind
+                    && let Some(access) = self.scope.borrowed_access(slot)
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        source,
+                        result,
+                        kind: ExpressionKind::Borrow {
+                            access,
+                            place: Box::new(operand),
+                            home: None,
+                            window: None,
+                        },
+                    });
+                }
+                if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
+                    operand.result = result;
+                    return Ok(operand);
+                }
+            }
             if let ExpressionKind::Borrow { access, .. } = &operand.kind {
                 let access = *access;
                 if entry.kind != language_core::cast_form::CastEntryKind::Remove

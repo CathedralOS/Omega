@@ -164,6 +164,8 @@ pub(crate) enum MachineSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ServiceArgKey {
+    Integer(u64),
+    Boolean(bool),
     Symbol(SymbolId),
     Type(u32),
     Applied(SymbolId, Vec<ServiceArgKey>),
@@ -174,6 +176,8 @@ pub(super) enum ServiceArgKey {
 impl ServiceArgKey {
     pub(super) fn identity_fragment(&self) -> String {
         match self {
+            Self::Integer(value) => format!("i{value}"),
+            Self::Boolean(value) => format!("b{value}"),
             Self::Symbol(sym) => format!("s{}", sym.raw()),
             Self::Type(ty) => format!("t{ty}"),
             Self::Applied(sym, args) => {

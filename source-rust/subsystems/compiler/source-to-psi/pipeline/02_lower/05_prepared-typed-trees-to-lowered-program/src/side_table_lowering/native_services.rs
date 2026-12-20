@@ -367,6 +367,9 @@ impl DeclaredBoundaryMethod {
 /// The receiver, complete method roster and commitment share one construction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundaryServiceFact {
+    // Publication needs the declaring package even when a non-generic
+    // surface encodes its owner only in the qualified application name.
+    declaring_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub owner: SymbolId,
     signatures: Vec<StateSignatureHandle>, // Parallel to `surface.methods` in declaration order.
     surface: Arc<ServiceSurface>,
@@ -390,6 +393,9 @@ impl BoundaryServiceFact {
         }
         Ok(Self {
             owner,
+            declaring_package: sources
+                .get(definition.name.source_span().source_id)
+                .and_then(|file| file.package_identity),
             signatures: syntax.items.state_signatures(definition.machines).to_vec(),
             surface: Arc::new(surface),
             commitment,
@@ -408,6 +414,7 @@ impl BoundaryServiceFact {
         let commitment = surface.declaration_commitment();
         Self {
             owner: self.owner,
+            declaring_package: self.declaring_package,
             signatures: self.signatures.clone(),
             surface,
             commitment,
@@ -501,10 +508,12 @@ fn service_surface_for_declaration(
             ],
         )
     });
-    let mut surface = ServiceSurface {
-        trait_package_identity: source_file.and_then(|file| file.package_identity),
-        ..Default::default()
-    };
+    // Keep the captured declaration commitment stable. The non-generic
+    // application already includes the package in its qualified name.
+    let mut surface = ServiceSurface::default();
+    if let Some((package, _)) = canonical_owner_atom {
+        surface.trait_package_identity = package;
+    }
     let service_name = canonical_trait_name.or_else(|| {
         let path = module_path?;
         Some(match source_file?.package_identity {
@@ -584,7 +593,6 @@ fn service_surface_for_declaration(
         surface.methods.push(ServiceMethod {
             name,
             requirement_owner: surface_owner_text.to_owned(),
-            requirement_owner_package_identity: surface.trait_package_identity,
             requirement_identity,
             parameter_count: parameters.len(),
             parameter_type_identities: parameters
@@ -1453,7 +1461,7 @@ pub fn attach_native_services(
                 });
             updated_schemas = true;
         }
-        if let Some(pkg) = surface.trait_package_identity {
+        if let Some(pkg) = service.declaring_package {
             use application_identity::type_identity::encoding::{
                 CoordinateTag, atom, byte_atom, compound,
             };
@@ -1754,7 +1762,7 @@ pub fn attach_native_services(
         }
         let owner_name = surface.identity_text(surface.trait_name);
         let service_identity = identities.intern(owner_name);
-        let declaration = if let Some(pkg) = surface.trait_package_identity {
+        let declaration = if let Some(pkg) = input.service.declaring_package {
             use application_identity::type_identity::encoding::{
                 CoordinateTag, atom, byte_atom, compound,
             };
