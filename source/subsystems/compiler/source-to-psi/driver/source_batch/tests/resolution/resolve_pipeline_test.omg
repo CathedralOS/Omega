@@ -4707,3 +4707,78 @@ public machine test_boundary_parent_symbols_are_direct_and_distinct()
     require_ok(workspace.resolved.boundary_parent_count == 1 && device > 0 && device <= workspace.resolved.has_applied_boundary_parent.length
         && !workspace.resolved.has_applied_boundary_parent[device - 1]);
 }
+
+public trait ProjectedArrayTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_nested_array_update()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine update(state: @mutable State) { state.row.values[1] = 5; let value: i32 = state.row.values[1]; state.row.values[0] = value; } machine main() { mutable state: State; update(@mutable state); }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let outside: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine update(state: @mutable State) { state.row.values[2] = 5; } machine main() { mutable state: State; update(@mutable state); }";
+    require_ok(|envelope|::parse_through_check_text(outside, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
+
+public machine test_float_array_destination()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data State { values: [f64; 2]; low: f64; } machine main() { mutable state: State; state.values[0] = 20.5; state.low = state.values[0]; }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let wrong_width: @[u8] = "data State { values: [f64; 2]; low: f64; } machine main() { mutable state: State; state.values[0] = 20.5f32; state.low = state.values[0]; }";
+    require_ok(|envelope|::parse_through_check_text(wrong_width, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_empty_product_default()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Context {} machine use_context(context: @mutable Context) {} machine main() { mutable context: Context; use_context(@mutable context); }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let required: @[u8] = "data Context requires self.code > 0 { code: i32; } machine use_context(context: @mutable Context) {} machine main() { mutable context: Context; use_context(@mutable context); }";
+    require_ok(|envelope|::parse_through_check_text(required, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
+
+public machine test_array_field_replacement()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine main() { mutable state: State; state.row.values = [2i32, 3i32]; }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let wrong_extent: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine main() { mutable state: State; state.row.values = [2i32, 3i32, 4i32]; }";
+    require_ok(|envelope|::parse_through_check_text(wrong_extent, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_ranked_forward_result()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (value), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let invalid: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (-1i32), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
+    require_ok(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}

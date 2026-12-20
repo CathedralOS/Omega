@@ -97,8 +97,8 @@ machine emit_array(
         id == 0 || id > workspace.input.structural_types.length -> 0,
         _ -> {
             let array: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[id - 1];
-            let element: u32 = |typed_table|::type_data_a(@typed.pool, inst.type_id);
-            let storage: u64 = match |storage|::scalar_referent(typed, element) {
+            let element: u32 = |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, inst.type_id));
+            let storage: u64 = match |storage|::scalar_field(typed, element) {
                 true -> 0,
                 false -> array.target_type
             };
@@ -130,8 +130,9 @@ machine emit_array_elements(
         _ -> {
             let source: u64 = program.args[first] as u64;
             let value: u64 = match {
+                source == 0 || source > program.insts.length || program.insts[source - 1].type_id != element -> 0,
                 storage == 0 -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], program.args[first]),
-                source == 0 || source > program.insts.length || source > workspace.value_places.length || program.insts[source - 1].type_id != element -> 0,
+                source > workspace.value_places.length -> 0,
                 source > verdict.moved_into_argument.length || source > verdict.moved_into_local.length -> 0,
                 verdict.moved_into_local[source - 1] != 0 -> 0,
                 consume && verdict.moved_into_argument[source - 1] as u64 != first + 1 -> 0,

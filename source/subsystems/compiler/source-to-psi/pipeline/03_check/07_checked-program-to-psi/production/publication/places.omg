@@ -724,6 +724,12 @@ machine emit_place(
                                 true -> prepped,
                                 false -> {
                                     let place: u64 = match {
+                                        // An empty product has no bytes to zero. Emit the ordinary
+                                        // zero-operand record constructor after the default proof above.
+                                        zero && kind == |typed_table|::TY_KIND_DATA && empty_product(program, owner) -> {
+                                            let first: u64 = workspace.input.record_field_init_count;
+                                            |canonical_publish|::push_constructor(@mutable workspace.input, prepped.next_op_id, id, 0, first, 0)
+                                        },
                                         zero -> |canonical_publish|::push_zeroed_storage(@mutable workspace.input, prepped.next_op_id, id),
                                         initialize -> |arrays|::emit_array(verdict, program, typed, inst, id, prepped.next_op_id, workspace),
                                         _ ->
@@ -917,5 +923,16 @@ machine emit_place(
                 _ -> invalid
             }
         }
+    }
+}
+
+machine empty_product(
+    program: @|lowered_ir|::LoweredProgram,
+    owner: u32
+) -> bool {
+    match |lowered_ir|::record_for(program, owner) {
+        |lowered_ir|::SourceRecord::Fields { count,.. } -> count == 0,
+        |lowered_ir|::SourceRecord::Cases { .. } -> false,
+        |lowered_ir|::SourceRecord::Absent -> false
     }
 }

@@ -1206,7 +1206,13 @@ machine supported_local_store(
                         @workspace.lowered,
                         |tside|::type_data_a(@workspace.typed.pool, type_id)
                     ) in |lpir|::SourceRecord::Cases;
-                    local_receiver(roots, workspace, receiver, 16u64) && direct_field(roots, @workspace.typed, value, type_id, case_value)
+                    local_receiver(roots, workspace, receiver, 16u64) && direct_field(
+                        roots,
+                        @workspace.typed,
+                        value,
+                        type_id,
+                        case_value || fixed_nested_scalar_array(@workspace.typed, type_id)
+                    )
                 },
                 |values|::ExpressionNode::Unary { expression } ->
                     expression.operator in |values|::UnaryOperator::Dereference && writable_scalar_deref(
@@ -1755,7 +1761,7 @@ machine fixed_scalar_array(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool {
-    |field_storage|::scalar_referent(typed, |tside|::type_data_a(@typed.pool, ty)) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
+    |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, |tside|::type_data_a(@typed.pool, ty))) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
 }
 
 machine fixed_nested_scalar_array(
@@ -1769,7 +1775,8 @@ machine direct_value(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool {
-    type_id == |tside|::TYPE_BOOL || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id) || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
+    |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, type_id)) || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id)
+        || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
 }
 
 machine supported_capture(
@@ -1822,10 +1829,7 @@ machine expression_result(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool {
-    ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || float_scalar(typed, ty) || fixed_nested_scalar_array(typed, ty) || |tside|::type_kind(
-        @typed.pool,
-        ty
-    ) == |tside|::TY_KIND_REFERENCE
+    ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || fixed_nested_scalar_array(typed, ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE
 }
 
 machine supported_expressions(

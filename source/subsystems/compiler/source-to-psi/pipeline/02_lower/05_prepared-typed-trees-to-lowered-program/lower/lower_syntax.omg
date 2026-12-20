@@ -696,7 +696,7 @@ machine append_value_arguments(
         transition offset == arguments.length {
             true -> true,
             false -> {
-                let carrier: u32 = runtime_carrier(typed, get_sym_type(typed, value_binder(resolved, callee, offset)));
+                let carrier: u32 = |tside|::runtime_carrier(typed, get_sym_type(typed, value_binder(resolved, callee, offset)));
                 let slot: u64 = base +| offset;
                 let argument: |exprs|::StaticMachineArgument = arguments[offset];
                 let operand: u32 = match argument {
@@ -743,7 +743,7 @@ machine append_value_arguments(
                         let field: u32 = typed.static_fields[slot];
                         transition {
                             !projected && ty == carrier -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, ty, id, 0, 0),
-                            !projected || field == 0 || (field as u64) > resolved.symbol_parent.length || runtime_carrier(typed, typed.static_types[slot]) != carrier ->
+                            !projected || field == 0 || (field as u64) > resolved.symbol_parent.length || |tside|::runtime_carrier(typed, typed.static_types[slot]) != carrier ->
                                 0,
                             resolved.symbol_parent[(field - 1) as u64] != |tside|::type_data_a(@typed.pool, ty) -> 0,
                             _ -> {
@@ -1133,7 +1133,7 @@ machine scalar_zero(
     block: u32,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
-    let ty: u32 = runtime_carrier(typed, instance);
+    let ty: u32 = |tside|::runtime_carrier(typed, instance);
     match {
         ty == |tside|::TYPE_F32 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_FLOAT, ty, 0, 0, 0),
         ty == |tside|::TYPE_F64 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_FLOAT, ty, 1, 0, 0),
@@ -1861,7 +1861,7 @@ machine initialize_local(
             let zero: u32 = declared_zero(tables, resolved, typed, local.type_reference, ty, block, program);
             match zero != |lpir|::VALUE_NONE {
                 true -> {
-                    let store: u32 = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, runtime_carrier(typed, ty), id, zero, 0);
+                    let store: u32 = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, |tside|::runtime_carrier(typed, ty), id, zero, 0);
                     match store != |lpir|::VALUE_NONE && id > 0 && id <= program.local_count && id as u64 <= program.locals.length {
                         true -> {
                             program.locals[(id - 1) as u64].defaulted = true;
@@ -2393,7 +2393,7 @@ machine finish_lower_expr(
                         true -> specialized_result(resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
                         false -> instance_type(@val_map.substitutions, declared, program)
                     };
-                    let expr_ty: u32 = runtime_carrier(typed, instance);
+                    let expr_ty: u32 = |tside|::runtime_carrier(typed, instance);
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
@@ -2572,7 +2572,7 @@ machine finish_lower_expr(
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_DEREF, expr_ty, operand_val, 0u32, 0u64)
                                         },
                                         |exprs|::UnaryOperator::BitwiseNot -> {
-                                            let operand_type: u32 = runtime_carrier(
+                                            let operand_type: u32 = |tside|::runtime_carrier(
                                                 typed,
                                                 instance_type(@val_map.substitutions, get_expr_type(typed, operand_handle), program)
                                             );
@@ -2653,11 +2653,11 @@ machine finish_lower_expr(
                                                 true ->
                                                     |tside|::unify_types(
                                                         @typed.pool,
-                                                        runtime_carrier(
+                                                        |tside|::runtime_carrier(
                                                             typed,
                                                             instance_type(@val_map.substitutions, get_expr_type(typed, expression.left), program)
                                                         ),
-                                                        runtime_carrier(
+                                                        |tside|::runtime_carrier(
                                                             typed,
                                                             instance_type(@val_map.substitutions, get_expr_type(typed, expression.right), program)
                                                         )
@@ -3887,7 +3887,7 @@ machine expand_local(
         _ -> {
             let symbol: u32 = |rside|::local_symbol(resolved, (statement.arena_index - 1) as u64);
             let instance: u32 = instance_type(@values.substitutions, get_sym_type(typed, symbol), program);
-            let carrier: u32 = runtime_carrier(typed, instance);
+            let carrier: u32 = |tside|::runtime_carrier(typed, instance);
             let policy: u8 = |policies|::numeric_policy_from_type_ref(source, tables, local.type_reference);
             set_sym_policy(
                 values,
@@ -4365,14 +4365,17 @@ machine drain_lower_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let rhs_val: u32 = get_expr_val(val_map, value.value);
-                                                    let destination: u32 = runtime_carrier(
+                                                    let destination: u32 = |tside|::runtime_carrier(
                                                         typed,
                                                         instance_type(@val_map.substitutions, get_expr_type(typed, value.target), program)
                                                     );
-                                                    let rhs_ty: u32 = instance_type(
-                                                        @val_map.substitutions,
-                                                        land_integer_destination(tables, typed, prepared, value.value, rhs_val, destination, program),
-                                                        program
+                                                    let rhs_ty: u32 = |tside|::runtime_carrier(
+                                                        typed,
+                                                        instance_type(
+                                                            @val_map.substitutions,
+                                                            land_integer_destination(tables, typed, prepared, value.value, rhs_val, destination, program),
+                                                            program
+                                                        )
                                                     );
                                                     emit_assign_store(
                                                         tables,
@@ -4686,18 +4689,6 @@ machine enqueue_nested_lower(
             },
             false -> {}
         }
-    }
-}
-
-// A policy is part of the selected type. Storage and SSA use its integer
-// carrier, while the operation policy comes from the instantiated type.
-machine runtime_carrier(
-    typed: @|tside|::TypedSyntaxSideTable,
-    instance: u32
-) -> u32 {
-    match |tside|::type_kind(@typed.pool, instance) == |tside|::TY_KIND_POLICY_INTEGER {
-        true -> |tside|::type_data_a(@typed.pool, instance),
-        false -> instance
     }
 }
 
@@ -5252,7 +5243,7 @@ machine lower_instance(
     val_map.owner_spec = spec_id;
     |instance_types|::bind(resolved, typed, prepared, spec_id, @mutable val_map.substitutions);
     let result: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
-    let ret_ty: u32 = runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
+    let ret_ty: u32 = |tside|::runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
     match |lpir|::is_ok(program) && spec_id != |pside|::SPEC_NONE && declaration.ranking_subjects.count != 0 {
         true -> {
             let refusal: u8 = |ranking_inputs|::refusal(
@@ -5602,7 +5593,7 @@ machine lower_instance(
                 let mutable_input: bool = offset < ordinary && pslot < parameters.items.length && parameters.items[pslot].is_mutable;
                 let declared: u32 = get_sym_type(typed, param_sym);
                 let instance: u32 = instance_type(@val_map.substitutions, declared, program);
-                let param_ty: u32 = runtime_carrier(typed, instance);
+                let param_ty: u32 = |tside|::runtime_carrier(typed, instance);
                 match val_map.substitutions.active && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE && declared == |tside|::type_data_c(
                         @typed.pool,
                         get_sym_type(typed, machine_sym)

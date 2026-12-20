@@ -54,6 +54,8 @@ machine build(
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::test_groups>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::scalar_views>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::nested_arrays_and_borrows>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::array_carriers>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::array_layout>();
     _ = builder.tests.group::<|query_tests|::ProductQueryTests::run>();
     _ = builder.tests.group::<|identity_tests|::BoundaryIdentityTests::run>();
     _ = builder.tests.group::<|candidate_tests|::StaticCandidateTests::run>();

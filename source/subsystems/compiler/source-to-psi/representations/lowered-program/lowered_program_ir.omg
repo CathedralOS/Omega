@@ -3217,7 +3217,8 @@ public machine default_fields(
     transition layout {
         SourceRecord::Absent -> SourceRecord::Absent,
         SourceRecord::Fields { first, count } ->
-            match count > 0 && fields_fit(program, first, count) {
+            // A declared product can have no fields. Absent layouts remain distinct.
+            match fields_fit(program, first, count) {
                 true -> layout,
                 false -> SourceRecord::Absent
             },

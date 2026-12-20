@@ -651,7 +651,7 @@ machine leaf(
 ) -> Declaration {
     let array: bool = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
     let element: u32 = match array {
-        true -> |typed_table|::type_data_a(@typed.pool, ty),
+        true -> |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, ty)),
         false -> ty
     };
     let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, ty);
@@ -659,9 +659,12 @@ machine leaf(
         |typed_table|::FixedArrayLength::Literal { value } -> value,
         _ -> 0
     };
+    let supported: bool = match array {
+        true -> scalar_field(typed, element) && extent in |typed_table|::FixedArrayLength::Literal,
+        false -> reference && scalar_referent(typed, element)
+    };
     transition {
-        (!array && !reference) || !scalar_referent(typed, element) || (array && !(extent in |typed_table|::FixedArrayLength::Literal)) ->
-            Declaration::Unsupported,
+        !supported -> Declaration::Unsupported,
         _ -> {
             let id: u64 = |canonical_publish|::scalar_storage_type(input, scalar_type_for_type_id(typed, element), array, length);
             match id == 0 {

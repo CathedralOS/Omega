@@ -64,6 +64,12 @@ public trait PublishCanonicalPsiartTests {
     machine scalar_views()
         crashes? Trap;
 
+    machine array_layout()
+        crashes? Trap;
+
+    machine array_carriers()
+        crashes? Trap;
+
     machine nested_arrays_and_borrows()
         crashes? Trap;
 }
@@ -11576,4 +11582,65 @@ public machine test_sealed_stream_requires_the_resolved_owner_and_alpha_target()
         @mutable bufs.out_bytes[..]
     );
     require_ok(!unowned.result.ok && bufs.workspace.application_target == 0)
+}
+
+public machine test_policy_array_uses_checked_integer_carrier()
+    satisfies PublishCanonicalPsiartTests::array_carriers
+    crashes? Trap {
+    mutable buffers: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let policy: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, |resolved_table|::ROOT_SYMBOL, "Wrapping");
+    let qualified: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_POLICY_INTEGER, |typed_table|::TYPE_U64, policy, 0);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, qualified, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let block: u32 = program.machines[0].entry_block;
+    let index: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 1);
+    require_ok(|lowered_ir|::append_arg(@mutable program, 1));
+    require_ok(|lowered_ir|::append_arg(@mutable program, 2));
+    let values: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_ARRAY_INIT, array, 0, 2, 2);
+    let item: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_INDEX_READ, |typed_table|::TYPE_U64, values, index, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, block, |lowered_ir|::TERM_RETURN, item, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let accepted: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable buffers.workspace,
+        @mutable buffers.out_bytes[..]
+    );
+    require_ok(accepted.ok && accepted.written > 0);
+    program.insts[5].type_id = |typed_table|::TYPE_I64;
+    program.machines[0].return_type = |typed_table|::TYPE_I64;
+    let refused: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable buffers.workspace,
+        @mutable buffers.out_bytes[..]
+    );
+    require_ok(!refused.ok && refused.written == 0);
+}
+
+public machine test_fixed_array_layout_only_accepts_supported_element_carriers()
+    satisfies PublishCanonicalPsiartTests::array_layout
+    crashes? Trap {
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    mutable map: |storage_types|::TypeMap;
+    mutable input: |canonical_publish|::CanonicalPublishInput;
+    |typed_table|::init_typed_side_table(@mutable typed);
+    let extent: |typed_table|::FixedArrayLength = |typed_table|::FixedArrayLength::Literal { value: 6 };
+    let floats: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_F64, extent);
+    require_ok(|storage_types|::declare(@resolved, @typed, @program, floats, false, @mutable map, @mutable input) in |storage_types|::Declaration::Ready);
+    let malformed: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_POLICY_INTEGER, |typed_table|::TYPE_F64, 1, 0);
+    let invalid: u32 = |typed_table|::intern_array(@mutable typed.pool, malformed, extent);
+    require_ok(|storage_types|::declare(@resolved, @typed, @program, invalid, false, @mutable map, @mutable input) in |storage_types|::Declaration::Unsupported);
 }
