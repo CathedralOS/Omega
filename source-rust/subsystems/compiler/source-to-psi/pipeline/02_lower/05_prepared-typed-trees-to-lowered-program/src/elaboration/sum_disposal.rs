@@ -35,7 +35,9 @@ fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec
         .map(|declaration| {
             matches!(
                 declaration.shape,
-                StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. }
+                StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
             ) && declaration.nominal_cleanup.is_none()
                 && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup)
         })
@@ -328,11 +330,21 @@ fn expand_edge(
     path: Vec<StructuralPathSegment>,
     structural_type: StructuralTypeId,
 ) -> bool {
-    let Some(declaration) = types.get(structural_type.get().saturating_sub(1) as usize) else {
+    let declaration = types
+        .get(structural_type.get().saturating_sub(1) as usize)
+        .filter(|decl| decl.id == structural_type)
+        .or_else(|| {
+            let mut matches = types.iter().filter(|decl| decl.id == structural_type);
+            let found = matches.next()?;
+            matches.next().is_none().then_some(found)
+        });
+    let Some(declaration) = declaration else {
         return false;
     };
     let cases = match &declaration.shape {
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }
+        StructuralTypeShape::Sum { cases }
+        | StructuralTypeShape::Mixed { cases, .. }
+        | StructuralTypeShape::TargetSum { cases, .. }
             if !cases.is_empty() =>
         {
             cases.as_slice()
@@ -737,5 +749,173 @@ mod tests {
         let mut flags = [false, false, false, false, true, false, false];
         propagate_reverse_type_flags_bfs(7, &edges, &mut flags);
         assert_eq!(flags, [true, true, true, true, true, false, false]);
+    }
+
+    #[test]
+    fn type_contains_case_cleanup_flags_target_sum_and_wrappers() {
+        let plain_target_sum = structural_type(
+            1,
+            StructuralMultiplicity::Unrestricted,
+            true,
+            true,
+            StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(
+                    terminal_psi::LayoutApplicationId(1),
+                ),
+                fields: Vec::new(),
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                    id: id::<StructuralCaseId>(1),
+                    identity: terminal_psi::TerminalIdentityIndex::default(),
+                    fields: Vec::new(),
+                }],
+            },
+        );
+        let cleanup_target_sum = structural_type(
+            2,
+            StructuralMultiplicity::Affine,
+            false,
+            false,
+            StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(
+                    terminal_psi::LayoutApplicationId(1),
+                ),
+                fields: Vec::new(),
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                    id: id::<StructuralCaseId>(1),
+                    identity: terminal_psi::TerminalIdentityIndex::default(),
+                    fields: Vec::new(),
+                }],
+            },
+        );
+        let wrapper_record = structural_type(
+            3,
+            StructuralMultiplicity::Affine,
+            false,
+            false,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                    inline_carrier: None,
+                    id: id::<StructuralFieldId>(1),
+                    identity: terminal_psi::TerminalIdentityIndex::default(),
+                    field_type: StructuralFieldType::Structural(id(2)),
+                    relevance: language_core::BindingRelevance::Relevant,
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let flags =
+            type_contains_case_cleanup(&[plain_target_sum, cleanup_target_sum, wrapper_record])
+                .expect("dense structural types");
+        assert_eq!(flags, vec![false, true, true]);
+    }
+
+    #[test]
+    fn expand_edge_handles_target_sum_and_sparse_type_tables() {
+        let target_sum_id = id::<StructuralTypeId>(10);
+        let target_sum = structural_type(
+            10,
+            StructuralMultiplicity::Affine,
+            false,
+            false,
+            StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(
+                    terminal_psi::LayoutApplicationId(1),
+                ),
+                fields: Vec::new(),
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                        id: id::<StructuralCaseId>(1),
+                        identity: terminal_psi::TerminalIdentityIndex::default(),
+                        fields: Vec::new(),
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                        id: id::<StructuralCaseId>(2),
+                        identity: terminal_psi::TerminalIdentityIndex::default(),
+                        fields: Vec::new(),
+                    },
+                ],
+            },
+        );
+        let sparse_types = [target_sum];
+
+        let make_fixture = || {
+            let block_id = id::<BlockId>(1);
+            let mut tables = MachineTables::default();
+            let edge_id = tables.edges.push(EdgeRow {
+                source: block_id,
+                destination: Destination::Return,
+                dispositions: Vec::new(),
+            });
+            let origin = terminal_check_tables::program::SourceOrigin::Unpositioned(
+                terminal_check_tables::program::Unpositioned::MachineEntry,
+            );
+            let mut sources = MachineSources::default();
+            sources.blocks.push(origin);
+            sources.edges.push(origin);
+            let machine = TerminalMachine {
+                call_formations: Vec::new(),
+                assembly_target_requirement: Default::default(),
+                id: id(1),
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Vec::new(),
+                block_entry_claims: Vec::new(),
+                loan_completions: Vec::new(),
+                content_identity_reshuffles: Vec::new(),
+                content_partition_compositions: Vec::new(),
+                entry: block_id,
+                blocks: vec![Block {
+                    assembly_exit: None,
+                    id: block_id,
+                    parameters: Vec::new(),
+                    erased_scalar_formals: Vec::new(),
+                    erased_proof_formals: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    operations: Vec::new(),
+                    terminator: Terminator::ReturnUnit {
+                        edge: edge_id,
+                        cleanup_actions: Vec::new(),
+                    },
+                }],
+                contract: MachineContract::empty(id(1)),
+            };
+            (machine, tables, sources, edge_id)
+        };
+
+        // Negative: querying missing ID 1 must NOT silently index slot 0 (which holds ID 10).
+        let (mut m_miss, mut t_miss, mut s_miss, e_miss) = make_fixture();
+        assert!(!expand_edge(
+            &sparse_types,
+            &mut m_miss,
+            &mut t_miss,
+            &mut s_miss,
+            e_miss,
+            id(1),
+            Vec::new(),
+            id(1),
+        ));
+
+        // Positive: sparse TargetSum ID 10 resolves and expands into a 2-arm StructuralCase.
+        let (mut m_hit, mut t_hit, mut s_hit, e_hit) = make_fixture();
+        assert!(expand_edge(
+            &sparse_types,
+            &mut m_hit,
+            &mut t_hit,
+            &mut s_hit,
+            e_hit,
+            id(1),
+            Vec::new(),
+            target_sum_id,
+        ));
+        match &m_hit.blocks[0].terminator {
+            Terminator::StructuralCase { cases, .. } => assert_eq!(cases.len(), 2),
+            other => panic!("expected StructuralCase, got {other:?}"),
+        }
     }
 }
