@@ -53,6 +53,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_publication_records}/published_entry.omg as publication;
 use {source_analysis}/access/access.omg as access_rule;
@@ -1844,33 +1845,6 @@ machine scan_machine_blocks_loop(
 // Allocation rule extraction (mirrors allocation.rs)
 // ============================================================================
 
-data UnsignedLitRead [copy] {
-    ok: bool;
-    value: u64;
-}
-
-machine peek_unsigned_int_const(
-    semantic: @[u8],
-    offset: u64
-) -> UnsignedLitRead {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let sign: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
-    transition sign.status != |codec|::CODEC_OK || sign.value != 2u8 {
-        true -> UnsignedLitRead { ok: false, value: 0u64 },
-        false -> {
-            let lo: |wire|::ReadU64Result = |wire|::read_u64(@mutable r, semantic);
-            let hi: |wire|::ReadU64Result = match lo.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u64(@mutable r, semantic),
-                false -> |wire|::ReadU64Result { status: lo.status, value: 1u64 }
-            };
-            match hi.status == |codec|::CODEC_OK && hi.value == 0u64 {
-                true -> UnsignedLitRead { ok: true, value: lo.value },
-                false -> UnsignedLitRead { ok: false, value: 0u64 }
-            }
-        }
-    }
-}
-
 data ClaimPayloadRead [copy] {
     ok: bool;
     bound: u64;
@@ -1907,37 +1881,32 @@ machine peek_establish_claim(
 machine scan_block_literals_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    rem: u64,
-    lits: @mutable [|alloc_vis|::ScalarLiteral],
-    lit_count: u64
+    remaining: u64,
+    literals: @mutable [|alloc_vis|::ScalarLiteral],
+    literal_count: u64
 ) -> u64
-    requires lit_count <= lits.length
-    ensures result <= lits.length
-    terminates by rem {
-    transition rem == 0u64 {
-        true -> lit_count,
+    requires literal_count <= literals.length
+    ensures result <= literals.length
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> literal_count,
         false -> {
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
             transition operation.identity == 0 {
-                true -> lit_count,
+                true -> literal_count,
                 false -> {
-                    let next_literal_count: u64 = match operation.tag == 1u8 && operation.scalar.identity != 0 && lit_count < lits.length {
+                    let literal: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, semantic);
+                    let next_count: u64 = match literal.sign_tag == 2 && literal.high == 0 && literal_count < literals.length {
                         true -> {
-                            let literal: UnsignedLitRead = peek_unsigned_int_const(semantic, operation.payload_start);
-                            match literal.ok {
-                                true -> {
-                                    lits[lit_count] = |alloc_vis|::ScalarLiteral {
-                                        value_id: operation.scalar.identity,
-                                        unsigned_value: literal.value
-                                    };
-                                    lit_count + 1u64
-                                },
-                                false -> lit_count
-                            }
+                            literals[literal_count] = |alloc_vis|::ScalarLiteral {
+                                value_id: operation.scalar.identity,
+                                unsigned_value: literal.low
+                            };
+                            literal_count + 1
                         },
-                        false -> lit_count
+                        false -> literal_count
                     };
-                    scan_block_literals_loop(reader, semantic, rem - 1u64, lits, next_literal_count)
+                    scan_block_literals_loop(reader, semantic, remaining - 1, literals, next_count)
                 }
             }
         }
@@ -3119,21 +3088,19 @@ machine is_pure_sparse_op_tag(
         || tag == 126u8 || tag == 132u8 || tag == 135u8 || tag == 137u8 || tag == 138u8 || tag == 150u8 || tag == 155u8 || tag == 159u8
 }
 
-machine peek_int_is_unit_one(
-    semantic: @[u8],
-    offset: u64
+// Sparse induction accepts either signed or unsigned integer one. A
+// Boolean true has the same magnitude but does not advance a counter.
+machine is_unit_increment(
+    operation: |rows|::Operation,
+    semantic: @[u8]
 ) -> bool {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let sign: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
-    let lo: |wire|::ReadU64Result = match sign.status == |codec|::CODEC_OK && (sign.value == 1u8 || sign.value == 2u8) {
-        true -> |wire|::read_u64(@mutable r, semantic),
-        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
-    };
-    let hi: |wire|::ReadU64Result = match lo.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u64(@mutable r, semantic),
-        false -> |wire|::ReadU64Result { status: lo.status, value: 0u64 }
-    };
-    hi.status == |codec|::CODEC_OK && lo.value == 1u64 && hi.value == 0u64
+    transition operation.scalar.scalar_type.tag == |places|::SCALAR_INTEGER {
+        false -> false,
+        true -> {
+            let literal: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, semantic);
+            literal.low == 1 && literal.high == 0
+        }
+    }
 }
 
 machine record_fields_has_structural_loop(
@@ -3678,12 +3645,12 @@ machine extract_sparse_block_ops_loop(
                 false -> {
                     let dec: SparseOpDecodeOutcome = decode_sparse_access_op(operation, blk_id, semantic, pcount, tcount, st.seg_count, scratch);
                     scratch.acc_ops[st.op_count] = dec.op;
-                    // Also record induction scalar ops: IntegerConstant(1), ExactIntegerAdd(24), ExactIntegerSubtract(25)
+                    // Record literal units and exact steps for the induction rule.
                     let next_sc: u64 = match operation.scalar.identity != 0 && st.scalar_op_count < 1024u64 {
                         false -> st.scalar_op_count,
                         true ->
                             match {
-                                operation.tag == 1u8 && peek_int_is_unit_one(semantic, operation.payload_start) -> {
+                                is_unit_increment(operation, semantic) -> {
                                     scratch.acc_scalar_ops[st.scalar_op_count] = |ind_rule|::CycleScalarOp {
                                         op_kind: |ind_rule|::IND_OP_UNIT_CONST,
                                         has_scalar_result: true,
