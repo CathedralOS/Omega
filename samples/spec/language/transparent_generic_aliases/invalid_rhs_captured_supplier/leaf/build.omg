@@ -1,1 +1,5 @@
-machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "alias_rhs_buffers" }; }
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "alias_rhs_buffers" };
+}

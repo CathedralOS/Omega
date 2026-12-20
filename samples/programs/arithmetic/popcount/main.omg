@@ -12,15 +12,15 @@
 // terminates (a signed/arithmetic `>>` on a high-bit value would spin forever).
 // Expected exit: 24.
 
-use {system}/console/console.omg as console;
+use {system}/console/console.omg;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine main()
-reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput
-blocks? terminates?
-{
+    reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput
+    blocks?
+    terminates? {
     |console|::Console::write_line("popcount: counting the set bits of 0xDEADBEEF by shift-and-mask");
     let result: i32 = population_count(3735928559);
     |console|::Console::write_line("result: the population count, 24 for 0xDEADBEEF (the exit code)");
@@ -30,10 +30,17 @@ blocks? terminates?
     |process|::ProcessExit::exit_process(result);
 }
 
-machine population_count(word: u32) -> i32 terminates? {
+machine population_count(
+    word: u32
+) -> i32
+    terminates? {
     step(word as + |numeric_policy|::Wrapping, 0i32)
 
-    machine step(remaining: u32 in |numeric_policy|::Wrapping, count: i32) -> i32 terminates? {
+    machine step(
+        remaining: u32 in |numeric_policy|::Wrapping,
+        count: i32
+    ) -> i32
+        terminates? {
         let bit: u32 in |numeric_policy|::Wrapping = remaining & 1;
         transition {
             remaining == 0 -> count,

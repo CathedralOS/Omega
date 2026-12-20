@@ -85,8 +85,7 @@ public ActualMixProvider satisfies MixProvider {
     machine negative_to_u64(
         value: i64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping
-        requires value < 0
-    {
+        requires value < 0 {
         transition value > - 9223372036854775808 {
             true -> ((0 - value) as u64 + |numeric_policy|::Wrapping) + 1000003u64,
             false -> 9223372036854775808u64 as + |numeric_policy|::Wrapping
@@ -106,8 +105,7 @@ machine mix_lane(
     single_a: f32,
     single_b: f32
 ) -> u64 in |numeric_policy|::Wrapping
-    reaches MixProvider
-{
+    reaches MixProvider {
     let direct: u64 in |numeric_policy|::Wrapping = MixProvider::combine(
         wide_a,
         signed_a,
@@ -145,8 +143,7 @@ machine iterate_rounds(
     single_seed: f32
 ) -> u64 in |numeric_policy|::Wrapping
     terminates by remaining
-    reaches MixProvider
-{
+    reaches MixProvider {
     transition remaining == 0u64 {
         true -> accumulator,
         false -> step(remaining, accumulator, wide_seed, signed_seed, narrow_seed, double_seed, single_seed)
@@ -163,8 +160,7 @@ machine iterate_rounds(
     ) -> u64 in |numeric_policy|::Wrapping
         requires remaining > 0u64
         terminates by remaining
-        reaches MixProvider
-    {
+        reaches MixProvider {
         let round_mix: u64 in |numeric_policy|::Wrapping = mix_lane(
             wide_seed + (remaining as u64 + |numeric_policy|::Wrapping),
             accumulator,
@@ -185,8 +181,7 @@ machine iterate_rounds(
 machine run_spill_workload(
     seed: u64 in |numeric_policy|::Wrapping
 ) -> u64 in |numeric_policy|::Wrapping
-    reaches MixProvider
-{
+    reaches MixProvider {
     // 30 live mixed values (6 u32, 6 u64, 6 i64, 6 f32, 6 f64) kept live across
     // branches, bounded loop iterations, and multi-argument provider calls.
     let narrow_0: u32 in |numeric_policy|::Wrapping = 11u32 as + |numeric_policy|::Wrapping;
@@ -296,8 +291,7 @@ machine select_branch(
     single_a: f32,
     single_b: f32
 ) -> u64 in |numeric_policy|::Wrapping
-    reaches MixProvider
-{
+    reaches MixProvider {
     transition take_primary {
         true -> MixProvider::combine(wide_a, signed_a, narrow_a, wide_b, signed_b, narrow_b, double_a, single_a, double_b, single_b),
         false -> MixProvider::combine(wide_b, signed_b, narrow_b, wide_a, signed_a, narrow_a, double_b, single_b, double_a, single_a)
@@ -307,8 +301,7 @@ machine select_branch(
 machine hex_digit(
     nibble: u64
 ) -> u8
-    requires nibble < 16u64
-{
+    requires nibble < 16u64 {
     transition nibble < 10u64 {
         true -> (48u64 + nibble) as u8,
         false -> (87u64 + nibble) as u8
@@ -318,8 +311,7 @@ machine hex_digit(
 machine write_hex_u64(
     value: u64 in |numeric_policy|::Wrapping
 )
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     mutable digits: [u8; 16];
     let raw: u64 = value as u64;
     fill_digits(@mutable digits, raw, 0u64);
@@ -331,8 +323,7 @@ machine write_hex_u64(
         position: u64
     )
         requires position <= 16u64
-        terminates by position -> Nat::IncreasingTo(16)
-    {
+        terminates by position -> Nat::IncreasingTo(16) {
         transition position < 16u64 {
             true -> write_one(digits, raw, position),
             false -> done()
@@ -345,8 +336,7 @@ machine write_hex_u64(
         position: u64
     )
         requires position < 16u64
-        terminates by position -> Nat::IncreasingTo(16)
-    {
+        terminates by position -> Nat::IncreasingTo(16) {
         let shift: u64 = (15u64 - position) * 4u64;
         let nibble: u64 = (raw >> shift) & 15u64;
         digits[position] = hex_digit(nibble);
@@ -358,8 +348,7 @@ machine write_hex_u64(
 }
 
 machine entry_start()
-    reaches MixProvider + |process_authority|::StandardOutput
-{
+    reaches MixProvider + |process_authority|::StandardOutput {
     let first: u64 in |numeric_policy|::Wrapping = run_spill_workload(17u64 as + |numeric_policy|::Wrapping);
     let second: u64 in |numeric_policy|::Wrapping = run_spill_workload(first);
     |console|::Console::write("spill_checksum=");

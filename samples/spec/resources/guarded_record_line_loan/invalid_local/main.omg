@@ -2,23 +2,54 @@
 // Place: local.
 // Invalid: a shared record loan cannot authorize the ledger count store.
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Sequence { bases: [u64 in |numeric_policy|::Wrapping; 12]; length: u64 in |numeric_policy|::Wrapping; }
-data Variant { first: Sequence; second: Sequence; position: u64 in |numeric_policy|::Wrapping; }
-data Ledger { variants: [Variant; 32]; count: u64 in |numeric_policy|::Wrapping; }
-data Application { first: Sequence; second: Sequence; ledger: Ledger; }
+data Sequence {
+    bases: [u64 in |numeric_policy|::Wrapping; 12];
+    length: u64 in |numeric_policy|::Wrapping;
+}
+data Variant {
+    first: Sequence;
+    second: Sequence;
+    position: u64 in |numeric_policy|::Wrapping;
+}
+data Ledger {
+    variants: [Variant; 32];
+    count: u64 in |numeric_policy|::Wrapping;
+}
+data Application {
+    first: Sequence;
+    second: Sequence;
+    ledger: Ledger;
+}
 data ReadOutcome {
     case Invalid;
     case Complete(count: u64);
     case End(count: u64);
     case Full(count: u64);
 }
-machine receive(line: @mutable [u8; 64], end: bool) -> ReadOutcome {
+
+machine receive(
+    line: @mutable [u8; 64],
+    end: bool
+) -> ReadOutcome {
     line[0] = 37;
-    match end { true -> ReadOutcome::End { count: 5 }, false -> ReadOutcome::Complete { count: 5 } }
+    match end {
+        true -> ReadOutcome::End { count: 5 },
+        false -> ReadOutcome::Complete { count: 5 }
+    }
 }
-machine exercise(application: @Application, end: bool) -> bool {
-    transition { _ -> read(application, end) }
-    machine read(application: @Application, end: bool) -> bool {
+
+machine exercise(
+    application: @Application,
+    end: bool
+) -> bool {
+    transition {
+        _ -> read(application, end)
+    }
+
+    machine read(
+        application: @Application,
+        end: bool
+    ) -> bool {
         mutable line: [u8; 64];
         let result: ReadOutcome = receive(@mutable line, end);
         transition result {
@@ -28,12 +59,19 @@ machine exercise(application: @Application, end: bool) -> bool {
             ReadOutcome::Invalid -> (false)
         }
     }
-    machine observe(application: @Application, line: @[u8; 64], count: u64) -> bool {
+
+    machine observe(
+        application: @Application,
+        line: @[u8; 64],
+        count: u64
+    ) -> bool {
         application.ledger.count = count as u64 + |numeric_policy|::Wrapping;
         ((line[0] as u64 + |numeric_policy|::Wrapping) + application.ledger.count) == 42
     }
 }
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     mutable application: Application;
     application.ledger.count = 99u64 as + |numeric_policy|::Wrapping;
     let complete: bool = exercise(@application, false);
@@ -44,6 +82,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> wrong()
     }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

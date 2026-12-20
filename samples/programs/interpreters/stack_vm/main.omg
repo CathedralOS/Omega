@@ -36,7 +36,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //
 // Expected exit: 70.
 
-
 data Opcode {
     case Push(value: i32 in |numeric_policy|::Wrapping);
     case Add;
@@ -57,63 +56,127 @@ data Main {
 }
 
 // Initialize VM: sp = -1 (empty stack).
-machine init(main: @mutable Main) {
+machine init(
+    main: @mutable Main
+) {
     main.vm.sp = (0i32 - 1) as + |numeric_policy|::Wrapping;
 }
 
 // Push a value onto the stack.
-machine push(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
+machine push(
+    main: @mutable Main,
+    value: i32 in |numeric_policy|::Wrapping
+) {
     let new_sp: i32 in |numeric_policy|::Wrapping = main.vm.sp + 1;
     main.vm.sp = new_sp;
     transition new_sp == 0 {
         true -> push0(main, value),
         _ -> try_push1(main, new_sp, value)
     }
-    machine push0(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[0] = value; }
-    machine try_push1(main: @mutable Main, new_sp: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) {
+
+    machine push0(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
+        main.vm.stack[0] = value;
+    }
+
+    machine try_push1(
+        main: @mutable Main,
+        new_sp: i32 in |numeric_policy|::Wrapping,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
         transition new_sp == 1 {
             true -> push1(main, value),
             _ -> try_push2(main, new_sp, value)
         }
     }
-    machine push1(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[1] = value; }
-    machine try_push2(main: @mutable Main, new_sp: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) {
+
+    machine push1(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
+        main.vm.stack[1] = value;
+    }
+
+    machine try_push2(
+        main: @mutable Main,
+        new_sp: i32 in |numeric_policy|::Wrapping,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
         transition new_sp == 2 {
             true -> push2(main, value),
             _ -> try_push3(main, new_sp, value)
         }
     }
-    machine push2(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[2] = value; }
-    machine try_push3(main: @mutable Main, new_sp: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) {
+
+    machine push2(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
+        main.vm.stack[2] = value;
+    }
+
+    machine try_push3(
+        main: @mutable Main,
+        new_sp: i32 in |numeric_policy|::Wrapping,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
         transition new_sp == 3 {
             true -> push3(main, value),
             _ -> push4(main, value)
         }
     }
-    machine push3(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[3] = value; }
-    machine push4(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[4] = value; }
+
+    machine push3(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
+        main.vm.stack[3] = value;
+    }
+
+    machine push4(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
+        main.vm.stack[4] = value;
+    }
 }
 
 // Read top of stack (sp slot) as a value-returning machine.
-machine top(main: @mutable Main) -> i32 in |numeric_policy|::Wrapping {
+machine top(
+    main: @mutable Main
+) -> i32 in |numeric_policy|::Wrapping {
     let sp: i32 in |numeric_policy|::Wrapping = main.vm.sp;
     transition sp == 0 {
         true -> (main.vm.stack[0]),
         _ -> try1(main, sp)
     }
-    machine try1(main: @mutable Main, sp: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+
+    machine try1(
+        main: @mutable Main,
+        sp: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping {
         transition sp == 1 {
             true -> (main.vm.stack[1]),
             _ -> try2(main, sp)
         }
     }
-    machine try2(main: @mutable Main, sp: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+
+    machine try2(
+        main: @mutable Main,
+        sp: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping {
         transition sp == 2 {
             true -> (main.vm.stack[2]),
             _ -> try3(main, sp)
         }
     }
-    machine try3(main: @mutable Main, sp: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+
+    machine try3(
+        main: @mutable Main,
+        sp: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping {
         transition sp == 3 {
             true -> (main.vm.stack[3]),
             _ -> (main.vm.stack[4])
@@ -123,7 +186,9 @@ machine top(main: @mutable Main) -> i32 in |numeric_policy|::Wrapping {
 
 // Pop the top value off the stack (decrements sp, returns old top).
 // THIS IS THE MISCOMPILE TRIGGER when called twice sequentially.
-machine pop_val(main: @mutable Main) -> i32 in |numeric_policy|::Wrapping {
+machine pop_val(
+    main: @mutable Main
+) -> i32 in |numeric_policy|::Wrapping {
     let v: i32 in |numeric_policy|::Wrapping = top(main);
     main.vm.sp = main.vm.sp - 1;
     transition {
@@ -132,7 +197,10 @@ machine pop_val(main: @mutable Main) -> i32 in |numeric_policy|::Wrapping {
 }
 
 // Execute one opcode: multi-arm case dispatch.
-machine step(main: @mutable Main, op: Opcode) {
+machine step(
+    main: @mutable Main,
+    op: Opcode
+) {
     transition op {
         Opcode::Push { value } -> do_push(main, value),
         Opcode::Add -> do_add(main),
@@ -143,18 +211,25 @@ machine step(main: @mutable Main, op: Opcode) {
         _ -> done(main)
     }
 
-    machine do_push(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
+    machine do_push(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
         push(main, value);
     }
 
-    machine do_add(main: @mutable Main) {
+    machine do_add(
+        main: @mutable Main
+    ) {
         let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
         let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
         let result: i32 in |numeric_policy|::Wrapping = a + b;
         push(main, result);
     }
 
-    machine do_sub(main: @mutable Main) {
+    machine do_sub(
+        main: @mutable Main
+    ) {
         // Sub: second - top (i.e. a - b where b was pushed last).
         let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
         let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
@@ -162,26 +237,40 @@ machine step(main: @mutable Main, op: Opcode) {
         push(main, result);
     }
 
-    machine do_mul(main: @mutable Main) {
+    machine do_mul(
+        main: @mutable Main
+    ) {
         let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
         let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
         let result: i32 in |numeric_policy|::Wrapping = a * b;
         push(main, result);
     }
 
-    machine do_dup(main: @mutable Main) {
+    machine do_dup(
+        main: @mutable Main
+    ) {
         let v: i32 in |numeric_policy|::Wrapping = top(main);
         push(main, v);
     }
 
-    machine do_pop(main: @mutable Main) {
+    machine do_pop(
+        main: @mutable Main
+    ) {
         main.vm.sp = main.vm.sp - 1;
     }
 
-    machine done(main: @mutable Main) {}
+    machine done(
+        main: @mutable Main
+    ) {
+    }
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("stack_vm: a tiny bytecode VM runs (3 + 4) * 2 - 1 on a fixed stack");
     // Initialize VM.
     init(main);
@@ -206,13 +295,22 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad(main)
     }
 
-    machine good(main: @mutable Main) terminates? blocks? {
+    machine good(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: program evaluated to 13, reported as 13 + 57 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad(main: @mutable Main) terminates? blocks? {
+
+    machine bad(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: top of stack was not 13 after the program (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -221,7 +319,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

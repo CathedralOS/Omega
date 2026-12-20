@@ -19,12 +19,14 @@ machine predicates(
         |geometry|::point(8, -8)
     ) == 0
 }
+
 machine expected_hull(
     polygon: @|geometry|::Polygon
 ) -> bool {
     polygon.count == 4 && |geometry|::same(polygon.vertices[0], |geometry|::point(7, 0)) && |geometry|::same(polygon.vertices[1], |geometry|::point(14, 7))
         && |geometry|::same(polygon.vertices[2], |geometry|::point(7, 14)) && |geometry|::same(polygon.vertices[3], |geometry|::point(0, 7))
 }
+
 machine expected_clip(
     polygon: @|geometry|::Polygon
 ) -> bool {
@@ -37,16 +39,17 @@ machine expected_clip(
         |geometry|::point(2, 9)
     )
 }
+
 machine scan(
     points: @[|geometry|::Point],
     minimum: |geometry|::Point,
     maximum: |geometry|::Point
 ) -> i64 in |numeric_policy|::Wrapping
-    terminates?
-{
+    terminates? {
     transition {
         _ -> next(points, minimum, maximum, 0, 0 as + |numeric_policy|::Wrapping)
     }
+
     machine next(
         points: @[|geometry|::Point],
         minimum: |geometry|::Point,
@@ -54,13 +57,13 @@ machine scan(
         index: u64,
         total: i64 in |numeric_policy|::Wrapping
     ) -> i64 in |numeric_policy|::Wrapping
-        terminates?
-    {
+        terminates? {
         transition index < points.length {
             true -> test(points, minimum, maximum, index, total, points[index]),
             false -> total
         }
     }
+
     machine test(
         points: @[|geometry|::Point],
         minimum: |geometry|::Point,
@@ -70,18 +73,17 @@ machine scan(
         vertex: |geometry|::Point
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
-        requires index < points.length
-    {
+        requires index < points.length {
         transition vertex.east < minimum.east || vertex.north < minimum.north || vertex.east > maximum.east || vertex.north > maximum.north {
             true -> next(points, minimum, maximum, index + 1, total),
             false -> next(points, minimum, maximum, index + 1, total + 1)
         }
     }
 }
+
 machine edge_cases(
 ) -> bool
-    terminates?
-{
+    terminates? {
     let line: [|geometry|::Point; 4] = [
         |geometry|::point(2, 2),
         |geometry|::point(3, 3),
@@ -109,59 +111,59 @@ machine edge_cases(
 machine number(
     value: i64
 )
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     transition {
         value >= 10 && value <= 19 -> two_digits(value),
         value >= 0 && value <= 9 -> digit(value),
         _ -> invalid()
     }
+
     machine two_digits(
         value: i64
     )
-        requires value >= 10 && value <= 19
-    {
+        requires value >= 10 && value <= 19 {
         |console|::Console::write("1");
         digit(value - 10);
     }
+
     machine digit(
         value: i64
     )
-        requires value >= 0 && value <= 9
-    {
+        requires value >= 0 && value <= 9 {
         |console|::Console::write_byte((value + 48) as i32);
     }
+
     machine invalid() {
         |console|::Console::write("?");
     }
 }
+
 machine vertices(
     polygon: @|geometry|::Polygon
 )
     reaches |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     transition {
         _ -> next(polygon, 0)
     }
+
     machine next(
         polygon: @|geometry|::Polygon,
         index: u64
     )
-        terminates?
-    {
+        terminates? {
         transition index < polygon.count && index < 20 {
             true -> emit(polygon, index),
             false -> done()
         }
     }
+
     machine emit(
         polygon: @|geometry|::Polygon,
         index: u64
     )
         terminates?
-        requires index < 20
-    {
+        requires index < 20 {
         |console|::Console::write(" ");
         number(polygon.vertices[index].east as - |numeric_policy|::Wrapping);
         |console|::Console::write(",");
@@ -170,10 +172,12 @@ machine vertices(
             _ -> next(polygon, index + 1)
         }
     }
+
     machine done() {
         |console|::Console::write_line("");
     }
 }
+
 machine verify(
     points: @[|geometry|::Point],
     tree: @|quadtree|::Tree,
@@ -182,20 +186,19 @@ machine verify(
     expected: i64
 ) -> bool
     reaches |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     let window: |quadtree|::Window = |quadtree|::Window { minimum: minimum, maximum: maximum };
     let observed: i64 in |numeric_policy|::Wrapping = |quadtree|::count(points, tree, window);
     |console|::Console::write(" ");
     number(observed as - |numeric_policy|::Wrapping);
     observed == (expected as + |numeric_policy|::Wrapping) && observed == scan(points, minimum, maximum)
 }
+
 machine survey(
     points: @[|geometry|::Point]
 ) -> bool
     reaches |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     mutable outline: |geometry|::Polygon;
     mutable clipped: |geometry|::Polygon;
     mutable tree: |quadtree|::Tree;
@@ -227,10 +230,10 @@ machine survey(
         0
     )
 }
+
 machine main()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     let points: [|geometry|::Point; 12] = [
         |geometry|::point(7, 7),
         |geometry|::point(14, 7),
@@ -249,10 +252,12 @@ machine main()
         true -> report(),
         false -> failed()
     }
+
     machine report() {
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine failed() {
         |process_exit|::ProcessExit::exit_process(1);
     }

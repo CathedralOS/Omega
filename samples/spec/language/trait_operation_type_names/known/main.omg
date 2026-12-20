@@ -4,9 +4,11 @@ public boundary trait Reader {
         value: @Known
     )
         reaches none;
+
     machine read(
     ) -> Known
         reaches none;
 }
+
 machine main() {
 }

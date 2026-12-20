@@ -2,17 +2,20 @@
 // Place: local. Clamped operands are bound to locals before subtraction.
 // Expected exit: 0
 
-machine clamp(val: u64) -> u64
-    ensures result >= 10u64 && result <= 100u64
-{
+machine clamp(
+    val: u64
+) -> u64
+    ensures result >= 10u64 && result <= 100u64 {
     transition val < 10u64 {
         true -> 10u64,
         _ -> check_high(val)
     }
-    machine check_high(v: u64) -> u64
+
+    machine check_high(
+        v: u64
+    ) -> u64
         requires v >= 10u64
-        ensures result >= 10u64 && result <= 100u64
-    {
+        ensures result >= 10u64 && result <= 100u64 {
         transition v > 100u64 {
             true -> 100u64,
             _ -> v
@@ -20,22 +23,25 @@ machine clamp(val: u64) -> u64
     }
 }
 
-machine compute(clamped: u64) -> u64
-    requires clamped >= 10u64 && clamped <= 100u64
-{
+machine compute(
+    clamped: u64
+) -> u64
+    requires clamped >= 10u64 && clamped <= 100u64 {
     let c: u64 = clamped;
     let headroom: u64 = 100u64 - c;
     let above_floor: u64 = c - 10u64;
     headroom + above_floor
 }
 
-machine probe(val: u64) -> u64
-    requires val >= 10u64 && val <= 100u64
-{
+machine probe(
+    val: u64
+) -> u64
+    requires val >= 10u64 && val <= 100u64 {
     compute(val)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let raw: u64 = 60u64;
     let clamped: u64 = clamp(raw);
     let total: u64 = probe(clamped);
@@ -43,6 +49,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

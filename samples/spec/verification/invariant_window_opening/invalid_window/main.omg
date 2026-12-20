@@ -1,19 +1,33 @@
-data Ordered [copy] requires self.lo <= self.hi {
+data Ordered [copy]
+    requires self.lo <= self.hi {
     lo: u32;
     hi: u32;
 }
 
-machine advance(pair: @mutable Ordered) requires pair.hi < 100 {
+machine advance(
+    pair: @mutable Ordered
+)
+    requires pair.hi < 100 {
     let old_hi: u32 = pair.hi;
     let new_bound: u32 = old_hi + 10;
     pair.lo = new_bound;
     pair.hi = old_hi;
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable pair: Ordered = Ordered { lo: 5, hi: 10 };
     advance(@mutable pair);
-    transition pair.lo == 20 && pair.hi == 20 { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition pair.lo == 20 && pair.hi == 20 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

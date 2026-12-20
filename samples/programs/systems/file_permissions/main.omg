@@ -17,23 +17,33 @@ use {system}/console/console.omg;
 // overflow, so `mode` needs no arithmetic domain.
 // Expected exit: 12.
 
-
 data Main {
     mode: i32;
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("file_permissions: unix-style permission bits built with bitwise and/or/xor");
-    main.mode = 4i32 | 2;       // READ | WRITE          -> 6
-    main.mode = main.mode | 1;  // + EXEC                -> 7
-    main.mode = main.mode & 6;  // revoke EXEC (mask ~1) -> 6
-    main.mode = main.mode | 8;  // + STICKY              -> 14
-    main.mode = main.mode ^ 2;  // toggle WRITE off      -> 12
+    main.mode = 4i32 | 2; // READ | WRITE          -> 6
+    main.mode = main.mode | 1; // + EXEC                -> 7
+    main.mode = main.mode & 6; // revoke EXEC (mask ~1) -> 6
+    main.mode = main.mode | 8; // + STICKY              -> 14
+    main.mode = main.mode ^ 2; // toggle WRITE off      -> 12
 
-    transition { _ -> blocks? emit(main) }
+    transition {
+        _ -> blocks? emit(main)
+    }
 
-    machine emit(main: @mutable Main) blocks? terminates? {
+    machine emit(
+        main: @mutable Main
+    )
+        blocks?
+        terminates? {
         |console|::Console::write_line("result: the final mode bits r-- +s, 12 for this sequence (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -42,7 +52,10 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

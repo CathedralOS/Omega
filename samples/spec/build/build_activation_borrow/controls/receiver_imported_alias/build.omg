@@ -2,6 +2,7 @@ use types.omg;
 data Other {
     marker: u64;
 }
+
 machine build(
     plan: @mutable |types|::Other
 ) {

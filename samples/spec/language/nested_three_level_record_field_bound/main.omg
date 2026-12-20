@@ -14,31 +14,34 @@ data Outer [copy] {
     mid: Middle;
 }
 
-machine check_bound(outer: Outer) -> u64
-requires outer.mid.inner.val >= 40 && outer.mid.inner.val <= 80
-{
+machine check_bound(
+    outer: Outer
+) -> u64
+    requires outer.mid.inner.val >= 40 && outer.mid.inner.val <= 80 {
     let res: u64 = outer.mid.inner.val;
     let headroom: u64 = 80u64 - res;
     let margin: u64 = res - 40u64;
     headroom + margin
 }
 
-machine probe() -> u64 {
-    let outer: Outer = Outer {
-        mid: Middle {
-            inner: Inner {
-                val: 60u64,
-            },
-        },
-    };
+machine probe(
+) -> u64 {
+    let outer: Outer = Outer { mid: Middle { inner: Inner { val: 60u64, }, } };
     check_bound(outer)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 40 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -12,7 +12,6 @@
 // An empty function with no register assignments is encoded as `",,,,,\n"` and
 // short-circuits directly to `"0,0,"`. Exit codes: `0` on clean EOF, `1` on
 // any row parse or solve failure, `2` on trailing incomplete input or I/O error.
-
 // All scratch storage is fixed-size on the stack: at most 64 views, 1024
 // domains and copy edges, 4096 conflict and early-clobber edges, 131,072 bytes
 // per line, 10-digit decimal numbers, and 1,000,000 rows per run. No optimum
@@ -60,8 +59,7 @@ machine number(
         depth: u64
     ) -> u64
         requires depth <= 10u64
-        terminates by 10u64 - depth
-    {
+        terminates by 10u64 - depth {
         transition index >= line.length || depth >= 10u64 {
             true -> {
                 cursor.failed = true;
@@ -92,8 +90,7 @@ machine lookup(
     index: u64
 ) -> u64
     requires index <= ids.length
-    terminates by ids.length - index
-{
+    terminates by ids.length - index {
     transition index < ids.length {
         false -> 64u64,
         true ->
@@ -114,8 +111,7 @@ machine mask(
     bits: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = cursor.position;
     transition index < line.length && remaining > 0u64 {
         false -> {
@@ -163,8 +159,7 @@ machine parse_views(
     index: u64
 ) -> u64
     requires index <= 64u64
-    terminates by 64u64 - index
-{
+    terminates by 64u64 - index {
     transition index < ids.length && index < views.length && index < 64u64 {
         false -> 0u64,
         true -> {
@@ -198,8 +193,7 @@ machine parse_domains(
     index: u64
 ) -> u64
     requires index <= masks.length
-    terminates by masks.length - index
-{
+    terminates by masks.length - index {
     transition index < masks.length {
         false -> 0u64,
         true -> {
@@ -220,8 +214,7 @@ machine parse_edges(
     index: u64
 ) -> u64
     requires index <= edges.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     let position: u64 = cursor.position;
     transition index == 0u64 && position < line.length && line[position] == 44u8 {
         true -> {
@@ -261,8 +254,7 @@ machine parse_homes(
     index: u64
 ) -> bool
     requires index <= homes.length
-    terminates by homes.length - index
-{
+    terminates by homes.length - index {
     transition index < homes.length {
         false -> !cursor.failed && cursor.position == line.length && cursor.separator == 10u8,
         true -> {
@@ -284,8 +276,7 @@ machine decimal(
 )
     requires divisor > 0u64
     terminates by remaining
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     let digit: u64 = (value / divisor) % 10u64;
     let visible: bool = started || digit > 0u64 || divisor == 1u64;
     match visible {
@@ -310,8 +301,7 @@ machine report(
 )
     requires index <= homes.length
     terminates by homes.length - index
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     transition index < homes.length {
         false -> |console|::Console::write_byte(10i32),
         true -> {
@@ -344,8 +334,7 @@ machine saved_units(
     saved: u64
 ) -> u64
     requires index <= homes.length
-    terminates by homes.length - index
-{
+    terminates by homes.length - index {
     transition index < homes.length {
         false -> |exact|::popcount_u64(saved),
         true -> {
@@ -367,8 +356,7 @@ machine broken_copies(
     broken: u64
 ) -> u64
     requires index <= copies.length && broken <= index
-    terminates by copies.length - index
-{
+    terminates by copies.length - index {
     transition index < copies.length {
         false -> broken,
         true -> {
@@ -391,8 +379,7 @@ machine replay(
     length: u64
 ) -> bool
     requires length <= 131072u64
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     mutable cursor: Cursor;
     let views: u64 = parse_views(@data_row.line[0u64..length], @mutable cursor, @mutable data_row.ids[..], @mutable data_row.views[..], 0u64);
     transition views > 0u64 && views <= 64u64 {
@@ -448,8 +435,7 @@ machine replay(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable data_row: Capture;
     let status: i32 = blocks? read_rows(@mutable data_row, 1000000u64);
     |process_exit|::ProcessExit::exit_process(status)
@@ -461,8 +447,7 @@ machine read_rows(
 ) -> i32
     terminates by remaining
     blocks?
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable data_row.line[..]);
     transition result {
         |console|::LineReadResult::LineComplete { count } -> {

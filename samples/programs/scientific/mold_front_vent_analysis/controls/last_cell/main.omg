@@ -1,9 +1,19 @@
 // Expected exit: 0
 // Valid companion: the same sixteen-entry array permits index fifteen.
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable arrival: [i32; 16];
     arrival[15] = 1;
-    transition arrival[15] == 1 { true -> done(), _ -> failed() }
-    machine done() {}
-    machine failed() crashes? Trap { crash Trap; }
+    transition arrival[15] == 1 {
+        true -> done(),
+        _ -> failed()
+    }
+
+    machine done() {
+    }
+
+    machine failed()
+        crashes? Trap {
+        crash Trap;
+    }
 }

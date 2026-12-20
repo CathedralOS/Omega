@@ -1,1 +1,5 @@
-machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "germination_invalid_bin" }; }
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "germination_invalid_bin" };
+}

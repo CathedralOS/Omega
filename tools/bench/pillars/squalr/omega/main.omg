@@ -7,7 +7,6 @@
 // folds every emitted match into a rolling FNV-1a-style checksum so hits
 // cannot be optimized away, and emits one TSV line:
 // `<name>\t<total_bytes>\t<elapsed_ns>\t<matches>\t<checksum>`.
-
 // @Volatile: buffer fill formulas, planted hit offsets/values, pass counts,
 // `BASE_ADDR`, and `mix_hit` must stay in lockstep with
 // `tools/bench/pillars/squalr/rust/squalr_bench_rust.rs` so Omega and Rust
@@ -17,9 +16,9 @@ use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/console/console.omg as console;
-use {system}/time/time.omg as time;
-use {system}/time/time_host.omg as time_host;
+use {system}/console/console.omg;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
 
 use {squalr_engine_api}/src/structures/data_values/pointer_scan_pointer_size.omg as ptr_size;
 use {squalr_engine_api}/src/structures/memory/memory_alignment.omg as mem_align;
@@ -54,24 +53,39 @@ data BenchResult [copy] {
     total_bytes: u64; // Cumulative bytes scanned (passes * buffer_bytes).
 }
 
-machine wrap_add(a: u64, b: u64) -> u64 terminates? {
+machine wrap_add(
+    a: u64,
+    b: u64
+) -> u64
+    terminates? {
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine wrap_mul(a: u64, b: u64) -> u64 terminates? {
+machine wrap_mul(
+    a: u64,
+    b: u64
+) -> u64
+    terminates? {
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine mix_hit(ck: u64, a: u64, b: u64) -> u64 terminates? {
+machine mix_hit(
+    ck: u64,
+    a: u64,
+    b: u64
+) -> u64
+    terminates? {
     wrap_add(wrap_mul(ck, FNV_PRIME), a ^ b)
 }
 
 machine write_line(
     name: @[u8],
     res: BenchResult
-) reaches |proc_auth|::StandardOutput terminates? {
+)
+    reaches |proc_auth|::StandardOutput
+    terminates? {
     mutable out: |h|::TextBuf;
     |h|::buf_push_bytes(@mutable out, name);
     |h|::buf_push(@mutable out, 9);
@@ -91,7 +105,10 @@ machine write_line(
 machine bench_byte_array(
     has_mask: bool,
     passes: u64
-) -> BenchResult requires passes <= 10000 reaches |time_host|::TimeHost terminates? {
+) -> BenchResult
+    requires passes <= 10000
+    reaches |time_host|::TimeHost
+    terminates? {
     mutable buf: [u8; 65536];
     fill_bg(@mutable buf, 0);
     plant_hits(@mutable buf, 0, has_mask);
@@ -125,29 +142,50 @@ machine bench_byte_array(
         total_bytes: passes * 65536
     }
 
-    machine fill_bg(buf: @mutable [u8; 65536], i: u64) requires i <= 65536 terminates? {
+    machine fill_bg(
+        buf: @mutable [u8; 65536],
+        i: u64
+    )
+        requires i <= 65536
+        terminates? {
         transition i < 65536 {
             true -> {
                 buf[i] = ((i * 31 + 17) & 127) as u8;
-                transition { _ -> fill_bg(buf, i + 1) }
+                transition {
+                    _ -> fill_bg(buf, i + 1)
+                }
             },
             false -> {}
         }
     }
 
-    machine plant_hits(buf: @mutable [u8; 65536], k: u64, masked: bool) requires k <= 16 terminates? {
+    machine plant_hits(
+        buf: @mutable [u8; 65536],
+        k: u64,
+        masked: bool
+    )
+        requires k <= 16
+        terminates? {
         transition k < 16 {
             true -> {
                 let off: u64 = k * 4096 + 128;
                 buf[off] = 222u8;
                 buf[off + 1] = 173u8;
-                buf[off + 2] = match masked { true -> ((k * 13 + 5) & 255) as u8, false -> 190u8 };
+                buf[off + 2] = match masked {
+                    true -> ((k * 13 + 5) & 255) as u8,
+                    false -> 190u8
+                };
                 buf[off + 3] = 239u8;
                 buf[off + 4] = 19u8;
-                buf[off + 5] = match masked { true -> ((k * 7 + 3) & 255) as u8, false -> 55u8 };
+                buf[off + 5] = match masked {
+                    true -> ((k * 7 + 3) & 255) as u8,
+                    false -> 55u8
+                };
                 buf[off + 6] = 202u8;
                 buf[off + 7] = 254u8;
-                transition { _ -> plant_hits(buf, k + 1, masked) }
+                transition {
+                    _ -> plant_hits(buf, k + 1, masked)
+                }
             },
             false -> {}
         }
@@ -164,16 +202,22 @@ machine bench_byte_array(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition p < passes {
             true -> {
-                mutable scan: |bm|::ScalarByteArrayByteScan = |bm|::scalar_byte_array_byte_scan_new(
-                    filter, plan, has_mask, pattern, mask
-                );
+                mutable scan: |bm|::ScalarByteArrayByteScan = |bm|::scalar_byte_array_byte_scan_new(filter, plan, has_mask, pattern, mask);
                 let acc: BenchResult = drain(@mutable scan, buf, matches, ck);
-                transition { _ -> run_passes(p + 1, passes, filter, plan, has_mask, pattern, mask, buf, acc.matches, acc.checksum) }
+                transition {
+                    _ -> run_passes(p + 1, passes, filter, plan, has_mask, pattern, mask, buf, acc.matches, acc.checksum)
+                }
             },
-            false -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 
@@ -182,7 +226,8 @@ machine bench_byte_array(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         let emitted: |rle|::EmittedRegion = |bm|::scalar_byte_array_byte_scan_next(scan, buf);
         on_emit(emitted, scan, buf, matches, ck)
     }
@@ -193,15 +238,23 @@ machine bench_byte_array(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition emitted {
             |rle|::EmittedRegion::Region { region } -> {
                 let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
                 let sz: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
                 let next_ck: u64 = mix_hit(ck, addr, sz);
-                transition { _ -> drain(scan, buf, wrap_add(matches, 1), next_ck) }
+                transition {
+                    _ -> drain(scan, buf, wrap_add(matches, 1), next_ck)
+                }
             },
-            |rle|::EmittedRegion::Empty -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            |rle|::EmittedRegion::Empty -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 }
@@ -210,7 +263,11 @@ machine bench_byte_array(
 machine bench_element_u32(
     use_vector: bool,
     passes: u64
-) -> BenchResult requires passes <= 10000 reaches |time_host|::TimeHost crashes? Abort terminates? {
+) -> BenchResult
+    requires passes <= 10000
+    reaches |time_host|::TimeHost
+    crashes? Abort
+    terminates? {
     mutable buf: [u8; 262144];
     fill_bg(@mutable buf, 0);
     plant_hits(@mutable buf, 0);
@@ -239,7 +296,12 @@ machine bench_element_u32(
         total_bytes: passes * 262144
     }
 
-    machine fill_bg(buf: @mutable [u8; 262144], i: u64) requires i <= 65536 terminates? {
+    machine fill_bg(
+        buf: @mutable [u8; 262144],
+        i: u64
+    )
+        requires i <= 65536
+        terminates? {
         transition i < 65536 {
             true -> {
                 let v: u64 = ((i * 2654435761) & 2147483647);
@@ -248,13 +310,20 @@ machine bench_element_u32(
                 buf[off + 1] = ((v >> 8) & 255) as u8;
                 buf[off + 2] = ((v >> 16) & 255) as u8;
                 buf[off + 3] = ((v >> 24) & 255) as u8;
-                transition { _ -> fill_bg(buf, i + 1) }
+                transition {
+                    _ -> fill_bg(buf, i + 1)
+                }
             },
             false -> {}
         }
     }
 
-    machine plant_hits(buf: @mutable [u8; 262144], k: u64) requires k <= 256 terminates? {
+    machine plant_hits(
+        buf: @mutable [u8; 262144],
+        k: u64
+    )
+        requires k <= 256
+        terminates? {
         transition k < 256 {
             true -> {
                 let v: u64 = 3405691582;
@@ -263,7 +332,9 @@ machine bench_element_u32(
                 buf[off + 1] = ((v >> 8) & 255) as u8;
                 buf[off + 2] = ((v >> 16) & 255) as u8;
                 buf[off + 3] = ((v >> 24) & 255) as u8;
-                transition { _ -> plant_hits(buf, k + 1) }
+                transition {
+                    _ -> plant_hits(buf, k + 1)
+                }
             },
             false -> {}
         }
@@ -277,14 +348,23 @@ machine bench_element_u32(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult crashes? Abort terminates? {
+    ) -> BenchResult
+        crashes? Abort
+        terminates? {
         transition p < passes {
             true -> {
                 mutable scan: |iter_scan|::ScalarIterativeScan = |iter_scan|::scalar_iterative_scan_new(filter, plan);
                 let acc: BenchResult = drain_scalar(@mutable scan, buf, matches, ck);
-                transition { _ -> run_scalar(p + 1, passes, filter, plan, buf, acc.matches, acc.checksum) }
+                transition {
+                    _ -> run_scalar(p + 1, passes, filter, plan, buf, acc.matches, acc.checksum)
+                }
             },
-            false -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 
@@ -293,7 +373,8 @@ machine bench_element_u32(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         let emitted: |rle|::EmittedRegion = |iter_scan|::scalar_iterative_scan_bytes_next(scan, buf, buf);
         on_scalar(emitted, scan, buf, matches, ck)
     }
@@ -304,14 +385,22 @@ machine bench_element_u32(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition emitted {
             |rle|::EmittedRegion::Region { region } -> {
                 let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
                 let sz: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
-                transition { _ -> drain_scalar(scan, buf, wrap_add(matches, 1), mix_hit(ck, addr, sz)) }
+                transition {
+                    _ -> drain_scalar(scan, buf, wrap_add(matches, 1), mix_hit(ck, addr, sz))
+                }
             },
-            |rle|::EmittedRegion::Empty -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            |rle|::EmittedRegion::Empty -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 
@@ -323,16 +412,27 @@ machine bench_element_u32(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult crashes? Abort terminates? {
+    ) -> BenchResult
+        crashes? Abort
+        terminates? {
         transition p < passes {
             true -> {
                 mutable scan: |vec_scan|::VectorElementScan = |vec_scan|::scanner_vector_aligned_new(
-                    filter, plan, |vec_size|::PlannedScanVectorizationSize::Vector32
+                    filter,
+                    plan,
+                    |vec_size|::PlannedScanVectorizationSize::Vector32
                 );
                 let acc: BenchResult = drain_vector(@mutable scan, buf, matches, ck);
-                transition { _ -> run_vector(p + 1, passes, filter, plan, buf, acc.matches, acc.checksum) }
+                transition {
+                    _ -> run_vector(p + 1, passes, filter, plan, buf, acc.matches, acc.checksum)
+                }
             },
-            false -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 
@@ -341,7 +441,8 @@ machine bench_element_u32(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         let emitted: |rle|::EmittedRegion = |vec_scan|::vector_element_scan_bytes_next(scan, buf, buf);
         on_vector(emitted, scan, buf, matches, ck)
     }
@@ -352,21 +453,34 @@ machine bench_element_u32(
         buf: @[u8],
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition emitted {
             |rle|::EmittedRegion::Region { region } -> {
                 let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
                 let sz: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
-                transition { _ -> drain_vector(scan, buf, wrap_add(matches, 1), mix_hit(ck, addr, sz)) }
+                transition {
+                    _ -> drain_vector(scan, buf, wrap_add(matches, 1), mix_hit(ck, addr, sz))
+                }
             },
-            |rle|::EmittedRegion::Empty -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            |rle|::EmittedRegion::Empty -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 }
 
 // ---------- 5 & 6: Pointer Scan (Binary 128 ranges & Linear 4 ranges) ----------
-machine write_u64_le(buf: @mutable [u8; 65536], off: u64, v: u64)
-requires off <= 65528 terminates? {
+machine write_u64_le(
+    buf: @mutable [u8; 65536],
+    off: u64,
+    v: u64
+)
+    requires off <= 65528
+    terminates? {
     buf[off] = (v & 255) as u8;
     buf[off + 1] = ((v >> 8) & 255) as u8;
     buf[off + 2] = ((v >> 16) & 255) as u8;
@@ -377,7 +491,10 @@ requires off <= 65528 terminates? {
     buf[off + 7] = ((v >> 56) & 255) as u8;
 }
 
-machine bench_pointer_binary() -> BenchResult reaches |time_host|::TimeHost terminates? {
+machine bench_pointer_binary(
+) -> BenchResult
+    reaches |time_host|::TimeHost
+    terminates? {
     mutable targets: [u64; 128];
     fill_targets(@mutable targets, 0);
     mutable sorted_scratch: [u64; 128];
@@ -402,10 +519,7 @@ machine bench_pointer_binary() -> BenchResult reaches |time_host|::TimeHost term
 
     mutable stat_cands: [|pcand|::PointerScanCollectedCandidate; 64];
     mutable heap_cands: [|pcand|::PointerScanCollectedCandidate; 64];
-    mutable level: |plevel|::PointerScanCollectedLevel = |plevel|::pointer_scan_collected_level_new(
-        @mutable stat_cands[..],
-        @mutable heap_cands[..]
-    );
+    mutable level: |plevel|::PointerScanCollectedLevel = |plevel|::pointer_scan_collected_level_new(@mutable stat_cands[..], @mutable heap_cands[..]);
     let collector: |pkernel|::PointerScanCandidateCollectingVisitor = |pkernel|::PointerScanCandidateCollectingVisitor {
         scan_end_address: BASE_ADDR + 65536,
         task_kind: |ptask_kind|::SnapshotRegionScanTaskKind::Heap,
@@ -424,35 +538,56 @@ machine bench_pointer_binary() -> BenchResult reaches |time_host|::TimeHost term
         total_bytes: 2048 * 65536
     }
 
-    machine fill_targets(t: @mutable [u64; 128], i: u64) requires i <= 128 terminates? {
+    machine fill_targets(
+        t: @mutable [u64; 128],
+        i: u64
+    )
+        requires i <= 128
+        terminates? {
         transition i < 128 {
             true -> {
                 t[i] = 536870912 + i * 65536;
-                transition { _ -> fill_targets(t, i + 1) }
+                transition {
+                    _ -> fill_targets(t, i + 1)
+                }
             },
             false -> {}
         }
     }
 
-    machine fill_mem(m: @mutable [u8; 65536], i: u64) requires i <= 8192 terminates? {
+    machine fill_mem(
+        m: @mutable [u8; 65536],
+        i: u64
+    )
+        requires i <= 8192
+        terminates? {
         transition i < 8192 {
             true -> {
                 write_u64_le(m, i * 8, 4096 + i * 8);
-                transition { _ -> fill_mem(m, i + 1) }
+                transition {
+                    _ -> fill_mem(m, i + 1)
+                }
             },
             false -> {}
         }
     }
 
-    machine plant_ptrs(m: @mutable [u8; 65536], k: u64) requires k <= 16 terminates? {
+    machine plant_ptrs(
+        m: @mutable [u8; 65536],
+        k: u64
+    )
+        requires k <= 16
+        terminates? {
         transition k < 16 {
             true -> {
                 let idx: u64 = k * 512 + 7;
                 let r_idx: u64 = (k * 7) % 128;
                 let target: u64 = 536870912 + r_idx * 65536;
-                let val: u64 = target - ((k * 64) % 4096);
+                let val: u64 = target -((k * 64) % 4096);
                 write_u64_le(m, idx * 8, val);
-                transition { _ -> plant_ptrs(m, k + 1) }
+                transition {
+                    _ -> plant_ptrs(m, k + 1)
+                }
             },
             false -> {}
         }
@@ -467,19 +602,34 @@ machine bench_pointer_binary() -> BenchResult reaches |time_host|::TimeHost term
         level: @mutable |plevel|::PointerScanCollectedLevel<'c>,
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition p < passes {
             true -> {
                 |plevel|::pointer_scan_collected_level_clear(level);
                 let start: |putils|::ScanStartOffset = |putils|::find_scan_start_offset(BASE_ADDR, mem, |ptr_size|::PointerScanPointerSize::Pointer64);
                 |pscan|::scan_region_scalar_with_predicate(
-                    BASE_ADDR, mem, start.start_offset, |ptr_size|::PointerScanPointerSize::Pointer64, range_set, true, collector, level
+                    BASE_ADDR,
+                    mem,
+                    start.start_offset,
+                    |ptr_size|::PointerScanPointerSize::Pointer64,
+                    range_set,
+                    true,
+                    collector,
+                    level
                 );
                 let n: u64 = |plevel|::pointer_scan_collected_level_get_heap_candidate_count(level);
                 let acc: BenchResult = fold_heap(level, 0, n, matches, ck);
-                transition { _ -> run_passes(p + 1, passes, range_set, mem, collector, level, acc.matches, acc.checksum) }
+                transition {
+                    _ -> run_passes(p + 1, passes, range_set, mem, collector, level, acc.matches, acc.checksum)
+                }
             },
-            false -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 
@@ -489,18 +639,29 @@ machine bench_pointer_binary() -> BenchResult reaches |time_host|::TimeHost term
         n: u64,
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition i < n {
             true -> {
                 let c: |pcand|::PointerScanCollectedCandidate = |plevel|::pointer_scan_collected_level_get_heap_candidate(level, i);
-                transition { _ -> fold_heap(level, wrap_add(i, 1), n, wrap_add(matches, 1), mix_hit(ck, c.pointer_address, c.pointer_value)) }
+                transition {
+                    _ -> fold_heap(level, wrap_add(i, 1), n, wrap_add(matches, 1), mix_hit(ck, c.pointer_address, c.pointer_value))
+                }
             },
-            false -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 }
 
-machine bench_pointer_linear() -> BenchResult reaches |time_host|::TimeHost terminates? {
+machine bench_pointer_linear(
+) -> BenchResult
+    reaches |time_host|::TimeHost
+    terminates? {
     mutable targets: [u64; 4] = [536870912, 536936448, 537001984, 537067520];
     mutable sorted_scratch: [u64; 4];
     mutable range_buf: [|norm_reg|::NormalizedRegion; 4];
@@ -526,10 +687,7 @@ machine bench_pointer_linear() -> BenchResult reaches |time_host|::TimeHost term
 
     mutable stat_cands: [|pcand|::PointerScanCollectedCandidate; 16];
     mutable heap_cands: [|pcand|::PointerScanCollectedCandidate; 16];
-    mutable level: |plevel|::PointerScanCollectedLevel = |plevel|::pointer_scan_collected_level_new(
-        @mutable stat_cands[..],
-        @mutable heap_cands[..]
-    );
+    mutable level: |plevel|::PointerScanCollectedLevel = |plevel|::pointer_scan_collected_level_new(@mutable stat_cands[..], @mutable heap_cands[..]);
     let collector: |pkernel|::PointerScanCandidateCollectingVisitor = |pkernel|::PointerScanCandidateCollectingVisitor {
         scan_end_address: BASE_ADDR + 65536,
         task_kind: |ptask_kind|::SnapshotRegionScanTaskKind::Heap,
@@ -548,11 +706,18 @@ machine bench_pointer_linear() -> BenchResult reaches |time_host|::TimeHost term
         total_bytes: 2048 * 65536
     }
 
-    machine fill_mem(m: @mutable [u8; 65536], i: u64) requires i <= 8192 terminates? {
+    machine fill_mem(
+        m: @mutable [u8; 65536],
+        i: u64
+    )
+        requires i <= 8192
+        terminates? {
         transition i < 8192 {
             true -> {
                 write_u64_le(m, i * 8, 4096 + i * 8);
-                transition { _ -> fill_mem(m, i + 1) }
+                transition {
+                    _ -> fill_mem(m, i + 1)
+                }
             },
             false -> {}
         }
@@ -568,14 +733,22 @@ machine bench_pointer_linear() -> BenchResult reaches |time_host|::TimeHost term
         level: @mutable |plevel|::PointerScanCollectedLevel<'c>,
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition p < passes {
             true -> {
                 let acc1: BenchResult = scan_one(range_set, mem_hit, collector, level, matches, ck);
                 let acc2: BenchResult = scan_one(range_set, mem_miss, collector, level, acc1.matches, acc1.checksum);
-                transition { _ -> run_passes(p + 1, passes, range_set, mem_hit, mem_miss, collector, level, acc2.matches, acc2.checksum) }
+                transition {
+                    _ -> run_passes(p + 1, passes, range_set, mem_hit, mem_miss, collector, level, acc2.matches, acc2.checksum)
+                }
             },
-            false -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 
@@ -586,11 +759,19 @@ machine bench_pointer_linear() -> BenchResult reaches |time_host|::TimeHost term
         level: @mutable |plevel|::PointerScanCollectedLevel<'c>,
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         |plevel|::pointer_scan_collected_level_clear(level);
         let start: |putils|::ScanStartOffset = |putils|::find_scan_start_offset(BASE_ADDR, mem, |ptr_size|::PointerScanPointerSize::Pointer64);
         |pscan|::scan_region_scalar_with_predicate(
-            BASE_ADDR, mem, start.start_offset, |ptr_size|::PointerScanPointerSize::Pointer64, range_set, false, collector, level
+            BASE_ADDR,
+            mem,
+            start.start_offset,
+            |ptr_size|::PointerScanPointerSize::Pointer64,
+            range_set,
+            false,
+            collector,
+            level
         );
         let n: u64 = |plevel|::pointer_scan_collected_level_get_heap_candidate_count(level);
         fold_heap(level, 0, n, matches, ck)
@@ -602,20 +783,29 @@ machine bench_pointer_linear() -> BenchResult reaches |time_host|::TimeHost term
         n: u64,
         matches: u64,
         ck: u64
-    ) -> BenchResult terminates? {
+    ) -> BenchResult
+        terminates? {
         transition i < n {
             true -> {
                 let c: |pcand|::PointerScanCollectedCandidate = |plevel|::pointer_scan_collected_level_get_heap_candidate(level, i);
-                transition { _ -> fold_heap(level, wrap_add(i, 1), n, wrap_add(matches, 1), mix_hit(ck, c.pointer_address, c.pointer_value)) }
+                transition {
+                    _ -> fold_heap(level, wrap_add(i, 1), n, wrap_add(matches, 1), mix_hit(ck, c.pointer_address, c.pointer_value))
+                }
             },
-            false -> BenchResult { matches: matches, checksum: ck, elapsed_ns: 0, total_bytes: 0 }
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
         }
     }
 }
 
 public machine main()
-reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
-crashes? Abort terminates? {
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    crashes? Abort
+    terminates? {
     let r1: BenchResult = bench_byte_array(false, 1600);
     write_line("byte_array_boyer_moore", r1);
     let r2: BenchResult = bench_byte_array(true, 480);

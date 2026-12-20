@@ -1,10 +1,9 @@
 use {shared_alias}/value.omg as selected;
+
 machine main()
-    crashes? Trap
-{
+    crashes? Trap {
     transition |selected|::value() == 23u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }

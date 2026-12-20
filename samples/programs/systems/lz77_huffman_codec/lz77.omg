@@ -11,12 +11,12 @@ machine common(
     target: u64,
     length: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition source < bytes.length && target < bytes.length && length < 18 {
         true -> compare(bytes, source, target, length),
         _ -> length
     }
+
     machine compare(
         bytes: @[u8],
         source: u64,
@@ -24,8 +24,7 @@ machine common(
         length: u64
     ) -> u64
         requires source < bytes.length && target < bytes.length && length < 18
-        terminates?
-    {
+        terminates? {
         transition bytes[source] == bytes[target] {
             true -> common(bytes, source + 1, target + 1, length + 1),
             _ -> length
@@ -48,26 +47,26 @@ public machine longest(
     position: u64
 ) -> Token
     requires position < bytes.length
-    terminates?
-{
+    terminates? {
     let value: u8 = bytes[position];
     let initial: Token = Token { symbol: literal(value), payload: value as u64, span: 1 };
     transition {
         _ -> search(bytes, position, 1, initial)
     }
+
     machine search(
         bytes: @[u8],
         position: u64,
         distance: u64,
         best: Token
     ) -> Token
-        terminates?
-    {
+        terminates? {
         transition distance <= position && distance <= 16 {
             true -> probe(bytes, position, distance, best),
             _ -> best
         }
     }
+
     machine probe(
         bytes: @[u8],
         position: u64,
@@ -75,8 +74,7 @@ public machine longest(
         best: Token
     ) -> Token
         requires distance <= position && distance <= 16
-        terminates?
-    {
+        terminates? {
         let length: u64 = common(bytes, position - distance, position, 0);
         transition length >= 3 && length > best.span {
             true -> search(bytes, position, distance + 1, Token { symbol: 3, payload: distance, span: length }),

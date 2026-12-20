@@ -1,5 +1,8 @@
 use main.omg as control;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "invalid_survival_table_access" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |control|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |control|::main);

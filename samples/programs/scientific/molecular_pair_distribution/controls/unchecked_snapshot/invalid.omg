@@ -1,8 +1,14 @@
-data Distribution { snapshots: i32; particles: i32; coordinates: [i32; 768]; }
-machine invalid(distribution: @Distribution) -> i32
-requires distribution.snapshots >= 0 && distribution.snapshots <= 16
-requires distribution.particles >= 0 && distribution.particles <= 16
-{
+data Distribution {
+    snapshots: i32;
+    particles: i32;
+    coordinates: [i32; 768];
+}
+
+machine invalid(
+    distribution: @Distribution
+) -> i32
+    requires distribution.snapshots >= 0 && distribution.snapshots <= 16
+    requires distribution.particles >= 0 && distribution.particles <= 16 {
     distribution.coordinates[3 * distribution.snapshots * distribution.particles]
 }
 

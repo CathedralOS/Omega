@@ -1,11 +1,19 @@
 use main.omg as app;
-data Configuration<'activation, 'storage> { builder: @'activation BuildPlan<'storage>; }
-machine rebind<'activation>(builder: @'activation BuildPlan) {
+data Configuration<'activation, 'storage> {
+    builder: @'activation BuildPlan<'storage>;
+}
+
+machine rebind<'activation>(
+    builder: @'activation BuildPlan
+) {
     mutable configuration: Configuration = Configuration { builder: builder };
     configuration.builder = builder;
     let observed: bool = configuration.builder.tests.disabled;
 }
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "builder_rebind_scope" };
     rebind(builder);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

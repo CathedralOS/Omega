@@ -1,15 +1,39 @@
 // Expected exit: 0
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Room dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; }
-machine drop_room(room: Room) {
- mutable updated_room: Room = room;
- updated_room.count = 99u32 as + |numeric_policy|::Wrapping;
- let Room { count } = move updated_room;
+data Room dropped by drop_room {
+    count: u32 in |numeric_policy|::Wrapping;
 }
-machine main() crashes? Trap {
- mutable room: Room = Room { count: 10u32 as + |numeric_policy|::Wrapping };
- transition { _ -> observe(@mutable room) }
- machine observe(room: @mutable Room) crashes? Trap { transition room.count == 10 { true -> done(), false -> bad() } }
- machine done() {}
- machine bad() crashes Trap { crash Trap; }
+
+machine drop_room(
+    room: Room
+) {
+    mutable updated_room: Room = room;
+    updated_room.count = 99u32 as + |numeric_policy|::Wrapping;
+    let Room { count } = move updated_room;
+}
+
+machine main()
+    crashes? Trap {
+    mutable room: Room = Room { count: 10u32 as + |numeric_policy|::Wrapping };
+    transition {
+        _ -> observe(@mutable room)
+    }
+
+    machine observe(
+        room: @mutable Room
+    )
+        crashes? Trap {
+        transition room.count == 10 {
+            true -> done(),
+            false -> bad()
+        }
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

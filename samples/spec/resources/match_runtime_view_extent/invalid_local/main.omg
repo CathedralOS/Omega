@@ -1,16 +1,24 @@
 // A match on one evaluation of a copyable flag selects an element view whose length is known only at run time, the join records the selected view's extent, and the consumer stores 41 at the last element of that recorded extent, leaving the unselected view and the neighbor canaries unchanged.
 // Place: local.
 // Invalid: the selected arm lends an empty view, so the recorded extent has no last element.
-data Outcome [copy] { chosen_last: i64; other_last: i64; }
+data Outcome [copy] {
+    chosen_last: i64;
+    other_last: i64;
+}
 
-machine choose(counter: @mutable u64, flag: bool) -> bool
-requires $counter == 0
-{
+machine choose(
+    counter: @mutable u64,
+    flag: bool
+) -> bool
+    requires $counter == 0 {
     $counter = 1;
     flag
 }
 
-machine store(flag: bool) -> Outcome crashes? Trap {
+machine store(
+    flag: bool
+) -> Outcome
+    crashes? Trap {
     mutable chosen: [i64; 4] = [3, 17, 18, 19];
     mutable other: [i64; 6] = [7, 23, 24, 25, 26, 27];
     mutable visits: u64 = 0;
@@ -25,18 +33,34 @@ machine store(flag: bool) -> Outcome crashes? Trap {
         true -> report(Outcome { chosen_last: chosen[3], other_last: other[5] }),
         false -> wrong()
     }
-    machine report(outcome: Outcome) -> Outcome { outcome }
-    machine wrong() -> Outcome crashes? Trap { crash Trap; }
+
+    machine report(
+        outcome: Outcome
+    ) -> Outcome {
+        outcome
+    }
+
+    machine wrong(
+    ) -> Outcome
+        crashes? Trap {
+        crash Trap;
+    }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let taken: Outcome = store(true);
     let fallback: Outcome = store(false);
-    transition taken.chosen_last == 41 && taken.other_last == 27
-        && fallback.chosen_last == 19 && fallback.other_last == 41 {
+    transition taken.chosen_last == 41 && taken.other_last == 27 && fallback.chosen_last == 19 && fallback.other_last == 41 {
         true -> done(),
         false -> wrong()
     }
-    machine done() {}
-    machine wrong() crashes? Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes? Trap {
+        crash Trap;
+    }
 }

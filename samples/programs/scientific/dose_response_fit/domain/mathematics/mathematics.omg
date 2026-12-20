@@ -1,18 +1,32 @@
 // Bounded private scalar evaluators. Validated positive integer doses are
 // <=10000; log-half bounds extend measured doses by a factor ten, and hill
 // is [.2,5]. Thus every exponential argument has magnitude below 70.
-public machine exponential(value: f64) -> f64 {
+public machine exponential(
+    value: f64
+) -> f64 {
     let reduced: f64 = value / 128.0;
-    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 15) }
-    machine term(reduced: f64, sum: f64, previous: f64, denominator: f64,
-               remaining: u64) -> f64 terminates by remaining {
+    transition {
+        _ -> term(reduced, 1.0, 1.0, 1.0, 15)
+    }
+
+    machine term(
+        reduced: f64,
+        sum: f64,
+        previous: f64,
+        denominator: f64,
+        remaining: u64
+    ) -> f64
+        terminates by remaining {
         let next: f64 = previous * reduced / denominator;
         transition remaining > 0 {
             true -> term(reduced, sum + next, next, denominator + 1.0, remaining - 1),
             _ -> square(sum + next)
         }
     }
-    machine square(value: f64) -> f64 {
+
+    machine square(
+        value: f64
+    ) -> f64 {
         let power2: f64 = value * value;
         let power4: f64 = power2 * power2;
         let power8: f64 = power4 * power4;
@@ -22,35 +36,80 @@ public machine exponential(value: f64) -> f64 {
         power64 * power64
     }
 }
-public machine logarithm(value: f64) -> f64 {
-    transition { _ -> normalize(value, 0.0, 1024) }
+
+public machine logarithm(
+    value: f64
+) -> f64 {
+    transition {
+        _ -> normalize(value, 0.0, 1024)
+    }
+
     // A finite binary64 needs at most 1023 halvings to fall below two.
-    machine normalize(value: f64, exponent: f64, remaining: u64) -> f64 terminates by remaining {
+    machine normalize(
+        value: f64,
+        exponent: f64,
+        remaining: u64
+    ) -> f64
+        terminates by remaining {
         transition {
             remaining == 0 -> value,
             value >= 2.0 -> normalize(value / 2.0, exponent + 1.0, remaining - 1),
             _ -> begin(value, exponent)
         }
     }
-    machine begin(value: f64, exponent: f64) -> f64 {
+
+    machine begin(
+        value: f64,
+        exponent: f64
+    ) -> f64 {
         let ratio: f64 = (value - 1.0) / (value + 1.0);
-        transition { _ -> series(ratio * ratio, ratio, 0.0, 1.0, exponent, 24) }
+        transition {
+            _ -> series(ratio * ratio, ratio, 0.0, 1.0, exponent, 24)
+        }
     }
-    machine series(square: f64, term: f64, sum: f64, denominator: f64,
-                 exponent: f64, remaining: u64) -> f64 terminates by remaining {
+
+    machine series(
+        square: f64,
+        term: f64,
+        sum: f64,
+        denominator: f64,
+        exponent: f64,
+        remaining: u64
+    ) -> f64
+        terminates by remaining {
         transition remaining > 0 {
-            true -> series(square, term * square, sum + term / denominator,
-                           denominator + 2.0, exponent, remaining - 1),
+            true -> series(square, term * square, sum + term / denominator, denominator + 2.0, exponent, remaining - 1),
             _ -> (2.0 * sum + exponent * 0.69314718055994530942)
         }
     }
 }
-public machine clamp(value: f64, lower: f64, upper: f64) -> f64 {
-    transition value < lower { true -> lower, _ -> maximum(value, upper) }
-    machine maximum(value: f64, upper: f64) -> f64 {
-        transition value > upper { true -> upper, _ -> value }
+
+public machine clamp(
+    value: f64,
+    lower: f64,
+    upper: f64
+) -> f64 {
+    transition value < lower {
+        true -> lower,
+        _ -> maximum(value, upper)
+    }
+
+    machine maximum(
+        value: f64,
+        upper: f64
+    ) -> f64 {
+        transition value > upper {
+            true -> upper,
+            _ -> value
+        }
     }
 }
-public machine magnitude(value: f64) -> f64 {
-    transition value < 0.0 { true -> (0.0 - value), _ -> value }
+
+public machine magnitude(
+    value: f64
+) -> f64 {
+    transition value < 0.0 {
+        true -> (0.0 - value),
+        _ -> value
+    }
 }

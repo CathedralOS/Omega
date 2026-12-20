@@ -3,19 +3,32 @@
 // as the other arm, and the returned window publishes length 2.
 // Invalid control: the arm `index == 0` selects `items[0..index + 3]`, so the arm
 // the caller reaches publishes length 3 and the two arms disagree on length.
-machine from_local<'row>(items: @'row mutable [u8; 4], which: i64) -> @'row mutable [u8]
-    ensures result.length == 2
-{
+machine from_local<'row>(
+    items: @'row mutable [u8; 4],
+    which: i64
+) -> @'row mutable [u8]
+    ensures result.length == 2 {
     let index: i64 = which;
     match index {
         0 -> @mutable items[0..index + 3],
         _ -> @mutable items[2..4]
     }
 }
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     mutable bytes: [u8; 4] = [1, 2, 3, 4];
     let window: @mutable [u8] = from_local(@mutable bytes, 0);
-    transition window.length == 2 { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition window.length == 2 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -1,3 +1,5 @@
 use m/value-cell.omg as cell;
 
-public data B { value: |cell|::A; }
+public data B {
+    value: |cell|::A;
+}

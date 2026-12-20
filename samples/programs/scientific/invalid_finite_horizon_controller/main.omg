@@ -1,16 +1,25 @@
 use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid control: caller exceeds a declared horizon contract.
-data Main { }
-machine accepted_horizon(horizon: i32) -> i32
-requires horizon >= 1 && horizon <= 5
-{ horizon }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
+data Main {}
+
+machine accepted_horizon(
+    horizon: i32
+) -> i32
+    requires horizon >= 1 && horizon <= 5 {
+    horizon
+}
+
+machine main(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit {
     let rejected: i32 = accepted_horizon(6);
     |process_exit|::ProcessExit::exit_process(rejected);
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit {
+machine entry_start()
+    reaches |process_exit|::ProcessExit {
     mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

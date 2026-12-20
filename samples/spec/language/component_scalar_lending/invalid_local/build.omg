@@ -2,7 +2,9 @@ use main.omg as product;
 use {producer}/main.omg as producer;
 use {omega}/build/dependency.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "component_scalar_lending_local" };
     mutable producer_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../support/scalar_lending_producer" });
     |dependency|::with_alias(@mutable producer_dependency, "producer");

@@ -1,2 +1,9 @@
-public trait LocalValue { machine external() -> u64; }
-public machine read() -> u64 { 17u64 }
+public trait LocalValue {
+    machine external(
+    ) -> u64;
+}
+
+public machine read(
+) -> u64 {
+    17u64
+}

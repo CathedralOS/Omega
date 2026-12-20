@@ -7,8 +7,7 @@ use {system}/console/console.omg;
 // Expected exit: 0.
 machine entry_start()
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let plaintext: [u8; 64] = "Ladies and Gentlemen of the class of '99: If I could offer you o";
     let expected: [u8; 64] = [
         110,

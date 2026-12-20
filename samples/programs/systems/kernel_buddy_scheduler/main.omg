@@ -32,13 +32,13 @@ machine run_workload(
     step_index: u64
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let finished: bool = stats.sent_count == 6 && ring.count == 0;
     transition !finished && step_index < 24 {
         true -> tick(pool, ring, sender, receiver, stats, step_index),
         false -> done()
     }
+
     machine tick(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -49,8 +49,7 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24
-    {
+        requires step_index < 24 {
         let sending: bool = stats.sent_count < 6;
         let ran_sender: bool = |scheduler|::dispatch(sender, receiver, sending);
         transition ran_sender {
@@ -58,6 +57,7 @@ machine run_workload(
             false -> handle_receiver(pool, ring, sender, receiver, stats, step_index)
         }
     }
+
     machine handle_sender(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -68,14 +68,14 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24
-    {
+        requires step_index < 24 {
         let page: u64 = |conservation|::allocate(pool, 0);
         transition page < 8 {
             true -> enqueue_page(pool, ring, sender, receiver, stats, step_index, page),
             false -> next_step(pool, ring, sender, receiver, stats, step_index)
         }
     }
+
     machine enqueue_page(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -87,14 +87,14 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24 && page < 8
-    {
+        requires step_index < 24 && page < 8 {
         let queued: bool = |ipc|::send(ring, page);
         transition queued && stats.sent_count < 1000000 {
             true -> record_send(pool, ring, sender, receiver, stats, step_index, page),
             false -> record_backpressure(pool, ring, sender, receiver, stats, step_index, page)
         }
     }
+
     machine record_send(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -106,14 +106,14 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24 && page < 8 && stats.sent_count < 1000000
-    {
+        requires step_index < 24 && page < 8 && stats.sent_count < 1000000 {
         stats.sent_count = stats.sent_count + 1;
         stats.checksum = mix(stats.checksum, page * 10 + 1);
         transition {
             _ -> run_workload(pool, ring, sender, receiver, stats, step_index + 1)
         }
     }
+
     machine record_backpressure(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -125,14 +125,14 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24 && page < 8
-    {
+        requires step_index < 24 && page < 8 {
         |conservation|::release_page(pool, page);
         transition stats.backpressure_count < 1000000 {
             true -> bump_backpressure(pool, ring, sender, receiver, stats, step_index, page),
             false -> next_step(pool, ring, sender, receiver, stats, step_index)
         }
     }
+
     machine bump_backpressure(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -144,14 +144,14 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24 && page < 8 && stats.backpressure_count < 1000000
-    {
+        requires step_index < 24 && page < 8 && stats.backpressure_count < 1000000 {
         stats.backpressure_count = stats.backpressure_count + 1;
         stats.checksum = mix(stats.checksum, page * 10 + 2);
         transition {
             _ -> run_workload(pool, ring, sender, receiver, stats, step_index + 1)
         }
     }
+
     machine handle_receiver(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -162,14 +162,14 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24
-    {
+        requires step_index < 24 {
         let page: u64 = |ipc|::receive(ring);
         transition page < 8 && stats.received_count < 1000000 {
             true -> record_receive(pool, ring, sender, receiver, stats, step_index, page),
             false -> record_idle(pool, ring, sender, receiver, stats, step_index)
         }
     }
+
     machine record_receive(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -181,8 +181,7 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24 && page < 8 && stats.received_count < 1000000
-    {
+        requires step_index < 24 && page < 8 && stats.received_count < 1000000 {
         |conservation|::release_page(pool, page);
         stats.received_count = stats.received_count + 1;
         stats.checksum = mix(stats.checksum, page * 10 + 3);
@@ -190,6 +189,7 @@ machine run_workload(
             _ -> run_workload(pool, ring, sender, receiver, stats, step_index + 1)
         }
     }
+
     machine record_idle(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -200,13 +200,13 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24
-    {
+        requires step_index < 24 {
         transition stats.idle_receive_count < 1000000 {
             true -> bump_idle(pool, ring, sender, receiver, stats, step_index),
             false -> next_step(pool, ring, sender, receiver, stats, step_index)
         }
     }
+
     machine bump_idle(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -217,13 +217,13 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24 && stats.idle_receive_count < 1000000
-    {
+        requires step_index < 24 && stats.idle_receive_count < 1000000 {
         stats.idle_receive_count = stats.idle_receive_count + 1;
         transition {
             _ -> run_workload(pool, ring, sender, receiver, stats, step_index + 1)
         }
     }
+
     machine next_step(
         pool: @mutable |buddy|::Buddy,
         ring: @mutable |ipc|::Ring,
@@ -234,12 +234,12 @@ machine run_workload(
     )
         terminates?
         crashes? Trap
-        requires step_index < 24
-    {
+        requires step_index < 24 {
         transition {
             _ -> run_workload(pool, ring, sender, receiver, stats, step_index + 1)
         }
     }
+
     machine done() {
     }
 }
@@ -247,8 +247,7 @@ machine run_workload(
 public machine entry_start()
     terminates?
     crashes? Trap
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     |conservation|::fragmentation();
     mutable pool: |buddy|::Buddy = |buddy|::init();
     let first_page: u64 = |conservation|::allocate(@mutable pool, 0);
@@ -288,28 +287,29 @@ public machine entry_start()
         true -> report(final_checksum),
         false -> fail(2)
     }
+
     machine fail(
         code: i32
     ) {
         |process_exit|::ProcessExit::exit_process(code);
     }
+
     machine report(
         checksum: u64
     )
-        terminates?
-    {
+        terminates? {
         |console|::Console::write("kernel_buddy_scheduler checksum=");
         transition {
             _ -> digits(checksum, 100000000)
         }
     }
+
     machine digits(
         value: u64,
         place: u64
     )
         terminates?
-        requires place > 0
-    {
+        requires place > 0 {
         let digit: u64 = (value / place) % 10;
         |console|::Console::write_byte(|convert|::narrow_u64_to_i32_saturating(digit + 48));
         transition place >= 10 {
@@ -317,6 +317,7 @@ public machine entry_start()
             false -> finish()
         }
     }
+
     machine finish() {
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);

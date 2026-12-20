@@ -8,11 +8,14 @@ use {system}/console/console.omg;
 // Over [4, 15, 8, 42, 16, 23] the maximum (at index 3, not the last) is 42.
 // Expected exit: 42.
 
+data Main {}
 
-data Main {
-}
-
-machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    context: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("array_max: scan [4, 15, 8, 42, 16, 23] with a runtime-indexed bounded loop to find the maximum");
     let numbers: [i32; 6] = [4, 15, 8, 42, 16, 23];
     let maximum: i32 = array_maximum(@numbers);
@@ -23,12 +26,22 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     |process_exit|::ProcessExit::exit_process(maximum);
 }
 
-machine array_maximum(numbers: @[i32; 6]) -> i32  terminates?{
-    transition { _ -> step(numbers, 0, 0) }
+machine array_maximum(
+    numbers: @[i32; 6]
+) -> i32
+    terminates? {
+    transition {
+        _ -> step(numbers, 0, 0)
+    }
 
     // Loop head: scan until every element has been visited.
-    machine step(numbers: @[i32; 6], index: i32, maximum: i32) -> i32
-    requires index >= 0 terminates?{
+    machine step(
+        numbers: @[i32; 6],
+        index: i32,
+        maximum: i32
+    ) -> i32
+        requires index >= 0
+        terminates? {
         transition index < 6 {
             true -> body(numbers, index, maximum),
             _ -> done(maximum)
@@ -36,9 +49,14 @@ machine array_maximum(numbers: @[i32; 6]) -> i32  terminates?{
     }
 
     // Read the current element; keep it if it beats the running maximum.
-    machine body(numbers: @[i32; 6], index: i32, maximum: i32) -> i32
-    requires index >= 0
-    requires index < 6 terminates?{
+    machine body(
+        numbers: @[i32; 6],
+        index: i32,
+        maximum: i32
+    ) -> i32
+        requires index >= 0
+        requires index < 6
+        terminates? {
         let current: i32 = numbers[index];
         transition current > maximum {
             true -> advance(numbers, index, current),
@@ -48,25 +66,45 @@ machine array_maximum(numbers: @[i32; 6]) -> i32  terminates?{
 
     // Re-guard before the increment: the direct edge into bump proves
     // index + 1 cannot overflow -- fully Exact, no wrapping arithmetic.
-    machine advance(numbers: @[i32; 6], index: i32, maximum: i32) -> i32
-    requires index >= 0 terminates?{
+    machine advance(
+        numbers: @[i32; 6],
+        index: i32,
+        maximum: i32
+    ) -> i32
+        requires index >= 0
+        terminates? {
         transition index < 6 {
             true -> bump(numbers, index, maximum),
             _ -> step(numbers, index, maximum)
         }
     }
 
-    machine bump(numbers: @[i32; 6], index: i32, maximum: i32) -> i32
-    requires index >= 0
-    requires index < 6 terminates?{
-        transition { _ -> step(numbers, index + 1, maximum) }
+    machine bump(
+        numbers: @[i32; 6],
+        index: i32,
+        maximum: i32
+    ) -> i32
+        requires index >= 0
+        requires index < 6
+        terminates? {
+        transition {
+            _ -> step(numbers, index + 1, maximum)
+        }
     }
 
-    machine done(maximum: i32) -> i32  terminates?{ maximum }
+    machine done(
+        maximum: i32
+    ) -> i32
+        terminates? {
+        maximum
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

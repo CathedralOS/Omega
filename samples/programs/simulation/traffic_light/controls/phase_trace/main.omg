@@ -4,14 +4,20 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable light: |cycle|::Light;
     |cycle|::announce();
     observe(light.phase);
     blocks? |cycle|::drive(@mutable light, advance_and_show);
 }
 
-machine observe(phase: |cycle|::Phase) reaches |process_authority|::StandardOutput {
+machine observe(
+    phase: |cycle|::Phase
+)
+    reaches |process_authority|::StandardOutput {
     transition phase {
         |cycle|::Phase::Red -> |console|::Console::write_line("Red"),
         |cycle|::Phase::Green -> |console|::Console::write_line("Green"),
@@ -19,7 +25,10 @@ machine observe(phase: |cycle|::Phase) reaches |process_authority|::StandardOutp
     }
 }
 
-machine advance_and_show(light: @mutable |cycle|::Light) reaches |process_authority|::StandardOutput {
+machine advance_and_show(
+    light: @mutable |cycle|::Light
+)
+    reaches |process_authority|::StandardOutput {
     |cycle|::advance(light);
     observe(light.phase);
 }

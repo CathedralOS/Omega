@@ -20,10 +20,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //   (3 + 4) * 5 = 35. The program exits with the value it computed.
 // Expected exit: 35.
 
-
 data Main
-requires self.sp >= 0 && self.sp <= 8
-{
+    requires self.sp >= 0 && self.sp <= 8 {
     // Wrapping DECLARED (stack/a/b/acc): the operands round-trip through array
     // elements, which carry no range facts yet.
     stack: [i32 in |numeric_policy|::Wrapping; 8];
@@ -34,7 +32,12 @@ requires self.sp >= 0 && self.sp <= 8
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("stack_calculator: evaluates (3 + 4) * 5 with an explicit operand stack");
     main.sp = 0;
 
@@ -43,70 +46,173 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad(main)
     }
 
-    machine push_three(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
+    machine push_three(
+        main: @mutable Main
+    )
+        requires main.sp < 8
+        terminates?
+        blocks? {
         main.stack[main.sp] = 3i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
-        transition main.sp >= 0 && main.sp < 8 { true -> blocks? push_four(main), _ -> blocks? bad(main) }
+        transition main.sp >= 0 && main.sp < 8 {
+            true -> blocks? push_four(main),
+            _ -> blocks? bad(main)
+        }
     }
 
-    machine push_four(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
+    machine push_four(
+        main: @mutable Main
+    )
+        requires main.sp < 8
+        terminates?
+        blocks? {
         main.stack[main.sp] = 4i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
-        transition main.sp >= 2 && main.sp <= 8 { true -> blocks? add_pop_b(main), _ -> blocks? bad(main) }
+        transition main.sp >= 2 && main.sp <= 8 {
+            true -> blocks? add_pop_b(main),
+            _ -> blocks? bad(main)
+        }
     }
 
-    machine add_pop_b(main: @mutable Main) requires main.sp >= 2 terminates? blocks? {
+    machine add_pop_b(
+        main: @mutable Main
+    )
+        requires main.sp >= 2
+        terminates?
+        blocks? {
         main.sp = main.sp - 1;
-        transition main.sp >= 0 && main.sp < 8 { true -> blocks? add_read_b(main), _ -> blocks? bad(main) }
+        transition main.sp >= 0 && main.sp < 8 {
+            true -> blocks? add_read_b(main),
+            _ -> blocks? bad(main)
+        }
     }
-    machine add_read_b(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
+
+    machine add_read_b(
+        main: @mutable Main
+    )
+        requires main.sp < 8
+        terminates?
+        blocks? {
         main.b = main.stack[main.sp];
-        transition main.sp >= 1 && main.sp <= 8 { true -> blocks? add_pop_a(main), _ -> blocks? bad(main) }
-    }
-    machine add_pop_a(main: @mutable Main) requires main.sp >= 1 terminates? blocks? {
-        main.sp = main.sp - 1;
-        transition main.sp >= 0 && main.sp < 8 { true -> blocks? add_read_a(main), _ -> blocks? bad(main) }
-    }
-    machine add_read_a(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
-        main.a = main.stack[main.sp];
-        main.acc = main.a + main.b;              // compute into a temp (a binary value
-        main.stack[main.sp] = main.acc;          // into an indexed target is unsupported)
-        main.sp = main.sp + 1;
-        transition main.sp >= 0 && main.sp < 8 { true -> blocks? push_five(main), _ -> blocks? bad(main) }
+        transition main.sp >= 1 && main.sp <= 8 {
+            true -> blocks? add_pop_a(main),
+            _ -> blocks? bad(main)
+        }
     }
 
-    machine push_five(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
+    machine add_pop_a(
+        main: @mutable Main
+    )
+        requires main.sp >= 1
+        terminates?
+        blocks? {
+        main.sp = main.sp - 1;
+        transition main.sp >= 0 && main.sp < 8 {
+            true -> blocks? add_read_a(main),
+            _ -> blocks? bad(main)
+        }
+    }
+
+    machine add_read_a(
+        main: @mutable Main
+    )
+        requires main.sp < 8
+        terminates?
+        blocks? {
+        main.a = main.stack[main.sp];
+        main.acc = main.a + main.b; // compute into a temp (a binary value
+        main.stack[main.sp] = main.acc; // into an indexed target is unsupported)
+        main.sp = main.sp + 1;
+        transition main.sp >= 0 && main.sp < 8 {
+            true -> blocks? push_five(main),
+            _ -> blocks? bad(main)
+        }
+    }
+
+    machine push_five(
+        main: @mutable Main
+    )
+        requires main.sp < 8
+        terminates?
+        blocks? {
         main.stack[main.sp] = 5i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
-        transition main.sp >= 2 && main.sp <= 8 { true -> blocks? mul_pop_b(main), _ -> blocks? bad(main) }
+        transition main.sp >= 2 && main.sp <= 8 {
+            true -> blocks? mul_pop_b(main),
+            _ -> blocks? bad(main)
+        }
     }
 
-    machine mul_pop_b(main: @mutable Main) requires main.sp >= 2 terminates? blocks? {
+    machine mul_pop_b(
+        main: @mutable Main
+    )
+        requires main.sp >= 2
+        terminates?
+        blocks? {
         main.sp = main.sp - 1;
-        transition main.sp >= 0 && main.sp < 8 { true -> blocks? mul_read_b(main), _ -> blocks? bad(main) }
+        transition main.sp >= 0 && main.sp < 8 {
+            true -> blocks? mul_read_b(main),
+            _ -> blocks? bad(main)
+        }
     }
-    machine mul_read_b(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
+
+    machine mul_read_b(
+        main: @mutable Main
+    )
+        requires main.sp < 8
+        terminates?
+        blocks? {
         main.b = main.stack[main.sp];
-        transition main.sp >= 1 && main.sp <= 8 { true -> blocks? mul_pop_a(main), _ -> blocks? bad(main) }
-    }
-    machine mul_pop_a(main: @mutable Main) requires main.sp >= 1 terminates? blocks? {
-        main.sp = main.sp - 1;
-        transition main.sp >= 0 && main.sp < 8 { true -> blocks? mul_read_a(main), _ -> blocks? bad(main) }
-    }
-    machine mul_read_a(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
-        main.a = main.stack[main.sp];
-        main.acc = main.a * main.b;              // compute into a temp, then push
-        main.stack[main.sp] = main.acc;
-        transition main.sp >= 0 && main.sp < 8 { true -> blocks? done(main), _ -> blocks? bad(main) }
+        transition main.sp >= 1 && main.sp <= 8 {
+            true -> blocks? mul_pop_a(main),
+            _ -> blocks? bad(main)
+        }
     }
 
-    machine done(main: @mutable Main) terminates? blocks? {
+    machine mul_pop_a(
+        main: @mutable Main
+    )
+        requires main.sp >= 1
+        terminates?
+        blocks? {
+        main.sp = main.sp - 1;
+        transition main.sp >= 0 && main.sp < 8 {
+            true -> blocks? mul_read_a(main),
+            _ -> blocks? bad(main)
+        }
+    }
+
+    machine mul_read_a(
+        main: @mutable Main
+    )
+        requires main.sp < 8
+        terminates?
+        blocks? {
+        main.a = main.stack[main.sp];
+        main.acc = main.a * main.b; // compute into a temp, then push
+        main.stack[main.sp] = main.acc;
+        transition main.sp >= 0 && main.sp < 8 {
+            true -> blocks? done(main),
+            _ -> blocks? bad(main)
+        }
+    }
+
+    machine done(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("result: (3 + 4) * 5 = 35 at the bottom of the stack (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.stack[0] as - |numeric_policy|::Wrapping);
     }
-    machine bad(main: @mutable Main) terminates? blocks? {
+
+    machine bad(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: a stack-pointer bounds guard tripped (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -115,7 +221,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

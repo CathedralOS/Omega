@@ -2,20 +2,28 @@
 // Place: local (invalid twin). The mask `32u64` keeps bit 5, so `31u64 - truncated` may underflow; the helper states `requires true`, so it must handle every `u64` (an omitted `requires` would be inferred from the caller under `nested-helper-caller-facts`).
 // Expected diagnostic: may overflow `u64`
 
-machine exercise(x: u64) -> u64
-requires true
-{
+machine exercise(
+    x: u64
+) -> u64
+    requires true {
     let truncated: u64 = (x & 32u64) as u8 as u64;
     let diff: u64 = 31u64 - truncated;
     diff
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let diff: u64 = exercise(466u64);
     transition diff == 13u64 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

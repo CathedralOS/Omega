@@ -8,22 +8,21 @@ public data Task {
 machine charge(
     task: @mutable Task
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition task.weight > 0 && task.weight <= 3 && task.vruntime < 100 {
         true -> tick(task),
         false -> invalid()
     }
+
     machine tick(
         task: @mutable Task
     )
-        requires task.weight > 0 && task.weight <= 3 && task.vruntime < 100
-    {
+        requires task.weight > 0 && task.weight <= 3 && task.vruntime < 100 {
         task.vruntime = task.vruntime + 3 / task.weight;
     }
+
     machine invalid()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -33,25 +32,24 @@ public machine dispatch(
     receiver: @mutable Task,
     sending: bool
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     transition sending && sender.vruntime <= receiver.vruntime {
         true -> produce(sender),
         false -> consume(receiver)
     }
+
     machine produce(
         task: @mutable Task
     ) -> bool
-        crashes? Trap
-    {
+        crashes? Trap {
         charge(task);
         true
     }
+
     machine consume(
         task: @mutable Task
     ) -> bool
-        crashes? Trap
-    {
+        crashes? Trap {
         charge(task);
         false
     }

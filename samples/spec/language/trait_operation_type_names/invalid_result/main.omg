@@ -4,5 +4,6 @@ public boundary trait Reader {
     ) -> Missing
         reaches none;
 }
+
 machine main() {
 }

@@ -21,11 +21,14 @@ use {system}/time/time_host.omg;
 //
 // Expected exit: 70.
 
+data Main {}
 
-data Main {
-}
-
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost blocks? terminates? {
+machine main(
+    context: @mutable Main
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost
+    blocks?
+    terminates? {
     |console|::Console::write_line("elapsed_timer: times a 50ms workload with system::time");
     let start: |time|::Instant = |time|::instant_now();
     let pause: |time|::Duration = |time|::Duration { seconds: 0, subsecond_nanoseconds: 50000000 };
@@ -34,7 +37,11 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         true -> read_elapsed(context, start),
         false -> fail_request(context)
     }
-    machine read_elapsed(context: @mutable Main, start: |time|::Instant) {
+
+    machine read_elapsed(
+        context: @mutable Main,
+        start: |time|::Instant
+    ) {
         let elapsed: |time|::Duration = |time|::elapsed_since(start);
         let total_result: |time|::TotalResult = |time|::duration_checked_as_milliseconds(@elapsed);
         transition total_result {
@@ -42,13 +49,21 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             |time|::TotalResult::Overflow -> fail_overflow(context)
         }
     }
-    machine render(context: @mutable Main, milliseconds: u64) {
+
+    machine render(
+        context: @mutable Main,
+        milliseconds: u64
+    ) {
         transition milliseconds >= 50 {
             true -> render_verified(context, 50),
             false -> fail_elapsed(context)
         }
     }
-    machine render_verified(context: @mutable Main, floor_milliseconds: u64) {
+
+    machine render_verified(
+        context: @mutable Main,
+        floor_milliseconds: u64
+    ) {
         let digits: [u8; 10] = "0123456789";
         mutable line: [u8; 30] = "elapsed milliseconds: >= 00000";
         let ten_thousands: u64 = (floor_milliseconds / 10000) % 10;
@@ -62,16 +77,41 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         line[28] = digits[tens];
         line[29] = digits[ones];
         |console|::Console::write_line(@line[..]);
-        transition { _ -> good(context) }
+        transition {
+            _ -> good(context)
+        }
     }
-    machine good(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
-    machine fail_request(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(1); }
-    machine fail_elapsed(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(2); }
-    machine fail_overflow(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(3); }
+
+    machine good(
+        context: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(70);
+    }
+
+    machine fail_request(
+        context: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+
+    machine fail_elapsed(
+        context: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(2);
+    }
+
+    machine fail_overflow(
+        context: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(3);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost blocks? terminates? {
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost
+    blocks?
+    terminates? {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

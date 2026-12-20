@@ -16,8 +16,7 @@ machine denominator(
     stride: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (unit),
         |nat|::Nat::Succ { prev } -> (|nat|::mul(|nat|::add(|nat|::add(factor, factor), gap), denominator(prev, factor, |nat|::add(gap, stride), stride, unit)))
@@ -31,8 +30,7 @@ machine tail(
     stride: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (|nat|::Nat::Zero),
         |nat|::Nat::Succ { prev } ->
@@ -50,8 +48,7 @@ machine slack(
     stride: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (unit),
         |nat|::Nat::Succ { prev } ->
@@ -70,12 +67,12 @@ public machine bounded(
     unit: |nat|::Nat
 )
     terminates by depth
-    ensures |proof|::Identity::<|nat|::Nat>(denominator(depth, factor, gap, stride, unit), |nat|::add(tail(depth, factor, gap, stride, unit), slack(depth, factor, gap, stride, unit)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(denominator(depth, factor, gap, stride, unit), |nat|::add(tail(depth, factor, gap, stride, unit), slack(depth, factor, gap, stride, unit))) {
     transition depth {
         |nat|::Nat::Zero -> base(),
         |nat|::Nat::Succ { prev } -> bounded(prev, factor, |nat|::add(gap, stride), stride, unit)
     }
+
     machine base() {
     }
 }
@@ -89,8 +86,7 @@ machine extra(
     stride: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (tail(more, factor, gap, stride, unit)),
         |nat|::Nat::Succ { prev } -> (|nat|::mul(factor, extra(prev, more, factor, |nat|::add(gap, stride), stride, unit)))
@@ -105,8 +101,7 @@ machine surplus(
     stride: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (slack(more, factor, gap, stride, unit)),
         |nat|::Nat::Succ { prev } ->
@@ -136,8 +131,7 @@ public machine modulus(
     unit: |nat|::Nat
 )
     terminates by depth
-    ensures |proof|::Identity::<|nat|::Nat>(denominator(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(|nat|::add(|nat|::mul(depth, extra(depth, more, factor, gap, stride, unit)), extra(depth, more, factor, gap, stride, unit)), surplus(depth, more, factor, gap, stride, unit)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(denominator(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(|nat|::add(|nat|::mul(depth, extra(depth, more, factor, gap, stride, unit)), extra(depth, more, factor, gap, stride, unit)), surplus(depth, more, factor, gap, stride, unit))) {
     transition depth {
         |nat|::Nat::Zero -> bounded(more, factor, gap, stride, unit),
         |nat|::Nat::Succ { prev } -> modulus(prev, more, factor, |nat|::add(gap, stride), stride, unit)
@@ -152,8 +146,7 @@ machine prefix(
     stride: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (|nat|::Nat::Zero),
         |nat|::Nat::Succ { prev } ->
@@ -178,12 +171,12 @@ public machine split_sum(
     unit: |nat|::Nat
 )
     terminates by depth
-    ensures |proof|::Identity::<|nat|::Nat>(tail(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(prefix(depth, more, factor, gap, stride, unit), extra(depth, more, factor, gap, stride, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(prefix(depth, more, factor, gap, stride, unit), denominator(depth, factor, gap, stride, unit)), |nat|::mul(tail(depth, factor, gap, stride, unit), denominator(|nat|::add(depth, more), factor, gap, stride, unit)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(tail(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(prefix(depth, more, factor, gap, stride, unit), extra(depth, more, factor, gap, stride, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(prefix(depth, more, factor, gap, stride, unit), denominator(depth, factor, gap, stride, unit)), |nat|::mul(tail(depth, factor, gap, stride, unit), denominator(|nat|::add(depth, more), factor, gap, stride, unit))) {
     transition depth {
         |nat|::Nat::Zero -> base(),
         |nat|::Nat::Succ { prev } -> split_sum(prev, more, factor, |nat|::add(gap, stride), stride, unit)
     }
+
     machine base() {
     }
 }
@@ -208,6 +201,7 @@ public machine sample_top(
             ))
     }
 }
+
 public machine sample_bottom(
     depth: |nat|::Nat,
     factor: |nat|::Nat,
@@ -229,16 +223,14 @@ public machine cauchy_bound(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(sample_bottom(|nat|::add(depth, more), factor, gap, unit), |nat|::add(|nat|::mul(factor, |nat|::add(|nat|::mul(depth, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))), |nat|::add(|nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(sample_bottom(|nat|::add(depth, more), factor, gap, unit), |nat|::add(|nat|::mul(factor, |nat|::add(|nat|::mul(depth, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))), |nat|::add(|nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))))) {
     split_sum(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit);
     modulus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit);
 }
 
 // A nonnegative argument factor / (factor + gap) in [0,1].
 public data Argument
-    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero)
-{
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero) {
     factor: |nat|::Nat;
     gap: |nat|::Nat;
 }
@@ -263,6 +255,7 @@ public machine approximants(
 ) -> |cauchy|::Sequence<Argument, partial_sum> {
     |cauchy|::Sequence { state: argument }
 }
+
 public machine square(
     value: |nat|::Nat
 ) -> |nat|::Nat {
@@ -288,8 +281,7 @@ public machine advance_bounds(
     added: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(exact, |nat|::add(|nat|::mul(lower, scale), below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, scale), |nat|::add(exact, above)), |equations|::LowerStep(lower, factor, next_lower, divisor, discarded), |equations|::UpperStep(upper, factor, next_upper, divisor, added)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(next_lower, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(next_lower, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale)))) {
 }
 
 // The library uses base 10^9 and a second divisor of 1000. The residual is
@@ -306,8 +298,7 @@ public machine split_square(
     remainder: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(base, |nat|::mul(ratio, divisor)), |proof|::Identity::<|nat|::Nat>(square(fraction), |nat|::add(|nat|::mul(quotient, base), low)), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::mul(whole, fraction), |nat|::mul(whole, fraction)), quotient), |nat|::add(|nat|::mul(carry, divisor), remainder))
-    ensures |proof|::Identity::<|nat|::Nat>(square(|nat|::add(|nat|::mul(whole, base), fraction)), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(square(whole), ratio), carry), |nat|::mul(base, divisor)), |nat|::add(|nat|::mul(remainder, base), low)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(square(|nat|::add(|nat|::mul(whole, base), fraction)), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(square(whole), ratio), carry), |nat|::mul(base, divisor)), |nat|::add(|nat|::mul(remainder, base), low))) {
 }
 
 machine extended_sum(
@@ -321,6 +312,7 @@ machine extended_sum(
         _ -> (|nat|::add(|nat|::mul(|nat|::add(lower, below), base), |nat|::mul(term, continuation)))
     }
 }
+
 machine scaled_upper(
     lower: |nat|::Nat,
     below: |nat|::Nat,
@@ -333,14 +325,14 @@ machine scaled_upper(
         _ -> (|nat|::mul(|nat|::add(|nat|::add(|nat|::add(lower, below), above), |nat|::add(term, term_room)), base))
     }
 }
+
 public machine square_difference(
     large: |nat|::Nat,
     small: |nat|::Nat,
     difference: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(large, |nat|::add(small, difference))
-    ensures |proof|::Identity::<|nat|::Nat>(square(large), |nat|::add(square(small), |nat|::mul(|nat|::add(large, small), difference)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(square(large), |nat|::add(square(small), |nat|::mul(|nat|::add(large, small), difference))) {
 }
 
 // Extend a prefix by any number of terms before squaring. The common
@@ -358,8 +350,7 @@ public machine extend_enclosure(
     above: |nat|::Nat,
     term_room: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(lower, denominator(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))), |proof|::Identity::<|nat|::Nat>(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), |nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(lower, denominator(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))), |proof|::Identity::<|nat|::Nat>(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), |nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit))))) {
     bounded(depth, factor, gap, stride, unit);
 }
 
@@ -378,8 +369,7 @@ public machine squared_enclosure(
     above: |nat|::Nat,
     term_room: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(square(|nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))))), |proof|::Identity::<|nat|::Nat>(square(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit))), |nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit))))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(square(|nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))))), |proof|::Identity::<|nat|::Nat>(square(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit))), |nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))))) {
     extend_enclosure(depth, factor, gap, stride, unit, term, lower, below, above, term_room);
     square_difference(
         extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)),
@@ -406,8 +396,7 @@ public machine residual_bound(
     second_gap: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(base, |nat|::add(low, |nat|::Nat::Succ { prev: first_gap })), |proof|::Identity::<|nat|::Nat>(divisor, |nat|::Nat::Succ { prev: |nat|::add(remainder, second_gap) })
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(divisor, base), |nat|::add(|nat|::add(|nat|::mul(remainder, base), low), |nat|::add(|nat|::Nat::Succ { prev: first_gap }, |nat|::mul(second_gap, base))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(divisor, base), |nat|::add(|nat|::add(|nat|::mul(remainder, base), low), |nat|::add(|nat|::Nat::Succ { prev: first_gap }, |nat|::mul(second_gap, base)))) {
 }
 
 // Transfer both strict rounding margins to any rational in the enclosure.
@@ -425,8 +414,7 @@ public machine rounding_cell(
     above: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(lower, half), |nat|::add(center, left_margin)), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(upper, right_margin)), |proof|::Identity::<|nat|::Nat>(exact, |nat|::add(|nat|::mul(lower, scale), below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, scale), |nat|::add(exact, above))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(exact, |nat|::mul(half, scale)), |nat|::add(|nat|::mul(center, scale), |nat|::add(|nat|::mul(left_margin, scale), below))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), scale), |nat|::add(exact, |nat|::add(above, |nat|::mul(right_margin, scale))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(exact, |nat|::mul(half, scale)), |nat|::add(|nat|::mul(center, scale), |nat|::add(|nat|::mul(left_margin, scale), below))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), scale), |nat|::add(exact, |nat|::add(above, |nat|::mul(right_margin, scale)))) {
 }
 
 machine transfer_square_margins(
@@ -442,8 +430,7 @@ machine transfer_square_margins(
     above: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(square(lower), half), |nat|::add(center, left_margin)), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(square(upper), right_margin)), |proof|::Identity::<|nat|::Nat>(square(exact), |nat|::add(square(|nat|::mul(lower, base)), below)), |proof|::Identity::<|nat|::Nat>(square(|nat|::mul(upper, base)), |nat|::add(square(exact), above))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(exact), |nat|::mul(half, square(base))), |nat|::add(|nat|::mul(center, square(base)), |nat|::add(|nat|::mul(left_margin, square(base)), below))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(base)), |nat|::add(square(exact), |nat|::add(above, |nat|::mul(right_margin, square(base)))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(exact), |nat|::mul(half, square(base))), |nat|::add(|nat|::mul(center, square(base)), |nat|::add(|nat|::mul(left_margin, square(base)), below))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(base)), |nat|::add(square(exact), |nat|::add(above, |nat|::mul(right_margin, square(base))))) {
     rounding_cell(center, half, square(lower), square(upper), left_margin, right_margin, square(exact), square(base), below, above);
 }
 
@@ -467,8 +454,7 @@ public machine stable_rounding(
     right_margin: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(square(lower), half), |nat|::add(center, |nat|::Nat::Succ { prev: left_margin })), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(square(|nat|::add(|nat|::add(|nat|::add(lower, below), above), |nat|::add(term, term_room))), |nat|::Nat::Succ { prev: right_margin }))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::mul(half, square(denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(center, square(denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(denominator(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(denominator(depth, factor, gap, stride, unit))), |nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(denominator(depth, factor, gap, stride, unit))))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::mul(half, square(denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(center, square(denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(denominator(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(denominator(depth, factor, gap, stride, unit))), |nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(denominator(depth, factor, gap, stride, unit)))))) {
     squared_enclosure(depth, factor, gap, stride, unit, term, lower, below, above, term_room);
     transfer_square_margins(
         lower,
@@ -529,8 +515,7 @@ machine sample_ceiling(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(triple(sample_bottom(depth, factor, gap, unit)), |nat|::add(sample_top(depth, factor, gap, unit), sample_room(depth, factor, gap, unit)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(triple(sample_bottom(depth, factor, gap, unit)), |nat|::add(sample_top(depth, factor, gap, unit), sample_room(depth, factor, gap, unit))) {
     bounded(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit);
 }
 
@@ -546,8 +531,7 @@ machine product_bound(
     ceiling: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(common, |nat|::add(|nat|::add(|nat|::mul(depth, increment), increment), unused)), |proof|::Identity::<|nat|::Nat>(ceiling, |nat|::add(total, room))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(common, ceiling), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(total, increment)), |nat|::mul(total, increment)), |nat|::add(|nat|::mul(unused, total), |nat|::mul(common, room))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(common, ceiling), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(total, increment)), |nat|::mul(total, increment)), |nat|::add(|nat|::mul(unused, total), |nat|::mul(common, room)))) {
 }
 
 machine square_modulus(
@@ -561,8 +545,7 @@ machine square_modulus(
     earlier_room: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(later, |nat|::add(earlier, increment)), |proof|::Identity::<|nat|::Nat>(common, |nat|::add(|nat|::add(|nat|::mul(depth, increment), increment), unused)), |proof|::Identity::<|nat|::Nat>(triple(common), |nat|::add(later, later_room)), |proof|::Identity::<|nat|::Nat>(triple(common), |nat|::add(earlier, earlier_room))
-    ensures |proof|::Identity::<|nat|::Nat>(square(later), |nat|::add(square(earlier), |nat|::mul(|nat|::add(later, earlier), increment))), |proof|::Identity::<|nat|::Nat>(|nat|::add(triple(square(common)), triple(square(common))), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(|nat|::add(later, earlier), increment)), |nat|::mul(|nat|::add(later, earlier), increment)), |nat|::add(|nat|::mul(unused, |nat|::add(later, earlier)), |nat|::mul(common, |nat|::add(later_room, earlier_room)))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(square(later), |nat|::add(square(earlier), |nat|::mul(|nat|::add(later, earlier), increment))), |proof|::Identity::<|nat|::Nat>(|nat|::add(triple(square(common)), triple(square(common))), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(|nat|::add(later, earlier), increment)), |nat|::mul(|nat|::add(later, earlier), increment)), |nat|::add(|nat|::mul(unused, |nat|::add(later, earlier)), |nat|::mul(common, |nat|::add(later_room, earlier_room))))) {
     product_bound(
         common,
         |nat|::add(later, earlier),
@@ -638,8 +621,7 @@ machine scaled_ceiling(
     unit: |nat|::Nat,
     scale: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), scale)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), scale), |nat|::mul(sample_room(depth, factor, gap, unit), scale)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), scale)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), scale), |nat|::mul(sample_room(depth, factor, gap, unit), scale))) {
     sample_ceiling(depth, factor, gap, unit);
 }
 
@@ -650,8 +632,7 @@ machine common_bounds(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit))), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit))), |nat|::mul(|nat|::add(|nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::mul(sample_room(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(sample_room(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit))), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit))), |nat|::mul(|nat|::add(|nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::mul(sample_room(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(sample_room(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)))) {
     cauchy_bound(depth, more, factor, gap, unit);
     scaled_ceiling(depth, factor, gap, unit, sample_bottom(|nat|::add(depth, more), factor, gap, unit));
     scaled_ceiling(|nat|::add(depth, more), factor, gap, unit, sample_bottom(depth, factor, gap, unit));
@@ -666,8 +647,7 @@ public machine squared_cauchy_bound(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(square(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit))), |nat|::add(square(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), square_growth(depth, more, factor, gap, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::add(triple(square(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)))), triple(square(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))))), |nat|::add(|nat|::add(|nat|::mul(depth, square_growth(depth, more, factor, gap, unit)), square_growth(depth, more, factor, gap, unit)), square_reserve(depth, more, factor, gap, unit)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(square(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit))), |nat|::add(square(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), square_growth(depth, more, factor, gap, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::add(triple(square(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)))), triple(square(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))))), |nat|::add(|nat|::add(|nat|::mul(depth, square_growth(depth, more, factor, gap, unit)), square_growth(depth, more, factor, gap, unit)), square_reserve(depth, more, factor, gap, unit))) {
     common_bounds(depth, more, factor, gap, unit);
     square_modulus(
         |nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)),
@@ -714,8 +694,7 @@ public machine squared_approximants(
 public machine initial_bounds(
     unit: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(unit, |nat|::add(|nat|::mul(unit, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::Nat::Zero))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(unit, |nat|::add(|nat|::mul(unit, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::Nat::Zero)) {
     |nat|::add_zero_right(unit);
     |nat|::mul_comm(unit, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
 }
@@ -744,8 +723,7 @@ public machine advance_sum(
     sum_above: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(exact, |nat|::add(|nat|::mul(lower, scale), below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, scale), |nat|::add(exact, above)), |equations|::LowerStep(lower, factor, next_lower, divisor, discarded), |equations|::UpperStep(upper, factor, next_upper, divisor, added), |proof|::Identity::<|nat|::Nat>(total, |nat|::add(|nat|::mul(sum_lower, scale), sum_below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sum_upper, scale), |nat|::add(total, sum_above))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(next_lower, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale)))), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(total, divisor), |nat|::mul(exact, factor)), |nat|::add(|nat|::mul(|nat|::add(sum_lower, next_lower), |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(sum_below, divisor), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(sum_upper, next_upper), |nat|::mul(divisor, scale)), |nat|::add(|nat|::add(|nat|::mul(total, divisor), |nat|::mul(exact, factor)), |nat|::add(|nat|::mul(sum_above, divisor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale)))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(next_lower, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale)))), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(total, divisor), |nat|::mul(exact, factor)), |nat|::add(|nat|::mul(|nat|::add(sum_lower, next_lower), |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(sum_below, divisor), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(sum_upper, next_upper), |nat|::mul(divisor, scale)), |nat|::add(|nat|::add(|nat|::mul(total, divisor), |nat|::mul(exact, factor)), |nat|::add(|nat|::mul(sum_above, divisor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale))))) {
     advance_bounds(exact, scale, factor, divisor, lower, upper, below, above, next_lower, next_upper, discarded, added);
 }
 
@@ -768,8 +746,7 @@ machine finish_extension(
     right_margin: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(base, |nat|::add(rest, unused)), |proof|::Identity::<|nat|::Nat>(total, |nat|::add(|nat|::mul(sum_lower, scale), sum_below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sum_upper, scale), |nat|::add(total, sum_above)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(last_upper, scale), |nat|::add(term, term_room)), |equations|::LowerMargin(sum_lower, half, center, |nat|::Nat::Succ { prev: left_margin }), |equations|::UpperMargin(|nat|::add(sum_upper, last_upper), half, center, |nat|::Nat::Succ { prev: right_margin })
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::mul(half, square(|nat|::mul(scale, base)))), |nat|::add(|nat|::mul(center, square(|nat|::mul(scale, base))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(|nat|::mul(scale, base))), |nat|::mul(|nat|::add(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)), |nat|::mul(sum_lower, |nat|::mul(scale, base))), |nat|::add(|nat|::mul(sum_below, base), |nat|::mul(term, rest)))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(|nat|::mul(scale, base))), |nat|::add(square(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, base)), |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), base), |nat|::mul(term, unused))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(|nat|::mul(scale, base))))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::mul(half, square(|nat|::mul(scale, base)))), |nat|::add(|nat|::mul(center, square(|nat|::mul(scale, base))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(|nat|::mul(scale, base))), |nat|::mul(|nat|::add(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)), |nat|::mul(sum_lower, |nat|::mul(scale, base))), |nat|::add(|nat|::mul(sum_below, base), |nat|::mul(term, rest)))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(|nat|::mul(scale, base))), |nat|::add(square(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, base)), |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), base), |nat|::mul(term, unused))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(|nat|::mul(scale, base)))))) {
     square_difference(
         |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)),
         |nat|::mul(sum_lower, |nat|::mul(scale, base)),
@@ -825,8 +802,7 @@ public machine finish_sum(
     right_margin: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(total, |nat|::add(|nat|::mul(sum_lower, scale), sum_below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sum_upper, scale), |nat|::add(total, sum_above)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(last_upper, scale), |nat|::add(term, term_room)), |equations|::LowerMargin(sum_lower, half, center, |nat|::Nat::Succ { prev: left_margin }), |equations|::UpperMargin(|nat|::add(sum_upper, last_upper), half, center, |nat|::Nat::Succ { prev: right_margin })
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::mul(half, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit))))), |nat|::add(|nat|::mul(center, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::add(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))), |nat|::mul(sum_lower, |nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(sum_below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(square(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::mul(half, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit))))), |nat|::add(|nat|::mul(center, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::add(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))), |nat|::mul(sum_lower, |nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(sum_below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(square(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit))))))) {
     bounded(depth, factor, gap, stride, unit);
     finish_extension(
         denominator(depth, factor, gap, stride, unit),
@@ -857,8 +833,7 @@ machine prefix_total(
     total: |nat|::Nat,
     term: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (total),
         |nat|::Nat::Succ { prev } ->
@@ -880,8 +855,7 @@ machine prefix_term(
     stride: |nat|::Nat,
     term: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (term),
         |nat|::Nat::Succ { prev } -> (prefix_term(prev, factor, |nat|::add(gap, stride), stride, |nat|::mul(term, factor)))
@@ -895,8 +869,7 @@ machine prefix_base(
     stride: |nat|::Nat,
     total: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (total),
         |nat|::Nat::Succ { prev } ->
@@ -910,8 +883,7 @@ machine next_gap(
     gap: |nat|::Nat,
     stride: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth
-{
+    terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (gap),
         |nat|::Nat::Succ { prev } -> (next_gap(prev, factor, |nat|::add(gap, stride), stride))
@@ -929,8 +901,7 @@ machine prefix_split(
     term: |nat|::Nat
 )
     terminates by depth
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(total, denominator(|nat|::add(depth, more), factor, gap, stride, unit)), |nat|::mul(term, tail(|nat|::add(depth, more), factor, gap, stride, unit))), |nat|::add(|nat|::mul(prefix_total(depth, factor, gap, stride, total, term), denominator(more, factor, next_gap(depth, factor, gap, stride), stride, unit)), |nat|::mul(prefix_term(depth, factor, gap, stride, term), tail(more, factor, next_gap(depth, factor, gap, stride), stride, unit))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(total, denominator(|nat|::add(depth, more), factor, gap, stride, unit)), |nat|::mul(term, tail(|nat|::add(depth, more), factor, gap, stride, unit))), |nat|::add(|nat|::mul(prefix_total(depth, factor, gap, stride, total, term), denominator(more, factor, next_gap(depth, factor, gap, stride), stride, unit)), |nat|::mul(prefix_term(depth, factor, gap, stride, term), tail(more, factor, next_gap(depth, factor, gap, stride), stride, unit)))) {
     transition depth {
         |nat|::Nat::Zero -> done(),
         |nat|::Nat::Succ { prev } ->
@@ -945,6 +916,7 @@ machine prefix_split(
                 |nat|::mul(term, factor)
             )
     }
+
     machine done() {
     }
 }
@@ -959,13 +931,13 @@ machine denominator_split(
     total: |nat|::Nat
 )
     terminates by depth
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(total, denominator(|nat|::add(depth, more), factor, gap, stride, unit)), |nat|::mul(prefix_base(depth, factor, gap, stride, total), denominator(more, factor, next_gap(depth, factor, gap, stride), stride, unit)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(total, denominator(|nat|::add(depth, more), factor, gap, stride, unit)), |nat|::mul(prefix_base(depth, factor, gap, stride, total), denominator(more, factor, next_gap(depth, factor, gap, stride), stride, unit))) {
     transition depth {
         |nat|::Nat::Zero -> done(),
         |nat|::Nat::Succ { prev } ->
             denominator_split(prev, more, factor, |nat|::add(gap, stride), stride, unit, |nat|::mul(total, |nat|::add(|nat|::add(factor, factor), gap)))
     }
+
     machine done() {
     }
 }
@@ -981,8 +953,7 @@ public machine grid_coordinates(
     fixed: |nat|::Nat,
     unit: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit)), |nat|::add(|nat|::mul(prefix_total(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), tail(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)))), |proof|::Identity::<|nat|::Nat>(sample_bottom(|nat|::add(depth, more), factor, gap, unit), |nat|::mul(prefix_base(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit)), |nat|::add(|nat|::mul(prefix_total(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), tail(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)))), |proof|::Identity::<|nat|::Nat>(sample_bottom(|nat|::add(depth, more), factor, gap, unit), |nat|::mul(prefix_base(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit))) {
     prefix_split(
         depth,
         more,
@@ -1017,8 +988,7 @@ public machine grid_rounding(
     right_margin: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(prefix_total(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), |nat|::add(|nat|::mul(sum_lower, prefix_base(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), sum_below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sum_upper, prefix_base(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), |nat|::add(prefix_total(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), sum_above)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(last_upper, prefix_base(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), |nat|::add(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), term_room)), |equations|::LowerMargin(sum_lower, half, center, |nat|::Nat::Succ { prev: left_margin }), |equations|::UpperMargin(|nat|::add(sum_upper, last_upper), half, center, |nat|::Nat::Succ { prev: right_margin })
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit))), |nat|::mul(half, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit)))), |nat|::add(|nat|::mul(center, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::mul(|nat|::add(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(sum_lower, sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sum_below, denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), tail(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(prefix_base(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit))), |nat|::add(|nat|::mul(prefix_total(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), tail(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), slack(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit))))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit))), |nat|::mul(half, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit)))), |nat|::add(|nat|::mul(center, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::mul(|nat|::add(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(sum_lower, sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sum_below, denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), tail(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(prefix_base(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit))), |nat|::add(|nat|::mul(prefix_total(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), tail(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), denominator(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)), |nat|::mul(prefix_term(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), slack(more, factor, next_gap(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap)), |nat|::add(factor, gap), unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(sample_bottom(|nat|::add(depth, more), factor, gap, unit)))))) {
     grid_coordinates(depth, more, factor, gap, fixed, unit);
     finish_sum(
         more,
@@ -1059,6 +1029,7 @@ public data Products {
     case Empty;
     case Pair(left: |nat|::Nat, right: |nat|::Nat, rest: Products);
 }
+
 public machine actual_products(
     steps: Steps,
     factor: |nat|::Nat,
@@ -1067,8 +1038,7 @@ public machine actual_products(
     low: |nat|::Nat,
     high: |nat|::Nat
 ) -> Products
-    terminates by steps
-{
+    terminates by steps {
     transition steps {
         Steps::End -> Products::Empty,
         Steps::Next { lower, upper, discarded, added, rest } ->
@@ -1079,6 +1049,7 @@ public machine actual_products(
             }
     }
 }
+
 public machine expected_products(
     steps: Steps,
     factor: |nat|::Nat,
@@ -1087,8 +1058,7 @@ public machine expected_products(
     low: |nat|::Nat,
     high: |nat|::Nat
 ) -> Products
-    terminates by steps
-{
+    terminates by steps {
     transition steps {
         Steps::End -> Products::Empty,
         Steps::Next { lower, upper, discarded, added, rest } ->
@@ -1099,6 +1069,7 @@ public machine expected_products(
             }
     }
 }
+
 machine left_entry(
     products: Products
 ) -> |nat|::Nat {
@@ -1116,6 +1087,7 @@ machine right_entry(
         Products::Pair { left, right, rest } -> (right)
     }
 }
+
 machine remaining(
     products: Products
 ) -> Products {
@@ -1124,20 +1096,19 @@ machine remaining(
         Products::Pair { left, right, rest } -> (rest)
     }
 }
+
 machine entries(
     first: Products,
     second: Products
 )
     requires |proof|::Identity::<Products>(first, second)
-    ensures |proof|::Identity::<|nat|::Nat>(left_entry(first), left_entry(second)), |proof|::Identity::<|nat|::Nat>(right_entry(first), right_entry(second)), |proof|::Identity::<Products>(remaining(first), remaining(second))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(left_entry(first), left_entry(second)), |proof|::Identity::<|nat|::Nat>(right_entry(first), right_entry(second)), |proof|::Identity::<Products>(remaining(first), remaining(second)) {
 }
 
 public machine count(
     steps: Steps
 ) -> |nat|::Nat
-    terminates by steps
-{
+    terminates by steps {
     transition steps {
         Steps::End -> (|nat|::Nat::Zero),
         Steps::Next { lower, upper, discarded, added, rest } -> |nat|::Nat::Succ { prev: count(rest) }
@@ -1182,6 +1153,7 @@ machine advance(
             }
     }
 }
+
 public machine finish(
     steps: Steps,
     factor: |nat|::Nat,
@@ -1189,8 +1161,7 @@ public machine finish(
     stride: |nat|::Nat,
     state: State
 ) -> State
-    terminates by steps
-{
+    terminates by steps {
     transition steps {
         Steps::End -> (state),
         Steps::Next { lower, upper, discarded, added, rest } ->
@@ -1203,6 +1174,7 @@ public machine finish(
             ))
     }
 }
+
 // Induct over the checked rows. The two product lists hold the left
 // and right sides of each equation, so errors cannot cancel across rows.
 public machine sum_trace(
@@ -1216,14 +1188,15 @@ public machine sum_trace(
 )
     terminates by steps
     requires |proof|::Identity::<Products>(actual_products(steps, factor, |nat|::add(|nat|::add(factor, factor), gap), stride, state.low, state.high), expected_products(steps, factor, |nat|::add(|nat|::add(factor, factor), gap), stride, state.low, state.high)), |proof|::Identity::<|nat|::Nat>(term, |nat|::add(|nat|::mul(state.low, state.scale), state.below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(state.high, state.scale), |nat|::add(term, state.above)), |proof|::Identity::<|nat|::Nat>(total, |nat|::add(|nat|::mul(state.lower_sum, state.scale), state.lower_error)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(state.upper_sum, state.scale), |nat|::add(total, state.upper_error))
-    ensures |proof|::Identity::<|nat|::Nat>(prefix_total(count(steps), factor, gap, stride, total, term), |nat|::add(|nat|::mul(finish(steps, factor, gap, stride, state).lower_sum, prefix_base(count(steps), factor, gap, stride, state.scale)), finish(steps, factor, gap, stride, state).lower_error)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(finish(steps, factor, gap, stride, state).upper_sum, prefix_base(count(steps), factor, gap, stride, state.scale)), |nat|::add(prefix_total(count(steps), factor, gap, stride, total, term), finish(steps, factor, gap, stride, state).upper_error)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(finish(steps, factor, gap, stride, state).high, prefix_base(count(steps), factor, gap, stride, state.scale)), |nat|::add(prefix_term(count(steps), factor, gap, stride, term), finish(steps, factor, gap, stride, state).above))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(prefix_total(count(steps), factor, gap, stride, total, term), |nat|::add(|nat|::mul(finish(steps, factor, gap, stride, state).lower_sum, prefix_base(count(steps), factor, gap, stride, state.scale)), finish(steps, factor, gap, stride, state).lower_error)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(finish(steps, factor, gap, stride, state).upper_sum, prefix_base(count(steps), factor, gap, stride, state.scale)), |nat|::add(prefix_total(count(steps), factor, gap, stride, total, term), finish(steps, factor, gap, stride, state).upper_error)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(finish(steps, factor, gap, stride, state).high, prefix_base(count(steps), factor, gap, stride, state.scale)), |nat|::add(prefix_term(count(steps), factor, gap, stride, term), finish(steps, factor, gap, stride, state).above)) {
     transition steps {
         Steps::End -> done(),
         Steps::Next { lower, upper, discarded, added, rest } -> step(lower, upper, discarded, added, rest, factor, gap, stride, state, total, term)
     }
+
     machine done() {
     }
+
     machine step(
         lower: |nat|::Nat,
         upper: |nat|::Nat,
@@ -1298,6 +1271,7 @@ public machine sum_trace(
         );
     }
 }
+
 // Order one has divisor factor + gap. Later steps start at twice
 // that divisor, as in the rational sampler.
 machine first_state(
@@ -1323,6 +1297,7 @@ machine first_state(
             }
     }
 }
+
 public machine audited(
     steps: Steps,
     factor: |nat|::Nat,
@@ -1337,6 +1312,7 @@ public machine audited(
         _ -> (finish(steps, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), first_state(fixed, |nat|::add(factor, gap), lower, upper, discarded, added)))
     }
 }
+
 public machine audit_prefix(
     steps: Steps,
     factor: |nat|::Nat,
@@ -1348,8 +1324,7 @@ public machine audit_prefix(
     added: |nat|::Nat
 )
     requires |equations|::LowerStep(fixed, factor, lower, |nat|::add(factor, gap), discarded), |equations|::UpperStep(fixed, factor, upper, |nat|::add(factor, gap), added), |proof|::Identity::<Products>(actual_products(steps, factor, |nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)), |nat|::add(factor, gap), lower, upper), expected_products(steps, factor, |nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)), |nat|::add(factor, gap), lower, upper))
-    ensures |proof|::Identity::<Nat>(prefix_total(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), |nat|::add(|nat|::mul(audited(steps, factor, gap, fixed, lower, upper, discarded, added).lower_sum, prefix_base(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), audited(steps, factor, gap, fixed, lower, upper, discarded, added).lower_error)), |proof|::Identity::<Nat>(|nat|::mul(audited(steps, factor, gap, fixed, lower, upper, discarded, added).upper_sum, prefix_base(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), |nat|::add(prefix_total(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), audited(steps, factor, gap, fixed, lower, upper, discarded, added).upper_error)), |proof|::Identity::<Nat>(|nat|::mul(audited(steps, factor, gap, fixed, lower, upper, discarded, added).high, prefix_base(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), |nat|::add(prefix_term(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), audited(steps, factor, gap, fixed, lower, upper, discarded, added).above))
-{
+    ensures |proof|::Identity::<Nat>(prefix_total(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), |nat|::add(|nat|::mul(audited(steps, factor, gap, fixed, lower, upper, discarded, added).lower_sum, prefix_base(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), audited(steps, factor, gap, fixed, lower, upper, discarded, added).lower_error)), |proof|::Identity::<Nat>(|nat|::mul(audited(steps, factor, gap, fixed, lower, upper, discarded, added).upper_sum, prefix_base(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), |nat|::add(prefix_total(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(|nat|::mul(fixed, |nat|::add(factor, gap)), |nat|::mul(fixed, factor)), |nat|::mul(fixed, factor)), audited(steps, factor, gap, fixed, lower, upper, discarded, added).upper_error)), |proof|::Identity::<Nat>(|nat|::mul(audited(steps, factor, gap, fixed, lower, upper, discarded, added).high, prefix_base(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::add(factor, gap))), |nat|::add(prefix_term(count(steps), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::mul(fixed, factor)), audited(steps, factor, gap, fixed, lower, upper, discarded, added).above)) {
     sum_trace(
         steps,
         factor,
@@ -1360,6 +1335,7 @@ public machine audit_prefix(
         |nat|::mul(fixed, factor)
     );
 }
+
 public machine lower_surplus(
     state: State,
     depth: |nat|::Nat,
@@ -1389,6 +1365,7 @@ public machine lower_surplus(
             ))
     }
 }
+
 public machine upper_surplus(
     state: State,
     depth: |nat|::Nat,
@@ -1447,8 +1424,7 @@ machine twice_stride(
     factor: |nat|::Nat,
     gap: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(factor, gap), |nat|::add(factor, gap)), |nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(factor, gap), |nat|::add(factor, gap)), |nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap))) {
 }
 
 // This is the same sequence as squared_cauchy_bound. The premises
@@ -1472,8 +1448,7 @@ public machine trace_rounding(
     right_margin: |nat|::Nat
 )
     requires |proof|::Identity::<Products>(actual_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: steps }, factor, |nat|::add(factor, gap), |nat|::add(factor, gap), fixed, fixed), expected_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: steps }, factor, |nat|::add(factor, gap), |nat|::add(factor, gap), fixed, fixed)), |equations|::LowerMargin(audited(steps, factor, gap, fixed, lower, upper, discarded, added).lower_sum, half, center, |nat|::Nat::Succ { prev: left_margin }), |equations|::UpperMargin(|nat|::add(audited(steps, factor, gap, fixed, lower, upper, discarded, added).upper_sum, audited(steps, factor, gap, fixed, lower, upper, discarded, added).high), half, center, |nat|::Nat::Succ { prev: right_margin })
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::mul(half, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit)))), |nat|::add(|nat|::mul(center, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), lower_surplus(audited(steps, factor, gap, fixed, lower, upper, discarded, added), count(steps), more, factor, gap, fixed, unit)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(upper_surplus(audited(steps, factor, gap, fixed, lower, upper, discarded, added), count(steps), more, factor, gap, fixed, unit), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::mul(half, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit)))), |nat|::add(|nat|::mul(center, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), lower_surplus(audited(steps, factor, gap, fixed, lower, upper, discarded, added), count(steps), more, factor, gap, fixed, unit)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(upper_surplus(audited(steps, factor, gap, fixed, lower, upper, discarded, added), count(steps), more, factor, gap, fixed, unit), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit)))))) {
     entries(
         actual_products(
             Steps::Next {
@@ -1531,15 +1506,16 @@ machine positive_sum(
     right: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, left), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(left, right)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(left, right)), |nat|::Nat::Zero) {
     transition left {
         |nat|::Nat::Zero -> impossible(),
         |nat|::Nat::Succ { prev } -> step(prev, right)
     }
+
     machine impossible() {
         _ = |nat|::not_succ_le_zero(|nat|::Nat::Zero);
     }
+
     machine step(
         prev: |nat|::Nat,
         right: |nat|::Nat
@@ -1553,15 +1529,16 @@ machine positive_product(
     right: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, left), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, right), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::mul(left, right)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::mul(left, right)), |nat|::Nat::Zero) {
     transition left {
         |nat|::Nat::Zero -> impossible(),
         |nat|::Nat::Succ { prev } -> step(prev, right)
     }
+
     machine impossible() {
         _ = |nat|::not_succ_le_zero(|nat|::Nat::Zero);
     }
+
     machine step(
         prev: |nat|::Nat,
         right: |nat|::Nat
@@ -1575,8 +1552,7 @@ machine positive_equal(
     other: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(value, other), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, other), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, value), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, value), |nat|::Nat::Zero) {
 }
 
 // Each factorial divisor grows by stride, so only the first one
@@ -1589,15 +1565,16 @@ machine positive_denominator(
 )
     terminates by depth
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(|nat|::add(factor, factor), gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, denominator(depth, factor, gap, stride, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, denominator(depth, factor, gap, stride, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::Nat::Zero) {
     transition depth {
         |nat|::Nat::Zero -> base(),
         |nat|::Nat::Succ { prev } -> advance(prev, factor, gap, stride)
     }
+
     machine base() {
         _ = |nat|::le_one_succ(|nat|::Nat::Zero);
     }
+
     machine advance(
         prev: |nat|::Nat,
         factor: |nat|::Nat,
@@ -1620,8 +1597,7 @@ machine bottom_positive(
     gap: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, square(sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, square(sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |nat|::Nat::Zero) {
     positive_sum(|nat|::add(factor, gap), |nat|::add(factor, gap));
     positive_equal(|nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)), |nat|::add(|nat|::add(factor, gap), |nat|::add(factor, gap)));
     positive_denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap));
@@ -1634,13 +1610,13 @@ machine bottom_positive(
         sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
     );
 }
+
 public machine sample_positive(
     argument: Argument,
     depth: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, partial_sum(argument, depth).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, squared_partial_sum(argument, depth).den), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, partial_sum(argument, depth).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, squared_partial_sum(argument, depth).den), |nat|::Nat::Zero) {
     bottom_positive(depth, argument.factor, argument.gap);
 }
 
@@ -1652,6 +1628,7 @@ machine sample_depth(
         _ -> (|nat|::add(triple(precision), triple(precision)))
     }
 }
+
 public machine exponential_sample(
     argument: Argument,
     precision: |nat|::Nat
@@ -1670,14 +1647,15 @@ machine squared_fraction(
         den: square(bottom)
     }
 }
+
 machine six_times(
     value: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(value, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), sample_depth(value))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(value, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), sample_depth(value)) {
     |nat|::mul_comm(value, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }));
     |nat|::add_zero_right(value);
 }
+
 machine scale_growth(
     product: |nat|::Nat,
     precision: |nat|::Nat,
@@ -1685,11 +1663,11 @@ machine scale_growth(
     reserve: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(sample_depth(product), |nat|::add(|nat|::add(|nat|::mul(sample_depth(precision), growth), growth), reserve))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(product, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::add(|nat|::mul(|nat|::mul(precision, growth), sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::add(growth, reserve)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(product, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::add(|nat|::mul(|nat|::mul(precision, growth), sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::add(growth, reserve))) {
     six_times(product);
     six_times(|nat|::mul(precision, growth));
 }
+
 machine square_distance(
     first_top: |nat|::Nat,
     first_bottom: |nat|::Nat,
@@ -1700,8 +1678,7 @@ machine square_distance(
     reserve: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(square(|nat|::mul(last_top, first_bottom)), |nat|::add(square(|nat|::mul(first_top, last_bottom)), growth)), |proof|::Identity::<|nat|::Nat>(sample_depth(square(|nat|::mul(first_bottom, last_bottom))), |nat|::add(|nat|::add(|nat|::mul(sample_depth(precision), growth), growth), reserve))
-    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(squared_fraction(first_top, first_bottom), squared_fraction(last_top, last_bottom), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(squared_fraction(first_top, first_bottom), squared_fraction(last_top, last_bottom), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero) {
     |nat|::add_zero_right(|nat|::mul(square(first_top), square(last_bottom)));
     scale_growth(square(|nat|::mul(first_bottom, last_bottom)), precision, growth, reserve);
     |rational_bounds|::growth_bound(
@@ -1713,13 +1690,13 @@ machine square_distance(
         |nat|::add(growth, reserve)
     );
 }
+
 machine extension_bound(
     argument: Argument,
     precision: |nat|::Nat,
     more: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(exponential_sample(argument, precision), squared_partial_sum(argument, |nat|::add(sample_depth(precision), more)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(exponential_sample(argument, precision), squared_partial_sum(argument, |nat|::add(sample_depth(precision), more)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero) {
     let depth: |nat|::Nat = sample_depth(precision);
     let factor: |nat|::Nat = argument.factor;
     let gap: |nat|::Nat = argument.gap;
@@ -1744,8 +1721,7 @@ public machine exponential_regular(
     second: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(exponential_sample(argument, first), exponential_sample(argument, second), |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(exponential_sample(argument, first), exponential_sample(argument, second), |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero) {
     let depth: |nat|::Nat = |nat|::add(sample_depth(first), sample_depth(second));
     extension_bound(argument, first, sample_depth(second));
     extension_bound(argument, second, sample_depth(first));
@@ -1774,8 +1750,7 @@ public machine packed_positive(
     precision: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |cauchy|::sample(exponential_samples(argument), precision).den), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |cauchy|::sample(exponential_samples(argument), precision).den), |nat|::Nat::Zero) {
     sample_positive(argument, sample_depth(precision));
 }
 
@@ -1785,8 +1760,7 @@ public machine packed_regular(
     second: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|cauchy|::sample(exponential_samples(argument), first), |cauchy|::sample(exponential_samples(argument), second), |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|cauchy|::sample(exponential_samples(argument), first), |cauchy|::sample(exponential_samples(argument), second), |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero) {
     exponential_regular(argument, first, second);
 }
 
@@ -1806,6 +1780,5 @@ public machine prepend(
     upper_sum: |nat|::Nat
 )
     requires |equations|::LowerStep(state.low, factor, lower, divisor, discarded), |equations|::UpperStep(state.high, factor, upper, divisor, added), |equations|::Accumulated(state.lower_sum, lower, lower_sum), |equations|::Accumulated(state.upper_sum, upper, upper_sum), |proof|::Identity::<Products>(actual_products(rest, factor, |nat|::add(divisor, stride), stride, lower, upper), expected_products(rest, factor, |nat|::add(divisor, stride), stride, lower, upper))
-    ensures |proof|::Identity::<Products>(actual_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: rest }, factor, divisor, stride, state.low, state.high), expected_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: rest }, factor, divisor, stride, state.low, state.high)), |proof|::Identity::<|nat|::Nat>(advance(state, factor, divisor, lower, upper, discarded, added).lower_sum, lower_sum), |proof|::Identity::<|nat|::Nat>(advance(state, factor, divisor, lower, upper, discarded, added).upper_sum, upper_sum)
-{
+    ensures |proof|::Identity::<Products>(actual_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: rest }, factor, divisor, stride, state.low, state.high), expected_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: rest }, factor, divisor, stride, state.low, state.high)), |proof|::Identity::<|nat|::Nat>(advance(state, factor, divisor, lower, upper, discarded, added).lower_sum, lower_sum), |proof|::Identity::<|nat|::Nat>(advance(state, factor, divisor, lower, upper, discarded, added).upper_sum, upper_sum) {
 }

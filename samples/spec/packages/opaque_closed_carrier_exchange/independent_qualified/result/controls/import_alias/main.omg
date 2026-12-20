@@ -1,25 +1,48 @@
 // Expected exit: 0
 // Routed opaque input membership survives transport and an independent installed call, preserving libc host numbers 66051 and 513 and replacement 1027 while retaining the disjoint sibling.
 use {renamed}/main.omg as renamed;
-public data AddressBox { value: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified; }
-public data AddressPair { first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified; second: |renamed|::InternetAddress; }
+public data AddressBox {
+    value: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified;
+}
+public data AddressPair {
+    first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified;
+    second: |renamed|::InternetAddress;
+}
 
-machine consume(first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified, second: |renamed|::InternetAddress) -> bool reaches |renamed|::AddressParts, |renamed|::AddressBridge {
+machine consume(
+    first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified,
+    second: |renamed|::InternetAddress
+) -> bool
+    reaches |renamed|::AddressParts, |renamed|::AddressBridge {
     mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = |renamed|::AddressBridge::classified_host(pair.first);
     pair.first = |renamed|::classify(|renamed|::AddressBridge::make(10, 1027));
-    let sibling_host: u32 = |renamed|::AddressBridge::host(pair.second);
-    let replacement_host: u32 = |renamed|::AddressBridge::host(pair.first as - |renamed|::InternetAddress::Classified);
+    let sibling_host: u32 = |renamed|::AddressBridge::host (pair.second);
+    let replacement_host: u32 = |renamed|::AddressBridge::host (pair.first as - |renamed|::InternetAddress::Classified);
     old_host == 66051 && sibling_host == 513 && replacement_host == 1027
 }
-machine observe() -> bool reaches |renamed|::AddressParts, |renamed|::AddressBridge {
- let first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified = |renamed|::AddressBridge::classified_make(10, 66051);
- let moved: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified = first;
- consume(moved, |renamed|::AddressBridge::make(44048, 513))
+
+machine observe(
+) -> bool
+    reaches |renamed|::AddressParts, |renamed|::AddressBridge {
+    let first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified = |renamed|::AddressBridge::classified_make(10, 66051);
+    let moved: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified = first;
+    consume(moved, |renamed|::AddressBridge::make(44048, 513))
 }
 
-machine main() reaches |renamed|::AddressParts, |renamed|::AddressBridge crashes? Trap {
- transition observe() { true -> done(), _ -> failed() }
- machine done() {}
- machine failed() crashes Trap { crash Trap; }
+machine main()
+    reaches |renamed|::AddressParts, |renamed|::AddressBridge
+    crashes? Trap {
+    transition observe() {
+        true -> done(),
+        _ -> failed()
+    }
+
+    machine done() {
+    }
+
+    machine failed()
+        crashes Trap {
+        crash Trap;
+    }
 }

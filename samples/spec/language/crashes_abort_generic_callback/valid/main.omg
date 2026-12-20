@@ -2,8 +2,7 @@
 // Fact: A generic const Callback declaring crashes? Abort narrows to Abort-free for safe callbacks and propagates Abort for aborting callbacks.
 machine halt(
 ) -> u32
-    crashes Abort
-{
+    crashes Abort {
     crash Abort;
 }
 
@@ -12,8 +11,7 @@ data StepCallback = machine(ready: bool) -> u32 reaches none crashes? Abort;
 machine apply<const Callback: StepCallback>(
     ready: bool
 ) -> u32
-    crashes? Abort
-{
+    crashes? Abort {
     Callback(ready)
 }
 
@@ -24,10 +22,12 @@ machine safe_step(
         true -> pass(),
         false -> fallback()
     }
+
     machine pass(
     ) -> u32 {
         42
     }
+
     machine fallback(
     ) -> u32 {
         0
@@ -37,12 +37,12 @@ machine safe_step(
 machine aborting_step(
     ready: bool
 ) -> u32
-    crashes? Abort
-{
+    crashes? Abort {
     transition ready {
         true -> pass(),
         false -> halt()
     }
+
     machine pass(
     ) -> u32 {
         42
@@ -56,19 +56,19 @@ machine run_safe(
 
 machine main()
     crashes? Abort
-    crashes? Trap
-{
+    crashes? Trap {
     let safe_answer: u32 = run_safe();
     let guarded_answer: u32 = apply::<aborting_step>(true);
     transition safe_answer == 42 && guarded_answer == 42 {
         true -> done(),
         false -> bad()
     }
+
     machine done() {
     }
+
     machine bad()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }

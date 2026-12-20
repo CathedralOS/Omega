@@ -3,19 +3,53 @@
 use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 
-data Payload [copy] { first: u8; second: u64; last: u16; }
+data Payload [copy] {
+    first: u8;
+    second: u64;
+    last: u16;
+}
 Spread satisfies |layout|::Layout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
-        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 32 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 40, size_is_dynamic: false, align: 8 }
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 16 }
+        };
+        entries[2] = |layout|::FieldEntry {
+            key: schema.fields[2].key,
+            representation: |layout|::FieldPlan::At { offset: 32 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 3,
+            size_fixed: 40,
+            size_is_dynamic: false,
+            align: 8
+        }
     }
 }
-data Record [copy] { first: u8; child: Payload; last: u16; }
-machine explicit(value: |c_layout|::CLayout<Record>) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> { value }
-machine make() -> |c_layout|::CLayout<Record> {
+data Record [copy] {
+    first: u8;
+    child: Payload;
+    last: u16;
+}
+
+machine explicit(
+    value: |c_layout|::CLayout<Record>
+) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> {
+    value
+}
+
+machine make(
+) -> |c_layout|::CLayout<Record> {
     mutable record: |c_layout|::CLayout<Record>;
     record.first = 17u8;
     record.child.first = 23u8;
@@ -24,19 +58,44 @@ machine make() -> |c_layout|::CLayout<Record> {
     record.last = 11u16;
     record
 }
+
 boundary trait RecordDelivery {
-    machine value() -> |c_layout|::CLayout<Record> reaches none;
-    machine marker() -> u64 reaches none;
+    machine value(
+    ) -> |c_layout|::CLayout<Record>
+        reaches none;
+
+    machine marker(
+    ) -> u64
+        reaches none;
 }
 FirstDelivery satisfies RecordDelivery {
-    machine value() -> |c_layout|::CLayout<Record> { make() }
-    machine marker() -> u64 { 17u64 }
+    machine value(
+    ) -> |c_layout|::CLayout<Record> {
+        make()
+    }
+
+    machine marker(
+    ) -> u64 {
+        17u64
+    }
 }
 SecondDelivery satisfies RecordDelivery {
-    machine value() -> |c_layout|::CLayout<Record> { explicit(make()) }
-    machine marker() -> u64 { 29u64 }
+    machine value(
+    ) -> |c_layout|::CLayout<Record> {
+        explicit(make())
+    }
+
+    machine marker(
+    ) -> u64 {
+        29u64
+    }
 }
-machine verify(expected_marker: u64) reaches RecordDelivery crashes? Trap {
+
+machine verify(
+    expected_marker: u64
+)
+    reaches RecordDelivery
+    crashes? Trap {
     let value: |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> = explicit(RecordDelivery::value());
     // The independent backing initializes every word, including all padding.
     mutable words: [u64; 7];
@@ -49,12 +108,30 @@ machine verify(expected_marker: u64) reaches RecordDelivery crashes? Trap {
     words[6] = 11u64;
     let mapped: @|c_layout|::CLayout<Record> = @words as @|c_layout|::CLayout<Record>;
     let marker: u64 = RecordDelivery::marker();
-    transition marker == expected_marker && value.first == 17u8 && value.child.first == 23u8 && value.child.second == 42u64 && value.child.last == 9u16 && value.last == 11u16 && mapped.first == 17u8 && mapped.child.first == 23u8 && mapped.child.second == 42u64 && mapped.child.last == 9u16 && mapped.last == 11u16 && size_of::<|c_layout|::CLayout<Record>>() == 56u64 && align_of::<|c_layout|::CLayout<Record>>() == 8u64 {
+    transition marker == expected_marker && value.first == 17u8 && value.child.first == 23u8 && value.child.second == 42u64 && value.child.last == 9u16
+            && value.last == 11u16 && mapped.first == 17u8 && mapped.child.first == 23u8 && mapped.child.second == 42u64 && mapped.child.last == 9u16
+            && mapped.last == 11u16 && size_of::<|c_layout|::CLayout<Record>>() == 56u64 && align_of::<|c_layout|::CLayout<Record>>() == 8u64 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
-machine main_first() reaches RecordDelivery crashes? Trap { verify(17u64); }
-machine main_second() reaches RecordDelivery crashes? Trap { verify(29u64); }
+
+machine main_first()
+    reaches RecordDelivery
+    crashes? Trap {
+    verify(17u64);
+}
+
+machine main_second()
+    reaches RecordDelivery
+    crashes? Trap {
+    verify(29u64);
+}

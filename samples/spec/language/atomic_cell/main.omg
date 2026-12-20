@@ -8,7 +8,9 @@ data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine exercise(main: @mutable Main) {
+machine exercise(
+    main: @mutable Main
+) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.counter.store(10, NoOrdering);
     let prior: u32 = main.counter.fetch_add(5, NoOrdering);
@@ -16,22 +18,38 @@ machine exercise(main: @mutable Main) {
         true -> second(main),
         _ -> fail(main)
     }
-    machine second(main: @mutable Main) {
-        let outcome: |layout|::AtomicCompareExchangeOutcome<u32> =
-            main.counter.compare_exchange(15, 99, ReceivePublish, Receive);
+
+    machine second(
+        main: @mutable Main
+    ) {
+        let outcome: |layout|::AtomicCompareExchangeOutcome<u32> = main.counter
+            .compare_exchange(15, 99, ReceivePublish, Receive);
         transition outcome {
             |layout|::AtomicCompareExchangeOutcome::Exchanged -> verify(main),
             |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> fail(main)
         }
     }
-    machine verify(main: @mutable Main) {
+
+    machine verify(
+        main: @mutable Main
+    ) {
         transition main.counter.load(Receive) == 99 {
             true -> pass(main),
             _ -> fail(main)
         }
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
+
+    machine pass(
+        main: @mutable Main
+    ) {
+        main.hits = (1i32) as + |numeric_policy|::Wrapping;
+    }
+
+    machine fail(
+        main: @mutable Main
+    ) {
+        main.hits = (-1i32) as + |numeric_policy|::Wrapping;
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

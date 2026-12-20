@@ -6,11 +6,14 @@ data Cell {
     value: u64;
 }
 
-machine write_cell(cell: @mutable Cell) {
+machine write_cell(
+    cell: @mutable Cell
+) {
     cell.value = 100u64;
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable cell: Cell = Cell { value: 0u64 };
     let held: @mutable Cell = @mutable cell;
     write_cell(@mutable cell);
@@ -21,10 +24,16 @@ machine main() crashes? Trap {
         true -> done(val),
         _ -> bad()
     }
-    machine done(v: u64) requires v >= 100u64 && v <= 100u64 {
+
+    machine done(
+        v: u64
+    )
+        requires v >= 100u64 && v <= 100u64 {
         let diff: u64 = v - 100u64;
     }
-    machine bad() crashes Trap {
+
+    machine bad()
+        crashes Trap {
         crash Trap;
     }
 }

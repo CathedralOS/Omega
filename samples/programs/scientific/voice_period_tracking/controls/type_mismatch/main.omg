@@ -1,7 +1,12 @@
 // Complete negative control: a Boolean is not an i32. This control has its own
 // freestanding build declaration; no provider is involved.
-data Main { period: i32; }
-machine main(main: @mutable Main) {
+data Main {
+    period: i32;
+}
+
+machine main(
+    main: @mutable Main
+) {
     main.period = true;
 }
 

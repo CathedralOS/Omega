@@ -1,34 +1,73 @@
 // Expected exit: 0.
 // Comparing a register with itself establishes the zero flag without changing its value; both label edges preserve the original register.
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes? Trap;
+    machine require_tag(
+        tag: u64
+    )
+        reaches none
+        crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes? Trap {
-        transition tag == 17u64 { true -> done(), false -> wrong() }
-        machine done() {}
-        machine wrong() crashes Trap { crash Trap; }
+    machine require_tag(
+        tag: u64
+    )
+        crashes? Trap {
+        transition tag == 17u64 {
+            true -> done(),
+            false -> wrong()
+        }
+
+        machine done() {
+        }
+
+        machine wrong()
+            crashes Trap {
+            crash Trap;
+        }
     }
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes? Trap {
-        transition tag == 29u64 { true -> done(), false -> wrong() }
-        machine done() {}
-        machine wrong() crashes Trap { crash Trap; }
+    machine require_tag(
+        tag: u64
+    )
+        crashes? Trap {
+        transition tag == 29u64 {
+            true -> done(),
+            false -> wrong()
+        }
+
+        machine done() {
+        }
+
+        machine wrong()
+            crashes Trap {
+            crash Trap;
+        }
     }
 }
 
 boundary trait SelectedCompare {
-    machine compare(seed: u32) -> u32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37;
+    machine compare(
+        seed: u32
+    ) -> u32
+        reaches SelectedBodyCheck
+        invokes SelectedBodyCheck
+        crashes? Trap
+        requires seed == 37
+        ensures result == 37;
 }
 
 X86Compare satisfies SelectedCompare {
-    machine compare(seed: u32) -> u32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
-    {
+    machine compare(
+        seed: u32
+    ) -> u32
+        reaches SelectedBodyCheck
+        invokes SelectedBodyCheck
+        crashes? Trap
+        requires seed == 37
+        ensures result == 37 {
         SelectedBodyCheck::require_tag(17u64);
         let output: u32 = x86_compare(seed);
         output
@@ -36,67 +75,69 @@ X86Compare satisfies SelectedCompare {
 }
 
 ArmCompare satisfies SelectedCompare {
-    machine compare(seed: u32) -> u32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
-    {
+    machine compare(
+        seed: u32
+    ) -> u32
+        reaches SelectedBodyCheck
+        invokes SelectedBodyCheck
+        crashes? Trap
+        requires seed == 37
+        ensures result == 37 {
         SelectedBodyCheck::require_tag(29u64);
         let output: u32 = arm_compare(seed);
         output
     }
 }
 
-
-machine finished() {}
-machine failed() crashes? Trap { crash Trap; }
-machine main() crashes? Trap {
-    let value: u32 = SelectedCompare::compare(37);
-    transition value == 37 { true -> finished(), false -> failed() }
+machine finished() {
 }
-machine x86_entry() crashes? Trap {
+
+machine failed()
+    crashes? Trap {
+    crash Trap;
+}
+
+machine main()
+    crashes? Trap {
+    let value: u32 = SelectedCompare::compare(37);
+    transition value == 37 {
+        true -> finished(),
+        false -> failed()
+    }
+}
+
+machine x86_entry()
+    crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes? Trap {
+
+machine arm_entry()
+    crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }
 
-asm machine x86_compare(seed: u32) -> u32
+asm machine x86_compare(
+    seed: u32
+) -> u32
     requires seed == 37
-    ensures result == 37
-{
+    ensures result == 37 {
     mov eax, seed;
     cmp eax, eax;
     jz equal;
     transition -> different;
-    asm machine different requires false {
-        mov eax, 1;
-        jmp done;
-    }
-    asm machine equal requires eax == 0 {
-        transition -> done;
-    }
-    asm machine done requires eax == 37 ensures eax == 37 {
-        ret;
-    }
+    asm machine different requires false { mov eax, 1; jmp done; } asm machine equal requires eax == 0 { transition -> done; } asm machine done requires eax == 37 ensures eax == 37 { ret; }
 }
 
-asm machine arm_compare(seed: u32) -> u32
+asm machine arm_compare(
+    seed: u32
+) -> u32
     requires seed == 37
-    ensures result == 37
-{
+    ensures result == 37 {
     mov w0, seed;
     cmp w0, w0;
     b.eq equal;
     transition -> different;
-    asm machine different requires false {
-        mov w0, 1;
-        b done;
-    }
-    asm machine equal requires w0 == 0 {
-        transition -> done;
-    }
-    asm machine done requires w0 == 37 ensures w0 == 37 {
-        ret;
-    }
+    asm machine different requires false { mov w0, 1; b done; } asm machine equal requires w0 == 0 { transition -> done; } asm machine done requires w0 == 37 ensures w0 == 37 { ret; }
 }

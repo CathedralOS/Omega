@@ -1,24 +1,48 @@
 // Complete target-neutral reproducer of record + byte-buffer case successors.
 // Expected main result: 42; selected edge retains both storage homes.
 use {omega}/language/core/numeric/numeric_policy.omg;
-public data Sequence { bases: [u64 in |numeric_policy|::Wrapping; 12]; length: u64 in |numeric_policy|::Wrapping; }
-public data Variant { first: Sequence; second: Sequence; position: u64 in |numeric_policy|::Wrapping; }
-public data Ledger { variants: [Variant; 32]; count: u64 in |numeric_policy|::Wrapping; }
-data Application { first: Sequence; second: Sequence; ledger: Ledger; }
+public data Sequence {
+    bases: [u64 in |numeric_policy|::Wrapping; 12];
+    length: u64 in |numeric_policy|::Wrapping;
+}
+public data Variant {
+    first: Sequence;
+    second: Sequence;
+    position: u64 in |numeric_policy|::Wrapping;
+}
+public data Ledger {
+    variants: [Variant; 32];
+    count: u64 in |numeric_policy|::Wrapping;
+}
+data Application {
+    first: Sequence;
+    second: Sequence;
+    ledger: Ledger;
+}
 data ReadOutcome {
     case Invalid;
     case Complete(count: u64);
     case End(count: u64);
     case Full(count: u64);
 }
-machine receive(line: @mutable [u8; 64]) -> ReadOutcome {
+
+machine receive(
+    line: @mutable [u8; 64]
+) -> ReadOutcome {
     line[0] = 37;
     ReadOutcome::Complete { count: 5 }
 }
-machine main() -> u64 in |numeric_policy|::Wrapping {
+
+machine main(
+) -> u64 in |numeric_policy|::Wrapping {
     mutable application: Application;
-    transition { _ -> read(@mutable application) }
-    machine read(application: @mutable Application) -> u64 in |numeric_policy|::Wrapping {
+    transition {
+        _ -> read(@mutable application)
+    }
+
+    machine read(
+        application: @mutable Application
+    ) -> u64 in |numeric_policy|::Wrapping {
         mutable line: [u8; 64];
         let result: ReadOutcome = receive(@mutable line);
         transition result {
@@ -28,7 +52,12 @@ machine main() -> u64 in |numeric_policy|::Wrapping {
             ReadOutcome::Invalid -> (0 as + |numeric_policy|::Wrapping)
         }
     }
-    machine observe(application: @mutable Application, line: @[u8; 64], count: u64) -> u64 in |numeric_policy|::Wrapping {
+
+    machine observe(
+        application: @mutable Application,
+        line: @[u8; 64],
+        count: u64
+    ) -> u64 in |numeric_policy|::Wrapping {
         application.ledger.count = count as u64 + |numeric_policy|::Wrapping;
         ((line[0] as u64 + |numeric_policy|::Wrapping) + application.ledger.count)
     }

@@ -20,8 +20,7 @@ public machine enclosure_law(
     depth: |nat|::Nat
 )
     requires |tail_proof|::Split(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap)), |tail_proof|::Scale(|projection|::from_u128(divisor), |projection|::from_u128(bounds.denominator)), |tail_proof|::Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(bounds.denominator), |projection|::from_u128(bounds.lower)), |tail_proof|::Width(|projection|::from_u128(factor), |projection|::from_u128(bounds.lower), |projection|::from_u128(bounds.upper))
-    ensures |proof|::Identity::<|nat|::Nat>(|tail_proof|::scaled_upper(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.upper), depth), |tail_proof|::extended_with_slack(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.lower), depth))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|tail_proof|::scaled_upper(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.upper), depth), |tail_proof|::extended_with_slack(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.lower), depth)) {
     let numerator: |nat|::Nat = |projection|::from_u128(factor);
     let base: |nat|::Nat = |projection|::from_u128(divisor);
     let difference: |nat|::Nat = |projection|::from_u128(gap);
@@ -50,8 +49,7 @@ machine discharge(
     gap: u128
 )
     requires |tail_proof|::Split(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap)), |tail_proof|::Scale(|projection|::from_u128(divisor), |projection|::from_u128(bounds.denominator)), |tail_proof|::Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(bounds.denominator), |projection|::from_u128(bounds.lower)), |tail_proof|::Width(|projection|::from_u128(factor), |projection|::from_u128(bounds.lower), |projection|::from_u128(bounds.upper))
-    ensures |proof|::Identity::<|nat|::Nat>(|tail_proof|::scaled_upper(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.upper), |nat|::Nat::Zero), |tail_proof|::extended_with_slack(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.lower), |nat|::Nat::Zero))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|tail_proof|::scaled_upper(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.upper), |nat|::Nat::Zero), |tail_proof|::extended_with_slack(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.lower), |nat|::Nat::Zero)) {
     enclosure_law(bounds, factor, divisor, gap, |nat|::Nat::Zero);
 }
 
@@ -62,8 +60,7 @@ public machine enclose(
     divisor: u32
 ) -> Enclosure
     requires factor <= divisor, divisor > 0
-    ensures result.denominator > 0, |tail_proof|::Scale(embed(divisor) as |nat|::Nat, |projection|::from_u128(result.denominator)), |tail_proof|::Quadratic(embed(divisor) as |nat|::Nat, embed(factor) as |nat|::Nat, |projection|::from_u128(result.denominator), |projection|::from_u128(result.lower)), |tail_proof|::Width(embed(factor) as |nat|::Nat, |projection|::from_u128(result.lower), |projection|::from_u128(result.upper))
-{
+    ensures result.denominator > 0, |tail_proof|::Scale(embed(divisor) as |nat|::Nat, |projection|::from_u128(result.denominator)), |tail_proof|::Quadratic(embed(divisor) as |nat|::Nat, embed(factor) as |nat|::Nat, |projection|::from_u128(result.denominator), |projection|::from_u128(result.lower)), |tail_proof|::Width(embed(factor) as |nat|::Nat, |projection|::from_u128(result.lower), |projection|::from_u128(result.upper)) {
     transition {
         _ -> wide(factor as u128, divisor as u128)
     }
@@ -75,8 +72,7 @@ machine wide(
     divisor: u128
 ) -> Enclosure
     requires factor <= 4294967295, factor <= divisor, divisor > 0, divisor <= 4294967295
-    ensures result.denominator > 0, |tail_proof|::Scale(|projection|::from_u128(divisor), |projection|::from_u128(result.denominator)), |tail_proof|::Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(result.denominator), |projection|::from_u128(result.lower)), |tail_proof|::Width(|projection|::from_u128(factor), |projection|::from_u128(result.lower), |projection|::from_u128(result.upper))
-{
+    ensures result.denominator > 0, |tail_proof|::Scale(|projection|::from_u128(divisor), |projection|::from_u128(result.denominator)), |tail_proof|::Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(result.denominator), |projection|::from_u128(result.lower)), |tail_proof|::Width(|projection|::from_u128(factor), |projection|::from_u128(result.lower), |projection|::from_u128(result.upper)) {
     let numerator: u128 = factor;
     let base: u128 = divisor;
     let square: u128 = numerator * numerator;

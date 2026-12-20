@@ -6,10 +6,14 @@ use {omega}/language/core/wire/compact_binary.omg;
 use {omega}/language/core/wire/wire.omg;
 
 data Blob<'view> {
-    #0 bytes: @'view [u8];
+    # 0 bytes: @'view [u8];
 }
 
-machine choose<'storage>(chosen: @'storage mutable u64, other: @'storage mutable u64, pick_chosen: bool) -> @'storage mutable u64 {
+machine choose<'storage>(
+    chosen: @'storage mutable u64,
+    other: @'storage mutable u64,
+    pick_chosen: bool
+) -> @'storage mutable u64 {
     transition pick_chosen {
         true -> chosen,
         _ -> other
@@ -17,17 +21,28 @@ machine choose<'storage>(chosen: @'storage mutable u64, other: @'storage mutable
 }
 
 // Field zero follows the format discriminator. The library writes its length and payload.
-machine encode_blob(blob: @Blob, buffer: @mutable [u8; 16], written: @mutable u64) {
+machine encode_blob(
+    blob: @Blob,
+    buffer: @mutable [u8; 16],
+    written: @mutable u64
+) {
     buffer[0] = 0;
     buffer[1] = 0;
     transition |compact_binary|::write_blob(@mutable buffer[..], 2u64, blob.bytes, 16u64) {
         |wire|::EncodeResult::Encoded { next } -> finish(written, next),
         _ -> finish(written, 0u64)
     }
-    machine finish(written: @mutable u64, next: u64) { $written = next; }
+
+    machine finish(
+        written: @mutable u64,
+        next: u64
+    ) {
+        $written = next;
+    }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable chosen: u64 = 0;
     mutable other: u64 = 1;
     let items: [u8; 4] = [4, 7, 8, 9];
@@ -36,11 +51,16 @@ machine main() crashes? Trap {
     let sample: Blob = Blob { bytes: @source[0..2] };
     encode_blob(@sample, @mutable buffer, choose(@mutable chosen, @mutable other, false));
     let observed: u8 = items[other];
-    transition chosen == 5 && observed == 7 && buffer[0] == 0 && buffer[1] == 0
-        && buffer[2] == 2 && buffer[3] == 72 && buffer[4] == 105 {
+    transition chosen == 5 && observed == 7 && buffer[0] == 0 && buffer[1] == 0 && buffer[2] == 2 && buffer[3] == 72 && buffer[4] == 105 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

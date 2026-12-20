@@ -1,5 +1,10 @@
 // Expected rejection: returning an input borrow at an unrelated caller-chosen lifetime 'name must be refused.
-machine leak<'name>(text: @[u8]) -> @'name [u8] { text }
+machine leak<'name>(
+    text: @[u8]
+) -> @'name [u8] {
+    text
+}
+
 machine main() {
     let s: @[u8] = "hi";
     _ = leak(s);

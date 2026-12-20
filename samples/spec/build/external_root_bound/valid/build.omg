@@ -1,5 +1,8 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "external_root_bound_valid" };
     Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, windows_x86_64);
     Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, windows_arm64);

@@ -2,20 +2,22 @@
 // Invalid: saved is 71u64 exceeding 70u64 bound, so subtracting from 70u64 underflows. Place: local.
 // Expected diagnostic: may overflow `u64`
 
-machine clobber(seed: u64) -> u64
+machine clobber(
+    seed: u64
+) -> u64
     requires seed == 1u64
-    ensures result == 0u64
-{
+    ensures result == 0u64 {
     let a: u64 = seed + 10u64;
     let b: u64 = a * 2u64;
     let c: u64 = b - 22u64;
     c
 }
 
-machine step_one(x: u64) -> u64
+machine step_one(
+    x: u64
+) -> u64
     requires x == 10u64
-    ensures result == 15u64
-{
+    ensures result == 15u64 {
     let s1: u64 = 2u64;
     let s2: u64 = 3u64;
     let s3: u64 = 4u64;
@@ -25,10 +27,11 @@ machine step_one(x: u64) -> u64
     sum
 }
 
-machine step_two(y: u64) -> u64
+machine step_two(
+    y: u64
+) -> u64
     requires y == 15u64
-    ensures result == 15u64
-{
+    ensures result == 15u64 {
     let t1: u64 = 1u64;
     let t2: u64 = 2u64;
     let t3: u64 = 5u64;
@@ -38,7 +41,8 @@ machine step_two(y: u64) -> u64
     sum
 }
 
-machine run() -> i32 {
+machine run(
+) -> i32 {
     let saved: u64 = 71u64;
     let r1: u64 = step_one(10u64);
     let r2: u64 = step_two(r1);
@@ -48,13 +52,23 @@ machine run() -> i32 {
     diff as i32
 }
 
-machine probe() -> i32 { run() }
+machine probe(
+) -> i32 {
+    run()
+}
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

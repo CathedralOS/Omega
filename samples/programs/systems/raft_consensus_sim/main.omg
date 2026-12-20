@@ -8,8 +8,7 @@ use {system}/console/console.omg;
 machine converged(
     node: @|raft|::Node
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |raft|::check(node.term == 4 && node.last == 3 && node.committed == 3);
     |raft|::check(node.log[1].term == 1 && node.log[1].command == 10);
     |raft|::check(node.log[2].term == 2 && node.log[2].command == 20);
@@ -19,8 +18,7 @@ machine converged(
 machine main()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cluster: |raft|::Cluster;
     |safety|::step(@mutable cluster, 0, true, 5);
     // A repeated RequestVote is idempotent. A different equally fresh candidate loses.

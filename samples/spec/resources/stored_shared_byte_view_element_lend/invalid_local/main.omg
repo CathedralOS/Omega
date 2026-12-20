@@ -2,13 +2,15 @@
 // lent to a callee, so the callee reads byte 11 from the first window and byte 29 from the second.
 // Place: local.
 // Expected exit: 0
-machine read(bytes: @[u8]) -> u8
-requires bytes.length == 1
-{
+machine read(
+    bytes: @[u8]
+) -> u8
+    requires bytes.length == 1 {
     bytes[0]
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let packet: [u8; 4] = [11, 23, 29, 31];
     let windows: [@[u8]; 2] = [@packet[0..2], @packet[2..3]];
     let first: @[u8] = windows[0];
@@ -19,6 +21,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

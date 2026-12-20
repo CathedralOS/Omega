@@ -6,26 +6,36 @@ data Pair {
     right: u64;
 }
 
-machine touch_left(left: @mutable u64) {
+machine touch_left(
+    left: @mutable u64
+) {
     $left = 999u64;
 }
 
-machine verify(pair: @mutable Pair) -> u64
-requires pair.right <= 75u64
-ensures result <= 75u64
-{
+machine verify(
+    pair: @mutable Pair
+) -> u64
+    requires pair.right <= 75u64
+    ensures result <= 75u64 {
     touch_left(@mutable pair.left);
     let diff: u64 = 75u64 - pair.right;
     diff
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable pair: Pair = Pair { left: 10u64, right: 25u64 };
     let diff: u64 = verify(@mutable pair);
     transition diff == 50u64 && pair.left == 999u64 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

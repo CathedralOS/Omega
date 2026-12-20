@@ -1,15 +1,20 @@
 // A match on one evaluation of a copyable flag returns the exclusive loan of the selected case payload's descriptor, writes 41 through that loan, and leaves the unselected descriptor unchanged.
 // Expected exit: 0
-data Slot { case Absent; case Present(value: [i64; 2]); }
+data Slot {
+    case Absent;
+    case Present(value: [i64; 2]);
+}
 
-machine choose(counter: @mutable u64) -> bool
-requires $counter == 0
-{
+machine choose(
+    counter: @mutable u64
+) -> bool
+    requires $counter == 0 {
     $counter = 1;
     true
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable chosen: Slot = Slot::Present { value: [17, 0] };
     mutable other: Slot = Slot::Present { value: [0, 0] };
     mutable visits: u64 = 0;
@@ -23,6 +28,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> wrong()
     }
-    machine done() {}
-    machine wrong() crashes? Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes? Trap {
+        crash Trap;
+    }
 }

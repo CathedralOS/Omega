@@ -15,26 +15,44 @@ data Simulation {
     current_position: i32 in |numeric_policy|::Wrapping;
 }
 
-public machine main() terminates? reaches |streams|::StandardOutput {
+public machine main()
+    terminates?
+    reaches |streams|::StandardOutput {
     let frames: [i32; 6] = [4, 16, 27, 120, 3, 10];
     mutable simulation: Simulation;
     |console|::Console::write_line("frame_ms used_ms ticks left_ms position");
     replay(@frames, @mutable simulation);
 }
 
-machine replay(frames: @[i32; 6], simulation: @mutable Simulation) terminates? reaches |streams|::StandardOutput {
-    transition { _ -> next_frame(frames, simulation, 0) }
+machine replay(
+    frames: @[i32; 6],
+    simulation: @mutable Simulation
+)
+    terminates?
+    reaches |streams|::StandardOutput {
+    transition {
+        _ -> next_frame(frames, simulation, 0)
+    }
 
-    machine next_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64) terminates? {
+    machine next_frame(
+        frames: @[i32; 6],
+        simulation: @mutable Simulation,
+        frame: u64
+    )
+        terminates? {
         transition frame < 6 {
             true -> show_frame(frames, simulation, frame),
             _ -> done()
         }
     }
 
-    machine show_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64)
-    terminates?
-    requires frame < 6 {
+    machine show_frame(
+        frames: @[i32; 6],
+        simulation: @mutable Simulation,
+        frame: u64
+    )
+        terminates?
+        requires frame < 6 {
         let elapsed_ms: i32 = frames[frame];
         let used_ms: i32 = match elapsed_ms > MAX_FRAME_MS {
             true -> MAX_FRAME_MS,
@@ -43,39 +61,61 @@ machine replay(frames: @[i32; 6], simulation: @mutable Simulation) terminates? r
         simulation.accumulator_ms = simulation.accumulator_ms + (used_ms as + |numeric_policy|::Wrapping);
         let ticks: i32 in |numeric_policy|::Wrapping = consume_ticks(simulation);
         render(simulation, elapsed_ms, used_ms, ticks);
-        transition { _ -> next_frame(frames, simulation, frame + 1) }
+        transition {
+            _ -> next_frame(frames, simulation, frame + 1)
+        }
     }
 
-    machine done() {}
+    machine done() {
+    }
 }
 
-machine consume_ticks(simulation: @mutable Simulation) -> i32 in |numeric_policy|::Wrapping terminates? {
-    transition { _ -> ready(simulation, 0i32 as + |numeric_policy|::Wrapping) }
+machine consume_ticks(
+    simulation: @mutable Simulation
+) -> i32 in |numeric_policy|::Wrapping
+    terminates? {
+    transition {
+        _ -> ready(simulation, 0i32 as + |numeric_policy|::Wrapping)
+    }
 
-    machine ready(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    machine ready(
+        simulation: @mutable Simulation,
+        ticks: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping
+        terminates? {
         transition (simulation.accumulator_ms as - |numeric_policy|::Wrapping) >= TICK_MS {
             true -> step(simulation, ticks),
             _ -> ticks
         }
     }
 
-    machine step(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    machine step(
+        simulation: @mutable Simulation,
+        ticks: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping
+        terminates? {
         // Each tick adds the same acceleration and advances by the new velocity.
         simulation.previous_position = simulation.current_position;
         simulation.velocity = simulation.velocity + 2;
         simulation.current_position = simulation.current_position + simulation.velocity;
         simulation.accumulator_ms = simulation.accumulator_ms - (TICK_MS as + |numeric_policy|::Wrapping);
-        transition { _ -> ready(simulation, ticks + 1) }
+        transition {
+            _ -> ready(simulation, ticks + 1)
+        }
     }
 }
 
-machine render(simulation: @Simulation, elapsed_ms: i32, used_ms: i32, ticks: i32 in |numeric_policy|::Wrapping)
-reaches |streams|::StandardOutput {
+machine render(
+    simulation: @Simulation,
+    elapsed_ms: i32,
+    used_ms: i32,
+    ticks: i32 in |numeric_policy|::Wrapping
+)
+    reaches |streams|::StandardOutput {
     // The remaining time divided by TICK_MS is the weight of the current
     // position. Keep the printed result in tenths so the replay uses integers.
     let distance: i32 in |numeric_policy|::Wrapping = simulation.current_position - simulation.previous_position;
-    let position_tenths: i32 in |numeric_policy|::Wrapping =
-        simulation.previous_position * 10 + distance * simulation.accumulator_ms * 10 / (TICK_MS as + |numeric_policy|::Wrapping);
+    let position_tenths: i32 in |numeric_policy|::Wrapping = simulation.previous_position * 10 + distance * simulation.accumulator_ms * 10 / (TICK_MS as + |numeric_policy|::Wrapping);
 
     write_three_digits(elapsed_ms as + |numeric_policy|::Wrapping);
     |console|::Console::write("      ");
@@ -91,13 +131,19 @@ reaches |streams|::StandardOutput {
     |console|::Console::write_line("");
 }
 
-machine write_three_digits(value: i32 in |numeric_policy|::Wrapping) reaches |streams|::StandardOutput {
+machine write_three_digits(
+    value: i32 in |numeric_policy|::Wrapping
+)
+    reaches |streams|::StandardOutput {
     write_digit(value / 100);
     write_digit(value / 10 % 10);
     write_digit(value % 10);
 }
 
-machine write_digit(value: i32 in |numeric_policy|::Wrapping) reaches |streams|::StandardOutput {
+machine write_digit(
+    value: i32 in |numeric_policy|::Wrapping
+)
+    reaches |streams|::StandardOutput {
     let ascii: i32 in |numeric_policy|::Wrapping = value + 48;
     |console|::Console::write_byte(ascii as - |numeric_policy|::Wrapping);
 }

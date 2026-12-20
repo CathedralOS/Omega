@@ -1,6 +1,7 @@
 // Expected exit: 0.
 // Handing a reference to another binding preserves its original backing.
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable backing: i64 = 17;
     let original: @mutable i64 = @mutable backing;
     let child: @mutable i64 = original;
@@ -10,6 +11,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> wrong()
     }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

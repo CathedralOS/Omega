@@ -2,24 +2,42 @@
 // Expected exit: 0
 
 use {omega}/language/core/types/drop.omg;
-data Token [linear] dropped by drop_token { value: u64; }
-machine drop_token(token: Token) { let Token { value as _ } = move token; }
-machine retire(token: Token) -> u64 {
+data Token [linear] dropped by drop_token {
+    value: u64;
+}
+
+machine drop_token(
+    token: Token
+) {
+    let Token { value as _ } = move token;
+}
+
+machine retire(
+    token: Token
+) -> u64 {
     let v: u64 = token.value;
     |drop|::drop(token);
     v
 }
 
-machine probe() -> u64 {
+machine probe(
+) -> u64 {
     let token: Token = Token { value: 42 };
     retire(token)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 42 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

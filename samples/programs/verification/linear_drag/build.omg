@@ -19,6 +19,7 @@ machine build(
         coast == 120000 && rest == 0 && stop == 0 && slow == 16240 && accurate -> publish(builder),
         _ -> refuse()
     }
+
     machine refuse() {
     }
 }
@@ -46,8 +47,7 @@ machine compare_steps(
     divisor: u64
 ) -> bool
     requires remaining <= 128, speed <= 120000, divisor >= 1000000000
-    terminates by remaining
-{
+    terminates by remaining {
     let elapsed: u64 = (128 - remaining) * 4;
     let direct: u64 = 120000000000000 / |exponential|::exp_q8_billionths(elapsed);
     transition {

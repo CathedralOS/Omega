@@ -2,11 +2,11 @@ use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as streams;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "fixed_timestep" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled {
-        name: "system"
-    });
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let allowed: [BoundaryServiceReference; 1] = [Build::service::<|streams|::StandardOutput>(builder)];
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

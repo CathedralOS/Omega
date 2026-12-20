@@ -1,27 +1,48 @@
 use domain/geometry/geometry.omg;
 use domain/model/model.omg;
+
 // Independent distance checks inspect all vertices and edge midpoints. Squared
 // distance is affine after subtracting two site distances, so a convex cell's
 // vertex checks also certify its entire interior within the stated tolerance.
-public machine nearest(partition: @|model|::Partition, owner: u64, x: f64, y: f64) -> bool
-requires owner < 8
-terminates?
-{
-    let own: f64 = |geometry|::distance(x, y, partition.site_x[owner], partition.site_y[owner]);
-    transition { _ -> other(partition, owner, x, y, own, 0) }
-    machine other(partition: @|model|::Partition, owner: u64, x: f64, y: f64, own: f64, index: u64) -> bool
+public machine nearest(
+    partition: @|model|::Partition,
+    owner: u64,
+    x: f64,
+    y: f64
+) -> bool
     requires owner < 8
-    terminates?
-    {
+    terminates? {
+    let own: f64 = |geometry|::distance(x, y, partition.site_x[owner], partition.site_y[owner]);
+    transition {
+        _ -> other(partition, owner, x, y, own, 0)
+    }
+
+    machine other(
+        partition: @|model|::Partition,
+        owner: u64,
+        x: f64,
+        y: f64,
+        own: f64,
+        index: u64
+    ) -> bool
+        requires owner < 8
+        terminates? {
         transition index < partition.site_count && index < 8 {
             true -> test(partition, owner, x, y, own, index),
             false -> (true)
         }
     }
-    machine test(partition: @|model|::Partition, owner: u64, x: f64, y: f64, own: f64, index: u64) -> bool
-    requires owner < 8 && index < 8
-    terminates?
-    {
+
+    machine test(
+        partition: @|model|::Partition,
+        owner: u64,
+        x: f64,
+        y: f64,
+        own: f64,
+        index: u64
+    ) -> bool
+        requires owner < 8 && index < 8
+        terminates? {
         let rival: f64 = |geometry|::distance(x, y, partition.site_x[index], partition.site_y[index]);
         transition own <= rival + 0.000001 {
             true -> other(partition, owner, x, y, own, index + 1),
@@ -29,108 +50,187 @@ terminates?
         }
     }
 }
+
 // Adjacency requires a positive-length edge on the exact pair's bisector.
 // Touching at only one vertex never creates an adjacency edge.
-public machine shared(partition: @|model|::Partition, owner: u64, rival: u64) -> bool
-requires owner < 8 && rival < 8
-terminates?
-{
-    transition owner == rival { true -> (false), false -> edge(partition, owner, rival, 0) }
-    machine edge(partition: @|model|::Partition, owner: u64, rival: u64, index: u64) -> bool
+public machine shared(
+    partition: @|model|::Partition,
+    owner: u64,
+    rival: u64
+) -> bool
     requires owner < 8 && rival < 8
-    terminates?
-    {
+    terminates? {
+    transition owner == rival {
+        true -> (false),
+        false -> edge(partition, owner, rival, 0)
+    }
+
+    machine edge(
+        partition: @|model|::Partition,
+        owner: u64,
+        rival: u64,
+        index: u64
+    ) -> bool
+        requires owner < 8 && rival < 8
+        terminates? {
         let count: u64 = partition.cells[owner].count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
             true -> test(partition, owner, rival, index, (index + 1) % count),
             false -> (false)
         }
     }
-    machine test(partition: @|model|::Partition, owner: u64, rival: u64, index: u64, next: u64) -> bool
-    requires owner < 8 && rival < 8 && index < 32 && next < 32
-    terminates?
-    {
+
+    machine test(
+        partition: @|model|::Partition,
+        owner: u64,
+        rival: u64,
+        index: u64,
+        next: u64
+    ) -> bool
+        requires owner < 8 && rival < 8 && index < 32 && next < 32
+        terminates? {
         let x: f64 = partition.cells[owner].x[index];
         let y: f64 = partition.cells[owner].y[index];
         let end_x: f64 = partition.cells[owner].x[next];
         let end_y: f64 = partition.cells[owner].y[next];
-        let start_difference: f64 = |geometry|::distance(x,y,partition.site_x[owner],partition.site_y[owner])
-            - |geometry|::distance(x,y,partition.site_x[rival],partition.site_y[rival]);
-        let end_difference: f64 = |geometry|::distance(end_x,end_y,partition.site_x[owner],partition.site_y[owner])
-            - |geometry|::distance(end_x,end_y,partition.site_x[rival],partition.site_y[rival]);
-        let length: f64 = |geometry|::distance(x,y,end_x,end_y);
+        let start_difference: f64 = |geometry|::distance(x, y, partition.site_x[owner], partition.site_y[owner]) - |geometry|::distance(
+            x,
+            y,
+            partition.site_x[rival],
+            partition.site_y[rival]
+        );
+        let end_difference: f64 = |geometry|::distance(end_x, end_y, partition.site_x[owner], partition.site_y[owner]) - |geometry|::distance(
+            end_x,
+            end_y,
+            partition.site_x[rival],
+            partition.site_y[rival]
+        );
+        let length: f64 = |geometry|::distance(x, y, end_x, end_y);
         transition |geometry|::absolute(start_difference) <= 0.000001 && |geometry|::absolute(end_difference) <= 0.000001 && length > 0.000000000001 {
             true -> (true),
             false -> edge(partition, owner, rival, index + 1)
         }
     }
 }
-public machine verify(partition: @mutable |model|::Partition) terminates? {
+
+public machine verify(
+    partition: @mutable |model|::Partition
+)
+    terminates? {
     partition.total = 0.0;
     partition.nearest = true;
-    transition { _ -> cell(partition, 0) }
-    machine cell(partition: @mutable |model|::Partition, owner: u64) terminates? {
+    transition {
+        _ -> cell(partition, 0)
+    }
+
+    machine cell(
+        partition: @mutable |model|::Partition,
+        owner: u64
+    )
+        terminates? {
         transition owner < partition.site_count && owner < 8 {
             true -> measure(partition, owner),
             false -> finish(partition)
         }
     }
-    machine measure(partition: @mutable |model|::Partition, owner: u64)
-    requires owner < 8
-    terminates?
-    {
+
+    machine measure(
+        partition: @mutable |model|::Partition,
+        owner: u64
+    )
+        requires owner < 8
+        terminates? {
         let measured: f64 = |geometry|::area(@partition.cells[owner]);
         partition.areas[owner] = measured;
         partition.total = partition.total + measured;
-        transition measured > 0.0 { true -> vertex(partition, owner, 0), false -> fail(partition) }
+        transition measured > 0.0 {
+            true -> vertex(partition, owner, 0),
+            false -> fail(partition)
+        }
     }
-    machine vertex(partition: @mutable |model|::Partition, owner: u64, index: u64)
-    requires owner < 8
-    terminates?
-    {
+
+    machine vertex(
+        partition: @mutable |model|::Partition,
+        owner: u64,
+        index: u64
+    )
+        requires owner < 8
+        terminates? {
         let count: u64 = partition.cells[owner].count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
             true -> test(partition, owner, index, (index + 1) % count),
             false -> adjacent(partition, owner, 0)
         }
     }
-    machine test(partition: @mutable |model|::Partition, owner: u64, index: u64, next: u64)
-    requires owner < 8 && index < 32 && next < 32
-    terminates?
-    {
+
+    machine test(
+        partition: @mutable |model|::Partition,
+        owner: u64,
+        index: u64,
+        next: u64
+    )
+        requires owner < 8 && index < 32 && next < 32
+        terminates? {
         let vertex_ok: bool = nearest(partition, owner, partition.cells[owner].x[index], partition.cells[owner].y[index]);
-        let middle_ok: bool = nearest(partition, owner,
+        let middle_ok: bool = nearest(
+            partition,
+            owner,
             (partition.cells[owner].x[index] + partition.cells[owner].x[next]) * 0.5,
-            (partition.cells[owner].y[index] + partition.cells[owner].y[next]) * 0.5);
+            (partition.cells[owner].y[index] + partition.cells[owner].y[next]) * 0.5
+        );
         transition vertex_ok && middle_ok {
             true -> vertex(partition, owner, index + 1),
             false -> fail(partition)
         }
     }
-    machine adjacent(partition: @mutable |model|::Partition, owner: u64, rival: u64)
-    requires owner < 8
-    terminates?
-    {
+
+    machine adjacent(
+        partition: @mutable |model|::Partition,
+        owner: u64,
+        rival: u64
+    )
+        requires owner < 8
+        terminates? {
         transition rival < partition.site_count && rival < 8 {
             true -> relation(partition, owner, rival),
             false -> cell(partition, owner + 1)
         }
     }
-    machine relation(partition: @mutable |model|::Partition, owner: u64, rival: u64)
-    requires owner < 8 && rival < 8
-    terminates?
-    {
+
+    machine relation(
+        partition: @mutable |model|::Partition,
+        owner: u64,
+        rival: u64
+    )
+        requires owner < 8 && rival < 8
+        terminates? {
         let connected: bool = shared(partition, owner, rival);
         partition.adjacency[owner * 8 + rival] = connected;
-        transition { _ -> adjacent(partition, owner, rival + 1) }
+        transition {
+            _ -> adjacent(partition, owner, rival + 1)
+        }
     }
-    machine finish(partition: @mutable |model|::Partition) terminates? {
+
+    machine finish(
+        partition: @mutable |model|::Partition
+    )
+        terminates? {
         let expected: f64 = |geometry|::area(@partition.boundary);
         transition |geometry|::absolute(partition.total - expected) <= 0.000001 {
             true -> done(),
             false -> fail(partition)
         }
     }
-    machine fail(partition: @mutable |model|::Partition) terminates? { partition.valid = false; partition.nearest = false; }
-    machine done() terminates? { }
+
+    machine fail(
+        partition: @mutable |model|::Partition
+    )
+        terminates? {
+        partition.valid = false;
+        partition.nearest = false;
+    }
+
+    machine done()
+        terminates? {
+    }
 }

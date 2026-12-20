@@ -19,31 +19,30 @@ machine digest(
     seed: u64,
     response: @|scanner|::Response
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition {
         _ -> fold(mix(seed, response.count), response, 0)
     }
+
     machine fold(
         seed: u64,
         response: @|scanner|::Response,
         index: u64
     ) -> u64
-        terminates?
-    {
+        terminates? {
         transition index < response.count && index < 96 {
             true -> row(seed, response, index),
             false -> seed
         }
     }
+
     machine row(
         seed: u64,
         response: @|scanner|::Response,
         index: u64
     ) -> u64
         terminates?
-        requires index < 96
-    {
+        requires index < 96 {
         let hit: |scanner|::Hit = response.rows[index];
         transition {
             _ -> fold(mix(mix(mix(seed, hit.address), hit.previous), hit.current), response, index + 1)
@@ -53,8 +52,7 @@ machine digest(
 
 machine entry_start()
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable image: |memory|::Image;
     image.bases = [256, 1024, 4096];
     image.writable = [false, true, true];
@@ -102,13 +100,13 @@ machine entry_start()
         true -> exercise(@mutable image, address, filtered),
         false -> fail(1)
     }
+
     machine exercise(
         image: @mutable |memory|::Image,
         address: u64,
         seed: u64
     )
-        terminates?
-    {
+        terminates? {
         mutable history: |journal|::History;
         let denied: bool = |cli|::edit(image, @mutable history, "patch", 266, 100);
         let frozen: bool = |cli|::edit(image, @mutable history, "freeze", address, 6000);
@@ -140,28 +138,29 @@ machine entry_start()
             false -> fail(2)
         }
     }
+
     machine fail(
         code: i32
     ) {
         |process_exit|::ProcessExit::exit_process(code);
     }
+
     machine report(
         checksum: u64
     )
-        terminates?
-    {
+        terminates? {
         |console|::Console::write("memory_scanner_patcher checksum=");
         transition {
             _ -> digits(checksum, 100000000)
         }
     }
+
     machine digits(
         value: u64,
         place: u64
     )
         terminates?
-        requires place > 0
-    {
+        requires place > 0 {
         let digit: u64 = (value / place) % 10;
         |console|::Console::write_byte(|convert|::narrow_u64_to_i32_saturating(digit + 48));
         transition place >= 10 {
@@ -169,6 +168,7 @@ machine entry_start()
             false -> finish()
         }
     }
+
     machine finish() {
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);

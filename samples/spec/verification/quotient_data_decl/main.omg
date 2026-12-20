@@ -26,16 +26,18 @@ data Representative {
 
 let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
-machine equivalent_reflexive(a: Representative)
-ensures |proof|::Identity::<Representative>(a, a)
-{
+machine equivalent_reflexive(
+    a: Representative
+)
+    ensures |proof|::Identity::<Representative>(a, a) {
 }
 
-machine equivalent_symmetric(a: Representative, b: Representative)
-requires
-    |proof|::Identity::<Representative>(a, b)
-ensures |proof|::Identity::<Representative>(b, a)
-{
+machine equivalent_symmetric(
+    a: Representative,
+    b: Representative
+)
+    requires |proof|::Identity::<Representative>(a, b)
+    ensures |proof|::Identity::<Representative>(b, a) {
 }
 
 machine equivalent_transitive(
@@ -43,36 +45,62 @@ machine equivalent_transitive(
     b: Representative,
     c: Representative
 )
-requires
-    |proof|::Identity::<Representative>(a, b),
-    |proof|::Identity::<Representative>(b, c)
-ensures |proof|::Identity::<Representative>(a, c)
-{
+    requires |proof|::Identity::<Representative>(a, b), |proof|::Identity::<Representative>(b, c)
+    ensures |proof|::Identity::<Representative>(a, c) {
 }
 
 RepresentativeEquivalence satisfies |relation|::MereEquivalence<Representative, equivalent> {
-    machine reflexive(value: Representative) ensures equivalent(value, value) { equivalent_reflexive(value) }
-    machine symmetric(left: Representative, right: Representative) requires equivalent(left, right) ensures equivalent(right, left) { equivalent_symmetric(left, right) }
-    machine transitive(left: Representative, middle: Representative, right: Representative) requires equivalent(left, middle), equivalent(middle, right) ensures equivalent(left, right) { equivalent_transitive(left, middle, right) }
-    machine proofs_agree(a: Representative, b: Representative) ensures |relation|::IsMere(equivalent(a, b)) { }
+    machine reflexive(
+        value: Representative
+    )
+        ensures equivalent(value, value) {
+        equivalent_reflexive(value)
+    }
+
+    machine symmetric(
+        left: Representative,
+        right: Representative
+    )
+        requires equivalent(left, right)
+        ensures equivalent(right, left) {
+        equivalent_symmetric(left, right)
+    }
+
+    machine transitive(
+        left: Representative,
+        middle: Representative,
+        right: Representative
+    )
+        requires equivalent(left, middle), equivalent(middle, right)
+        ensures equivalent(left, right) {
+        equivalent_transitive(left, middle, right)
+    }
+
+    machine proofs_agree(
+        a: Representative,
+        b: Representative
+    )
+        ensures |relation|::IsMere(equivalent(a, b)) {
+    }
 }
 
-data EquivalenceClass = Representative % equivalent
-requires equivalent satisfies
-    |relation|::MereEquivalence<Representative, equivalent>
-    as RepresentativeEquivalence;
+data EquivalenceClass = Representative % equivalent requires equivalent satisfies |relation|::MereEquivalence<Representative, equivalent> as RepresentativeEquivalence;
 
-machine quotient_congruence(a: Representative, b: Representative)
-requires equivalent(a, b)
-ensures |proof|::Identity::<EquivalenceClass>(a as EquivalenceClass, b as EquivalenceClass)
-{
+machine quotient_congruence(
+    a: Representative,
+    b: Representative
+)
+    requires equivalent(a, b)
+    ensures |proof|::Identity::<EquivalenceClass>(a as EquivalenceClass, b as EquivalenceClass) {
 }
 
 data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine main(main: @mutable Main) {
+machine main(
+    main: @mutable Main
+) {
     main.hits = (1i32) as + |numeric_policy|::Wrapping;
 }
 

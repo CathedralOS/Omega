@@ -18,23 +18,27 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // runtime, not hard-coded).
 // Expected exit: 150.
 
-domain [u8]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
-domain [u8; 3]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
+domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+domain[u8; 3]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+
 // Parsing borrows its input. Only the cursor and accumulator cross state edges;
 // the byte and widened digit exist for one iteration.
-machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in |numeric_policy|::Wrapping  terminates?{
+machine parse_decimal(
+    text: @[u8; 3] in Utf8
+) -> i32 in |numeric_policy|::Wrapping
+    terminates? {
     transition {
         _ -> step(text, 0, 0 as + |numeric_policy|::Wrapping)
     }
 
     // Loop over the digit bytes, bounded by the string's runtime length.
-    machine step(text: @[u8; 3] in Utf8, index: i32, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-    requires index >= 0 terminates?
-    {
+    machine step(
+        text: @[u8; 3] in Utf8,
+        index: i32,
+        result: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping
+        requires index >= 0
+        terminates? {
         transition index < text.length {
             true -> digit(text, index, result),
             _ -> (result)
@@ -42,10 +46,14 @@ machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in |numeric_policy|::Wrappi
     }
 
     // result = result * 10 + (byte - '0').
-    machine digit(text: @[u8; 3] in Utf8, index: i32, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-    requires index >= 0 && index < text.length terminates?
-    {
-        let byte: u8 = (text as -Utf8)[index];
+    machine digit(
+        text: @[u8; 3] in Utf8,
+        index: i32,
+        result: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping
+        requires index >= 0 && index < text.length
+        terminates? {
+        let byte: u8 = (text as - Utf8)[index];
         let digit_value: i32 in |numeric_policy|::Wrapping = (|numeric_conversion|::widen_u8_to_i32(byte) as i32 + |numeric_policy|::Wrapping) - 48;
         let next_result: i32 in |numeric_policy|::Wrapping = result * 10 + digit_value;
         // Re-guard against the carrier CAPACITY (8) so the increment's direct
@@ -56,20 +64,26 @@ machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in |numeric_policy|::Wrappi
         }
     }
 
-    machine advance(text: @[u8; 3] in Utf8, index: i32, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-    requires index >= 0 && index < 8 terminates?
-    {
+    machine advance(
+        text: @[u8; 3] in Utf8,
+        index: i32,
+        result: i32 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Wrapping
+        requires index >= 0 && index < 8
+        terminates? {
         let next_index: i32 = index + 1;
         transition {
             _ -> step(text, next_index, result)
         }
     }
-
 }
 
-machine main() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("parse_int: atoi over a text carrier, digit by digit");
-    let text: [u8; 3] in Utf8 = "150" as +Utf8;
+    let text: [u8; 3] in Utf8 = "150" as + Utf8;
     let result: i32 in |numeric_policy|::Wrapping = parse_decimal(@text);
     |console|::Console::write_line("result: the parsed value of the text 150 (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
@@ -78,6 +92,9 @@ machine main() terminates? blocks? reaches |process_exit|::ProcessExit + |proces
     |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
 }
 
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     blocks? main();
 }

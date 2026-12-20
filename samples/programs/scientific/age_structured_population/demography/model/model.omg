@@ -3,26 +3,78 @@
 // All arithmetic stays below 10^10 after input bounds; Wrapping declares the
 // machine arithmetic domain, while explicit validation rejects invalid counts.
 use {omega}/language/core/numeric/numeric_policy.omg;
-public data Census [copy] { newborn: i64 in |numeric_policy|::Wrapping; juvenile: i64 in |numeric_policy|::Wrapping; adult: i64 in |numeric_policy|::Wrapping; }
-public data Schedule [copy] {
-    survival0: i64 in |numeric_policy|::Wrapping; survival1: i64 in |numeric_policy|::Wrapping; survival2: i64 in |numeric_policy|::Wrapping;
-    fertility0: i64 in |numeric_policy|::Wrapping; fertility1: i64 in |numeric_policy|::Wrapping; fertility2: i64 in |numeric_policy|::Wrapping;
-    migration0: i64 in |numeric_policy|::Wrapping; migration1: i64 in |numeric_policy|::Wrapping; migration2: i64 in |numeric_policy|::Wrapping;
+public data Census [copy] {
+    newborn: i64 in |numeric_policy|::Wrapping;
+    juvenile: i64 in |numeric_policy|::Wrapping;
+    adult: i64 in |numeric_policy|::Wrapping;
 }
-public data Balance [copy] { births: i64 in |numeric_policy|::Wrapping; deaths: i64 in |numeric_policy|::Wrapping; migration: i64 in |numeric_policy|::Wrapping; before: i64 in |numeric_policy|::Wrapping; after: i64 in |numeric_policy|::Wrapping; }
-public machine valid_count(value: i64 in |numeric_policy|::Wrapping) -> bool terminates? { value >= 0 && value <= 1000000 }
-public machine valid_rate(value: i64 in |numeric_policy|::Wrapping) -> bool terminates? { value >= 0 && value <= 1000 }
-public machine valid_migration(value: i64 in |numeric_policy|::Wrapping) -> bool terminates? { value >= -1000000 && value <= 1000000 }
-public machine valid_census(census: @Census) -> bool terminates? {
+public data Schedule [copy] {
+    survival0: i64 in |numeric_policy|::Wrapping;
+    survival1: i64 in |numeric_policy|::Wrapping;
+    survival2: i64 in |numeric_policy|::Wrapping;
+    fertility0: i64 in |numeric_policy|::Wrapping;
+    fertility1: i64 in |numeric_policy|::Wrapping;
+    fertility2: i64 in |numeric_policy|::Wrapping;
+    migration0: i64 in |numeric_policy|::Wrapping;
+    migration1: i64 in |numeric_policy|::Wrapping;
+    migration2: i64 in |numeric_policy|::Wrapping;
+}
+public data Balance [copy] {
+    births: i64 in |numeric_policy|::Wrapping;
+    deaths: i64 in |numeric_policy|::Wrapping;
+    migration: i64 in |numeric_policy|::Wrapping;
+    before: i64 in |numeric_policy|::Wrapping;
+    after: i64 in |numeric_policy|::Wrapping;
+}
+
+public machine valid_count(
+    value: i64 in |numeric_policy|::Wrapping
+) -> bool
+    terminates? {
+    value >= 0 && value <= 1000000
+}
+
+public machine valid_rate(
+    value: i64 in |numeric_policy|::Wrapping
+) -> bool
+    terminates? {
+    value >= 0 && value <= 1000
+}
+
+public machine valid_migration(
+    value: i64 in |numeric_policy|::Wrapping
+) -> bool
+    terminates? {
+    value >= -1000000 && value <= 1000000
+}
+
+public machine valid_census(
+    census: @Census
+) -> bool
+    terminates? {
     valid_count(census.newborn) && valid_count(census.juvenile) && valid_count(census.adult)
 }
-public machine valid_schedule(schedule: @Schedule) -> bool terminates? {
-    valid_rate(schedule.survival0) && valid_rate(schedule.survival1) && valid_rate(schedule.survival2) &&
-    valid_rate(schedule.fertility0) && valid_rate(schedule.fertility1) && valid_rate(schedule.fertility2) &&
-    valid_migration(schedule.migration0) && valid_migration(schedule.migration1) && valid_migration(schedule.migration2)
+
+public machine valid_schedule(
+    schedule: @Schedule
+) -> bool
+    terminates? {
+    valid_rate(schedule.survival0) && valid_rate(schedule.survival1) && valid_rate(schedule.survival2) && valid_rate(schedule.fertility0) && valid_rate(schedule.fertility1)
+        && valid_rate(schedule.fertility2) && valid_migration(schedule.migration0) && valid_migration(schedule.migration1) && valid_migration(schedule.migration2)
 }
-public machine total(census: @Census) -> i64 in |numeric_policy|::Wrapping terminates? { census.newborn + census.juvenile + census.adult }
-public machine advance(census: @mutable Census, schedule: @Schedule) -> Balance terminates? {
+
+public machine total(
+    census: @Census
+) -> i64 in |numeric_policy|::Wrapping
+    terminates? {
+    census.newborn + census.juvenile + census.adult
+}
+
+public machine advance(
+    census: @mutable Census,
+    schedule: @Schedule
+) -> Balance
+    terminates? {
     let before: i64 in |numeric_policy|::Wrapping = total(census);
     let survivor0: i64 in |numeric_policy|::Wrapping = census.newborn * schedule.survival0 / 1000;
     let survivor1: i64 in |numeric_policy|::Wrapping = census.juvenile * schedule.survival1 / 1000;
@@ -33,5 +85,11 @@ public machine advance(census: @mutable Census, schedule: @Schedule) -> Balance 
     census.newborn = births + schedule.migration0;
     census.juvenile = survivor0 + schedule.migration1;
     census.adult = survivor1 + survivor2 + schedule.migration2;
-    Balance { births: births, deaths: deaths, migration: migration, before: before, after: total(census) }
+    Balance {
+        births: births,
+        deaths: deaths,
+        migration: migration,
+        before: before,
+        after: total(census)
+    }
 }

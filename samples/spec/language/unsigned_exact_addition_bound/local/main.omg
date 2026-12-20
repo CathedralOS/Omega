@@ -2,9 +2,11 @@
 // Place: local. The sum is copied into a local before discharging the subtraction bounds.
 // Expected exit: 0
 
-machine compute_local(lhs: u64, rhs: u64) -> i32
-requires lhs >= 15 && lhs <= 40 && rhs >= 25 && rhs <= 50
-{
+machine compute_local(
+    lhs: u64,
+    rhs: u64
+) -> i32
+    requires lhs >= 15 && lhs <= 40 && rhs >= 25 && rhs <= 50 {
     let sum: u64 = lhs + rhs;
     let s: u64 = sum;
     let headroom: u64 = 90u64 - s;
@@ -12,15 +14,23 @@ requires lhs >= 15 && lhs <= 40 && rhs >= 25 && rhs <= 50
     0i32
 }
 
-machine probe() -> i32 {
+machine probe(
+) -> i32 {
     compute_local(25u64, 35u64)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -10,32 +10,31 @@ machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition left.length == right.length {
         true -> scan(left, right, 0),
         _ -> false
     }
+
     machine scan(
         left: @[u8],
         right: @[u8],
         index: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         transition index < left.length && index < right.length {
             true -> compare(left, right, index),
             _ -> true
         }
     }
+
     machine compare(
         left: @[u8],
         right: @[u8],
         index: u64
     ) -> bool
         requires index < left.length && index < right.length
-        terminates?
-    {
+        terminates? {
         transition left[index] == right[index] {
             true -> scan(left, right, index + 1),
             _ -> false
@@ -48,22 +47,21 @@ machine verify(
     expected: @[u8],
     bit_count: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     mutable writer: |bits|::Writer;
     let encoded: bool = |encode|::compress(input, @mutable writer);
     transition encoded && writer.count == bit_count && expected.length <= 90 && input.length <= 64 {
         true -> check(input, expected, @writer),
         _ -> false
     }
+
     machine check(
         input: @[u8],
         expected: @[u8],
         writer: @|bits|::Writer
     ) -> bool
         requires expected.length <= 90 && input.length <= 64
-        terminates?
-    {
+        terminates? {
         mutable output: [u8; 64];
         let exact: bool = equal(@writer.bytes[..expected.length], expected);
         let decoded: bool = |decode|::decompress(@writer.bytes[..expected.length], @mutable output[..input.length]);
@@ -76,8 +74,7 @@ machine verify(
 
 machine entry_start()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     let mixed_input: [u8; 48] = [
         0,
         255,
@@ -271,10 +268,12 @@ machine entry_start()
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
         |console|::Console::write_line("LZ77 + canonical Huffman: 4 bit-exact round trips, 5 malformed streams rejected");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine fail() {
         |process_exit|::ProcessExit::exit_process(1);
     }

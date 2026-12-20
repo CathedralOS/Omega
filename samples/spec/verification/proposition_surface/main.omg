@@ -16,40 +16,53 @@
 
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/numeric/numeric_policy.omg;
-let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
-    Limit == 7;
+let terminal_relation < T, const Limit: u32 >(value: T): |proof|::Strict<0> = Limit == 7;
 
-let terminal_relation_alias<T, const Limit: u32>(value: T): |proof|::Strict<0> =
-    terminal_relation::<T, Limit>(value);
+let terminal_relation_alias < T, const Limit: u32 >(value: T): |proof|::Strict<0> = terminal_relation::<T, Limit>(value);
 
-machine terminal_constant() -> i32
-requires 7i32 == 7i32
-ensures 7i32 == 7i32
-{
+machine terminal_constant(
+) -> i32
+    requires 7i32 == 7i32
+    ensures 7i32 == 7i32 {
     7i32
 }
 
-machine forwarded() -> i32
-requires terminal_relation_alias::<i32, 7>(7i32)
-ensures terminal_relation_alias::<i32, 7>(7i32)
-{
+machine forwarded(
+) -> i32
+    requires terminal_relation_alias::<i32, 7>(7i32)
+    ensures terminal_relation_alias::<i32, 7>(7i32) {
     7i32
 }
 
-machine narrow_literal() -> u8 {
+machine narrow_literal(
+) -> u8 {
     127u64 as u8
 }
 
-data Main { hits: i32 in |numeric_policy|::Wrapping; }
+data Main {
+    hits: i32 in |numeric_policy|::Wrapping;
+}
 
-machine exercise(main: @mutable Main) {
+machine exercise(
+    main: @mutable Main
+) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     transition terminal_constant() == 7 && narrow_literal() == 127 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
+
+    machine pass(
+        main: @mutable Main
+    ) {
+        main.hits = (1i32) as + |numeric_policy|::Wrapping;
+    }
+
+    machine fail(
+        main: @mutable Main
+    ) {
+        main.hits = (-1i32) as + |numeric_policy|::Wrapping;
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

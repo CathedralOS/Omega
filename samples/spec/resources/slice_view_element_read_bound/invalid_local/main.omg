@@ -2,10 +2,10 @@
 // Place: local (invalid twin). Reading index 3 exceeds the guarded length bound of 3 elements.
 // Expected diagnostic: slice index out of bounds
 
-
-machine read_guarded(view: @[u64]) -> i32
-    requires view.length >= 3
-{
+machine read_guarded(
+    view: @[u64]
+) -> i32
+    requires view.length >= 3 {
     let v: @[u64] = view;
     let elem: u64 = v[3];
     let diff: u64 = v.length - 3u64;
@@ -13,11 +13,20 @@ machine read_guarded(view: @[u64]) -> i32
         true -> done(),
         _ -> bad()
     }
-    machine done() -> i32 { 0 }
-    machine bad() -> i32 { 1 }
+
+    machine done(
+    ) -> i32 {
+        0
+    }
+
+    machine bad(
+    ) -> i32 {
+        1
+    }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let items: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let view: @[u64] = @items[..];
     let res: i32 = read_guarded(view);
@@ -25,6 +34,12 @@ machine main() crashes? Trap {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes Trap { crash Trap; }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes Trap {
+        crash Trap;
+    }
 }

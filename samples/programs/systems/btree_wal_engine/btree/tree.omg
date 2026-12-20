@@ -22,31 +22,30 @@ public machine get(
     tree: @Tree,
     key: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition {
         _ -> descend(tree, tree.root, key)
     }
+
     machine descend(
         tree: @Tree,
         index: u64,
         key: u64
     ) -> u64
-        terminates?
-    {
+        terminates? {
         transition index > 0 && index < 64 {
             true -> inspect(tree, index, key),
             _ -> 0
         }
     }
+
     machine inspect(
         tree: @Tree,
         index: u64,
         key: u64
     ) -> u64
         terminates?
-        requires index < 64
-    {
+        requires index < 64 {
         let slot: u64 = |page|::position(@tree.pages[index], key);
         let entry: |page|::Entry = |page|::at_slot(@tree.pages[index], slot);
         transition entry.key == key {
@@ -64,8 +63,7 @@ machine split(
     left: u64,
     right: u64
 )
-    requires parent < 64 && left < 64 && right < 64
-{
+    requires parent < 64 && left < 64 && right < 64 {
     let median: |page|::Entry = tree.pages[left].middle;
     let high: |page|::Entry = tree.pages[left].high;
     tree.pages[right] = |page|::single(median.right, high);
@@ -79,12 +77,12 @@ public machine put(
     key: u64,
     value: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition key > 0 && value > 0 && tree.root < 64 {
         true -> start(tree, tree.root, key, value),
         _ -> false
     }
+
     machine start(
         tree: @mutable Tree,
         root: u64,
@@ -92,14 +90,14 @@ public machine put(
         value: u64
     ) -> bool
         terminates?
-        requires root < 64
-    {
+        requires root < 64 {
         transition {
             !|page|::full(@tree.pages[root]) -> visit(tree, root, key, value),
             tree.next < 63 -> grow(tree, root, tree.next, key, value),
             _ -> false
         }
     }
+
     machine grow(
         tree: @mutable Tree,
         root: u64,
@@ -108,8 +106,7 @@ public machine put(
         value: u64
     ) -> bool
         terminates?
-        requires root < 64 && parent < 63
-    {
+        requires root < 64 && parent < 63 {
         tree.pages[parent] = |page|::single(root, |page|::blank());
         tree.root = parent;
         tree.next = parent + 2;
@@ -118,6 +115,7 @@ public machine put(
             _ -> visit(tree, parent, key, value)
         }
     }
+
     machine visit(
         tree: @mutable Tree,
         index: u64,
@@ -125,8 +123,7 @@ public machine put(
         value: u64
     ) -> bool
         terminates?
-        requires index < 64
-    {
+        requires index < 64 {
         let slot: u64 = |page|::position(@tree.pages[index], key);
         let entry: |page|::Entry = |page|::at_slot(@tree.pages[index], slot);
         let child: u64 = |page|::child(@tree.pages[index], slot);
@@ -137,6 +134,7 @@ public machine put(
             _ -> false
         }
     }
+
     machine update(
         page: @mutable |page|::Page,
         slot: u64,
@@ -147,6 +145,7 @@ public machine put(
         |page|::replace(page, slot, |page|::Entry { key: key, value: value, right: right });
         true
     }
+
     machine append(
         page: @mutable |page|::Page,
         slot: u64,
@@ -156,6 +155,7 @@ public machine put(
         |page|::insert(page, slot, |page|::Entry { key: key, value: value, right: 0 });
         true
     }
+
     machine prepare(
         tree: @mutable Tree,
         parent: u64,
@@ -165,14 +165,14 @@ public machine put(
         value: u64
     ) -> bool
         terminates?
-        requires parent < 64 && child < 64
-    {
+        requires parent < 64 && child < 64 {
         transition {
             !|page|::full(@tree.pages[child]) -> visit(tree, child, key, value),
             tree.next < 64 -> divide(tree, parent, slot, child, tree.next, key, value),
             _ -> false
         }
     }
+
     machine divide(
         tree: @mutable Tree,
         parent: u64,
@@ -183,8 +183,7 @@ public machine put(
         value: u64
     ) -> bool
         terminates?
-        requires parent < 64 && child < 64 && right < 64
-    {
+        requires parent < 64 && child < 64 && right < 64 {
         tree.next = right + 1;
         split(tree, parent, slot, child, right);
         transition {
@@ -202,14 +201,14 @@ machine balance(
     left: u64,
     right: u64
 ) -> u64
-    requires parent < 64 && left < 64 && right < 64
-{
+    requires parent < 64 && left < 64 && right < 64 {
     let separator: |page|::Entry = |page|::at_slot(@tree.pages[parent], slot);
     transition {
         |page|::spare(@tree.pages[left]) -> from_left(tree, parent, slot, left, right, separator),
         |page|::spare(@tree.pages[right]) -> from_right(tree, parent, slot, left, right, separator),
         _ -> combine(tree, parent, slot, left, right, separator)
     }
+
     machine from_left(
         tree: @mutable Tree,
         parent: u64,
@@ -218,8 +217,7 @@ machine balance(
         right: u64,
         separator: |page|::Entry
     ) -> u64
-        requires parent < 64 && left < 64 && right < 64
-    {
+        requires parent < 64 && left < 64 && right < 64 {
         let donor: |page|::Entry = |page|::last(@tree.pages[left]);
         let end: u64 = match |page|::full(@tree.pages[left]) {
             true -> 2,
@@ -233,6 +231,7 @@ machine balance(
         tree.rotated = true;
         right
     }
+
     machine from_right(
         tree: @mutable Tree,
         parent: u64,
@@ -241,8 +240,7 @@ machine balance(
         right: u64,
         separator: |page|::Entry
     ) -> u64
-        requires parent < 64 && left < 64 && right < 64
-    {
+        requires parent < 64 && left < 64 && right < 64 {
         let donor: |page|::Entry = tree.pages[right].low;
         let link: u64 = tree.pages[right].first;
         tree.pages[left].middle = |page|::Entry { key: separator.key, value: separator.value, right: link };
@@ -252,6 +250,7 @@ machine balance(
         tree.rotated = true;
         left
     }
+
     machine combine(
         tree: @mutable Tree,
         parent: u64,
@@ -260,8 +259,7 @@ machine balance(
         right: u64,
         separator: |page|::Entry
     ) -> u64
-        requires parent < 64 && left < 64 && right < 64
-    {
+        requires parent < 64 && left < 64 && right < 64 {
         let link: u64 = tree.pages[right].first;
         tree.pages[left].middle = |page|::Entry { key: separator.key, value: separator.value, right: link };
         tree.pages[left].high = tree.pages[right].low;
@@ -280,20 +278,19 @@ machine extreme(
     index: u64,
     maximum: bool
 ) -> |page|::Entry
-    terminates?
-{
+    terminates? {
     transition index > 0 && index < 64 {
         true -> step(tree, index, maximum),
         _ -> |page|::blank()
     }
+
     machine step(
         tree: @Tree,
         index: u64,
         maximum: bool
     ) -> |page|::Entry
         terminates?
-        requires index < 64
-    {
+        requires index < 64 {
         let last: |page|::Entry = |page|::last(@tree.pages[index]);
         transition {
             tree.pages[index].first != 0 && maximum -> extreme(tree, last.right, maximum),
@@ -308,20 +305,19 @@ public machine erase(
     tree: @mutable Tree,
     key: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition key > 0 && tree.root < 64 {
         true -> visit(tree, tree.root, key),
         _ -> false
     }
+
     machine visit(
         tree: @mutable Tree,
         index: u64,
         key: u64
     ) -> bool
         terminates?
-        requires index < 64
-    {
+        requires index < 64 {
         let slot: u64 = |page|::position(@tree.pages[index], key);
         let entry: |page|::Entry = |page|::at_slot(@tree.pages[index], slot);
         let child: u64 = |page|::child(@tree.pages[index], slot);
@@ -331,6 +327,7 @@ public machine erase(
             _ -> branch(tree, index, slot, child, entry, key)
         }
     }
+
     machine discard(
         page: @mutable |page|::Page,
         slot: u64
@@ -338,6 +335,7 @@ public machine erase(
         |page|::remove(page, slot);
         true
     }
+
     machine branch(
         tree: @mutable Tree,
         parent: u64,
@@ -347,14 +345,14 @@ public machine erase(
         key: u64
     ) -> bool
         terminates?
-        requires parent < 64 && child < 64
-    {
+        requires parent < 64 && child < 64 {
         transition {
             entry.key != key && |page|::spare(@tree.pages[child]) -> visit(tree, child, key),
             entry.key == 0 && slot > 0 -> pair(tree, parent, slot - 1, |page|::child(@tree.pages[parent], slot - 1), child, key, false),
             _ -> pair(tree, parent, slot, child, entry.right, key, entry.key == key)
         }
     }
+
     machine pair(
         tree: @mutable Tree,
         parent: u64,
@@ -365,13 +363,13 @@ public machine erase(
         found: bool
     ) -> bool
         terminates?
-        requires parent < 64
-    {
+        requires parent < 64 {
         transition left > 0 && left < 64 && right > 0 && right < 64 {
             true -> repair(tree, parent, slot, left, right, key, found),
             _ -> false
         }
     }
+
     machine repair(
         tree: @mutable Tree,
         parent: u64,
@@ -382,14 +380,14 @@ public machine erase(
         found: bool
     ) -> bool
         terminates?
-        requires parent < 64 && left < 64 && right < 64
-    {
+        requires parent < 64 && left < 64 && right < 64 {
         transition {
             found && |page|::spare(@tree.pages[left]) -> substitute(tree, parent, slot, left, right, true),
             found && |page|::spare(@tree.pages[right]) -> substitute(tree, parent, slot, right, right, false),
             _ -> descend(tree, parent, slot, left, right, key)
         }
     }
+
     machine substitute(
         tree: @mutable Tree,
         parent: u64,
@@ -399,14 +397,14 @@ public machine erase(
         maximum: bool
     ) -> bool
         terminates?
-        requires parent < 64 && child < 64
-    {
+        requires parent < 64 && child < 64 {
         let replacement: |page|::Entry = extreme(tree, child, maximum);
         |page|::replace(@mutable tree.pages[parent], slot, |page|::Entry { key: replacement.key, value: replacement.value, right: right });
         transition {
             _ -> visit(tree, child, replacement.key)
         }
     }
+
     machine descend(
         tree: @mutable Tree,
         parent: u64,
@@ -416,8 +414,7 @@ public machine erase(
         key: u64
     ) -> bool
         terminates?
-        requires parent < 64 && left < 64 && right < 64
-    {
+        requires parent < 64 && left < 64 && right < 64 {
         let child: u64 = balance(tree, parent, slot, left, right);
         transition child < 64 {
             true -> visit(tree, child, key),

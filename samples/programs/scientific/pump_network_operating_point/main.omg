@@ -7,26 +7,47 @@ use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Explicit build entry; EOF is a valid record terminator. No pause prompt.
-data Main { }
-machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    crashes? Trap
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable input: |input|::Input;
     _ = blocks? |input|::read(@mutable input);
     transition input.accepted {
         true -> model(input),
         false -> invalid()
     }
-    machine model(input: |input|::Input) terminates? {
+
+    machine model(
+        input: |input|::Input
+    )
+        terminates? {
         let network: |network|::Network = |network|::Network {
-            a: input.values[0], b: input.values[1], c: input.values[2],
-            d: input.values[3], r1: input.values[4], r2: input.values[5],
-            elevation: input.values[6], maximum: input.values[7], demand: input.values[8]
+            a: input.values[0],
+            b: input.values[1],
+            c: input.values[2],
+            d: input.values[3],
+            r1: input.values[4],
+            r2: input.values[5],
+            elevation: input.values[6],
+            maximum: input.values[7],
+            demand: input.values[8]
         };
         transition |network|::valid(@network) {
             true -> operating(network),
             false -> invalid()
         }
     }
-    machine operating(network: |network|::Network) terminates? {
+
+    machine operating(
+        network: |network|::Network
+    )
+        terminates? {
         mutable solver: |solver|::Solver;
         solver.network = network;
         |solver|::solve(@mutable solver);
@@ -35,13 +56,28 @@ machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |pro
             false -> infeasible()
         }
     }
-    machine success() { |process_exit|::ProcessExit::exit_process(0); }
-    machine infeasible() { |console|::Console::write_line("INFEASIBLE"); |process_exit|::ProcessExit::exit_process(2); }
-    machine invalid() { |console|::Console::write_line("INVALID_INPUT"); |process_exit|::ProcessExit::exit_process(64); }
+
+    machine success() {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+
+    machine infeasible() {
+        |console|::Console::write_line("INFEASIBLE");
+        |process_exit|::ProcessExit::exit_process(2);
+    }
+
+    machine invalid() {
+        |console|::Console::write_line("INVALID_INPUT");
+        |process_exit|::ProcessExit::exit_process(64);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    crashes? Trap
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

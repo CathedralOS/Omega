@@ -16,26 +16,83 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // exit = (C[0][0] + C[1][1] + C[2][2]) % 256 = (30 + 69 + 90) % 256 = 189
 //
 // Expected exit: 189
-data Main {
-}
+data Main {}
 data Matrices {
     a: [[i32 in |numeric_policy|::Wrapping; 3]; 3];
     b: [[i32 in |numeric_policy|::Wrapping; 3]; 3];
     c: [[i32 in |numeric_policy|::Wrapping; 3]; 3];
 }
-machine main(context: @mutable Main) terminates? reaches |process_exit|::ProcessExit {
+
+machine main(
+    context: @mutable Main
+)
+    terminates?
+    reaches |process_exit|::ProcessExit {
     mutable matrices: Matrices;
-    matrices.a = [[1i32 as + |numeric_policy|::Wrapping, 2i32 as + |numeric_policy|::Wrapping, 3i32 as + |numeric_policy|::Wrapping], [4i32 as + |numeric_policy|::Wrapping, 5i32 as + |numeric_policy|::Wrapping, 6i32 as + |numeric_policy|::Wrapping], [7i32 as + |numeric_policy|::Wrapping, 8i32 as + |numeric_policy|::Wrapping, 9i32 as + |numeric_policy|::Wrapping]];
-    matrices.b = [[9i32 as + |numeric_policy|::Wrapping, 8i32 as + |numeric_policy|::Wrapping, 7i32 as + |numeric_policy|::Wrapping], [6i32 as + |numeric_policy|::Wrapping, 5i32 as + |numeric_policy|::Wrapping, 4i32 as + |numeric_policy|::Wrapping], [3i32 as + |numeric_policy|::Wrapping, 2i32 as + |numeric_policy|::Wrapping, 1i32 as + |numeric_policy|::Wrapping]];
-    transition { _ -> col(context, @mutable matrices, 0, 0) }
-    machine col(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64)
-    requires i <= 2 requires j <= 2 terminates?{
-        transition { _ -> dot(context, matrices, i, j, 0, 0i32 as + |numeric_policy|::Wrapping) }
+    matrices.a = [
+        [
+            1i32 as + |numeric_policy|::Wrapping,
+            2i32 as + |numeric_policy|::Wrapping,
+            3i32 as + |numeric_policy|::Wrapping
+        ],
+        [
+            4i32 as + |numeric_policy|::Wrapping,
+            5i32 as + |numeric_policy|::Wrapping,
+            6i32 as + |numeric_policy|::Wrapping
+        ],
+        [
+            7i32 as + |numeric_policy|::Wrapping,
+            8i32 as + |numeric_policy|::Wrapping,
+            9i32 as + |numeric_policy|::Wrapping
+        ]
+    ];
+    matrices.b = [
+        [
+            9i32 as + |numeric_policy|::Wrapping,
+            8i32 as + |numeric_policy|::Wrapping,
+            7i32 as + |numeric_policy|::Wrapping
+        ],
+        [
+            6i32 as + |numeric_policy|::Wrapping,
+            5i32 as + |numeric_policy|::Wrapping,
+            4i32 as + |numeric_policy|::Wrapping
+        ],
+        [
+            3i32 as + |numeric_policy|::Wrapping,
+            2i32 as + |numeric_policy|::Wrapping,
+            1i32 as + |numeric_policy|::Wrapping
+        ]
+    ];
+    transition {
+        _ -> col(context, @mutable matrices, 0, 0)
     }
-    machine dot(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64, k: u64, acc: i32 in |numeric_policy|::Wrapping)
-    requires i <= 2
-    requires j <= 2
-    requires k <= 2 terminates?{
+
+    machine col(
+        context: @mutable Main,
+        matrices: @mutable Matrices,
+        i: u64,
+        j: u64
+    )
+        requires i <= 2
+        requires j <= 2
+        terminates? {
+        transition {
+            _ -> dot(context, matrices, i, j, 0, 0i32 as + |numeric_policy|::Wrapping)
+        }
+    }
+
+    machine dot(
+        context: @mutable Main,
+        matrices: @mutable Matrices,
+        i: u64,
+        j: u64,
+        k: u64,
+        acc: i32 in |numeric_policy|::Wrapping
+    )
+        requires i <= 2
+        requires j <= 2
+        requires k <= 2
+        terminates? {
         let next_k: u64 = k + 1;
         let accumulated: i32 in |numeric_policy|::Wrapping = acc + matrices.a[i][k] * matrices.b[k][j];
         transition next_k <= 2 {
@@ -43,9 +100,17 @@ machine main(context: @mutable Main) terminates? reaches |process_exit|::Process
             false -> store(context, matrices, i, j, accumulated)
         }
     }
-    machine store(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64, acc: i32 in |numeric_policy|::Wrapping)
-    requires i <= 2
-    requires j <= 2 terminates?{
+
+    machine store(
+        context: @mutable Main,
+        matrices: @mutable Matrices,
+        i: u64,
+        j: u64,
+        acc: i32 in |numeric_policy|::Wrapping
+    )
+        requires i <= 2
+        requires j <= 2
+        terminates? {
         matrices.c[i][j] = acc;
         let next_j: u64 = j + 1;
         transition next_j <= 2 {
@@ -53,14 +118,26 @@ machine main(context: @mutable Main) terminates? reaches |process_exit|::Process
             false -> row_step(context, matrices, i)
         }
     }
-    machine row_step(context: @mutable Main, matrices: @mutable Matrices, i: u64) requires i <= 2 terminates?{
+
+    machine row_step(
+        context: @mutable Main,
+        matrices: @mutable Matrices,
+        i: u64
+    )
+        requires i <= 2
+        terminates? {
         let next_i: u64 = i + 1;
         transition next_i <= 2 {
             true -> col(context, matrices, next_i, 0),
             false -> checksum(context, matrices)
         }
     }
-    machine checksum(context: @mutable Main, matrices: @Matrices) terminates? {
+
+    machine checksum(
+        context: @mutable Main,
+        matrices: @Matrices
+    )
+        terminates? {
         let total: i32 in |numeric_policy|::Wrapping = matrices.c[0][0] + matrices.c[1][1] + matrices.c[2][2];
         let code: i32 in |numeric_policy|::Wrapping = total % 256;
         |process_exit|::ProcessExit::exit_process(code as - |numeric_policy|::Wrapping);
@@ -68,7 +145,9 @@ machine main(context: @mutable Main) terminates? reaches |process_exit|::Process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? reaches |process_exit|::ProcessExit {
+machine entry_start()
+    terminates?
+    reaches |process_exit|::ProcessExit {
     mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

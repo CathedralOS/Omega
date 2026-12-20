@@ -3,24 +3,54 @@
 // declared range, local initializer, guard facts, and calls nested in
 // expressions all use the same judgment.
 
-
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine admit(value: f64) -> f64 requires value >= 0.0 && value <= 0.5 { value }
-machine outer(value: f64) -> f64 { value }
-machine forward(value: f64) -> f64 requires value >= 0.0 && value <= 0.25 {
+
+machine admit(
+    value: f64
+) -> f64
+    requires value >= 0.0 && value <= 0.5 {
+    value
+}
+
+machine outer(
+    value: f64
+) -> f64 {
+    value
+}
+
+machine forward(
+    value: f64
+) -> f64
+    requires value >= 0.0 && value <= 0.25 {
     let bounded: f64 = value;
     let result: f64 = outer(admit(bounded));
     result
 }
-machine count(value: u64) -> u64 requires value <= 4 { value }
-machine pick(index: u64) -> u64 {
+
+machine count(
+    value: u64
+) -> u64
+    requires value <= 4 {
+    value
+}
+
+machine pick(
+    index: u64
+) -> u64 {
     transition index < 4 {
         true -> (count(index)),
         _ -> (0)
     }
 }
-data Main { hits: i32 in |numeric_policy|::Wrapping; }
-machine exercise(main: @mutable Main) crashes? Trap {
+
+data Main {
+    hits: i32 in |numeric_policy|::Wrapping;
+}
+
+machine exercise(
+    main: @mutable Main
+)
+    crashes? Trap {
     let forwarded: f64 = forward(0.125);
     let counted: u64 = pick(3);
     let admitted: f64 = admit(0.5);
@@ -28,16 +58,24 @@ machine exercise(main: @mutable Main) crashes? Trap {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) {
+
+    machine pass(
+        main: @mutable Main
+    ) {
         main.hits = main.hits + 1;
     }
-    machine fail(main: @mutable Main) crashes Trap {
+
+    machine fail(
+        main: @mutable Main
+    )
+        crashes Trap {
         crash Trap;
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes? Trap {
+machine entry_start()
+    crashes? Trap {
     mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

@@ -14,10 +14,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // [5, 10, 15, 20, 25] the reverse sum is 75.
 // Expected exit: 75.
 
-
 data Main
-requires self.i >= -1 && self.i <= 4
-{
+    requires self.i >= -1 && self.i <= 4 {
     // Wrapping DECLARED: the elements feed the Wrapping accumulator, and Decision
     // 17 forbids mixing domains in one expression.
     nums: [i32 in |numeric_policy|::Wrapping; 5];
@@ -29,7 +27,12 @@ requires self.i >= -1 && self.i <= 4
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("reverse_sum: sums an array by walking it backward from the top index");
     main.nums[0] = 5i32 as + |numeric_policy|::Wrapping;
     main.nums[1] = 10i32 as + |numeric_policy|::Wrapping;
@@ -44,7 +47,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Loop head: walk down until every element has been added.
-    machine scan(main: @mutable Main) terminates? blocks? {
+    machine scan(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.i >= 0 {
             true -> blocks? add(main),
             _ -> blocks? done(main)
@@ -52,9 +59,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Add the current element, then step the index down by one.
-    machine add(main: @mutable Main)
-    requires main.i >= 0
-    terminates? blocks? {
+    machine add(
+        main: @mutable Main
+    )
+        requires main.i >= 0
+        terminates?
+        blocks? {
         main.acc = main.acc + main.nums[main.i];
         main.i = main.i - 1;
         transition {
@@ -62,7 +72,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine done(main: @mutable Main) terminates? blocks? {
+    machine done(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: reverse sum computed, 75 for this data (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -71,7 +85,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

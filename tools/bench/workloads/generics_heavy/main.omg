@@ -9,69 +9,89 @@
 // StepPolicy)` monomorphizations (2 x 3 x 3).
 
 public trait MixPolicy {
-    machine mix(acc: u64, elem: u64) -> u64
-    requires acc <= 1000000 && elem <= 10000
-    ensures result <= 1000000
-    terminates?;
+    machine mix(
+        acc: u64,
+        elem: u64
+    ) -> u64
+        requires acc <= 1000000 && elem <= 10000
+        ensures result <= 1000000
+        terminates?;
 }
 
 public trait StepPolicy {
-    machine step_weight(index: u64) -> u64
-    requires index < 64
-    ensures result <= 1000
-    terminates?;
+    machine step_weight(
+        index: u64
+    ) -> u64
+        requires index < 64
+        ensures result <= 1000
+        terminates?;
 }
 
 public AddModPolicy satisfies MixPolicy {
-    machine mix(acc: u64, elem: u64) -> u64
-    requires acc <= 1000000 && elem <= 10000
-    ensures result <= 1000000
-    terminates? {
+    machine mix(
+        acc: u64,
+        elem: u64
+    ) -> u64
+        requires acc <= 1000000 && elem <= 10000
+        ensures result <= 1000000
+        terminates? {
         (acc + elem) % 999983
     }
 }
 
 public WeightedPolicy satisfies MixPolicy {
-    machine mix(acc: u64, elem: u64) -> u64
-    requires acc <= 1000000 && elem <= 10000
-    ensures result <= 1000000
-    terminates? {
+    machine mix(
+        acc: u64,
+        elem: u64
+    ) -> u64
+        requires acc <= 1000000 && elem <= 10000
+        ensures result <= 1000000
+        terminates? {
         ((acc * 3) + (elem * 7) + 11) % 999983
     }
 }
 
 public XorFoldPolicy satisfies MixPolicy {
-    machine mix(acc: u64, elem: u64) -> u64
-    requires acc <= 1000000 && elem <= 10000
-    ensures result <= 1000000
-    terminates? {
+    machine mix(
+        acc: u64,
+        elem: u64
+    ) -> u64
+        requires acc <= 1000000 && elem <= 10000
+        ensures result <= 1000000
+        terminates? {
         ((acc ^ elem) % 999900) + 17
     }
 }
 
 public LinearStep satisfies StepPolicy {
-    machine step_weight(index: u64) -> u64
-    requires index < 64
-    ensures result <= 1000
-    terminates? {
+    machine step_weight(
+        index: u64
+    ) -> u64
+        requires index < 64
+        ensures result <= 1000
+        terminates? {
         (index * 5) + 1
     }
 }
 
 public QuadraticStep satisfies StepPolicy {
-    machine step_weight(index: u64) -> u64
-    requires index < 64
-    ensures result <= 1000
-    terminates? {
+    machine step_weight(
+        index: u64
+    ) -> u64
+        requires index < 64
+        ensures result <= 1000
+        terminates? {
         ((index * index) % 900) + 3
     }
 }
 
 public AlternatingStep satisfies StepPolicy {
-    machine step_weight(index: u64) -> u64
-    requires index < 64
-    ensures result <= 1000
-    terminates? {
+    machine step_weight(
+        index: u64
+    ) -> u64
+        requires index < 64
+        ensures result <= 1000
+        terminates? {
         transition (index % 2) == 0 {
             true -> (index + 17),
             false -> (index + 53)
@@ -91,104 +111,157 @@ public data Triple<A [copy], B [copy], C [copy]> [copy] {
 }
 
 public data Ring8<T [copy]> [copy]
-requires count <= 8 {
+    requires count <= 8 {
     slots: [T; 8]; // Valid entries occupy `slots[0..count]`.
     count: u64; // Enforced `<= 8` by the data invariant.
 }
 
 public data Ring16<T [copy]> [copy]
-requires count <= 16 {
+    requires count <= 16 {
     slots: [T; 16]; // Valid entries occupy `slots[0..count]`.
     count: u64; // Enforced `<= 16` by the data invariant.
 }
 
-public machine ring8_push<T [copy]>(r: @mutable Ring8<T>, item: T) terminates? {
+public machine ring8_push<T [copy]>(
+    r: @mutable Ring8<T>,
+    item: T
+)
+    terminates? {
     let idx: u64 = r.count;
     transition idx < 8 {
         true -> put(r, idx, item),
         false -> {}
     }
-    machine put(r: @mutable Ring8<T>, idx: u64, item: T)
-    requires idx < 8 terminates? {
+
+    machine put(
+        r: @mutable Ring8<T>,
+        idx: u64,
+        item: T
+    )
+        requires idx < 8
+        terminates? {
         r.slots[idx] = item;
         r.count = idx + 1;
     }
 }
 
-public machine ring16_push<T [copy]>(r: @mutable Ring16<T>, item: T) terminates? {
+public machine ring16_push<T [copy]>(
+    r: @mutable Ring16<T>,
+    item: T
+)
+    terminates? {
     let idx: u64 = r.count;
     transition idx < 16 {
         true -> put(r, idx, item),
         false -> {}
     }
-    machine put(r: @mutable Ring16<T>, idx: u64, item: T)
-    requires idx < 16 terminates? {
+
+    machine put(
+        r: @mutable Ring16<T>,
+        idx: u64,
+        item: T
+    )
+        requires idx < 16
+        terminates? {
         r.slots[idx] = item;
         r.count = idx + 1;
     }
 }
 
-public machine pair_swap<A [copy], B [copy]>(p: Pair<A, B>) -> Pair<B, A> terminates? {
+public machine pair_swap<A [copy], B [copy]>(
+    p: Pair<A, B>
+) -> Pair<B, A>
+    terminates? {
     Pair { first: p.second, second: p.first }
 }
 
-public machine triple_rotate<A [copy], B [copy], C [copy]>(t: Triple<A, B, C>) -> Triple<B, C, A> terminates? {
+public machine triple_rotate<A [copy], B [copy], C [copy]>(
+    t: Triple<A, B, C>
+) -> Triple<B, C, A>
+    terminates? {
     Triple { a: t.b, b: t.c, c: t.a }
 }
 
-public machine fold_ring8<const P: MixPolicy, const W: StepPolicy>(r: @Ring8<u64>, seed: u64) -> u64
-requires seed <= 1000000
-ensures result <= 1000000
-terminates? {
-    walk(r, 0, seed)
-
-    machine walk(r: @Ring8<u64>, i: u64, acc: u64) -> u64
-    requires i <= r.count && acc <= 1000000
+public machine fold_ring8<const P: MixPolicy, const W: StepPolicy>(
+    r: @Ring8<u64>,
+    seed: u64
+) -> u64
+    requires seed <= 1000000
     ensures result <= 1000000
     terminates? {
+    walk(r, 0, seed)
+
+    machine walk(
+        r: @Ring8<u64>,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= r.count && acc <= 1000000
+        ensures result <= 1000000
+        terminates? {
         transition i < r.count {
             true -> step(r, i, acc),
             false -> acc
         }
     }
 
-    machine step(r: @Ring8<u64>, i: u64, acc: u64) -> u64
-    requires i < r.count && acc <= 1000000
-    ensures result <= 1000000
-    terminates? {
+    machine step(
+        r: @Ring8<u64>,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i < r.count && acc <= 1000000
+        ensures result <= 1000000
+        terminates? {
         let elem: u64 = (r.slots[i] % 9000) + W::step_weight(i);
         let next: u64 = P::mix(acc, elem);
-        transition { _ -> walk(r, i + 1, next) }
+        transition {
+            _ -> walk(r, i + 1, next)
+        }
     }
 }
 
-public machine fold_ring16<const P: MixPolicy, const W: StepPolicy>(r: @Ring16<u64>, seed: u64) -> u64
-requires seed <= 1000000
-ensures result <= 1000000
-terminates? {
-    walk(r, 0, seed)
-
-    machine walk(r: @Ring16<u64>, i: u64, acc: u64) -> u64
-    requires i <= r.count && acc <= 1000000
+public machine fold_ring16<const P: MixPolicy, const W: StepPolicy>(
+    r: @Ring16<u64>,
+    seed: u64
+) -> u64
+    requires seed <= 1000000
     ensures result <= 1000000
     terminates? {
+    walk(r, 0, seed)
+
+    machine walk(
+        r: @Ring16<u64>,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= r.count && acc <= 1000000
+        ensures result <= 1000000
+        terminates? {
         transition i < r.count {
             true -> step(r, i, acc),
             false -> acc
         }
     }
 
-    machine step(r: @Ring16<u64>, i: u64, acc: u64) -> u64
-    requires i < r.count && acc <= 1000000
-    ensures result <= 1000000
-    terminates? {
+    machine step(
+        r: @Ring16<u64>,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i < r.count && acc <= 1000000
+        ensures result <= 1000000
+        terminates? {
         let elem: u64 = (r.slots[i] % 9000) + W::step_weight(i);
         let next: u64 = P::mix(acc, elem);
-        transition { _ -> walk(r, i + 1, next) }
+        transition {
+            _ -> walk(r, i + 1, next)
+        }
     }
 }
 
-public machine main() terminates? {
+public machine main()
+    terminates? {
     mutable r8: Ring8<u64>;
     ring8_push::<u64>(@mutable r8, 11);
     ring8_push::<u64>(@mutable r8, 22);

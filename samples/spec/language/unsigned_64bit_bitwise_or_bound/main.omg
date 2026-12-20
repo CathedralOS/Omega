@@ -2,30 +2,40 @@
 // Place: (root). Direct 64-bit unsigned bitwise OR and interval discharge.
 // Expected exit: 0
 
-machine verify_combined(combined: u64) -> u64
-requires combined >= 40 && combined <= 63
-{
+machine verify_combined(
+    combined: u64
+) -> u64
+    requires combined >= 40 && combined <= 63 {
     let headroom: u64 = 63u64 - combined;
     let margin: u64 = combined - 40u64;
     headroom + margin
 }
 
-machine bitwise_or_root(base: u64) -> u64
-requires base >= 16 && base <= 31
-{
+machine bitwise_or_root(
+    base: u64
+) -> u64
+    requires base >= 16 && base <= 31 {
     let combined: u64 = base | 32u64;
     verify_combined(combined)
 }
 
-machine probe() -> u64 {
+machine probe(
+) -> u64 {
     bitwise_or_root(20u64)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 23 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

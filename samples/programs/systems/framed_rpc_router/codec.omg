@@ -8,14 +8,14 @@ public machine read(
     transition {
         _ -> fold(bytes, 0, 0)
     }
+
     machine fold(
         bytes: @[u8],
         index: u64,
         value: u64
     ) -> u64
         requires index <= bytes.length
-        terminates by bytes.length - index
-    {
+        terminates by bytes.length - index {
         transition index < bytes.length {
             true -> fold(bytes, index + 1, (value <<% 8u64) | (bytes[index] as u64)),
             false -> value
@@ -29,8 +29,7 @@ public machine write(
     value: u64
 )
     requires count <= bytes.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0 {
         true -> {
             bytes[count - 1] = |numeric|::narrow_u64_to_u8_wrapping(value);
@@ -45,8 +44,7 @@ machine step(
     value: u64,
     bits: u64
 ) -> u64
-    terminates by bits
-{
+    terminates by bits {
     transition {
         bits == 0 -> value,
         (value & 1u64) == 0 -> step(value >> 1u64, bits - 1),
@@ -60,14 +58,14 @@ public machine crc32(
     transition {
         _ -> update(bytes, 0, 0xffffffffu64)
     }
+
     machine update(
         bytes: @[u8],
         index: u64,
         value: u64
     ) -> u64
         requires index <= bytes.length
-        terminates by bytes.length - index
-    {
+        terminates by bytes.length - index {
         transition index < bytes.length {
             true -> update(bytes, index + 1, step(value ^ (bytes[index] as u64), 8)),
             false -> value ^ 0xffffffffu64

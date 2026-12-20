@@ -1,1 +1,3 @@
-public data Table { survival: [f64; 32]; }
+public data Table {
+    survival: [f64; 32];
+}

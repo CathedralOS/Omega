@@ -1,32 +1,40 @@
 // Expected exit: 0.
 // Subtraction establishes ZF; a structured snapshot carries that bit to a label.
-machine main() crashes? Trap {
- mutable snapshot: u64 = 0;
- take_snapshot(@mutable snapshot);
- let local_snapshot: u64 = snapshot ^ 64u64;
- observe_snapshot(local_snapshot);
- transition (local_snapshot & 64u64) == 64u64 { true -> done(), false -> bad() }
- machine done() {}
- machine bad() crashes Trap { crash Trap; }
+machine main()
+    crashes? Trap {
+    mutable snapshot: u64 = 0;
+    take_snapshot(@mutable snapshot);
+    let local_snapshot: u64 = snapshot ^ 64u64;
+    observe_snapshot(local_snapshot);
+    transition (local_snapshot & 64u64) == 64u64 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-asm machine take_snapshot(snapshot: @mutable u64)
-    ensures ($snapshot & 64u64) == 64u64
-{
+asm machine take_snapshot(
+    snapshot: @mutable u64
+)
+    ensures ($snapshot & 64u64) == 64u64 {
     mov eax, 1;
     sub eax, 1;
     pushfq $snapshot;
     jmp observed;
-    asm machine observed requires ($snapshot & 64u64) == 64u64 {
-        ret;
-    }
+    asm machine observed requires ($snapshot & 64u64) == 64u64 { ret; }
 }
 
-asm machine observe_snapshot(local_snapshot: u64)
-    requires (local_snapshot & 64u64) == 64u64
-{
+asm machine observe_snapshot(
+    local_snapshot: u64
+)
+    requires (local_snapshot & 64u64) == 64u64 {
     transition -> observed;
-    asm machine observed requires (local_snapshot & 64u64) == 64u64 {
-        ret;
-    }
+    asm machine observed requires (local_snapshot & 64u64) == 64u64 { ret; }
 }

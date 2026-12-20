@@ -1,9 +1,17 @@
 use main.omg as app;
-data Configuration<'activation, 'storage> { builder: @'activation BuildPlan<'storage>; }
-machine wrap<'activation, 'storage>(builder: @'activation mutable BuildPlan<'storage>) -> Configuration<'activation, 'storage> {
+data Configuration<'activation, 'storage> {
+    builder: @'activation BuildPlan<'storage>;
+}
+
+machine wrap<'activation, 'storage>(
+    builder: @'activation mutable BuildPlan<'storage>
+) -> Configuration<'activation, 'storage> {
     Configuration { builder: builder }
 }
-machine bind_configuration(configuration: @mutable Configuration) {
+
+machine bind_configuration(
+    configuration: @mutable Configuration
+) {
     Build::bind(configuration.builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(configuration.builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(configuration.builder, macos_arm64::ProgramEntry, |app|::main);
@@ -11,7 +19,10 @@ machine bind_configuration(configuration: @mutable Configuration) {
     Build::bind(configuration.builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(configuration.builder, windows_arm64::ProgramEntry, |app|::main);
 }
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "build_activation_borrow_local" };
     let view: @mutable BuildPlan = builder;
     mutable configuration: Configuration = Configuration { builder: view };

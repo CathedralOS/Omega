@@ -1,21 +1,25 @@
 // Fact: a ranked multi-state countdown loop across a wide conditional branch span establishes an exact 100u64 accumulator bound when subtracting 100u64.
 // Expected exit: 0
 
-machine loop_calc(remaining: u64, accumulated: u64) -> u64
-requires remaining <= 10 && accumulated == 100
-terminates by remaining
-ensures result >= 100 && result <= 100
-{
+machine loop_calc(
+    remaining: u64,
+    accumulated: u64
+) -> u64
+    requires remaining <= 10 && accumulated == 100
+    terminates by remaining
+    ensures result >= 100 && result <= 100 {
     transition remaining > 0 {
         true -> step_a(remaining, accumulated),
         false -> done(accumulated)
     }
 
-    machine step_a(rem: u64, acc: u64) -> u64
-    requires rem <= 10 && rem > 0 && acc == 100
-    terminates by rem
-    ensures result >= 100 && result <= 100
-    {
+    machine step_a(
+        rem: u64,
+        acc: u64
+    ) -> u64
+        requires rem <= 10 && rem > 0 && acc == 100
+        terminates by rem
+        ensures result >= 100 && result <= 100 {
         let a1: u64 = acc + 1;
         let a2: u64 = a1 + 1;
         let a3: u64 = a2 + 1;
@@ -46,11 +50,13 @@ ensures result >= 100 && result <= 100
         }
     }
 
-    machine step_b(rem: u64, acc: u64) -> u64
-    requires rem <= 9 && rem > 0 && acc == 100
-    terminates by rem
-    ensures result >= 100 && result <= 100
-    {
+    machine step_b(
+        rem: u64,
+        acc: u64
+    ) -> u64
+        requires rem <= 9 && rem > 0 && acc == 100
+        terminates by rem
+        ensures result >= 100 && result <= 100 {
         let b1: u64 = acc + 1;
         let b2: u64 = b1 + 1;
         let b3: u64 = b2 + 1;
@@ -81,29 +87,38 @@ ensures result >= 100 && result <= 100
         }
     }
 
-    machine done(acc: u64) -> u64
-    requires acc == 100
-    ensures result >= 100 && result <= 100
-    {
+    machine done(
+        acc: u64
+    ) -> u64
+        requires acc == 100
+        ensures result >= 100 && result <= 100 {
         acc
     }
 }
 
-machine evaluate(total: u64) -> u64
-requires total >= 100 && total <= 100
-ensures result == 0
-{
+machine evaluate(
+    total: u64
+) -> u64
+    requires total >= 100 && total <= 100
+    ensures result == 0 {
     let local_total: u64 = total;
     local_total - 100
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let res: u64 = loop_calc(10, 100);
     let diff: u64 = evaluate(res);
     transition diff == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

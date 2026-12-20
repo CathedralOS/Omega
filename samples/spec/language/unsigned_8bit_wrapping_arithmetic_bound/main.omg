@@ -2,16 +2,23 @@
 // Expected exit: 0
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine compute_wrap(lhs: u8 in |numeric_policy|::Wrapping, rhs: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping
-    requires (lhs as - |numeric_policy|::Wrapping) >= 40 && (lhs as - |numeric_policy|::Wrapping) <= 80 && (rhs as - |numeric_policy|::Wrapping) >= 10 && (rhs as - |numeric_policy|::Wrapping) <= 20
-    ensures (result as - |numeric_policy|::Wrapping) >= 50 && (result as - |numeric_policy|::Wrapping) <= 100
-{
+
+machine compute_wrap(
+    lhs: u8 in |numeric_policy|::Wrapping,
+    rhs: u8 in |numeric_policy|::Wrapping
+) -> u8 in |numeric_policy|::Wrapping
+    requires (lhs as - |numeric_policy|::Wrapping) >= 40
+        && (lhs as - |numeric_policy|::Wrapping) <= 80
+        && (rhs as - |numeric_policy|::Wrapping) >= 10
+        && (rhs as - |numeric_policy|::Wrapping) <= 20
+    ensures (result as - |numeric_policy|::Wrapping) >= 50 && (result as - |numeric_policy|::Wrapping) <= 100 {
     lhs + rhs
 }
 
-machine verify_sum(sum: u8) -> i32
-    requires sum >= 50 && sum <= 100
-{
+machine verify_sum(
+    sum: u8
+) -> i32
+    requires sum >= 50 && sum <= 100 {
     let headroom: u8 = 100 - sum;
     let margin: u8 = sum - 50;
     let total: u8 = headroom + margin;
@@ -19,7 +26,8 @@ machine verify_sum(sum: u8) -> i32
     check
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let lhs: u8 in |numeric_policy|::Wrapping = 60u8 as + |numeric_policy|::Wrapping;
     let rhs: u8 in |numeric_policy|::Wrapping = 15u8 as + |numeric_policy|::Wrapping;
     let sum_wrapped: u8 in |numeric_policy|::Wrapping = compute_wrap(lhs, rhs);
@@ -29,6 +37,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

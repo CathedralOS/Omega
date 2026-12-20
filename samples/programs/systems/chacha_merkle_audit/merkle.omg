@@ -10,14 +10,14 @@ public machine equal(
             false
         }
     }
+
     machine compare(
         left: @[u8],
         right: @[u8],
         index: u64
     ) -> bool
         requires index <= left.length, left.length == right.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition index < left.length {
             true -> {
                 transition left[index] == right[index] {
@@ -39,11 +39,11 @@ machine copy_into(
     offset: u64,
     source: @[u8]
 )
-    requires offset <= buffer.length, source.length <= buffer.length - offset
-{
+    requires offset <= buffer.length, source.length <= buffer.length - offset {
     transition {
         _ -> copy_byte(buffer, offset, source, 0)
     }
+
     machine copy_byte(
         buffer: @mutable [u8],
         offset: u64,
@@ -51,8 +51,7 @@ machine copy_into(
         index: u64
     )
         requires offset <= buffer.length, source.length <= buffer.length - offset, index <= source.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             true -> {
                 buffer[offset + index] = source[index];
@@ -66,8 +65,7 @@ machine copy_into(
 machine leaf(
     record: @[u8]
 ) -> [u8; 32]
-    requires record.length == 16
-{
+    requires record.length == 16 {
     mutable input: [u8; 17];
     input[0] = 0;
     copy_into(@mutable input[..], 1, record);
@@ -100,8 +98,7 @@ machine verify(
     proof: @Proof,
     root: @[u8; 32]
 ) -> bool
-    requires record.length == 16, position < 4
-{
+    requires record.length == 16, position < 4 {
     let digest: [u8; 32] = leaf(record);
     let pair: [u8; 32] = match (position & 1) == 0 {
         true -> parent(@digest, @proof.sibling),

@@ -2,12 +2,22 @@
 // Expected exit: 0
 use {omega}/language/core/types/conversion.omg;
 
-data FirstFrame [copy] { tag: u8; bits: u8; }
-data SecondFrame [copy] { tag: u8; bits: u8; }
-data Failure { case Invalid; }
+data FirstFrame [copy] {
+    tag: u8;
+    bits: u8;
+}
+data SecondFrame [copy] {
+    tag: u8;
+    bits: u8;
+}
+data Failure {
+    case Invalid;
+}
 
 ReadFirst satisfies |conversion|::TryFrom<FirstFrame, u8, Failure> {
-    machine try_from(source: FirstFrame) -> |conversion|::Result<u8, Failure> {
+    machine try_from(
+        source: FirstFrame
+    ) -> |conversion|::Result<u8, Failure> {
         transition source.tag == 165u8 {
             true -> |conversion|::Result::Ok { value: source.bits ^ 255u8 },
             false -> |conversion|::Result::Err { error: Failure::Invalid }
@@ -15,12 +25,16 @@ ReadFirst satisfies |conversion|::TryFrom<FirstFrame, u8, Failure> {
     }
 }
 WriteSecond satisfies |conversion|::TryFrom<u8, SecondFrame, Failure> {
-    machine try_from(source: u8) -> |conversion|::Result<SecondFrame, Failure> {
+    machine try_from(
+        source: u8
+    ) -> |conversion|::Result<SecondFrame, Failure> {
         |conversion|::Result::Ok { value: SecondFrame { tag: 90u8, bits: source ^ 128u8 } }
     }
 }
 ReadSecond satisfies |conversion|::TryFrom<SecondFrame, u8, Failure> {
-    machine try_from(source: SecondFrame) -> |conversion|::Result<u8, Failure> {
+    machine try_from(
+        source: SecondFrame
+    ) -> |conversion|::Result<u8, Failure> {
         transition source.tag == 90u8 {
             true -> |conversion|::Result::Ok { value: source.bits ^ 128u8 },
             false -> |conversion|::Result::Err { error: Failure::Invalid }
@@ -28,18 +42,26 @@ ReadSecond satisfies |conversion|::TryFrom<SecondFrame, u8, Failure> {
     }
 }
 
-machine observe<const Reader: |conversion|::TryFrom<FirstFrame, u8, Failure>>(source: FirstFrame) -> u64 {
+machine observe<const Reader: |conversion|::TryFrom<FirstFrame, u8, Failure>>(
+    source: FirstFrame
+) -> u64 {
     transition |conversion|::compose::<FirstFrame, u8, SecondFrame, Failure, Reader, WriteSecond>(source) {
         |conversion|::Result::Err { error as failure } -> 0u64,
         |conversion|::Result::Ok { value as frame } -> inspect(frame)
     }
-    machine inspect(frame: SecondFrame) -> u64 {
+
+    machine inspect(
+        frame: SecondFrame
+    ) -> u64 {
         transition frame.tag == 90u8 && frame.bits == 171u8 {
             true -> decoded(frame),
             false -> 1u64
         }
     }
-    machine decoded(frame: SecondFrame) -> u64 {
+
+    machine decoded(
+        frame: SecondFrame
+    ) -> u64 {
         transition |conversion|::convert::<SecondFrame, u8, Failure, ReadSecond>(frame) {
             |conversion|::Result::Err { error as failure } -> 2u64,
             |conversion|::Result::Ok { value as byte } -> byte as u64
@@ -47,7 +69,8 @@ machine observe<const Reader: |conversion|::TryFrom<FirstFrame, u8, Failure>>(so
     }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let saved: FirstFrame = FirstFrame { tag: 165u8, bits: 212u8 };
     let malformed: FirstFrame = FirstFrame { tag: 0u8, bits: 212u8 };
     let observed: u64 = observe::<ReadFirst>(saved);
@@ -56,6 +79,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

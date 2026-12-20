@@ -23,6 +23,7 @@ machine pid(
         true -> 0.04,
         false -> lower(demand)
     }
+
     machine lower(
         demand: f64
     ) -> f64 {
@@ -32,6 +33,7 @@ machine pid(
         }
     }
 }
+
 machine guide(
     flight: @mutable Flight,
     time: f64,
@@ -41,6 +43,7 @@ machine guide(
         true -> steer(flight, duration, 0.045, 0.08),
         false -> upper(flight, time, duration)
     }
+
     machine upper(
         flight: @mutable Flight,
         time: f64,
@@ -51,10 +54,12 @@ machine guide(
             false -> idle()
         }
     }
+
     machine idle(
     ) -> |physics|::Gimbal {
         |physics|::Gimbal { roll: 0.0, pitch: 0.0 }
     }
+
     machine steer(
         flight: @mutable Flight,
         duration: f64,
@@ -74,14 +79,14 @@ machine guide(
 
 machine entry_start()
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable flight: Flight;
     flight.state.attitude.scalar = 1.0;
     flight.state.spin.yaw = 0.03;
     transition {
         _ -> advance(@mutable flight, 0.0, 0, 7)
     }
+
     machine advance(
         flight: @mutable Flight,
         time: f64,
@@ -89,8 +94,7 @@ machine entry_start()
         previous: u64
     )
         requires slot < 8 && previous < 8
-        terminates?
-    {
+        terminates? {
         let duration: f64 = 0.25;
         let motor: |physics|::Engine = |physics|::engine(time);
         let command: |physics|::Gimbal = guide(flight, time, duration);
@@ -104,33 +108,35 @@ machine entry_start()
             false -> finish(flight)
         }
     }
+
     machine rotate(
         flight: @mutable Flight,
         time: f64,
         slot: u64
     )
         requires slot < 8
-        terminates?
-    {
+        terminates? {
         transition slot < 7 {
             true -> advance(flight, time, slot + 1, slot),
             false -> advance(flight, time, 0, slot)
         }
     }
+
     machine finish(
         flight: @mutable Flight
     )
-        terminates?
-    {
+        terminates? {
         |telemetry|::print(@flight.report);
         transition flight.state.velocity.up < 0.0 && flight.state.position.up > 0.0 && flight.report.apogee.time > 22.0 {
             true -> success(),
             false -> failure()
         }
     }
+
     machine success() {
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine failure() {
         |process_exit|::ProcessExit::exit_process(1);
     }

@@ -3,15 +3,42 @@
 use {omega}/language/core/wire/compact_binary.omg;
 use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/wire/wire.omg;
-data First { #0 counter: u32; }
-data Second { #0 counter: u32; #1 timestamp: u32; }
-machine inspect(bound: @mutable |wire|::ScalarBound) { |reflect|::inspect_record_fields::<Second, |compact_binary|::max_scalar_field>(bound); }
+data First {
+    # 0 counter: u32;
+}
+data Second {
+    # 0 counter: u32;
+    # 1 timestamp: u32;
+}
+
+machine inspect(
+    bound: @mutable |wire|::ScalarBound
+) {
+    |reflect|::inspect_record_fields::<Second, |compact_binary|::max_scalar_field>(bound);
+}
+
 const BOUND: |wire|::ScalarBound = |compact_binary|::scalar_bound::<inspect>();
-machine accept(bound: @|wire|::ScalarBound) requires bound.valid && bound.bytes == 7u64 {}
-machine main() crashes? Trap {
+
+machine accept(
+    bound: @|wire|::ScalarBound
+)
+    requires bound.valid && bound.bytes == 7u64 {
+}
+
+machine main()
+    crashes? Trap {
     let bound: |wire|::ScalarBound = BOUND;
     accept(@bound);
-    transition bound.valid && bound.bytes == 7u64 { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition bound.valid && bound.bytes == 7u64 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

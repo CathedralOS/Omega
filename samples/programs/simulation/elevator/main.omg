@@ -28,7 +28,6 @@ use {system}/console/console.omg;
 //
 // Expected exit: 70.
 
-
 data Command {
     case GoTo(floor: i32);
     case OpenDoor;
@@ -36,9 +35,7 @@ data Command {
 }
 
 data Elevator [copy]
-requires
-    0 <= self.moves && self.moves <= 100
-{
+    requires 0 <= self.moves && self.moves <= 100 {
     floor: i32;
     door_open: i32;
     // The owner bound makes the exact increment at most 101.
@@ -51,7 +48,12 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("elevator: case-payload commands drive a door/floor FSM through 6 scripted steps");
     send(main, Command::GoTo { floor: 2 });
     send(main, Command::OpenDoor);
@@ -66,42 +68,66 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad_floor(main)
     }
 
-    machine check_moves(main: @mutable Main) terminates? blocks? {
+    machine check_moves(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.lift.moves == 3 {
             true -> blocks? check_door(main),
             _ -> blocks? bad_moves(main)
         }
     }
 
-    machine check_door(main: @mutable Main) terminates? blocks? {
+    machine check_door(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.lift.door_open == 1 {
             true -> blocks? good(main),
             _ -> blocks? bad_door(main)
         }
     }
 
-    machine good(main: @mutable Main) terminates? blocks? {
+    machine good(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: ends at floor 1 after 3 moves with the door open (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_floor(main: @mutable Main) terminates? blocks? {
+    machine bad_floor(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: final floor != 1 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_moves(main: @mutable Main) terminates? blocks? {
+    machine bad_moves(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: move count != 3 -- door-closed gating wrong (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine bad_door(main: @mutable Main) terminates? blocks? {
+    machine bad_door(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: door not open at the end (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -110,7 +136,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // Dispatch a command to the elevator.
-machine send(main: @mutable Main, cmd: Command) {
+machine send(
+    main: @mutable Main,
+    cmd: Command
+) {
     transition cmd {
         Command::GoTo { floor } -> handle_goto(main, floor),
         Command::OpenDoor -> handle_open(main),
@@ -119,23 +148,33 @@ machine send(main: @mutable Main, cmd: Command) {
     }
 
     // GoTo: only move if door is closed.
-    machine handle_goto(main: @mutable Main, floor: i32) {
+    machine handle_goto(
+        main: @mutable Main,
+        floor: i32
+    ) {
         transition main.lift.door_open == 0 {
             true -> do_move(main, floor),
             _ -> done()
         }
     }
 
-    machine do_move(main: @mutable Main, floor: i32) {
+    machine do_move(
+        main: @mutable Main,
+        floor: i32
+    ) {
         main.lift.floor = floor;
         main.lift.moves = (main.lift.moves + 1) % 101;
     }
 
-    machine handle_open(main: @mutable Main) {
+    machine handle_open(
+        main: @mutable Main
+    ) {
         main.lift.door_open = 1;
     }
 
-    machine handle_close(main: @mutable Main) {
+    machine handle_close(
+        main: @mutable Main
+    ) {
         main.lift.door_open = 0;
     }
 
@@ -144,7 +183,10 @@ machine send(main: @mutable Main, cmd: Command) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

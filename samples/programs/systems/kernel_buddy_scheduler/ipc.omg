@@ -20,18 +20,17 @@ public machine send(
     queue: @mutable Ring,
     page: u64
 ) -> bool
-    requires page < 8
-{
+    requires page < 8 {
     transition queue.count < 2 && queue.tail < 2 {
         true -> enqueue(queue, page),
         false -> (false)
     }
+
     machine enqueue(
         queue: @mutable Ring,
         page: u64
     ) -> bool
-        requires queue.count < 2 && queue.tail < 2
-    {
+        requires queue.count < 2 && queue.tail < 2 {
         queue.pages[queue.tail] = page;
         queue.tail = advance(queue.tail);
         queue.count = queue.count + 1;
@@ -46,11 +45,11 @@ public machine receive(
         true -> dequeue(queue),
         false -> (8)
     }
+
     machine dequeue(
         queue: @mutable Ring
     ) -> u64
-        requires queue.count > 0 && queue.head < 2
-    {
+        requires queue.count > 0 && queue.head < 2 {
         let page: u64 = queue.pages[queue.head];
         queue.head = advance(queue.head);
         queue.count = queue.count - 1;

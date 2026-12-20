@@ -7,9 +7,15 @@ use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Runtime data is supplied through five bounded newline-terminated rows.
 
-data Main { }
+data Main {}
 
-machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine main(
+    context: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     let universe: |sets|::Parsed = blocks? |sets|::read_set();
     let query: |sets|::Parsed = blocks? |sets|::read_set();
     let first: |sets|::Parsed = blocks? |sets|::read_set();
@@ -20,17 +26,36 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
         true -> validate(context, universe, query, first, second, third),
         false -> reject(context)
     }
-    machine validate(context: @mutable Main, universe: |sets|::Parsed, query: |sets|::Parsed, first: |sets|::Parsed, second: |sets|::Parsed, third: |sets|::Parsed) terminates? {
+
+    machine validate(
+        context: @mutable Main,
+        universe: |sets|::Parsed,
+        query: |sets|::Parsed,
+        first: |sets|::Parsed,
+        second: |sets|::Parsed,
+        third: |sets|::Parsed
+    )
+        terminates? {
         let query_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(query.mask, universe.mask);
         let first_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(first.mask, universe.mask);
         let second_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(second.mask, universe.mask);
         let third_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(third.mask, universe.mask);
-        transition universe.mask != 0 && universe.duplicates == 0 && query_in_universe == query.mask && first_in_universe == first.mask && second_in_universe == second.mask && third_in_universe == third.mask {
+        transition universe.mask != 0 && universe.duplicates == 0 && query_in_universe == query.mask && first_in_universe == first.mask && second_in_universe == second.mask
+                && third_in_universe == third.mask {
             true -> analyze(context, universe, query, first, second, third),
             false -> reject(context)
         }
     }
-    machine analyze(context: @mutable Main, universe: |sets|::Parsed, query: |sets|::Parsed, first: |sets|::Parsed, second: |sets|::Parsed, third: |sets|::Parsed) terminates? {
+
+    machine analyze(
+        context: @mutable Main,
+        universe: |sets|::Parsed,
+        query: |sets|::Parsed,
+        first: |sets|::Parsed,
+        second: |sets|::Parsed,
+        third: |sets|::Parsed
+    )
+        terminates? {
         let total: u64 in |numeric_policy|::Wrapping = |sets|::size(universe.mask);
         let selected: u64 in |numeric_policy|::Wrapping = |sets|::size(query.mask);
         let one: |exact|::Fraction = |exact|::tail(total, |sets|::size(first.mask), selected, |sets|::size(|sets|::intersection(first.mask, query.mask)));
@@ -43,47 +68,100 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
         let adjusted_one: |exact|::Fraction = correction(one, rank_one, two, rank_two, three, rank_three);
         let adjusted_two: |exact|::Fraction = correction(two, rank_two, one, rank_one, three, rank_three);
         let adjusted_three: |exact|::Fraction = correction(three, rank_three, one, rank_one, two, rank_two);
-        |console|::Console::write("N="); |report|::number(total); |console|::Console::write(" n="); |report|::number(selected);
-        |console|::Console::write(" duplicate_query="); |report|::number(query.duplicates);
-        |console|::Console::write(" duplicate_annotations="); |report|::number(first.duplicates + second.duplicates + third.duplicates); |console|::Console::write_line("");
+        |console|::Console::write("N=");
+        |report|::number(total);
+        |console|::Console::write(" n=");
+        |report|::number(selected);
+        |console|::Console::write(" duplicate_query=");
+        |report|::number(query.duplicates);
+        |console|::Console::write(" duplicate_annotations=");
+        |report|::number(first.duplicates + second.duplicates + third.duplicates);
+        |console|::Console::write_line("");
         |report|::result(1 as + |numeric_policy|::Wrapping, first.mask, |sets|::intersection(first.mask, query.mask), one, adjusted_one, rank_one);
         |report|::result(2 as + |numeric_policy|::Wrapping, second.mask, |sets|::intersection(second.mask, query.mask), two, adjusted_two, rank_two);
         |report|::result(3 as + |numeric_policy|::Wrapping, third.mask, |sets|::intersection(third.mask, query.mask), three, adjusted_three, rank_three);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine reject(context: @mutable Main) { |console|::Console::write_line("INVALID_INPUT"); |process_exit|::ProcessExit::exit_process(65); }
+
+    machine reject(
+        context: @mutable Main
+    ) {
+        |console|::Console::write_line("INVALID_INPUT");
+        |process_exit|::ProcessExit::exit_process(65);
+    }
 }
 
-machine ranking(value: |exact|::Fraction, other: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> first(value, other, last, identifier, 1 as + |numeric_policy|::Wrapping) }
-    machine first(value: |exact|::Fraction, other: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in |numeric_policy|::Wrapping, rank: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+machine ranking(
+    value: |exact|::Fraction,
+    other: |exact|::Fraction,
+    last: |exact|::Fraction,
+    identifier: u64 in |numeric_policy|::Wrapping
+) -> u64 in |numeric_policy|::Wrapping {
+    transition {
+        _ -> first(value, other, last, identifier, 1 as + |numeric_policy|::Wrapping)
+    }
+
+    machine first(
+        value: |exact|::Fraction,
+        other: |exact|::Fraction,
+        last: |exact|::Fraction,
+        identifier: u64 in |numeric_policy|::Wrapping,
+        rank: u64 in |numeric_policy|::Wrapping
+    ) -> u64 in |numeric_policy|::Wrapping {
         transition |exact|::less(other, value) || (!|exact|::less(value, other) && identifier > 1) {
             true -> second(value, last, identifier, rank + 1),
             false -> second(value, last, identifier, rank)
         }
     }
-    machine second(value: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in |numeric_policy|::Wrapping, rank: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-        transition |exact|::less(last, value) || (!|exact|::less(value, last) && identifier == 3) { true -> (rank + 1),
- false -> rank
- }
+
+    machine second(
+        value: |exact|::Fraction,
+        last: |exact|::Fraction,
+        identifier: u64 in |numeric_policy|::Wrapping,
+        rank: u64 in |numeric_policy|::Wrapping
+    ) -> u64 in |numeric_policy|::Wrapping {
+        transition |exact|::less(last, value) || (!|exact|::less(value, last) && identifier == 3) {
+            true -> (rank + 1),
+            false -> rank
+        }
     }
 }
 
-machine correction(value: |exact|::Fraction, rank: u64 in |numeric_policy|::Wrapping, other: |exact|::Fraction, other_rank: u64 in |numeric_policy|::Wrapping, last: |exact|::Fraction, last_rank: u64 in |numeric_policy|::Wrapping) -> |exact|::Fraction {
+machine correction(
+    value: |exact|::Fraction,
+    rank: u64 in |numeric_policy|::Wrapping,
+    other: |exact|::Fraction,
+    other_rank: u64 in |numeric_policy|::Wrapping,
+    last: |exact|::Fraction,
+    last_rank: u64 in |numeric_policy|::Wrapping
+) -> |exact|::Fraction {
     let initial: |exact|::Fraction = |exact|::scaled(value, rank);
-    transition other_rank > rank { true -> finish(initial, last, rank, last_rank, |exact|::scaled(other, other_rank)),
- false -> finish(initial, last, rank, last_rank, initial)
- }
-    machine finish(initial: |exact|::Fraction, last: |exact|::Fraction, rank: u64 in |numeric_policy|::Wrapping, last_rank: u64 in |numeric_policy|::Wrapping, candidate: |exact|::Fraction) -> |exact|::Fraction {
+    transition other_rank > rank {
+        true -> finish(initial, last, rank, last_rank, |exact|::scaled(other, other_rank)),
+        false -> finish(initial, last, rank, last_rank, initial)
+    }
+
+    machine finish(
+        initial: |exact|::Fraction,
+        last: |exact|::Fraction,
+        rank: u64 in |numeric_policy|::Wrapping,
+        last_rank: u64 in |numeric_policy|::Wrapping,
+        candidate: |exact|::Fraction
+    ) -> |exact|::Fraction {
         let current: |exact|::Fraction = |exact|::minimum(initial, candidate);
-        transition last_rank > rank { true -> |exact|::minimum(current, |exact|::scaled(last, last_rank)),
- false -> current
- }
+        transition last_rank > rank {
+            true -> |exact|::minimum(current, |exact|::scaled(last, last_rank)),
+            false -> current
+        }
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

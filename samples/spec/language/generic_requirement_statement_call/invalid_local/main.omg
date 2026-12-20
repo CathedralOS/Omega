@@ -4,26 +4,51 @@
 // Place: local.
 // Expected rejection: the borrowed u64 label cannot supply the open type parameter T.
 boundary trait Mark {
-    machine record<T>(value: @T, label: u64, hits: @mutable u64) reaches none;
+    machine record<T>(
+        value: @T,
+        label: u64,
+        hits: @mutable u64
+    )
+        reaches none;
 }
 
 Counting satisfies Mark {
-    machine record<T>(value: @T, label: u64, hits: @mutable u64) { $hits = label; }
+    machine record<T>(
+        value: @T,
+        label: u64,
+        hits: @mutable u64
+    ) {
+        $hits = label;
+    }
 }
 
-machine notify<T>(value: @T, label: u64, hits: @mutable u64) {
+machine notify<T>(
+    value: @T,
+    label: u64,
+    hits: @mutable u64
+) {
     let held: @T = value;
     Mark::record::<T>(@label, label, hits);
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let subject: u64 = 7;
     let other: u64 = 3;
     mutable first: u64 = 0;
     mutable second: u64 = 0;
     notify::<u64>(@subject, 9, @mutable first);
     notify::<u64>(@other, 5, @mutable second);
-    transition first == 9 && second == 5 { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition first == 9 && second == 5 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -2,21 +2,52 @@
 // Place: local.
 // Expected exit: 0.
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Seed [copy] { code: u64; }
-data Counter { value: u64; invocations: u64 in |numeric_policy|::Wrapping; }
-data Keeper<'storage> dropped by release_keeper<'storage> { output: @'storage mutable Counter; code: u64; }
-machine release_keeper<'storage>(keeper: Keeper<'storage>) requires keeper.code == 7 {
+data Seed [copy] {
+    code: u64;
+}
+data Counter {
+    value: u64;
+    invocations: u64 in |numeric_policy|::Wrapping;
+}
+data Keeper < 'storage > dropped by release_keeper<'storage> {
+    output: @'storage mutable Counter;
+    code: u64;
+}
+
+machine release_keeper<'storage>(
+    keeper: Keeper<'storage>
+)
+    requires keeper.code == 7 {
     let Keeper { output, code } = move keeper;
     output.value = code;
     output.invocations = output.invocations + 1;
 }
-machine observe(keeper: @Keeper) {}
-machine check(output: @Counter) crashes? Trap {
-    transition output.value == 7 && output.invocations == 1 { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+machine observe(
+    keeper: @Keeper
+) {
 }
-machine main() crashes? Trap {
+
+machine check(
+    output: @Counter
+)
+    crashes? Trap {
+    transition output.value == 7 && output.invocations == 1 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
+}
+
+machine main()
+    crashes? Trap {
     let seed: Seed = Seed { code: 7 };
     mutable output: Counter = Counter { value: 0, invocations: 0 as + |numeric_policy|::Wrapping };
     observe(@Keeper { output: @mutable output, code: seed.code });

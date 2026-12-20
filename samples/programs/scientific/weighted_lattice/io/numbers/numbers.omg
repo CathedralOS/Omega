@@ -2,32 +2,76 @@ use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 
-public machine decimal(value: u64) reaches |process_authority|::StandardOutput crashes? Trap {
-    transition { _ -> places(value, 10000000000000000000, 20, false) }
-    machine places(value: u64, divisor: u64, remaining: u64, started: bool)
-    terminates by remaining -> Nat::Descending crashes? Trap {
+public machine decimal(
+    value: u64
+)
+    reaches |process_authority|::StandardOutput
+    crashes? Trap {
+    transition {
+        _ -> places(value, 10000000000000000000, 20, false)
+    }
+
+    machine places(
+        value: u64,
+        divisor: u64,
+        remaining: u64,
+        started: bool
+    )
+        terminates by remaining -> Nat::Descending
+        crashes? Trap {
         transition remaining > 0 && divisor > 0 {
             true -> place(value, divisor, remaining, started),
             false -> done()
         }
     }
-    machine place(value: u64, divisor: u64, remaining: u64, started: bool)
-    requires remaining > 0 && divisor > 0
-    terminates by remaining -> Nat::Descending crashes? Trap {
+
+    machine place(
+        value: u64,
+        divisor: u64,
+        remaining: u64,
+        started: bool
+    )
+        requires remaining > 0 && divisor > 0
+        terminates by remaining -> Nat::Descending
+        crashes? Trap {
         let digit: u64 = value / divisor % 10;
         let visible: bool = started || digit != 0 || divisor == 1;
         emit(digit, visible);
-        transition { _ -> places(value, divisor / 10, remaining - 1, visible) }
+        transition {
+            _ -> places(value, divisor / 10, remaining - 1, visible)
+        }
     }
-    machine emit(digit: u64, visible: bool) requires digit < 10 crashes? Trap {
-        transition visible { true -> write(digit), false -> done() }
+
+    machine emit(
+        digit: u64,
+        visible: bool
+    )
+        requires digit < 10
+        crashes? Trap {
+        transition visible {
+            true -> write(digit),
+            false -> done()
+        }
     }
-    machine write(digit: u64) requires digit < 10 crashes? Trap {
+
+    machine write(
+        digit: u64
+    )
+        requires digit < 10
+        crashes? Trap {
         |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_trapping(digit + 48));
     }
-    machine done() { }
+
+    machine done() {
+    }
 }
-public machine number_line(label: @[u8], value: u64) reaches |process_authority|::StandardOutput crashes? Trap {
+
+public machine number_line(
+    label: @[u8],
+    value: u64
+)
+    reaches |process_authority|::StandardOutput
+    crashes? Trap {
     |console|::Console::write(label);
     decimal(value);
     |console|::Console::write_line("");

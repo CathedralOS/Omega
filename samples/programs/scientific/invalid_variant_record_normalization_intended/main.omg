@@ -2,11 +2,21 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 
-data Invalid { }
-machine unchecked_base(reference: @[u8; 8], position: u64) -> u8 {
+data Invalid {}
+
+machine unchecked_base(
+    reference: @[u8; 8],
+    position: u64
+) -> u8 {
     reference[position]
 }
-machine main(entry: @mutable Invalid) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+
+machine main(
+    entry: @mutable Invalid
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable input: [u8; 8];
     let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed {
@@ -14,16 +24,31 @@ machine main(entry: @mutable Invalid) terminates? blocks? reaches |process_exit|
         |console|::ByteRead::Byte { value } -> index(entry, @input, value as u64),
         |console|::ByteRead::Eof -> done(entry)
     }
-    machine index(entry: @mutable Invalid, input: @[u8; 8], position: u64) {
+
+    machine index(
+        entry: @mutable Invalid,
+        input: @[u8; 8],
+        position: u64
+    ) {
         let base: u8 = unchecked_base(input, position);
         |console|::Console::write_byte(base as i32);
-        transition { _ -> done(entry) }
+        transition {
+            _ -> done(entry)
+        }
     }
-    machine done(entry: @mutable Invalid) { |process_exit|::ProcessExit::exit_process(0); }
+
+    machine done(
+        entry: @mutable Invalid
+    ) {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Invalid;
     blocks? main(@mutable entry_storage);
 }

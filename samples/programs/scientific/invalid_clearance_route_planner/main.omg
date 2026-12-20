@@ -4,17 +4,26 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Complete intended-invalid control: an unguarded ordinal cannot index six nodes.
-data Main { }
-machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     mutable input: [u8; 8];
     _ = blocks? |console|::Console::read_line(@mutable input[..]);
-    let coordinates: [i64; 6] = [0,10,3,7,3,7];
+    let coordinates: [i64; 6] = [0, 10, 3, 7, 3, 7];
     let value: i64 = |nodes|::unguarded(@coordinates, input[0] as i32 + |numeric_policy|::Wrapping);
     |process_exit|::ProcessExit::exit_process(0);
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+machine entry_start()
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

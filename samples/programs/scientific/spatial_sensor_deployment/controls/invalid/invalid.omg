@@ -1,8 +1,18 @@
 // Complete intended-invalid source: a record cannot retain duplicate exclusive loans.
-data Sensor { capacity: i32; }
-data Loans<'a> { left: @'a mutable Sensor; right: @'a mutable Sensor; }
-data Main { sensor: Sensor; }
-machine main(main: @mutable Main) -> i32 {
+data Sensor {
+    capacity: i32;
+}
+data Loans<'a> {
+    left: @'a mutable Sensor;
+    right: @'a mutable Sensor;
+}
+data Main {
+    sensor: Sensor;
+}
+
+machine main(
+    main: @mutable Main
+) -> i32 {
     main.sensor.capacity = 2;
     let loans: Loans = Loans { left: @mutable main.sensor, right: @mutable main.sensor };
     let observed: i32 = loans.right.capacity;

@@ -1,26 +1,32 @@
 // Fact: a multi-return callee with interior call pressure restores callee-saved registers on every exit path to preserve 100u64 when subtracting 100u64.
 // Expected exit: 0
-machine touch_registers(seed: u64) -> u64
+machine touch_registers(
+    seed: u64
+) -> u64
     requires seed == 1u64
-    ensures result == 0u64
-{
+    ensures result == 0u64 {
     let a: u64 = seed + 10u64;
     let b: u64 = a * 2u64;
     let c: u64 = b - 22u64;
     c
 }
 
-machine multi_exit_probe(selector: u64, x: u64) -> u64
+machine multi_exit_probe(
+    selector: u64,
+    x: u64
+) -> u64
     requires selector <= 2u64 && x == 40u64
-    ensures result >= 40u64 && result <= 40u64
-{
+    ensures result >= 40u64 && result <= 40u64 {
     transition selector {
         0u64 -> path_zero(x),
         1u64 -> path_one(x),
         _ -> path_two(x)
     }
 
-    machine path_zero(x: u64) -> u64 ensures result >= 40u64 && result <= 40u64 {
+    machine path_zero(
+        x: u64
+    ) -> u64
+        ensures result >= 40u64 && result <= 40u64 {
         let a1: u64 = 5u64;
         let a2: u64 = 5u64;
         let a3: u64 = 5u64;
@@ -34,7 +40,10 @@ machine multi_exit_probe(selector: u64, x: u64) -> u64
         sum
     }
 
-    machine path_one(x: u64) -> u64 ensures result >= 40u64 && result <= 40u64 {
+    machine path_one(
+        x: u64
+    ) -> u64
+        ensures result >= 40u64 && result <= 40u64 {
         let b1: u64 = 4u64;
         let b2: u64 = 6u64;
         let b3: u64 = 4u64;
@@ -48,7 +57,10 @@ machine multi_exit_probe(selector: u64, x: u64) -> u64
         sum
     }
 
-    machine path_two(x: u64) -> u64 ensures result >= 40u64 && result <= 40u64 {
+    machine path_two(
+        x: u64
+    ) -> u64
+        ensures result >= 40u64 && result <= 40u64 {
         let c1: u64 = 1u64;
         let c2: u64 = 9u64;
         let c3: u64 = 2u64;
@@ -63,7 +75,8 @@ machine multi_exit_probe(selector: u64, x: u64) -> u64
     }
 }
 
-machine run() -> i32 {
+machine run(
+) -> i32 {
     let k1: u64 = 10u64;
     let k2: u64 = 20u64;
     let k3: u64 = 30u64;
@@ -77,12 +90,19 @@ machine run() -> i32 {
     diff as i32
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let outcome: i32 = run();
     transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

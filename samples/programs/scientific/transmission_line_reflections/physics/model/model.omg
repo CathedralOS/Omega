@@ -12,23 +12,86 @@ public data LineModel [copy] {
     alternate: bool;
 }
 
-public machine preset(identifier: u64) -> LineModel {
+public machine preset(
+    identifier: u64
+) -> LineModel {
     transition identifier {
-        0 -> (LineModel { first_impedance: 50.0, second_impedance: 50.0, source_reflection: 0.0, load_reflection: 0.0, first_delay: 1, second_delay: 1, alternate: false }),
-        1 -> (LineModel { first_impedance: 50.0, second_impedance: 100.0, source_reflection: 0.5, load_reflection: 0.0, first_delay: 1, second_delay: 2, alternate: false }),
-        2 -> (LineModel { first_impedance: 50.0, second_impedance: 100.0, source_reflection: 0.5, load_reflection: 1.0, first_delay: 1, second_delay: 1, alternate: false }),
-        3 -> (LineModel { first_impedance: 50.0, second_impedance: 100.0, source_reflection: 0.5, load_reflection: -1.0, first_delay: 1, second_delay: 1, alternate: false }),
-        4 -> (LineModel { first_impedance: 100.0, second_impedance: 50.0, source_reflection: -0.5, load_reflection: 0.5, first_delay: 2, second_delay: 3, alternate: false }),
-        _ -> (LineModel { first_impedance: 50.0, second_impedance: 100.0, source_reflection: 0.5, load_reflection: 1.0, first_delay: 1, second_delay: 1, alternate: true })
+        0 ->
+            (LineModel {
+                first_impedance: 50.0,
+                second_impedance: 50.0,
+                source_reflection: 0.0,
+                load_reflection: 0.0,
+                first_delay: 1,
+                second_delay: 1,
+                alternate: false
+            }),
+        1 ->
+            (LineModel {
+                first_impedance: 50.0,
+                second_impedance: 100.0,
+                source_reflection: 0.5,
+                load_reflection: 0.0,
+                first_delay: 1,
+                second_delay: 2,
+                alternate: false
+            }),
+        2 ->
+            (LineModel {
+                first_impedance: 50.0,
+                second_impedance: 100.0,
+                source_reflection: 0.5,
+                load_reflection: 1.0,
+                first_delay: 1,
+                second_delay: 1,
+                alternate: false
+            }),
+        3 ->
+            (LineModel {
+                first_impedance: 50.0,
+                second_impedance: 100.0,
+                source_reflection: 0.5,
+                load_reflection: -1.0,
+                first_delay: 1,
+                second_delay: 1,
+                alternate: false
+            }),
+        4 ->
+            (LineModel {
+                first_impedance: 100.0,
+                second_impedance: 50.0,
+                source_reflection: -0.5,
+                load_reflection: 0.5,
+                first_delay: 2,
+                second_delay: 3,
+                alternate: false
+            }),
+        _ ->
+            (LineModel {
+                first_impedance: 50.0,
+                second_impedance: 100.0,
+                source_reflection: 0.5,
+                load_reflection: 1.0,
+                first_delay: 1,
+                second_delay: 1,
+                alternate: true
+            })
     }
 }
 
-public machine excitation(tick: u64, alternate: bool) -> f64 {
+public machine excitation(
+    tick: u64,
+    alternate: bool
+) -> f64 {
     transition tick < 2 {
         true -> (1.0),
         false -> later(tick, alternate)
     }
-    machine later(tick: u64, alternate: bool) -> f64 {
+
+    machine later(
+        tick: u64,
+        alternate: bool
+    ) -> f64 {
         transition alternate && (tick == 4 || tick == 5) {
             true -> (-1.0),
             false -> (0.0)
@@ -36,7 +99,10 @@ public machine excitation(tick: u64, alternate: bool) -> f64 {
     }
 }
 
-public machine packet_energy(voltage: f64, impedance: f64) -> f64 {
+public machine packet_energy(
+    voltage: f64,
+    impedance: f64
+) -> f64 {
     (voltage * voltage / impedance)
 }
 
@@ -68,20 +134,37 @@ public data ReflectionTree {
 
 // Runtime bounds checks precede every calendar access, including future
 // emissions. Zero initialization is the empty calendar and empty energy ledger.
-public machine propagate(tree: @mutable ReflectionTree, model: @LineModel, tick: u64) -> bool {
+public machine propagate(
+    tree: @mutable ReflectionTree,
+    model: @LineModel,
+    tick: u64
+) -> bool {
     transition tick < 24 && model.first_delay >= 1 && model.first_delay <= 3 && model.second_delay >= 1 && model.second_delay <= 3 {
         true -> schedule(tree, model, tick, tick + model.first_delay, tick + model.second_delay),
         false -> (false)
     }
-    machine schedule(tree: @mutable ReflectionTree, model: @LineModel, tick: u64, first_arrival: u64, second_arrival: u64) -> bool {
+
+    machine schedule(
+        tree: @mutable ReflectionTree,
+        model: @LineModel,
+        tick: u64,
+        first_arrival: u64,
+        second_arrival: u64
+    ) -> bool {
         transition tick < 64 && first_arrival < 64 && second_arrival < 64 {
             true -> scatter(tree, model, tick, first_arrival, second_arrival),
             false -> (false)
         }
     }
-    machine scatter(tree: @mutable ReflectionTree, model: @LineModel, tick: u64, first_arrival: u64, second_arrival: u64) -> bool
-    requires tick < 64 && first_arrival < 64 && second_arrival < 64
-    {
+
+    machine scatter(
+        tree: @mutable ReflectionTree,
+        model: @LineModel,
+        tick: u64,
+        first_arrival: u64,
+        second_arrival: u64
+    ) -> bool
+        requires tick < 64 && first_arrival < 64 && second_arrival < 64 {
         let left: f64 = tree.to_junction_left[tick];
         let right: f64 = tree.to_junction_right[tick];
         let source: f64 = tree.to_source[tick];
@@ -101,10 +184,14 @@ public machine propagate(tree: @mutable ReflectionTree, model: @LineModel, tick:
         tree.to_source[first_arrival] = left_out;
         tree.to_load[second_arrival] = right_out;
         tree.record = WaveRecord {
-            junction_left_in: left, junction_right_in: right,
-            junction_left_out: left_out, junction_right_out: right_out,
-            source_in: source, source_out: source_out,
-            load_in: load, load_out: load_out,
+            junction_left_in: left,
+            junction_right_in: right,
+            junction_left_out: left_out,
+            junction_right_out: right_out,
+            source_in: source,
+            source_out: source_out,
+            load_in: load,
+            load_out: load_out,
             source_voltage: source + source_out,
             junction_voltage: left + left_out,
             load_voltage: load + load_out
@@ -112,8 +199,14 @@ public machine propagate(tree: @mutable ReflectionTree, model: @LineModel, tick:
         tree.supplied = tree.supplied + packet_energy(source_out, model.first_impedance) - packet_energy(source_echo, model.first_impedance);
         tree.source_heat = tree.source_heat + packet_energy(source, model.first_impedance) - packet_energy(source_echo, model.first_impedance);
         tree.load_heat = tree.load_heat + packet_energy(load, model.second_impedance) - packet_energy(load_out, model.second_impedance);
-        tree.travelling = tree.travelling - packet_energy(left, model.first_impedance) - packet_energy(right, model.second_impedance) - packet_energy(source, model.first_impedance) - packet_energy(load, model.second_impedance);
-        tree.travelling = tree.travelling + packet_energy(left_out, model.first_impedance) + packet_energy(right_out, model.second_impedance) + packet_energy(source_out, model.first_impedance) + packet_energy(load_out, model.second_impedance);
+        tree.travelling = tree.travelling - packet_energy(left, model.first_impedance) - packet_energy(right, model.second_impedance) - packet_energy(
+            source,
+            model.first_impedance
+        ) - packet_energy(load, model.second_impedance);
+        tree.travelling = tree.travelling + packet_energy(left_out, model.first_impedance) + packet_energy(right_out, model.second_impedance) + packet_energy(
+            source_out,
+            model.first_impedance
+        ) + packet_energy(load_out, model.second_impedance);
         (true)
     }
 }

@@ -5,53 +5,95 @@ use {omega}/language/core/memory/content.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
-data Region [linear] dropped by drop_region { base: u64; length: u64; }
-machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Region [linear] dropped by drop_region {
+    base: u64;
+    length: u64;
+}
+
+machine drop_region(
+    region: Region
+) {
+    let Region { base as _, length as _ } = move region;
+}
+
 domain Region::Held access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
 // Fresh `Held` content enters only through this admitted provider, which the Build selects.
 boundary trait RegionRoots {
-    machine grant(root: Region) -> Region
-    reaches none
-    ensures result in Held, result.base == root.base, result.length == root.length;
+    machine grant(
+        root: Region
+    ) -> Region
+        reaches none
+        ensures result in Held, result.base == root.base, result.length == root.length;
 }
 TestRegionRoots satisfies RegionRoots {
-    machine grant(root: Region) -> Region
-    reaches none
-    ensures result.base == root.base, result.length == root.length
-    { root }
+    machine grant(
+        root: Region
+    ) -> Region
+        reaches none
+        ensures result.base == root.base, result.length == root.length {
+        root
+    }
 }
-machine Held::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
-satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
-        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
+
+machine Held::content(
+    region: @Region
+) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet {
+        start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat
+    }
 }
-data Pair { left: Region in Held; right: Region in Held; }
-machine forward(left: Region in Held, right: Region in Held) -> Pair
-requires embed(left.base) + embed(left.length) >= embed(right.base)
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-    separate(Held::content(old(@left)), Held::content(old(@right))),
-    separate(Held::content(@result.left), Held::content(@result.right))
-)
-{
+
+data Pair {
+    left: Region in Held;
+    right: Region in Held;
+}
+
+machine forward(
+    left: Region in Held,
+    right: Region in Held
+) -> Pair
+    requires embed(left.base) + embed(left.length) >= embed(right.base)
+    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(separate(Held::content(old(@left)), Held::content(old(@right))), separate(Held::content(@result.left), Held::content(@result.right))) {
     let pair: Pair = Pair { left: left, right: right };
     pair
 }
-machine exercise(base: u64, length: u64, end: u64, tail: u64, selected: bool)
-requires embed(base) + embed(length) == embed(end)
-crashes? Trap {
-    let pair: Pair = forward(RegionRoots::grant(Region { base: base, length: length }) as +Held, RegionRoots::grant(Region { base: end, length: tail }) as +Held);
-    let correct: bool = pair.left.base == base && pair.left.length == length &&
-        pair.right.base == end && pair.right.length == tail;
+
+machine exercise(
+    base: u64,
+    length: u64,
+    end: u64,
+    tail: u64,
+    selected: bool
+)
+    requires embed(base) + embed(length) == embed(end)
+    crashes? Trap {
+    let pair: Pair = forward(
+        RegionRoots::grant(Region { base: base, length: length }) as + Held,
+        RegionRoots::grant(Region { base: end, length: tail }) as + Held
+    );
+    let correct: bool = pair.left.base == base && pair.left.length == length && pair.right.base == end && pair.right.length == tail;
     let { left, right } = pair;
     |drop|::drop(left);
     |drop|::drop(right);
-    transition correct { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition correct {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     exercise(10, 20, 30, 50, true);
     exercise(10, 20, 30, 50, false);
     exercise(5, 0, 5, 7, true);

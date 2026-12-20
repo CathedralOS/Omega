@@ -5,5 +5,6 @@ public boundary trait Reader {
     )
         reaches none;
 }
+
 machine main() {
 }

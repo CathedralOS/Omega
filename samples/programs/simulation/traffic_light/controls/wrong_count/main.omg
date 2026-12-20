@@ -3,13 +3,18 @@ use {cycle}/main.omg as cycle;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable light: |cycle|::Light;
     |cycle|::announce();
     blocks? |cycle|::drive(@mutable light, advance_without_counting);
 }
 
-machine advance_without_counting(light: @mutable |cycle|::Light) {
+machine advance_without_counting(
+    light: @mutable |cycle|::Light
+) {
     |cycle|::advance(light);
     light.advances = 0;
 }

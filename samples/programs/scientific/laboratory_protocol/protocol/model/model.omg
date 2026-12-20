@@ -13,12 +13,21 @@ public data Laboratory [copy] {
 // Decisions: 0 acquired, 1 loaded, 2 started, 3 advanced, 4 completed,
 // 5 cancelled, 6 recovered, 7 lid changed, 8 conflict, 9 wrong phase,
 // 10 open interlock, 11 timeout, 12 invalid input, 13 emergency interlock.
-public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+public machine apply(
+    laboratory: @mutable Laboratory,
+    operation: i32,
+    argument: i32 in |numeric_policy|::Saturating
+) -> i32 {
     transition argument >= 0 && argument <= 9 {
         true -> dispatch(laboratory, operation, argument),
         false -> invalid()
     }
-    machine dispatch(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine dispatch(
+        laboratory: @mutable Laboratory,
+        operation: i32,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition operation {
             79 -> lid(laboratory, argument),
             84 -> tick(laboratory, argument),
@@ -31,37 +40,65 @@ public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: 
             _ -> invalid()
         }
     }
-    machine acquire(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine acquire(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition argument == 1 || argument == 2 {
             true -> available(laboratory, argument),
             false -> invalid()
         }
     }
-    machine available(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine available(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition laboratory.owner == 0 {
             true -> reserve(laboratory, argument),
             false -> conflict()
         }
     }
-    machine reserve(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine reserve(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         laboratory.owner = argument as - |numeric_policy|::Saturating;
         laboratory.phase = 1;
         laboratory.elapsed = 0 as + |numeric_policy|::Saturating;
-        transition { _ -> 0 }
+        transition {
+            _ -> 0
+        }
     }
-    machine owned(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine owned(
+        laboratory: @mutable Laboratory,
+        operation: i32,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition argument == 1 || argument == 2 {
             true -> owner_check(laboratory, operation, argument),
             false -> invalid()
         }
     }
-    machine owner_check(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine owner_check(
+        laboratory: @mutable Laboratory,
+        operation: i32,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition laboratory.owner == argument {
             true -> action(laboratory, operation),
             false -> conflict()
         }
     }
-    machine action(laboratory: @mutable Laboratory, operation: i32) -> i32 {
+
+    machine action(
+        laboratory: @mutable Laboratory,
+        operation: i32
+    ) -> i32 {
         transition operation {
             76 -> load(laboratory),
             83 -> start(laboratory),
@@ -70,109 +107,202 @@ public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: 
             _ -> recover(laboratory)
         }
     }
-    machine load(laboratory: @mutable Laboratory) -> i32 {
+
+    machine load(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         transition laboratory.phase == 1 {
             true -> loaded(laboratory),
             false -> wrong_phase()
         }
     }
-    machine loaded(laboratory: @mutable Laboratory) -> i32 {
+
+    machine loaded(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         laboratory.phase = 2;
-        transition { _ -> 1 }
+        transition {
+            _ -> 1
+        }
     }
-    machine start(laboratory: @mutable Laboratory) -> i32 {
+
+    machine start(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         transition laboratory.phase == 2 {
             true -> interlock(laboratory),
             false -> wrong_phase()
         }
     }
-    machine interlock(laboratory: @mutable Laboratory) -> i32 {
+
+    machine interlock(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         transition laboratory.closed {
             true -> running(laboratory),
             false -> open_interlock()
         }
     }
-    machine running(laboratory: @mutable Laboratory) -> i32 {
+
+    machine running(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         laboratory.phase = 3;
         laboratory.elapsed = 0 as + |numeric_policy|::Saturating;
-        transition { _ -> 2 }
+        transition {
+            _ -> 2
+        }
     }
-    machine finish(laboratory: @mutable Laboratory) -> i32 {
+
+    machine finish(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         transition laboratory.phase == 3 {
             true -> completed(laboratory),
             false -> wrong_phase()
         }
     }
-    machine completed(laboratory: @mutable Laboratory) -> i32 {
+
+    machine completed(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         laboratory.phase = 5;
         laboratory.owner = 0;
         laboratory.completed = laboratory.completed + 1;
-        transition { _ -> 4 }
+        transition {
+            _ -> 4
+        }
     }
-    machine cancel(laboratory: @mutable Laboratory) -> i32 {
+
+    machine cancel(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         transition laboratory.phase >= 1 && laboratory.phase <= 3 {
             true -> abort(laboratory, 5),
             false -> wrong_phase()
         }
     }
-    machine recover(laboratory: @mutable Laboratory) -> i32 {
+
+    machine recover(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         transition laboratory.phase == 4 {
             true -> recovered(laboratory),
             false -> wrong_phase()
         }
     }
-    machine recovered(laboratory: @mutable Laboratory) -> i32 {
+
+    machine recovered(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         laboratory.owner = 0;
         laboratory.phase = 0;
         laboratory.elapsed = 0 as + |numeric_policy|::Saturating;
-        transition { _ -> 6 }
+        transition {
+            _ -> 6
+        }
     }
-    machine tick(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine tick(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition argument >= 1 && argument <= 9 {
             true -> ticking(laboratory, argument),
             false -> invalid()
         }
     }
-    machine ticking(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine ticking(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition laboratory.phase == 3 {
             true -> advance(laboratory, argument),
             false -> wrong_phase()
         }
     }
-    machine advance(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine advance(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         laboratory.elapsed = laboratory.elapsed + argument;
         transition laboratory.elapsed >= 5 {
             true -> expire(laboratory),
             false -> advanced()
         }
     }
-    machine expire(laboratory: @mutable Laboratory) -> i32 {
+
+    machine expire(
+        laboratory: @mutable Laboratory
+    ) -> i32 {
         // Time is clipped at the exact deadline, even for a nine-tick command.
         laboratory.elapsed = 5 as + |numeric_policy|::Saturating;
-        transition { _ -> abort(laboratory, 11) }
+        transition {
+            _ -> abort(laboratory, 11)
+        }
     }
-    machine lid(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine lid(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         transition argument == 0 || argument == 1 {
             true -> set_lid(laboratory, argument),
             false -> invalid()
         }
     }
-    machine set_lid(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+
+    machine set_lid(
+        laboratory: @mutable Laboratory,
+        argument: i32 in |numeric_policy|::Saturating
+    ) -> i32 {
         laboratory.closed = argument == 1;
         transition argument == 0 && laboratory.phase == 3 {
             true -> abort(laboratory, 13),
             false -> lid_changed()
         }
     }
-    machine abort(laboratory: @mutable Laboratory, decision: i32) -> i32 {
+
+    machine abort(
+        laboratory: @mutable Laboratory,
+        decision: i32
+    ) -> i32 {
         laboratory.phase = 4;
         laboratory.aborted = laboratory.aborted + 1;
-        transition { _ -> decision }
+        transition {
+            _ -> decision
+        }
     }
-    machine advanced() -> i32 { 3 }
-    machine lid_changed() -> i32 { 7 }
-    machine conflict() -> i32 { 8 }
-    machine wrong_phase() -> i32 { 9 }
-    machine open_interlock() -> i32 { 10 }
-    machine invalid() -> i32 { 12 }
+
+    machine advanced(
+    ) -> i32 {
+        3
+    }
+
+    machine lid_changed(
+    ) -> i32 {
+        7
+    }
+
+    machine conflict(
+    ) -> i32 {
+        8
+    }
+
+    machine wrong_phase(
+    ) -> i32 {
+        9
+    }
+
+    machine open_interlock(
+    ) -> i32 {
+        10
+    }
+
+    machine invalid(
+    ) -> i32 {
+        12
+    }
 }

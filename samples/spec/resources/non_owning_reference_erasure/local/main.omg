@@ -1,20 +1,48 @@
 // Expected exit: 0
 // Fact: explicit non-owning reference erasure writes 73 to the original record without minting routed membership.
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
-data Storage { left_canary: u32; value: u32; right_canary: u32; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Storage {
+    left_canary: u32;
+    value: u32;
+    right_canary: u32;
+}
 domain Storage::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(issue), |reflect|::callable(write)]>;
 domain Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(reissue)>;
-machine issue(value: u32) -> Storage in Issued { Storage { left_canary: 17, value: value, right_canary: 23 } as +Issued }
-machine reissue(value: u32) -> Storage in Reissued { Storage { left_canary: 17, value: value, right_canary: 23 } as +Reissued }
-machine write(storage: @write Storage in Issued) {
-    let view: @write Storage = storage as -Issued;
+
+machine issue(
+    value: u32
+) -> Storage in Issued {
+    Storage { left_canary: 17, value: value, right_canary: 23 } as + Issued
+}
+
+machine reissue(
+    value: u32
+) -> Storage in Reissued {
+    Storage { left_canary: 17, value: value, right_canary: 23 } as + Reissued
+}
+
+machine write(
+    storage: @write Storage in Issued
+) {
+    let view: @write Storage = storage as - Issued;
     view.value = 73;
 }
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     mutable storage: Storage in Issued = issue(0);
     write(@write storage);
-    transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

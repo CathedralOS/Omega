@@ -5,7 +5,9 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/process/process_exit.omg as process;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "file_journal" };
     let allowed: [BoundaryServiceReference; 6] = [
         Build::service::<|authority|::FilesystemContentRead>(builder),
@@ -15,9 +17,7 @@ machine build(builder: @mutable BuildPlan) {
         Build::service::<|authority|::FilesystemNamespaceMutation>(builder),
         Build::service::<|process|::ProcessExit>(builder)
     ];
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled {
-        name: "system"
-    });
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);

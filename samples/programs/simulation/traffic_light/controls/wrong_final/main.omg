@@ -3,13 +3,23 @@ use {cycle}/main.omg as cycle;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable light: |cycle|::Light;
     |cycle|::announce();
     blocks? |cycle|::drive(@mutable light, advance_with_wrong_final_phase);
 }
 
-machine advance_with_wrong_final_phase(light: @mutable |cycle|::Light) {
+machine advance_with_wrong_final_phase(
+    light: @mutable |cycle|::Light
+) {
     |cycle|::advance(light);
-    match light.advances == 4 { true -> { light.phase = |cycle|::Phase::Yellow; }, _ -> {} };
+    match light.advances == 4 {
+        true -> {
+            light.phase = |cycle|::Phase::Yellow;
+        },
+        _ -> {}
+    };
 }

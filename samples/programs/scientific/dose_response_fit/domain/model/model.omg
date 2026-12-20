@@ -28,7 +28,10 @@ public data Candidate [copy] {
     converged: bool;
     iterations: u64;
 }
-public data Profile [copy] { fixed: i32; value: f64; }
+public data Profile [copy] {
+    fixed: i32;
+    value: f64;
+}
 public data Fit {
     candidate: Candidate;
     lower: [f64; 4];

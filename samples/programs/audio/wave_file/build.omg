@@ -1,6 +1,8 @@
 use {omega}/build/dependency.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../wav_output" }));
     builder.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
 }

@@ -7,24 +7,48 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 // Entrypoint owns bounded input, private inverse solution, and reporting.
 
-data Main { input: |input|::Input; output: |report|::Output; }
-machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+data Main {
+    input: |input|::Input;
+    output: |report|::Output;
+}
+
+machine main(
+    main: @mutable Main
+)
+    crashes? Trap
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     blocks? |input|::read_input(@mutable main.input);
-    transition main.input.valid { true -> compute(main), false -> invalid(main) }
-    machine compute(main: @mutable Main) terminates? {
+    transition main.input.valid {
+        true -> compute(main),
+        false -> invalid(main)
+    }
+
+    machine compute(
+        main: @mutable Main
+    )
+        terminates? {
         let problem: |model|::Problem = |input|::problem_from_input(@main.input);
         let fit: |model|::Fit = |solver|::solve(@problem);
         |report|::report(@mutable main.output, @problem, @fit);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine invalid(main: @mutable Main) {
+
+    machine invalid(
+        main: @mutable Main
+    ) {
         |console|::Console::write_line("INVALID: expected 13 integers 0..99, ordered bounds, at most 255 input bytes");
         |process_exit|::ProcessExit::exit_process(64);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    crashes? Trap
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

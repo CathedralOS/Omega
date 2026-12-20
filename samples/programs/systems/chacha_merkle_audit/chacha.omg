@@ -8,8 +8,7 @@ machine quarter(
     third: u64,
     fourth: u64
 )
-    requires first < 16, second < 16, third < 16, fourth < 16
-{
+    requires first < 16, second < 16, third < 16, fourth < 16 {
     let top: u32 in |policy|::Wrapping = words[first] as + |policy|::Wrapping;
     let upper: u32 in |policy|::Wrapping = words[second] as + |policy|::Wrapping;
     let lower: u32 in |policy|::Wrapping = words[third] as + |policy|::Wrapping;
@@ -38,8 +37,7 @@ machine double_rounds(
     words: @mutable [u32; 16],
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             quarter(words, 0, 4, 8, 12);
@@ -63,8 +61,7 @@ machine combine(
     index: u64
 )
     requires index <= 16
-    terminates by 16u64 - index
-{
+    terminates by 16u64 - index {
     transition index < 16 {
         true -> {
             let word: u32 in |policy|::Wrapping = (initial[index] as + |policy|::Wrapping) + (words[index] as + |policy|::Wrapping);

@@ -7,46 +7,121 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     mutable configuration: |settings|::Settings;
     let accepted: bool = blocks? |settings|::settings(@mutable configuration);
-    transition accepted { true -> blocks? header(@configuration), _ -> invalid() }
-    machine header(configuration: @|settings|::Settings) terminates? blocks? crashes? Trap {
+    transition accepted {
+        true -> blocks? header(@configuration),
+        _ -> invalid()
+    }
+
+    machine header(
+        configuration: @|settings|::Settings
+    )
+        terminates?
+        blocks?
+        crashes? Trap {
         |console|::Console::write_line("raw,code,reconstructed_num,reconstructed_den,clip,error_num,error_den,bound_num,bound_den");
-        transition { _ -> blocks? sample(configuration, 0 as + |numeric_policy|::Wrapping) }
+        transition {
+            _ -> blocks? sample(configuration, 0 as + |numeric_policy|::Wrapping)
+        }
     }
-    machine sample(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) terminates? blocks? crashes? Trap {
-        transition index < configuration.count { true -> blocks? read(configuration, index), _ -> blocks? trailing() }
+
+    machine sample(
+        configuration: @|settings|::Settings,
+        index: i64 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks?
+        crashes? Trap {
+        transition index < configuration.count {
+            true -> blocks? read(configuration, index),
+            _ -> blocks? trailing()
+        }
     }
-    machine read(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) terminates? blocks? crashes? Trap {
+
+    machine read(
+        configuration: @|settings|::Settings,
+        index: i64 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks?
+        crashes? Trap {
         let raw: i64 in |numeric_policy|::Wrapping = blocks? |input|::number();
-        transition raw >= -1000 && raw <= 1000 { true -> blocks? convert(configuration, index, raw), _ -> invalid() }
+        transition raw >= -1000 && raw <= 1000 {
+            true -> blocks? convert(configuration, index, raw),
+            _ -> invalid()
+        }
     }
-    machine convert(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping, raw: i64 in |numeric_policy|::Wrapping) terminates? blocks? crashes? Trap {
+
+    machine convert(
+        configuration: @|settings|::Settings,
+        index: i64 in |numeric_policy|::Wrapping,
+        raw: i64 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks?
+        crashes? Trap {
         mutable result: |adc|::Conversion;
         |adc|::quantize(configuration, raw, @mutable result);
-        |output|::integer(raw); |console|::Console::write(",");
-        |output|::integer(result.code); |console|::Console::write(",");
-        |output|::integer(result.reconstruction_numerator); |console|::Console::write(",");
-        |output|::integer(result.reconstruction_denominator); |console|::Console::write(",");
-        |output|::integer(result.clipped); |console|::Console::write(",");
-        |output|::integer(result.error_numerator); |console|::Console::write(",");
-        |output|::integer(result.error_denominator); |console|::Console::write(",");
-        |output|::integer(result.bound_numerator); |console|::Console::write(",");
-        |output|::integer(result.bound_denominator); |console|::Console::write_line("");
-        transition { _ -> blocks? sample(configuration, index + 1) }
+        |output|::integer(raw);
+        |console|::Console::write(",");
+        |output|::integer(result.code);
+        |console|::Console::write(",");
+        |output|::integer(result.reconstruction_numerator);
+        |console|::Console::write(",");
+        |output|::integer(result.reconstruction_denominator);
+        |console|::Console::write(",");
+        |output|::integer(result.clipped);
+        |console|::Console::write(",");
+        |output|::integer(result.error_numerator);
+        |console|::Console::write(",");
+        |output|::integer(result.error_denominator);
+        |console|::Console::write(",");
+        |output|::integer(result.bound_numerator);
+        |console|::Console::write(",");
+        |output|::integer(result.bound_denominator);
+        |console|::Console::write_line("");
+        transition {
+            _ -> blocks? sample(configuration, index + 1)
+        }
     }
-    machine trailing() terminates? blocks? crashes? Trap {
+
+    machine trailing()
+        terminates?
+        blocks?
+        crashes? Trap {
         let extra: i64 in |numeric_policy|::Wrapping = blocks? |input|::number();
-        transition extra == 2002 { true -> done(), _ -> invalid() }
+        transition extra == 2002 {
+            true -> done(),
+            _ -> invalid()
+        }
     }
-    machine done() { |process_exit|::ProcessExit::exit_process(0); }
-    machine invalid() { |console|::Console::write_line("ERROR: malformed ADC settings or readings"); |process_exit|::ProcessExit::exit_process(64); }
+
+    machine done() {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+
+    machine invalid() {
+        |console|::Console::write_line("ERROR: malformed ADC settings or readings");
+        |process_exit|::ProcessExit::exit_process(64);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

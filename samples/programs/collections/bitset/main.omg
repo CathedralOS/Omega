@@ -9,7 +9,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // membership: 5 present, 4 absent, 7 present. A real data structure over the bitwise ops -- the same
 // primitives a flag set or a Bloom-filter word uses. Exits 70 iff all three checks pass.
 
-
 data Main {
     vals: [u32 in |numeric_policy|::Wrapping; 3];
     bits: u32 in |numeric_policy|::Wrapping;
@@ -19,53 +18,105 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bitset: insert {3, 5, 7} into a u32 bitset via runtime shifts, then test membership of 5, 4, 7");
     main.vals[0] = 3u32 as + |numeric_policy|::Wrapping;
     main.vals[1] = 5u32 as + |numeric_policy|::Wrapping;
     main.vals[2] = 7u32 as + |numeric_policy|::Wrapping;
     main.bits = 0u32 as + |numeric_policy|::Wrapping;
     main.i = 0u32 as + |numeric_policy|::Wrapping;
-    transition { _ -> blocks? ins_step(main) }
+    transition {
+        _ -> blocks? ins_step(main)
+    }
 
     // Insert each value: bits |= 1 << vals[i].
-    machine ins_step(main: @mutable Main) terminates? blocks? {
+    machine ins_step(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.i < 3 {
             true -> blocks? insert(main),
             _ -> blocks? check5(main)
         }
     }
-    machine insert(main: @mutable Main) requires main.i < 3 terminates? blocks? {
+
+    machine insert(
+        main: @mutable Main
+    )
+        requires main.i < 3
+        terminates?
+        blocks? {
         main.mask = 1u32 as + |numeric_policy|::Wrapping;
         main.mask = main.mask << main.vals[main.i as - |numeric_policy|::Wrapping];
         main.bits = main.bits | main.mask;
         main.i = main.i + 1;
-        transition { _ -> blocks? ins_step(main) }
+        transition {
+            _ -> blocks? ins_step(main)
+        }
     }
 
     // Membership: (bits >> k) & 1.
-    machine check5(main: @mutable Main) terminates? blocks? {
+    machine check5(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.test = main.bits >> 5;
         main.test = main.test & 1;
-        transition main.test == 1 { true -> blocks? check4(main), _ -> blocks? bad(main) }
+        transition main.test == 1 {
+            true -> blocks? check4(main),
+            _ -> blocks? bad(main)
+        }
     }
-    machine check4(main: @mutable Main) terminates? blocks? {
+
+    machine check4(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.test = main.bits >> 4;
         main.test = main.test & 1;
-        transition main.test == 0 { true -> blocks? check7(main), _ -> blocks? bad(main) }
+        transition main.test == 0 {
+            true -> blocks? check7(main),
+            _ -> blocks? bad(main)
+        }
     }
-    machine check7(main: @mutable Main) terminates? blocks? {
+
+    machine check7(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.test = main.bits >> 7;
         main.test = main.test & 1;
-        transition main.test == 1 { true -> blocks? ok(main), _ -> blocks? bad(main) }
+        transition main.test == 1 {
+            true -> blocks? ok(main),
+            _ -> blocks? bad(main)
+        }
     }
-    machine ok(main: @mutable Main) terminates? blocks? {
+
+    machine ok(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: 5 in, 4 out, 7 in -- bits == 168 behaves as a set (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad(main: @mutable Main) terminates? blocks? {
+
+    machine bad(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: a membership test gave the wrong bit (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -74,7 +125,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

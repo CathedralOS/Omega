@@ -14,19 +14,14 @@ machine weighted_ten_sum(
     a9: u64,
     a10: u64
 ) -> u64
-requires
-    a1 == 1u64 && a2 == 2u64 && a3 == 3u64 && a4 == 4u64 && a5 == 5u64 &&
-    a6 == 6u64 && a7 == 7u64 && a8 == 8u64 && a9 == 24u64 && a10 == 40u64
-ensures
-    result == 100u64
-{
+    requires a1 == 1u64 && a2 == 2u64 && a3 == 3u64 && a4 == 4u64 && a5 == 5u64 && a6 == 6u64 && a7 == 7u64 && a8 == 8u64 && a9 == 24u64 && a10 == 40u64
+    ensures result == 100u64 {
     a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10
 }
 
-machine probe() -> u64
-ensures
-    result == 0u64
-{
+machine probe(
+) -> u64
+    ensures result == 0u64 {
     let v1: u64 = 1;
     let v2: u64 = 2;
     let v3: u64 = 3;
@@ -41,11 +36,18 @@ ensures
     total - 100
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

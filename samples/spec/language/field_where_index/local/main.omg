@@ -4,26 +4,44 @@
 // Expected exit: 0
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Main requires 0 <= k, k <= 3 {
+data Main
+    requires 0 <= k, k <= 3 {
     arr: [i32 in |numeric_policy|::Wrapping; 5];
     k: u64;
     r: i32 in |numeric_policy|::Wrapping;
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine read(main: @Main) -> i32 in |numeric_policy|::Wrapping
-requires true
-{
+machine read(
+    main: @Main
+) -> i32 in |numeric_policy|::Wrapping
+    requires true {
     let index: u64 = main.k;
     main.arr[index + 1]
 }
 
-machine check_index(main: @mutable Main) crashes? Trap {
-    main.arr = [10 as + |numeric_policy|::Wrapping, 20 as + |numeric_policy|::Wrapping, 30 as + |numeric_policy|::Wrapping, 40 as + |numeric_policy|::Wrapping, 50 as + |numeric_policy|::Wrapping];
+machine check_index(
+    main: @mutable Main
+)
+    crashes? Trap {
+    main.arr = [
+        10 as + |numeric_policy|::Wrapping,
+        20 as + |numeric_policy|::Wrapping,
+        30 as + |numeric_policy|::Wrapping,
+        40 as + |numeric_policy|::Wrapping,
+        50 as + |numeric_policy|::Wrapping
+    ];
     main.k = 2;
     let first: i32 in |numeric_policy|::Wrapping = read(main);
-    transition { _ -> successor(main, first) }
-    machine successor(main: @mutable Main, first: i32 in |numeric_policy|::Wrapping) crashes? Trap {
+    transition {
+        _ -> successor(main, first)
+    }
+
+    machine successor(
+        main: @mutable Main,
+        first: i32 in |numeric_policy|::Wrapping
+    )
+        crashes? Trap {
         main.k = 3;
         let second: i32 in |numeric_policy|::Wrapping = read(main);
         transition first == 40 && second == 50 {
@@ -31,14 +49,19 @@ machine check_index(main: @mutable Main) crashes? Trap {
             _ -> bad()
         }
     }
-    machine done() {}
-    machine bad() crashes Trap {
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
         crash Trap;
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes? Trap {
+machine entry_start()
+    crashes? Trap {
     mutable entry_storage: Main;
     check_index(@mutable entry_storage);
 }

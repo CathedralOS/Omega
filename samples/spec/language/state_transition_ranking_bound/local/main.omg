@@ -2,21 +2,23 @@
 // Place: local. A local binding receives the loop-exit value before exact subtraction.
 // Expected exit: 0
 
-machine ranked_loop(current: u64) -> u64
-requires current <= 100 && current >= 20
-terminates by current
-ensures result <= 60
-{
+machine ranked_loop(
+    current: u64
+) -> u64
+    requires current <= 100 && current >= 20
+    terminates by current
+    ensures result <= 60 {
     transition current <= 60 {
         true -> done(current),
         false -> step(current)
     }
 
-    machine step(c: u64) -> u64
-    requires c <= 100 && c > 60
-    terminates by c
-    ensures result <= 60
-    {
+    machine step(
+        c: u64
+    ) -> u64
+        requires c <= 100 && c > 60
+        terminates by c
+        ensures result <= 60 {
         let next: u64 = c - 10;
         transition next <= 60 {
             true -> done(next),
@@ -24,26 +26,35 @@ ensures result <= 60
         }
     }
 
-    machine done(rem: u64) -> u64
-    requires rem <= 60
-    ensures result <= 60
-    {
+    machine done(
+        rem: u64
+    ) -> u64
+        requires rem <= 60
+        ensures result <= 60 {
         rem
     }
 }
 
-machine probe() -> i32 {
+machine probe(
+) -> i32 {
     let rem: u64 = ranked_loop(100u64);
     let local_rem: u64 = rem;
     let diff: u64 = 60u64 - local_rem;
     diff as i32
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

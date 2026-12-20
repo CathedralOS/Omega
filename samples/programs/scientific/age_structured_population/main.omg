@@ -9,12 +9,31 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // The ordinary sample harness supplies empty stdin; reject that input honestly.
 // Expected exit: 2.
 // Expected output contains: ERROR invalid input
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     let verified: bool = |oracles|::reference_checks();
-    transition verified { true -> blocks? read_input(), false -> oracle_error() }
-    machine oracle_error() terminates? { |console|::Console::write_line("ERROR internal oracle"); |process_exit|::ProcessExit::exit_process(4); }
-    machine read_input() terminates? blocks? crashes? Trap {
+    transition verified {
+        true -> blocks? read_input(),
+        false -> oracle_error()
+    }
+
+    machine oracle_error()
+        terminates? {
+        |console|::Console::write_line("ERROR internal oracle");
+        |process_exit|::ProcessExit::exit_process(4);
+    }
+
+    machine read_input()
+        terminates?
+        blocks?
+        crashes? Trap {
         let steps: |input|::Parsed = blocks? |input|::read_number();
         let newborn: |input|::Parsed = blocks? |input|::read_number();
         let juvenile: |input|::Parsed = blocks? |input|::read_number();
@@ -29,24 +48,76 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         let migration1: |input|::Parsed = blocks? |input|::read_number();
         let migration2: |input|::Parsed = blocks? |input|::read_number();
         let complete: bool = blocks? |input|::input_complete();
-        let census: |model|::Census = |model|::Census { newborn: newborn.value, juvenile: juvenile.value, adult: adult.value };
-        let schedule: |model|::Schedule = |model|::Schedule { survival0: survival0.value, survival1: survival1.value, survival2: survival2.value, fertility0: fertility0.value, fertility1: fertility1.value, fertility2: fertility2.value, migration0: migration0.value, migration1: migration1.value, migration2: migration2.value };
-        transition steps.valid && newborn.valid && juvenile.valid && adult.valid && survival0.valid && survival1.valid && survival2.valid && fertility0.valid && fertility1.valid && fertility2.valid && migration0.valid && migration1.valid && migration2.valid && complete && steps.value >= 0 && steps.value <= 32 && |model|::valid_census(@census) && |model|::valid_schedule(@schedule) {
+        let census: |model|::Census = |model|::Census {
+            newborn: newborn.value,
+            juvenile: juvenile.value,
+            adult: adult.value
+        };
+        let schedule: |model|::Schedule = |model|::Schedule {
+            survival0: survival0.value,
+            survival1: survival1.value,
+            survival2: survival2.value,
+            fertility0: fertility0.value,
+            fertility1: fertility1.value,
+            fertility2: fertility2.value,
+            migration0: migration0.value,
+            migration1: migration1.value,
+            migration2: migration2.value
+        };
+        transition steps.valid && newborn.valid && juvenile.valid && adult.valid && survival0.valid && survival1.valid && survival2.valid && fertility0.valid
+                && fertility1.valid && fertility2.valid && migration0.valid && migration1.valid && migration2.valid && complete && steps.value >= 0
+                && steps.value <= 32 && |model|::valid_census(@census) && |model|::valid_schedule(@schedule) {
             true -> forecast(census, schedule, steps.value),
             false -> invalid()
         }
     }
-    machine invalid() terminates? { |console|::Console::write_line("ERROR invalid input"); |process_exit|::ProcessExit::exit_process(2); }
-    machine forecast(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping) terminates? {
+
+    machine invalid()
+        terminates? {
+        |console|::Console::write_line("ERROR invalid input");
+        |process_exit|::ProcessExit::exit_process(2);
+    }
+
+    machine forecast(
+        census: |model|::Census,
+        schedule: |model|::Schedule,
+        steps: i64 in |numeric_policy|::Wrapping
+    )
+        terminates? {
         |console|::Console::write_line("year,newborn,juvenile,adult,total,births,deaths,migration");
-        let initial: |model|::Balance = |model|::Balance { births: 0i64 as + |numeric_policy|::Wrapping, deaths: 0i64 as + |numeric_policy|::Wrapping, migration: 0i64 as + |numeric_policy|::Wrapping, before: |model|::total(@census), after: |model|::total(@census) };
+        let initial: |model|::Balance = |model|::Balance {
+            births: 0i64 as + |numeric_policy|::Wrapping,
+            deaths: 0i64 as + |numeric_policy|::Wrapping,
+            migration: 0i64 as + |numeric_policy|::Wrapping,
+            before: |model|::total(@census),
+            after: |model|::total(@census)
+        };
         |report|::row(0i64 as + |numeric_policy|::Wrapping, @census, @initial);
-        transition { _ -> cycle(census, schedule, steps, 0i64 as + |numeric_policy|::Wrapping) }
+        transition {
+            _ -> cycle(census, schedule, steps, 0i64 as + |numeric_policy|::Wrapping)
+        }
     }
-    machine cycle(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping, year: i64 in |numeric_policy|::Wrapping) terminates? {
-        transition year < steps { true -> step(census, schedule, steps, year), false -> done() }
+
+    machine cycle(
+        census: |model|::Census,
+        schedule: |model|::Schedule,
+        steps: i64 in |numeric_policy|::Wrapping,
+        year: i64 in |numeric_policy|::Wrapping
+    )
+        terminates? {
+        transition year < steps {
+            true -> step(census, schedule, steps, year),
+            false -> done()
+        }
     }
-    machine step(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping, year: i64 in |numeric_policy|::Wrapping) terminates? {
+
+    machine step(
+        census: |model|::Census,
+        schedule: |model|::Schedule,
+        steps: i64 in |numeric_policy|::Wrapping,
+        year: i64 in |numeric_policy|::Wrapping
+    )
+        terminates? {
         mutable next: |model|::Census = census;
         let balance: |model|::Balance = |model|::advance(@mutable next, @schedule);
         transition |model|::valid_census(@next) && balance.after == balance.before + balance.births - balance.deaths + balance.migration {
@@ -54,16 +125,39 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             false -> infeasible()
         }
     }
-    machine publish(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping, year: i64 in |numeric_policy|::Wrapping, balance: |model|::Balance) terminates? {
+
+    machine publish(
+        census: |model|::Census,
+        schedule: |model|::Schedule,
+        steps: i64 in |numeric_policy|::Wrapping,
+        year: i64 in |numeric_policy|::Wrapping,
+        balance: |model|::Balance
+    )
+        terminates? {
         |report|::row(year, @census, @balance);
-        transition { _ -> cycle(census, schedule, steps, year) }
+        transition {
+            _ -> cycle(census, schedule, steps, year)
+        }
     }
-    machine infeasible() terminates? { |console|::Console::write_line("ERROR infeasible cohort"); |process_exit|::ProcessExit::exit_process(3); }
-    machine done() terminates? { |process_exit|::ProcessExit::exit_process(0); }
+
+    machine infeasible()
+        terminates? {
+        |console|::Console::write_line("ERROR infeasible cohort");
+        |process_exit|::ProcessExit::exit_process(3);
+    }
+
+    machine done()
+        terminates? {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

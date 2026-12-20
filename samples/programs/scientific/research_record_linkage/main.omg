@@ -13,24 +13,61 @@ data Main {
     linkage: |model|::Linkage;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? {
+machine main(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    terminates?
+    blocks? {
     blocks? |parser|::read(@mutable main.input);
-    transition main.input.valid && main.input.tokens[0] > 0 &&
-               main.input.tokens[25] < 4 && main.input.tokens[26] < 4 && main.input.tokens[27] < 4 &&
-               (main.input.tokens[25] == 0 || main.input.tokens[25] != main.input.tokens[26]) &&
-               (main.input.tokens[25] == 0 || main.input.tokens[25] != main.input.tokens[27]) &&
-               (main.input.tokens[26] == 0 || main.input.tokens[26] != main.input.tokens[27]) {
+    transition main.input.valid && main.input.tokens[0] > 0 && main.input.tokens[25] < 4 && main.input.tokens[26] < 4 && main.input.tokens[27] < 4
+            && (main.input.tokens[25] == 0 || main.input.tokens[25] != main.input.tokens[26]) && (main.input.tokens[25] == 0 || main.input.tokens[25] != main.input.tokens[27])
+            && (main.input.tokens[26] == 0 || main.input.tokens[26] != main.input.tokens[27]) {
         true -> load(main),
         false -> invalid(main)
     }
-    machine load(main: @mutable Main) terminates? {
+
+    machine load(
+        main: @mutable Main
+    )
+        terminates? {
         main.linkage.threshold = main.input.tokens[0];
-        main.linkage.left[0] = |model|::Record { identifier: main.input.tokens[1], title: main.input.tokens[2], author: main.input.tokens[3], year: main.input.tokens[4] };
-        main.linkage.left[1] = |model|::Record { identifier: main.input.tokens[5], title: main.input.tokens[6], author: main.input.tokens[7], year: main.input.tokens[8] };
-        main.linkage.left[2] = |model|::Record { identifier: main.input.tokens[9], title: main.input.tokens[10], author: main.input.tokens[11], year: main.input.tokens[12] };
-        main.linkage.right[0] = |model|::Record { identifier: main.input.tokens[13], title: main.input.tokens[14], author: main.input.tokens[15], year: main.input.tokens[16] };
-        main.linkage.right[1] = |model|::Record { identifier: main.input.tokens[17], title: main.input.tokens[18], author: main.input.tokens[19], year: main.input.tokens[20] };
-        main.linkage.right[2] = |model|::Record { identifier: main.input.tokens[21], title: main.input.tokens[22], author: main.input.tokens[23], year: main.input.tokens[24] };
+        main.linkage.left[0] = |model|::Record {
+            identifier: main.input.tokens[1],
+            title: main.input.tokens[2],
+            author: main.input.tokens[3],
+            year: main.input.tokens[4]
+        };
+        main.linkage.left[1] = |model|::Record {
+            identifier: main.input.tokens[5],
+            title: main.input.tokens[6],
+            author: main.input.tokens[7],
+            year: main.input.tokens[8]
+        };
+        main.linkage.left[2] = |model|::Record {
+            identifier: main.input.tokens[9],
+            title: main.input.tokens[10],
+            author: main.input.tokens[11],
+            year: main.input.tokens[12]
+        };
+        main.linkage.right[0] = |model|::Record {
+            identifier: main.input.tokens[13],
+            title: main.input.tokens[14],
+            author: main.input.tokens[15],
+            year: main.input.tokens[16]
+        };
+        main.linkage.right[1] = |model|::Record {
+            identifier: main.input.tokens[17],
+            title: main.input.tokens[18],
+            author: main.input.tokens[19],
+            year: main.input.tokens[20]
+        };
+        main.linkage.right[2] = |model|::Record {
+            identifier: main.input.tokens[21],
+            title: main.input.tokens[22],
+            author: main.input.tokens[23],
+            year: main.input.tokens[24]
+        };
         main.linkage.truth[0] = main.input.tokens[25];
         main.linkage.truth[1] = main.input.tokens[26];
         main.linkage.truth[2] = main.input.tokens[27];
@@ -40,14 +77,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         // Terminal comparison observes termination.
         |process_exit|::ProcessExit::exit_process(((main.linkage.best % 100 * 2 + main.linkage.optima % 100 * 3 + main.linkage.edges % 100 * 5 + main.linkage.conflicts % 100 * 7 + main.linkage.linked % 100 * 11 + main.linkage.ambiguous % 100 * 13 + main.linkage.unmatched % 100 * 17 + main.linkage.true_positive % 100 * 19 + main.linkage.false_positive % 100 * 23 + main.linkage.false_negative % 100 * 29 + main.linkage.consensus[0] % 100 * 31 + main.linkage.consensus[1] % 100 * 37 + main.linkage.consensus[2] % 100 * 41) % 191 + 1) as i32);
     }
-    machine invalid(main: @mutable Main) terminates? {
+
+    machine invalid(
+        main: @mutable Main
+    )
+        terminates? {
         |console|::Console::write_line("INVALID input");
         |process_exit|::ProcessExit::exit_process(64);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? {
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    terminates?
+    blocks? {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

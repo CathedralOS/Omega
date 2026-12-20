@@ -4,7 +4,10 @@
 // runtime rows on any hosted target without settling a dependency graph.
 
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "wrapping_square_sum" };
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
@@ -16,15 +19,9 @@ machine build(builder: @mutable BuildPlan) {
     // rows as measurement evidence; enabling the complete six-rule selection
     // here lets each rule's `disabled` row measure its marginal cost.
     Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(
-        @mutable builder.optimizations,
-        Optimization::SparseConditionalConstantPropagation,
-    );
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
-    Optimizations::enable(
-        @mutable builder.optimizations,
-        Optimization::DeadPureScalarElimination,
-    );
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
 }

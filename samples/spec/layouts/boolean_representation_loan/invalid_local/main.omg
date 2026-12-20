@@ -1,7 +1,17 @@
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let byte: u8 = 2u8;
     let flag: @bool = @byte as @bool;
-    transition $flag { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition $flag {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

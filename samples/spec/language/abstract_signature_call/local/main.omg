@@ -2,38 +2,52 @@
 // records that call's result, and the caller reads the record.
 // Place: local.
 // Expected exit: 0
-machine premise(kept: bool) -> bool {
+machine premise(
+    kept: bool
+) -> bool {
     true
 }
 
-machine hold(direct: bool) -> bool
-requires direct == true
-{
+machine hold(
+    direct: bool
+) -> bool
+    requires direct == true {
     true
 }
 
-machine witness(kept: bool) -> bool
-requires premise(kept)
-ensures result == true
-{
+machine witness(
+    kept: bool
+) -> bool
+    requires premise(kept)
+    ensures result == true {
     premise(kept)
 }
 
 data ObserveFn = machine(kept: bool) -> bool requires premise(kept);
-machine apply<const Observe: ObserveFn>(kept: bool) -> bool
-requires premise(kept)
-ensures Observe::ensures(kept, result)
-{
+
+machine apply<const Observe: ObserveFn>(
+    kept: bool
+) -> bool
+    requires premise(kept)
+    ensures Observe::
+    ensures (kept, result) {
     Observe(kept)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let kept: bool = true;
     let direct: bool = apply::<witness>(kept);
     transition hold(direct) {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

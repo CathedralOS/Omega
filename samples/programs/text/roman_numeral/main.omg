@@ -10,12 +10,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // The parser borrows text; only the cursor, previous value and total survive
 // iterations. Byte reads, symbol lookup and arithmetic use ordinary locals.
 
-domain [u8]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
-domain [u8; 7]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
+domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+domain[u8; 7]::Utf8 requires |bytes|::valid_utf8(@self [..]);
 
 data RomanParse {
     case Invalid;
@@ -23,7 +19,9 @@ data RomanParse {
 }
 
 // Zero means an unknown symbol; every Roman symbol has a positive value.
-machine symbol_value(byte: u8) -> i32 in |numeric_policy|::Wrapping {
+machine symbol_value(
+    byte: u8
+) -> i32 in |numeric_policy|::Wrapping {
     transition byte {
         77 -> (1000 as + |numeric_policy|::Wrapping),
         68 -> (500 as + |numeric_policy|::Wrapping),
@@ -38,8 +36,11 @@ machine symbol_value(byte: u8) -> i32 in |numeric_policy|::Wrapping {
 
 // Wrapping is deliberate: arbitrary input can overflow the accumulator,
 // and the subtractive-pair correction can dip below zero.
-machine accumulate(total: i32 in |numeric_policy|::Wrapping, previous: i32 in |numeric_policy|::Wrapping,
-                   value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+machine accumulate(
+    total: i32 in |numeric_policy|::Wrapping,
+    previous: i32 in |numeric_policy|::Wrapping,
+    value: i32 in |numeric_policy|::Wrapping
+) -> i32 in |numeric_policy|::Wrapping {
     let added: i32 in |numeric_policy|::Wrapping = total + value;
     transition (previous as - |numeric_policy|::Wrapping) < (value as - |numeric_policy|::Wrapping) {
         true -> (added - previous - previous),
@@ -47,26 +48,37 @@ machine accumulate(total: i32 in |numeric_policy|::Wrapping, previous: i32 in |n
     }
 }
 
-machine parse_roman(text: @[u8; 7] in Utf8) -> RomanParse terminates? {
-    transition { _ -> step(text, 0, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+machine parse_roman(
+    text: @[u8; 7] in Utf8
+) -> RomanParse
+    terminates? {
+    transition {
+        _ -> step(text, 0, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+    }
 
-    machine step(text: @[u8; 7] in Utf8, index: i32,
-               previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
-    requires index >= 0
-    terminates?
-    {
+    machine step(
+        text: @[u8; 7] in Utf8,
+        index: i32,
+        previous: i32 in |numeric_policy|::Wrapping,
+        total: i32 in |numeric_policy|::Wrapping
+    ) -> RomanParse
+        requires index >= 0
+        terminates? {
         transition index < text.length {
             true -> read(text, index, previous, total),
             _ -> (RomanParse::Parsed { total: total })
         }
     }
 
-    machine read(text: @[u8; 7] in Utf8, index: i32,
-               previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
-    requires index >= 0 && index < text.length
-    terminates?
-    {
-        let byte: u8 = (text as -Utf8)[index];
+    machine read(
+        text: @[u8; 7] in Utf8,
+        index: i32,
+        previous: i32 in |numeric_policy|::Wrapping,
+        total: i32 in |numeric_policy|::Wrapping
+    ) -> RomanParse
+        requires index >= 0 && index < text.length
+        terminates? {
+        let byte: u8 = (text as - Utf8)[index];
         let value: i32 in |numeric_policy|::Wrapping = symbol_value(byte);
         transition (value as - |numeric_policy|::Wrapping) == 0 {
             true -> (RomanParse::Invalid),
@@ -74,11 +86,14 @@ machine parse_roman(text: @[u8; 7] in Utf8) -> RomanParse terminates? {
         }
     }
 
-    machine advance(text: @[u8; 7] in Utf8, index: i32,
-                  previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
-    requires index >= 0
-    terminates?
-    {
+    machine advance(
+        text: @[u8; 7] in Utf8,
+        index: i32,
+        previous: i32 in |numeric_policy|::Wrapping,
+        total: i32 in |numeric_policy|::Wrapping
+    ) -> RomanParse
+        requires index >= 0
+        terminates? {
         // Keep the original capacity guard on the Exact cursor increment.
         transition index < 16 {
             true -> bump(text, index, previous, total),
@@ -86,41 +101,79 @@ machine parse_roman(text: @[u8; 7] in Utf8) -> RomanParse terminates? {
         }
     }
 
-    machine bump(text: @[u8; 7] in Utf8, index: i32,
-               previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
-    requires index >= 0 && index < 16
-    terminates?
-    {
+    machine bump(
+        text: @[u8; 7] in Utf8,
+        index: i32,
+        previous: i32 in |numeric_policy|::Wrapping,
+        total: i32 in |numeric_policy|::Wrapping
+    ) -> RomanParse
+        requires index >= 0 && index < 16
+        terminates? {
         let next_index: i32 = index + 1;
-        transition { _ -> step(text, next_index, previous, total) }
+        transition {
+            _ -> step(text, next_index, previous, total)
+        }
     }
 }
 
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("roman_numeral: parses MCMXCIV with the subtractive-pair look-back rule");
-    let text: [u8; 7] in Utf8 = "MCMXCIV" as +Utf8;
+    let text: [u8; 7] in Utf8 = "MCMXCIV" as + Utf8;
     transition parse_roman(@text) {
         RomanParse::Parsed { total } -> blocks? check(total),
         RomanParse::Invalid -> blocks? bad()
     }
 
-    machine check(total: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
-        transition (total as - |numeric_policy|::Wrapping) == 1994 { true -> blocks? ok(), false -> blocks? mismatch() }
+    machine check(
+        total: i32 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks? {
+        transition (total as - |numeric_policy|::Wrapping) == 1994 {
+            true -> blocks? ok(),
+            false -> blocks? mismatch()
+        }
     }
-    machine ok() terminates? blocks? {
+
+    machine ok()
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: MCMXCIV parsed to 1994 (exit 70)");
-        transition { _ -> blocks? finish(70) }
+        transition {
+            _ -> blocks? finish(70)
+        }
     }
-    machine mismatch() terminates? blocks? {
+
+    machine mismatch()
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: parse total did not equal 1994 (exit 71)");
-        transition { _ -> blocks? finish(71) }
+        transition {
+            _ -> blocks? finish(71)
+        }
     }
-    machine bad() terminates? blocks? {
+
+    machine bad()
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: unknown symbol or index guard tripped (exit 99)");
-        transition { _ -> blocks? finish(99) }
+        transition {
+            _ -> blocks? finish(99)
+        }
     }
-    machine finish(code: i32) terminates? blocks? {
+
+    machine finish(
+        code: i32
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("[press Enter to close]");
         mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
@@ -129,7 +182,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

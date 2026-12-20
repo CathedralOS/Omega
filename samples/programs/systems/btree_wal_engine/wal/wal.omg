@@ -17,6 +17,7 @@ machine byte(
 ) -> u8 {
     |numeric_conversion|::narrow_u64_to_u8_wrapping(value)
 }
+
 machine word(
     low: u8,
     high: u8
@@ -31,6 +32,7 @@ machine checksum(
     transition {
         _ -> fold(frame, 0, 0, 0)
     }
+
     machine fold(
         frame: @[u8; 8],
         offset: u64,
@@ -38,8 +40,7 @@ machine checksum(
         weighted: u64
     ) -> u64
         terminates by offset -> Nat::IncreasingTo(6)
-        requires offset < 6 && sum < 255 && weighted < 255
-    {
+        requires offset < 6 && sum < 255 && weighted < 255 {
         let next: u64 = (sum + (frame[offset] as u64)) % 255;
         let total: u64 = (weighted + next) % 255;
         transition offset < 5 {
@@ -48,11 +49,13 @@ machine checksum(
         }
     }
 }
+
 machine valid(
     record: Record
 ) -> bool {
     record.key > 0 && record.key <= 255 && ((record.kind == 1 && record.value > 0 && record.value <= 65535) || (record.kind == 2 && record.value == 0))
 }
+
 public machine append(
     log: @mutable Log,
     record: Record
@@ -61,13 +64,13 @@ public machine append(
         true -> encode(log, log.count, record),
         _ -> false
     }
+
     machine encode(
         log: @mutable Log,
         sequence: u64,
         record: Record
     ) -> bool
-        requires sequence < 64
-    {
+        requires sequence < 64 {
         mutable frame: [u8; 8] = [
             183,
             byte(sequence),
@@ -86,6 +89,7 @@ public machine append(
         true
     }
 }
+
 public machine decode(
     frame: @[u8; 8],
     sequence: u64

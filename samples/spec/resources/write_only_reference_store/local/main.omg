@@ -3,10 +3,16 @@
 // displaced referent's 11 and the sibling stamp's 17 stay untouched.
 // Place: local. The write-only slot is bound to a local before the store.
 // Expected exit: 0
-data Cell { value: i64; }
-data Held<'view> { target: @'view Cell; stamp: i64; }
+data Cell {
+    value: i64;
+}
+data Held<'view> {
+    target: @'view Cell;
+    stamp: i64;
+}
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let left: Cell = Cell { value: 11 };
     let right: Cell = Cell { value: 85 };
     mutable held: Held = Held { target: @left, stamp: 17 };
@@ -16,6 +22,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

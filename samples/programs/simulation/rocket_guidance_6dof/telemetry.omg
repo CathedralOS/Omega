@@ -33,8 +33,7 @@ public machine record(
     time: f64,
     state: @|physics|::State
 )
-    requires slot < 8
-{
+    requires slot < 8 {
     ring[slot] = Frame {
         time: time,
         altitude: state.position.up,
@@ -52,8 +51,7 @@ public machine observe(
     slot: u64,
     previous: u64
 )
-    requires slot < 8 && previous < 8
-{
+    requires slot < 8 && previous < 8 {
     let latest: Frame = ring[slot];
     report.checksum = report.checksum * 31 + quantize(latest.altitude * 10.0) + quantize(latest.pressure) + quantize(latest.east * 100.0) + quantize(latest.north * 100.0) + quantize(latest.yaw * 1000000.0);
     separation(report, latest);
@@ -62,6 +60,7 @@ public machine observe(
         true -> peak(report, ring[previous]),
         false -> {}
     }
+
     machine peak(
         report: @mutable Report,
         previous: Frame
@@ -69,6 +68,7 @@ public machine observe(
         report.apogee = previous;
     }
 }
+
 machine separation(
     report: @mutable Report,
     latest: Frame
@@ -77,6 +77,7 @@ machine separation(
         true -> save(report, latest),
         false -> {}
     }
+
     machine save(
         report: @mutable Report,
         latest: Frame
@@ -84,6 +85,7 @@ machine separation(
         report.separation = latest;
     }
 }
+
 machine maximum(
     report: @mutable Report,
     latest: Frame
@@ -92,6 +94,7 @@ machine maximum(
         true -> save(report, latest),
         false -> {}
     }
+
     machine save(
         report: @mutable Report,
         latest: Frame
@@ -104,8 +107,7 @@ public machine print(
     report: @Report
 )
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     |console|::Console::write("separation ms,m ");
     integer(quantize(report.separation.time * 1000.0));
     |console|::Console::write(" ");
@@ -130,30 +132,29 @@ machine integer(
     value: i32 in |numeric_policy|::Wrapping
 )
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    terminates?
-{
+    terminates? {
     transition value < 0 {
         true -> negative(value),
         false -> digits(value, 1000000000 as + |numeric_policy|::Wrapping, false)
     }
+
     machine negative(
         value: i32 in |numeric_policy|::Wrapping
     )
-        terminates?
-    {
+        terminates? {
         |console|::Console::write_byte(45);
         transition {
             _ -> digits(0 - value, 1000000000 as + |numeric_policy|::Wrapping, false)
         }
     }
+
     machine digits(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
         started: bool
     )
         requires divisor >= 1
-        terminates?
-    {
+        terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         let remainder: i32 in |numeric_policy|::Wrapping = value % divisor;
         transition digit != 0 || started || divisor == 1 {
@@ -161,46 +162,47 @@ machine integer(
             false -> next(remainder, divisor, false)
         }
     }
+
     machine emit(
         digit: i32 in |numeric_policy|::Wrapping,
         remainder: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping
     )
         requires divisor >= 1
-        terminates?
-    {
+        terminates? {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition {
             _ -> next(remainder, divisor, true)
         }
     }
+
     machine next(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
         started: bool
     )
         requires divisor >= 1
-        terminates?
-    {
+        terminates? {
         transition divisor > 1 {
             true -> divide(value, divisor, started),
             false -> done()
         }
     }
+
     machine divide(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
         started: bool
     )
         requires divisor >= 1
-        terminates?
-    {
+        terminates? {
         let next_divisor: i32 in |numeric_policy|::Wrapping = divisor / 10;
         transition next_divisor >= 1 {
             true -> digits(value, next_divisor, started),
             false -> done()
         }
     }
+
     machine done() {
     }
 }

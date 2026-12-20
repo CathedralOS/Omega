@@ -1,15 +1,31 @@
 // A checked call publishes its complete Mark reach, so an empty ceiling cannot hide it.
 // Expected exit: 0
 public boundary trait Mark {
-    machine read() -> u64
+    machine read(
+    ) -> u64
         reaches Mark;
 }
 MarkerMark satisfies Mark {
-    machine read() -> u64 { 7 }
+    machine read(
+    ) -> u64 {
+        7
+    }
 }
-machine main() reaches none crashes? Trap {
+
+machine main()
+    reaches none
+    crashes? Trap {
     let value: u64 = Mark::read();
-    transition value == 7 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition value == 7 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

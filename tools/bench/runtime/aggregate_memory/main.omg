@@ -49,8 +49,7 @@ machine wrap_add(
     a: u64,
     b: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
@@ -59,8 +58,7 @@ machine wrap_sub(
     a: u64,
     b: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) - (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
@@ -69,8 +67,7 @@ machine wrap_mul(
     a: u64,
     b: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
@@ -80,8 +77,7 @@ machine vec_step(
     vel: Vec2,
     nbr: Vec2
 ) -> Vec2
-    terminates?
-{
+    terminates? {
     let dx: u64 = wrap_sub(nbr.x, pos.x) >> 3;
     let dy: u64 = wrap_sub(nbr.y, pos.y) >> 3;
     Vec2 {
@@ -95,8 +91,7 @@ machine update_particle(
     nbr: Particle,
     iter: u64
 ) -> Particle
-    terminates?
-{
+    terminates? {
     let npos: Vec2 = vec_step(cur.pos, cur.vel, nbr.pos);
     let nvel: Vec2 = Vec2 {
         x: wrap_add(cur.vel.x ^ (nbr.vel.y >> 5), wrap_add(iter, 1)),
@@ -111,8 +106,7 @@ machine init_world(
     w: @mutable World,
     seed: u64
 )
-    terminates?
-{
+    terminates? {
     w.summary = Summary { sum_x: 0, sum_y: 0, xor_e: seed };
     walk(w, 0, seed)
 
@@ -122,21 +116,20 @@ machine init_world(
         s: u64
     )
         requires i <= N_RECORDS
-        terminates?
-    {
+        terminates? {
         transition i < N_RECORDS {
             true -> step(w, i, s),
             false -> {}
         }
     }
+
     machine step(
         w: @mutable World,
         i: u64,
         s: u64
     )
         requires i < N_RECORDS
-        terminates?
-    {
+        terminates? {
         let s1: u64 = wrap_add(wrap_mul(s, 6364136223846793005), 1442695040888963407);
         let s2: u64 = wrap_add(wrap_mul(s1, 6364136223846793005), i + 17);
         w.items[i] = Particle {
@@ -158,8 +151,7 @@ machine sweep_once(
     summary: @mutable Summary
 )
     requires items.length == N_RECORDS
-    terminates?
-{
+    terminates? {
     let sx0: u64 = summary.sum_x;
     let sy0: u64 = summary.sum_y;
     let xe0: u64 = summary.xor_e;
@@ -175,8 +167,7 @@ machine sweep_once(
         summary: @mutable Summary
     )
         requires items.length == N_RECORDS && i <= N_RECORDS
-        terminates?
-    {
+        terminates? {
         transition i < N_RECORDS {
             true -> step(items, i, iter, sx, sy, xe, summary),
             false -> {
@@ -197,8 +188,7 @@ machine sweep_once(
         summary: @mutable Summary
     )
         requires items.length == N_RECORDS && i < N_RECORDS
-        terminates?
-    {
+        terminates? {
         let next_i: u64 = (i + 1) & 255;
         let cur: Particle = items[i];
         let nbr: Particle = items[next_i];
@@ -216,8 +206,7 @@ machine sweep_once(
 machine fold_world(
     w: @World
 ) -> u64
-    terminates?
-{
+    terminates? {
     let base: u64 = wrap_mul(w.summary.sum_x ^ w.summary.sum_y, 11400714819323198485) ^ w.summary.xor_e;
     walk(w, 0, base)
 
@@ -227,21 +216,20 @@ machine fold_world(
         acc: u64
     ) -> u64
         requires i <= N_RECORDS
-        terminates?
-    {
+        terminates? {
         transition i < N_RECORDS {
             true -> step(w, i, acc),
             false -> acc
         }
     }
+
     machine step(
         w: @World,
         i: u64,
         acc: u64
     ) -> u64
         requires i < N_RECORDS
-        terminates?
-    {
+        terminates? {
         let p: Particle = w.items[i];
         let v: u64 = p.pos.x ^ p.pos.y ^ p.vel.x ^ p.vel.y ^ p.energy ^ ((p.flags as u64) << 32);
         let next: u64 = wrap_mul(acc ^ v, 14029467366897019727);
@@ -256,8 +244,7 @@ machine run_iters(
     iter: u64,
     iters: u64
 )
-    terminates?
-{
+    terminates? {
     transition iter < iters {
         true -> {
             sweep_once(@mutable w.items[..], iter, @mutable w.summary);
@@ -269,8 +256,7 @@ machine run_iters(
 
 public machine main()
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
-    terminates?
-{
+    terminates? {
     mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw_cmd[..]);
     mutable args: |h|::ArgList;
@@ -291,8 +277,7 @@ public machine main()
         seed: u64
     )
         reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
-        terminates?
-    {
+        terminates? {
         mutable world: World;
         init_world(@mutable world, seed);
         let start: |time|::Instant = |time|::instant_now();

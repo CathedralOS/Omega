@@ -2,28 +2,21 @@
 // Invalid: c field is 91u64 exceeding 90u64 bound, so 90u64 - c underflows. Place: local.
 // Expected diagnostic: may overflow `u64`
 
-data Triple [copy] requires
-    a >= 20u64 && a <= 20u64,
-    b >= 30u64 && b <= 30u64,
-    c >= 91u64 && c <= 91u64
-{
+data Triple [copy]
+    requires a >= 20u64 && a <= 20u64, b >= 30u64 && b <= 30u64, c >= 91u64 && c <= 91u64 {
     a: u64;
     b: u64;
     c: u64;
 }
 
-machine make_triple() -> Triple
-ensures result.c >= 91u64 && result.c <= 91u64
-{
-    Triple {
-        a: 20,
-        b: 30,
-        c: 91,
-    }
+machine make_triple(
+) -> Triple
+    ensures result.c >= 91u64 && result.c <= 91u64 {
+    Triple { a: 20, b: 30, c: 91 }
 }
 
-machine probe() -> u64
-{
+machine probe(
+) -> u64 {
     let t: Triple = make_triple();
     let local_t: Triple = t;
     let remaining: u64 = 90u64 - local_t.c;
@@ -31,11 +24,18 @@ machine probe() -> u64
     remaining - sum_ab
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

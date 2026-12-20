@@ -1,16 +1,26 @@
 use {omega}/language/core/types/drop.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
-data Claim [linear] dropped by drop_claim { value: u64; }
+data Claim [linear] dropped by drop_claim {
+    value: u64;
+}
 domain Claim::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
 
-machine issue(value: u64) -> Claim in Issued { Claim { value: value } as +Issued }
-machine drop_claim(claim: Claim) {
+machine issue(
+    value: u64
+) -> Claim in Issued {
+    Claim { value: value } as + Issued
+}
+
+machine drop_claim(
+    claim: Claim
+) {
     mutable working: Claim = move claim;
     working.value = 0;
     let Claim { value as _ } = move working;
 }
+
 machine main() {
     let raw: Claim = Claim { value: 31 };
     |drop|::drop(raw);

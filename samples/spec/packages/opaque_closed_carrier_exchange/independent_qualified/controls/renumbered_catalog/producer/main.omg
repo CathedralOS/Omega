@@ -2,40 +2,101 @@
 // Closed nested Inert carrier transport preserves libc host numbers 66051 and 513 and replacement 1027 while retaining the disjoint sibling.
 
 use {omega}/language/core/memory/representation.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 public boundary data InternetAddress;
 public domain InternetAddress::Classified access |layout|::IssuedBy<|reflect|::callable(classify)>;
-public machine classify(address: InternetAddress) -> InternetAddress in Classified { address as +InternetAddress::Classified }
-public data AddressWord { address: u32; }
-public data AddressCarrier<T> { payload: T; }
-public AddressRepresentation satisfies |representation|::OpaqueRepresentation<InternetAddress, AddressCarrier<AddressCarrier<AddressWord>>> { }
+
+public machine classify(
+    address: InternetAddress
+) -> InternetAddress in Classified {
+    address as + InternetAddress::Classified
+}
+
+public data AddressWord {
+    address: u32;
+}
+public data AddressCarrier<T> {
+    payload: T;
+}
+public AddressRepresentation satisfies |representation|::OpaqueRepresentation<InternetAddress, AddressCarrier<AddressCarrier<AddressWord>>> {}
 
 public boundary trait AddressParts {
-    machine make(network: u32, host: u32) -> InternetAddress reaches none;
-    machine host(address: InternetAddress) -> u32 reaches none;
+    machine make(
+        network: u32,
+        host: u32
+    ) -> InternetAddress
+        reaches none;
+
+    machine host(
+        address: InternetAddress
+    ) -> u32
+        reaches none;
 }
 
 public boundary trait AddressBridge {
- machine make(network: u32, host: u32) -> InternetAddress reaches AddressParts;
- machine host(address: InternetAddress) -> u32 reaches AddressParts;
- machine classified_host(address: InternetAddress in Classified) -> u32 reaches AddressParts;
+    machine make(
+        network: u32,
+        host: u32
+    ) -> InternetAddress
+        reaches AddressParts;
+
+    machine host(
+        address: InternetAddress
+    ) -> u32
+        reaches AddressParts;
+
+    machine classified_host(
+        address: InternetAddress in Classified
+    ) -> u32
+        reaches AddressParts;
 }
 public AddressBridgeProvider satisfies AddressBridge {
- machine host(address: InternetAddress) -> u32 reaches AddressParts { AddressParts::host(address) }
- machine classified_host(address: InternetAddress in Classified) -> u32 reaches AddressParts {
-  AddressParts::host(address as - InternetAddress::Classified)
- }
- machine make(network: u32, host: u32) -> InternetAddress reaches AddressParts {
-  AddressParts::make(network, host)
- }
-}
-public machine component_entry() reaches AddressBridge, AddressParts invokes AddressBridge invokes AddressParts crashes? Trap {
- let address: InternetAddress = AddressBridge::make(10, 66051);
- let host: u32 = AddressParts::host(address);
- transition host == 66051 { true -> done(), _ -> failed() }
- machine done() {} machine failed() crashes Trap { crash Trap; }
+    machine host(
+        address: InternetAddress
+    ) -> u32
+        reaches AddressParts {
+        AddressParts::host (address)
+    }
+
+    machine classified_host(
+        address: InternetAddress in Classified
+    ) -> u32
+        reaches AddressParts {
+        AddressParts::host (address as - InternetAddress::Classified)
+    }
+
+    machine make(
+        network: u32,
+        host: u32
+    ) -> InternetAddress
+        reaches AddressParts {
+        AddressParts::make(network, host)
+    }
 }
 
-public data AdmissionMarker { accepted: bool; }
+public machine component_entry()
+    reaches AddressBridge, AddressParts
+    invokes AddressBridge
+    invokes AddressParts
+    crashes? Trap {
+    let address: InternetAddress = AddressBridge::make(10, 66051);
+    let host: u32 = AddressParts::host (address);
+    transition host == 66051 {
+        true -> done(),
+        _ -> failed()
+    }
+
+    machine done() {
+    }
+
+    machine failed()
+        crashes Trap {
+        crash Trap;
+    }
+}
+
+public data AdmissionMarker {
+    accepted: bool;
+}
 public domain AdmissionMarker::Observed;

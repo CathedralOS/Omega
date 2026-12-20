@@ -8,24 +8,40 @@ use {system}/console/console.omg;
 // Expected exit: 10.
 // Expected output contains: error: input bounds or syntax
 
-data Main { }
+data Main {}
 
 // The entry owns input, private codec storage, decoding and certification.
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     mutable input: |model|::InputBuffer;
     let success: bool = blocks? |input|::read_input(@mutable input);
     transition success && input.length > 0 {
         true -> dispatch(main, @input),
         _ -> bad_input(main)
     }
-    machine dispatch(main: @mutable Main, input: @|model|::InputBuffer) terminates? {
+
+    machine dispatch(
+        main: @mutable Main,
+        input: @|model|::InputBuffer
+    )
+        terminates? {
         transition input.bytes[0] {
             0 -> compress(main, input),
             1 -> decompress(main, input),
             _ -> bad_input(main)
         }
     }
-    machine compress(main: @mutable Main, input: @|model|::InputBuffer) terminates? {
+
+    machine compress(
+        main: @mutable Main,
+        input: @|model|::InputBuffer
+    )
+        terminates? {
         mutable original: |model|::SensorBlock;
         let parsed: bool = |input|::parse_records(input, @mutable original);
         transition parsed {
@@ -33,7 +49,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> bad_input(main)
         }
     }
-    machine compression(main: @mutable Main, original: @|model|::SensorBlock) terminates? {
+
+    machine compression(
+        main: @mutable Main,
+        original: @|model|::SensorBlock
+    )
+        terminates? {
         mutable stream: |model|::SensorStream;
         let success: bool = |codec|::encode(original, @mutable stream);
         transition success {
@@ -41,7 +62,13 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> bad_input(main)
         }
     }
-    machine verification(main: @mutable Main, original: @|model|::SensorBlock, stream: @|model|::SensorStream) terminates? {
+
+    machine verification(
+        main: @mutable Main,
+        original: @|model|::SensorBlock,
+        stream: @|model|::SensorStream
+    )
+        terminates? {
         mutable decoded: |model|::SensorBlock;
         let success: bool = |codec|::decode(stream, @mutable decoded);
         transition success {
@@ -49,14 +76,26 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> bad_stream(main)
         }
     }
-    machine certificate(main: @mutable Main, original: @|model|::SensorBlock, stream: @|model|::SensorStream, decoded: @|model|::SensorBlock) terminates? {
+
+    machine certificate(
+        main: @mutable Main,
+        original: @|model|::SensorBlock,
+        stream: @|model|::SensorStream,
+        decoded: @|model|::SensorBlock
+    )
+        terminates? {
         let maximum: i32 = |codec|::certify(original, decoded);
         transition maximum >= 0 {
             true -> output(main, stream, decoded, maximum),
             _ -> bad_certificate(main)
         }
     }
-    machine decompress(main: @mutable Main, input: @|model|::InputBuffer) terminates? {
+
+    machine decompress(
+        main: @mutable Main,
+        input: @|model|::InputBuffer
+    )
+        terminates? {
         mutable stream: |model|::SensorStream;
         let parsed: bool = |input|::parse_stream(input, @mutable stream);
         transition parsed {
@@ -64,7 +103,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> bad_input(main)
         }
     }
-    machine decoding(main: @mutable Main, stream: @|model|::SensorStream) terminates? {
+
+    machine decoding(
+        main: @mutable Main,
+        stream: @|model|::SensorStream
+    )
+        terminates? {
         mutable decoded: |model|::SensorBlock;
         let success: bool = |codec|::decode(stream, @mutable decoded);
         transition success {
@@ -72,16 +116,48 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> bad_stream(main)
         }
     }
-    machine output(main: @mutable Main, stream: @|model|::SensorStream, decoded: @|model|::SensorBlock, maximum: i32) terminates? {
+
+    machine output(
+        main: @mutable Main,
+        stream: @|model|::SensorStream,
+        decoded: @|model|::SensorBlock,
+        maximum: i32
+    )
+        terminates? {
         |report|::report(stream, decoded, maximum);
     }
-    machine bad_input(main: @mutable Main) terminates? { |console|::Console::write_line("error: input bounds or syntax"); |process_exit|::ProcessExit::exit_process(10); }
-    machine bad_stream(main: @mutable Main) terminates? { |console|::Console::write_line("error: malformed sensor stream"); |process_exit|::ProcessExit::exit_process(12); }
-    machine bad_certificate(main: @mutable Main) terminates? { |console|::Console::write_line("error: reconstruction certificate"); |process_exit|::ProcessExit::exit_process(13); }
+
+    machine bad_input(
+        main: @mutable Main
+    )
+        terminates? {
+        |console|::Console::write_line("error: input bounds or syntax");
+        |process_exit|::ProcessExit::exit_process(10);
+    }
+
+    machine bad_stream(
+        main: @mutable Main
+    )
+        terminates? {
+        |console|::Console::write_line("error: malformed sensor stream");
+        |process_exit|::ProcessExit::exit_process(12);
+    }
+
+    machine bad_certificate(
+        main: @mutable Main
+    )
+        terminates? {
+        |console|::Console::write_line("error: reconstruction certificate");
+        |process_exit|::ProcessExit::exit_process(13);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

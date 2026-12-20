@@ -10,46 +10,57 @@ use {system}/console/console.omg;
 // main issues `SetLevel { level: 65 }`, so the controller settles at 65.
 // Expected exit: 65.
 
-
-data Command 
-    requires ((self in Command::SetLevel) && (self.level >= 0 && self.level <= 100)) || ((self in Command::Dim) && (self.amount >= 0 && self.amount <= 10)) || (self in Command::Off)
-{
+data Command
+    requires ((self in Command::SetLevel) && (self.level >= 0 && self.level <= 100))
+        || ((self in Command::Dim) && (self.amount >= 0 && self.amount <= 10))
+        || (self in Command::Off) {
     case SetLevel(level: i32);
     case Dim(amount: i32);
     case Off;
 }
 
-data Main requires brightness >= 0 && brightness <= 100 {
+data Main
+    requires brightness >= 0 && brightness <= 100 {
     brightness: i32;
     command: Command;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     |console|::Console::write_line("brightness_control: applying a bounded SetLevel command");
     main.brightness = 80;
     main.command = Command::SetLevel { level: 65 };
 
     transition main.command {
         Command::SetLevel { level } -> apply(main, level),
-        Command::Dim { amount }     -> apply(main, amount * 10),
-        Command::Off                -> apply(main, 0)
+        Command::Dim { amount } -> apply(main, amount * 10),
+        Command::Off -> apply(main, 0)
     }
 
-    machine apply(main: @mutable Main, target: i32)
-    requires target >= 0 && target <= 100
-    {
+    machine apply(
+        main: @mutable Main,
+        target: i32
+    )
+        requires target >= 0 && target <= 100 {
         main.brightness = target;
-        transition { _ -> report(main) }
+        transition {
+            _ -> report(main)
+        }
     }
 
-    machine report(main: @mutable Main) {
+    machine report(
+        main: @mutable Main
+    ) {
         |console|::Console::write_line("brightness settled at the applied level (the exit code)");
         |process_exit|::ProcessExit::exit_process(main.brightness);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

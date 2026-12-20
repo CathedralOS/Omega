@@ -26,11 +26,10 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //
 // Expected exit: 70.
 
-
 data Stack [copy] {
     slots: [i32 in |numeric_policy|::Saturating; 4];
-    sp: i32 in |numeric_policy|::Saturating;        // stack pointer: index of next free slot (0 = empty)
-    result: i32 in |numeric_policy|::Saturating;    // set by pop_result() to hold the final answer
+    sp: i32 in |numeric_policy|::Saturating; // stack pointer: index of next free slot (0 = empty)
+    result: i32 in |numeric_policy|::Saturating; // set by pop_result() to hold the final answer
 }
 
 data Main {
@@ -42,45 +41,92 @@ data Main {
 // push(value): write value at slots[sp], then sp++.
 // Dispatches on sp so we can use const-indexed writes.
 // ---------------------------------------------------------------------------
-machine push(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) terminates? {
+machine push(
+    main: @mutable Main,
+    value: i32 in |numeric_policy|::Saturating
+)
+    terminates? {
     let s: i32 in |numeric_policy|::Saturating = main.stack.sp;
     main.stack.sp = s + 1;
     write_slot(main, s, value);
 }
 
-machine write_slot(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, value: i32 in |numeric_policy|::Saturating) terminates? {
+machine write_slot(
+    main: @mutable Main,
+    idx: i32 in |numeric_policy|::Saturating,
+    value: i32 in |numeric_policy|::Saturating
+)
+    terminates? {
     transition idx == 0 {
         true -> w0(main, value),
         _ -> try_w1(main, idx, value)
     }
 
-    machine w0(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) terminates? { main.stack.slots[0] = value; }
+    machine w0(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Saturating
+    )
+        terminates? {
+        main.stack.slots[0] = value;
+    }
 
-    machine try_w1(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, value: i32 in |numeric_policy|::Saturating) terminates? {
+    machine try_w1(
+        main: @mutable Main,
+        idx: i32 in |numeric_policy|::Saturating,
+        value: i32 in |numeric_policy|::Saturating
+    )
+        terminates? {
         transition idx == 1 {
             true -> w1(main, value),
             _ -> try_w2(main, idx, value)
         }
     }
 
-    machine w1(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) terminates? { main.stack.slots[1] = value; }
+    machine w1(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Saturating
+    )
+        terminates? {
+        main.stack.slots[1] = value;
+    }
 
-    machine try_w2(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, value: i32 in |numeric_policy|::Saturating) terminates? {
+    machine try_w2(
+        main: @mutable Main,
+        idx: i32 in |numeric_policy|::Saturating,
+        value: i32 in |numeric_policy|::Saturating
+    )
+        terminates? {
         transition idx == 2 {
             true -> w2(main, value),
             _ -> w3(main, value)
         }
     }
 
-    machine w2(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) terminates? { main.stack.slots[2] = value; }
-    machine w3(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) terminates? { main.stack.slots[3] = value; }
+    machine w2(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Saturating
+    )
+        terminates? {
+        main.stack.slots[2] = value;
+    }
+
+    machine w3(
+        main: @mutable Main,
+        value: i32 in |numeric_policy|::Saturating
+    )
+        terminates? {
+        main.stack.slots[3] = value;
+    }
 }
 
 // ---------------------------------------------------------------------------
 // pop_result(): extract the single remaining value into main.stack.result.
 // Only called when sp == 1 (one element on the stack).
 // ---------------------------------------------------------------------------
-machine pop_result(main: @mutable Main) terminates? {
+machine pop_result(
+    main: @mutable Main
+)
+    terminates? {
     main.stack.result = main.stack.slots[0];
     main.stack.sp = 0i32 as + |numeric_policy|::Saturating;
 }
@@ -93,74 +139,109 @@ machine pop_result(main: @mutable Main) terminates? {
 // reads and the push computation. For this sample sp is always 2 when
 // add/sub/mul is called, so only the sp==2 arm fires.
 // ---------------------------------------------------------------------------
-machine add(main: @mutable Main) terminates? {
+machine add(
+    main: @mutable Main
+)
+    terminates? {
     transition main.stack.sp == 2 {
         true -> add_sp2(main),
         _ -> done(main)
     }
 
-    machine add_sp2(main: @mutable Main) terminates? {
+    machine add_sp2(
+        main: @mutable Main
+    )
+        terminates? {
         let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
         let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
         main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
         main.stack.slots[0] = a + b;
     }
 
-    machine done(main: @mutable Main) terminates? {}
+    machine done(
+        main: @mutable Main
+    )
+        terminates? {
+    }
 }
 
 // ---------------------------------------------------------------------------
 // sub(): a - b where a = slots[sp-2], b = slots[sp-1].
 // ---------------------------------------------------------------------------
-machine sub(main: @mutable Main) terminates? {
+machine sub(
+    main: @mutable Main
+)
+    terminates? {
     transition main.stack.sp == 2 {
         true -> sub_sp2(main),
         _ -> done(main)
     }
 
-    machine sub_sp2(main: @mutable Main) terminates? {
+    machine sub_sp2(
+        main: @mutable Main
+    )
+        terminates? {
         let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
         let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
         main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
         main.stack.slots[0] = a - b;
     }
 
-    machine done(main: @mutable Main) terminates? {}
+    machine done(
+        main: @mutable Main
+    )
+        terminates? {
+    }
 }
 
 // ---------------------------------------------------------------------------
 // mul(): a * b where a = slots[sp-2], b = slots[sp-1].
 // ---------------------------------------------------------------------------
-machine mul(main: @mutable Main) terminates? {
+machine mul(
+    main: @mutable Main
+)
+    terminates? {
     transition main.stack.sp == 2 {
         true -> mul_sp2(main),
         _ -> done(main)
     }
 
-    machine mul_sp2(main: @mutable Main) terminates? {
+    machine mul_sp2(
+        main: @mutable Main
+    )
+        terminates? {
         let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
         let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
         main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
         main.stack.slots[0] = a * b;
     }
 
-    machine done(main: @mutable Main) terminates? {}
+    machine done(
+        main: @mutable Main
+    )
+        terminates? {
+    }
 }
 
 // ---------------------------------------------------------------------------
 // main: evaluate "32 4 + 2 * 2 -" = 70.
 // ---------------------------------------------------------------------------
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("calculator_rpn: evaluate \"32 4 + 2 * 2 -\" on a fixed-capacity stack");
     push(main, 32i32 as + |numeric_policy|::Saturating);
     push(main, 4i32 as + |numeric_policy|::Saturating);
-    add(main);       // stack: [36], sp=1
+    add(main); // stack: [36], sp=1
 
     push(main, 2i32 as + |numeric_policy|::Saturating);
-    mul(main);       // stack: [72], sp=1
+    mul(main); // stack: [72], sp=1
 
     push(main, 2i32 as + |numeric_policy|::Saturating);
-    sub(main);       // stack: [70], sp=1
+    sub(main); // stack: [70], sp=1
 
     // Extract result from slot 0.
     pop_result(main);
@@ -171,28 +252,44 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad_result(main)
     }
 
-    machine check_sp(main: @mutable Main) terminates? blocks? {
+    machine check_sp(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.stack.sp == 0 {
             true -> blocks? good(main),
             _ -> blocks? bad_sp(main)
         }
     }
 
-    machine good(main: @mutable Main) terminates? blocks? {
+    machine good(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: (32+4)*2-2 == 70 and the stack drained to empty (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_result(main: @mutable Main) terminates? blocks? {
+    machine bad_result(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: RPN result != 70 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_sp(main: @mutable Main) terminates? blocks? {
+    machine bad_sp(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: stack pointer != 0 after pop_result (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -201,7 +298,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

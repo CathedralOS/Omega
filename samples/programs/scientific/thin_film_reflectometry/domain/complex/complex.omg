@@ -2,10 +2,16 @@
 // operation order as the stack calculation uses.
 use {omega}/language/core/math/complex.omg;
 
-public machine norm(value: |complex|::Complex<f64>) -> f64 {
+public machine norm(
+    value: |complex|::Complex<f64>
+) -> f64 {
     value.real * value.real + value.imaginary * value.imaginary
 }
-public machine quotient(numerator: |complex|::Complex<f64>, denominator: |complex|::Complex<f64>) -> |complex|::Complex<f64> {
+
+public machine quotient(
+    numerator: |complex|::Complex<f64>,
+    denominator: |complex|::Complex<f64>
+) -> |complex|::Complex<f64> {
     |complex|::Complex {
         real: (numerator.real * denominator.real + numerator.imaginary * denominator.imaginary) / norm(denominator),
         imaginary: (numerator.imaginary * denominator.real - numerator.real * denominator.imaginary) / norm(denominator)

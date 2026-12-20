@@ -15,80 +15,117 @@ use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 // These requirements expose the shared macos_gui operations' service rows.
 // Direct-invocation declarations are separate; they do not supply a reach ceiling.
 public boundary trait Clock {
-    machine sleep(milliseconds: u32) reaches ClockObservation + ExecutionDelay invokes |macos_gui|::DarwinClock;
+    machine sleep(
+        milliseconds: u32
+    )
+        reaches ClockObservation + ExecutionDelay
+        invokes |macos_gui|::DarwinClock;
 }
 public boundary trait Input {
-    machine key_state(virtual_key: u32) -> u64 reaches GlobalInputObservation invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
+    machine key_state(
+        virtual_key: u32
+    ) -> u64
+        reaches GlobalInputObservation
+        invokes |macos_gui|::CoreGraphics
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
 }
 public boundary trait Gui {
-    machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
-    requires title[10] == 0
-        reaches
-            NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
-            WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-            ClockObservation + ExecutionDelay + FilesystemContentRead +
-            FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-            DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-            |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_gui|::AppKit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine window_destroy(window: |macos_gui|::Window) reaches
-        GlobalInputObservation + ForeignCodeExecution + WindowManagement +
-        SurfacePresentation + WindowEventObservation + WindowEventDispatch +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine get_dc(window_state: @|macos_gui|::Window, window: u64) -> u64 reaches
-        SurfacePresentation + FilesystemContentRead + FilesystemContentWrite +
-        FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration +
-        FilesystemNamespaceMutation invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
-        reaches
-            GlobalInputObservation + ForeignCodeExecution + WindowManagement +
-            SurfacePresentation + WindowEventObservation + WindowEventDispatch +
-            ClockObservation + ExecutionDelay + FilesystemContentRead +
-            FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-            DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-            |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine msg_peek(window_state: @mutable |macos_gui|::Window, message: [u64; 6]) -> u32 reaches
-        ForeignCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine msg_translate(window_state: @|macos_gui|::Window, message: [u64; 6]) -> u32 reaches none;
-    machine msg_dispatch(window_state: @|macos_gui|::Window, message: [u64; 6]) -> u64 reaches
-        ForeignCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC;
-    machine is_window(window_state: @|macos_gui|::Window, window: u64) -> u32 reaches
-        ForeignCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine foreground_window(window_state: @|macos_gui|::Window) -> u64 reaches
-        ForeignCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
+    machine window_create(
+        class_name: [u8; 7],
+        title: [u8; 11],
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32
+    ) -> |macos_gui|::Window
+        requires title[10] == 0
+        reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+        invokes |macos_gui|::ObjectiveC
+        invokes |macos_gui|::CoreGraphics
+        invokes |macos_gui|::AppKit
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
+
+    machine window_destroy(
+        window: |macos_gui|::Window
+    )
+        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+        invokes |macos_gui|::ObjectiveC
+        invokes |macos_gui|::CoreGraphics
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
+
+    machine get_dc(
+        window_state: @|macos_gui|::Window,
+        window: u64
+    ) -> u64
+        reaches SurfacePresentation + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation
+        invokes |macos_gui|::ObjectiveC
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
+
+    machine blit(
+        window_state: @|macos_gui|::Window,
+        device: u64,
+        dest_width: u32,
+        dest_height: u32,
+        source_width: u32,
+        source_height: u32,
+        pixels: [i32; 4096],
+        info: [i32; 11]
+    ) -> u32
+        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+        invokes |macos_gui|::ObjectiveC
+        invokes |macos_gui|::CoreGraphics
+        invokes |macos_image|::MacosImageData
+        invokes |macos_image|::MacosImageObjects
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
+
+    machine msg_peek(
+        window_state: @mutable |macos_gui|::Window,
+        message: [u64; 6]
+    ) -> u32
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+        invokes |macos_gui|::ObjectiveC
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
+
+    machine msg_translate(
+        window_state: @|macos_gui|::Window,
+        message: [u64; 6]
+    ) -> u32
+        reaches none;
+
+    machine msg_dispatch(
+        window_state: @|macos_gui|::Window,
+        message: [u64; 6]
+    ) -> u64
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+        invokes |macos_gui|::ObjectiveC;
+
+    machine is_window(
+        window_state: @|macos_gui|::Window,
+        window: u64
+    ) -> u32
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+        invokes |macos_gui|::ObjectiveC
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
+
+    machine foreground_window(
+        window_state: @|macos_gui|::Window
+    ) -> u64
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+        invokes |macos_gui|::ObjectiveC
+        invokes |windows_gui_host|::WindowsGuiHost
+        invokes |windows_gui_impl|::WindowsGuiIo;
 }
 
 data Main
-requires
-    self.pumped >= 0 && self.pumped <= 16 &&
-    self.frame >= 0 && self.frame <= 16384 &&
-    self.i >= 0 && self.i <= 4096 &&
-    self.title[10] == 0
-{
+    requires self.pumped >= 0 && self.pumped <= 16 && self.frame >= 0 && self.frame <= 16384 && self.i >= 0 && self.i <= 4096 && self.title[10] == 0 {
     cls: [u8; 7];
     title: [u8; 11];
     message: [u64; 6];
@@ -113,14 +150,13 @@ requires
     c: i32;
     px: i32;
 }
-machine run_main(main: @mutable Main) reaches
-    NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
-    WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-    ClockObservation + ExecutionDelay + FilesystemContentRead +
-    FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-    DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
-blocks? terminates? {
+
+machine run_main(
+    main: @mutable Main
+)
+    reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
+    blocks?
+    terminates? {
     // "#32770\0" -- the predefined dialog class. Unlike the STATIC control
     // class, this behaves like a draggable top-level app window in practice.
     main.cls[0] = 35;
@@ -150,93 +186,255 @@ blocks? terminates? {
     // WS_VISIBLE|WS_OVERLAPPEDWINDOW; outer padded so client is roughly 256x256.
     mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 282001408, 200, 200, 272, 295);
     main.hwnd = window.window;
-    transition main.hwnd > 0 { true -> blocks? dc(main, window), _ -> bad(main, window) }
-    machine dc(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    transition main.hwnd > 0 {
+        true -> blocks? dc(main, window),
+        _ -> bad(main, window)
+    }
+
+    machine dc(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.hdc = Gui::get_dc(@window, main.hwnd);
         main.frame = 0;
-        transition main.hdc > 0 { true -> blocks? frame_loop(main, window), _ -> bad(main, window) }
+        transition main.hdc > 0 {
+            true -> blocks? frame_loop(main, window),
+            _ -> bad(main, window)
+        }
     }
-    machine frame_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine frame_loop(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         // keep the animation counter bounded (it runs for as long as the app lives)
-        transition main.frame < 16384 { true -> blocks? pump_init(main, window), _ -> blocks? wrap_frame(main, window) }
+        transition main.frame < 16384 {
+            true -> blocks? pump_init(main, window),
+            _ -> blocks? wrap_frame(main, window)
+        }
     }
-    machine wrap_frame(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine wrap_frame(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.frame = 0;
-        transition { _ -> blocks? pump_init(main, window) }
+        transition {
+            _ -> blocks? pump_init(main, window)
+        }
     }
+
     // --- pump: drain up to 16 queued messages through DefWindowProc ---
     // The #32770 dialog proc SWALLOWS close signals, so the pump handles them
     // itself before dispatching: posted WM_CLOSE (16, taskbar Close), the X
     // button's posted WM_NCLBUTTONDOWN (161) with wParam HTCLOSE (20), and a
     // queue-visible WM_SYSCOMMAND (274) with an SC_CLOSE wParam.
-    machine pump_init(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine pump_init(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.pumped = 0;
-        transition { _ -> blocks? pump_loop(main, window) }
+        transition {
+            _ -> blocks? pump_loop(main, window)
+        }
     }
-    machine pump_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine pump_loop(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         mutable updated_window: |macos_gui|::Window = window;
         main.have = Gui::msg_peek(@mutable updated_window, main.message);
-        transition main.have > 0 { true -> blocks? pump_check_close(main, updated_window), _ -> blocks? liveness(main, updated_window) }
+        transition main.have > 0 {
+            true -> blocks? pump_check_close(main, updated_window),
+            _ -> blocks? liveness(main, updated_window)
+        }
     }
-    machine pump_check_close(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine pump_check_close(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.msg_code = main.message[1] % 65536;
-        transition main.msg_code == 16 { true -> quit_self(main, window), _ -> blocks? pump_check_xdown(main, window) }
+        transition main.msg_code == 16 {
+            true -> quit_self(main, window),
+            _ -> blocks? pump_check_xdown(main, window)
+        }
     }
-    machine pump_check_xdown(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
-        transition main.msg_code == 161 { true -> blocks? pump_check_xhit(main, window), _ -> blocks? pump_check_syscommand(main, window) }
+
+    machine pump_check_xdown(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
+        transition main.msg_code == 161 {
+            true -> blocks? pump_check_xhit(main, window),
+            _ -> blocks? pump_check_syscommand(main, window)
+        }
     }
-    machine pump_check_xhit(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine pump_check_xhit(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         // Only the close button's hit-test code quits; any other non-client
         // press (caption drag, resize borders) dispatches normally.
-        transition main.message[2] == 20 { true -> quit_self(main, window), _ -> blocks? pump_handle(main, window) }
+        transition main.message[2] == 20 {
+            true -> quit_self(main, window),
+            _ -> blocks? pump_handle(main, window)
+        }
     }
-    machine pump_check_syscommand(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
-        transition main.msg_code == 274 { true -> blocks? pump_check_sysclose(main, window), _ -> blocks? pump_handle(main, window) }
+
+    machine pump_check_syscommand(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
+        transition main.msg_code == 274 {
+            true -> blocks? pump_check_sysclose(main, window),
+            _ -> blocks? pump_handle(main, window)
+        }
     }
-    machine pump_check_sysclose(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
-        transition main.message[2] >= 61536 && main.message[2] < 61552 { true -> quit_self(main, window), _ -> blocks? pump_handle(main, window) }
+
+    machine pump_check_sysclose(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
+        transition main.message[2] >= 61536 && main.message[2] < 61552 {
+            true -> quit_self(main, window),
+            _ -> blocks? pump_handle(main, window)
+        }
     }
-    machine pump_handle(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine pump_handle(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.translated = Gui::msg_translate(@window, main.message);
         main.dispatched = Gui::msg_dispatch(@window, main.message);
         // guard BEFORE the increment so its edge carries the bound (keystone).
-        transition main.pumped >= 0 && main.pumped < 16 { true -> blocks? pump_next(main, window), _ -> blocks? liveness(main, window) }
+        transition main.pumped >= 0 && main.pumped < 16 {
+            true -> blocks? pump_next(main, window),
+            _ -> blocks? liveness(main, window)
+        }
     }
-    machine pump_next(main: @mutable Main, window: |macos_gui|::Window)
-    requires main.pumped < 16
-    blocks? terminates? {
+
+    machine pump_next(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        requires main.pumped < 16
+        blocks?
+        terminates? {
         main.pumped = main.pumped + 1;
-        transition { _ -> blocks? pump_loop(main, window) }
+        transition {
+            _ -> blocks? pump_loop(main, window)
+        }
     }
+
     // --- quit paths: closed/destroyed window detection or ESC ---
-    machine liveness(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine liveness(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.alive = Gui::is_window(@window, main.hwnd);
-        transition main.alive > 0 { true -> blocks? focus_check(main, window), _ -> closed(main, window) }
+        transition main.alive > 0 {
+            true -> blocks? focus_check(main, window),
+            _ -> closed(main, window)
+        }
     }
+
     // GetAsyncKeyState is GLOBAL: without this gate an ESC pressed in ANY app
     // (even the Ctrl+Shift+Esc chord) would close this window.
-    machine focus_check(main: @mutable Main, window: |macos_gui|::Window)
-    requires true
-    blocks? terminates? {
+    machine focus_check(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        requires true
+        blocks?
+        terminates? {
         main.fw = Gui::foreground_window(@window);
-        transition main.fw == main.hwnd { true -> blocks? esc_check(main, window), _ -> blocks? fill_init(main, window) }
+        transition main.fw == main.hwnd {
+            true -> blocks? esc_check(main, window),
+            _ -> blocks? fill_init(main, window)
+        }
     }
-    machine esc_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine esc_check(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.escape = Input::key_state(27);
-        transition main.escape > 0 { true -> quit_self(main, window), _ -> blocks? fill_init(main, window) }
+        transition main.escape > 0 {
+            true -> quit_self(main, window),
+            _ -> blocks? fill_init(main, window)
+        }
     }
-    machine quit_self(main: @mutable Main, window: |macos_gui|::Window) {
-        transition { _ -> closed(main, window) }
+
+    machine quit_self(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    ) {
+        transition {
+            _ -> closed(main, window)
+        }
     }
+
     // --- render: the animated wash, then present ---
-    machine fill_init(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine fill_init(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.i = 0;
-        transition { _ -> blocks? fill_loop(main, window) }
+        transition {
+            _ -> blocks? fill_loop(main, window)
+        }
     }
-    machine fill_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
-        transition main.i >= 0 && main.i < 4096 { true -> blocks? fill_cell(main, window), _ -> blocks? present(main, window) }
+
+    machine fill_loop(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
+        transition main.i >= 0 && main.i < 4096 {
+            true -> blocks? fill_cell(main, window),
+            _ -> blocks? present(main, window)
+        }
     }
-    machine fill_cell(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine fill_cell(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         // row + col + phase folded through % 256: every step provably bounded.
         main.c = (main.i / 64) + (main.i % 64);
         main.c = main.c + main.frame * 4;
@@ -244,42 +442,92 @@ blocks? terminates? {
         main.px = main.c * 65536;
         main.px = main.px + (255 - main.c) * 256;
         main.px = main.px + 96;
-        transition main.i >= 0 && main.i < 4096 { true -> blocks? fill_put(main, window), _ -> bad(main, window) }
+        transition main.i >= 0 && main.i < 4096 {
+            true -> blocks? fill_put(main, window),
+            _ -> bad(main, window)
+        }
     }
-    machine fill_put(main: @mutable Main, window: |macos_gui|::Window)
-    requires main.i < 4096
-    blocks? terminates? {
+
+    machine fill_put(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        requires main.i < 4096
+        blocks?
+        terminates? {
         main.pixels[main.i] = main.px;
         main.i = main.i + 1;
-        transition { _ -> blocks? fill_loop(main, window) }
+        transition {
+            _ -> blocks? fill_loop(main, window)
+        }
     }
-    machine present(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine present(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         main.copied = Gui::blit(@window, main.hdc, 256, 256, 64, 64, main.pixels, main.info);
-        transition main.copied == 64 { true -> blocks? pace(main, window), _ -> present_failed(main, window) }
+        transition main.copied == 64 {
+            true -> blocks? pace(main, window),
+            _ -> present_failed(main, window)
+        }
     }
-    machine present_failed(main: @mutable Main, window: |macos_gui|::Window) {
+
+    machine present_failed(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    ) {
         // A failed blit right after the user closed the window is the normal
         // shutdown race, not an error.
         main.alive = Gui::is_window(@window, main.hwnd);
-        transition main.alive > 0 { true -> bad(main, window), _ -> closed(main, window) }
+        transition main.alive > 0 {
+            true -> bad(main, window),
+            _ -> closed(main, window)
+        }
     }
-    machine pace(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+
+    machine pace(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        blocks?
+        terminates? {
         blocks? Clock::sleep(15);
         // re-guard so the increment's edge carries the frame bound (keystone).
-        transition main.frame < 16384 { true -> blocks? advance(main, window), _ -> blocks? wrap_frame(main, window) }
+        transition main.frame < 16384 {
+            true -> blocks? advance(main, window),
+            _ -> blocks? wrap_frame(main, window)
+        }
     }
-    machine advance(main: @mutable Main, window: |macos_gui|::Window)
-    requires main.frame < 16384
-    blocks? terminates? {
+
+    machine advance(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    )
+        requires main.frame < 16384
+        blocks?
+        terminates? {
         main.frame = main.frame + 1;
-        transition { _ -> blocks? frame_loop(main, window) }
+        transition {
+            _ -> blocks? frame_loop(main, window)
+        }
     }
-    machine closed(main: @mutable Main, window: |macos_gui|::Window) {
+
+    machine closed(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    ) {
         Gui::window_destroy(window);
         |console|::Console::write_line("window closed -- goodbye (exit 0)");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main, window: |macos_gui|::Window) {
+
+    machine bad(
+        main: @mutable Main,
+        window: |macos_gui|::Window
+    ) {
         Gui::window_destroy(window);
         |console|::Console::write_line("FAIL: window/DC creation failed or a blit failed while alive (exit 1)");
         |process_exit|::ProcessExit::exit_process(1);
@@ -287,14 +535,10 @@ blocks? terminates? {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches
-    NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
-    WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-    ClockObservation + ExecutionDelay + FilesystemContentRead +
-    FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-    DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
-blocks? terminates? {
+machine entry_start()
+    reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
+    blocks?
+    terminates? {
     mutable entry_storage: Main;
     blocks? run_main(@mutable entry_storage);
 }

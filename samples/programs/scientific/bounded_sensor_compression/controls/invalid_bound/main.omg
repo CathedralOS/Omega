@@ -1,5 +1,10 @@
 // Complete intended-invalid control: scalar index must be below array length.
-data Main { values: [i32; 16]; }
-machine main(main: @mutable Main) {
+data Main {
+    values: [i32; 16];
+}
+
+machine main(
+    main: @mutable Main
+) {
     main.values[16] = 0;
 }

@@ -2,16 +2,21 @@
 // Place: local.
 // The source is used while the loan is live.
 
-data Slot { case Absent; case Present(value: [i64; 4]); }
+data Slot {
+    case Absent;
+    case Present(value: [i64; 4]);
+}
 
-machine choose(counter: @mutable u64) -> bool
-requires $counter == 0
-{
+machine choose(
+    counter: @mutable u64
+) -> bool
+    requires $counter == 0 {
     $counter = 1;
     true
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
     mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
     mutable visits: u64 = 0;
@@ -27,6 +32,11 @@ machine main() crashes? Trap {
         false -> wrong()
     }
 
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

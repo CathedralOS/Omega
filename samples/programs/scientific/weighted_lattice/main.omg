@@ -5,46 +5,92 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+
 // Exact weighted finite binary lattice partition and occupancy moments.
 // Expected exit: 0.
 
-machine input_byte() -> i32 reaches |process_authority|::StandardInput blocks? terminates? {
+machine input_byte(
+) -> i32
+    reaches |process_authority|::StandardInput
+    blocks?
+    terminates? {
     let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed {
         |console|::ByteRead::Error -> -2,
         |console|::ByteRead::Byte { value } -> present(value),
         |console|::ByteRead::Eof -> absent()
     }
-    machine present(value: i32) -> i32 { value }
-    machine absent() -> i32 { -1 }
+
+    machine present(
+        value: i32
+    ) -> i32 {
+        value
+    }
+
+    machine absent(
+    ) -> i32 {
+        -1
+    }
 }
 
-machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
+machine main()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates?
+    crashes? Trap {
     let sites: i32 = blocks? input_byte();
     let activity: i32 = blocks? input_byte();
     let bond: i32 = blocks? input_byte();
     let topology: i32 = blocks? input_byte();
     let ending: i32 = blocks? input_byte();
-    transition sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51
-        && bond >= 49 && bond <= 51 && (topology == 111 || topology == 114)
-        && (ending == 10 || ending == -1) && (topology != 114 || sites >= 51) {
+    transition sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51 && (topology == 111 || topology == 114)
+            && (ending == 10 || ending == -1) && (topology != 114 || sites >= 51) {
         true -> blocks? valid(sites, activity, bond, topology, ending),
         false -> invalid()
     }
-    machine valid(sites: i32, activity: i32, bond: i32, topology: i32, ending: i32) requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51 blocks? terminates? crashes? Trap {
+
+    machine valid(
+        sites: i32,
+        activity: i32,
+        bond: i32,
+        topology: i32,
+        ending: i32
+    )
+        requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51
+        blocks?
+        terminates?
+        crashes? Trap {
         transition ending == 10 {
             true -> blocks? trailing(sites, activity, bond, topology),
             false -> calculate(sites, activity, bond, topology)
         }
     }
-    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51 blocks? terminates? crashes? Trap {
+
+    machine trailing(
+        sites: i32,
+        activity: i32,
+        bond: i32,
+        topology: i32
+    )
+        requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51
+        blocks?
+        terminates?
+        crashes? Trap {
         let extra: i32 = blocks? input_byte();
         transition extra == -1 {
             true -> calculate(sites, activity, bond, topology),
             false -> invalid()
         }
     }
-    machine calculate(sites: i32, activity: i32, bond: i32, topology: i32) requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51 crashes? Trap {
+
+    machine calculate(
+        sites: i32,
+        activity: i32,
+        bond: i32,
+        topology: i32
+    )
+        requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51
+        crashes? Trap {
         mutable lattice: |enumeration|::Lattice;
         lattice.sites = |numeric_conversion|::narrow_i32_to_u64_trapping(sites - 48);
         lattice.activity = |numeric_conversion|::narrow_i32_to_u64_trapping(activity - 48) as u64 + |numeric_policy|::Trapping;
@@ -59,10 +105,18 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         |numbers|::number_line("K2 numerator=", lattice.second as - |numeric_policy|::Trapping);
         |numbers|::number_line("moment denominator=", lattice.partition as - |numeric_policy|::Trapping);
         |console|::Console::write_line("histogram: occupied weighted_count");
-        transition { _ -> row(@lattice, 0) }
+        transition {
+            _ -> row(@lattice, 0)
+        }
     }
-    machine row(lattice: @|enumeration|::Lattice, occupied: u64) requires occupied < 9
-    terminates by occupied -> Nat::IncreasingTo(9) crashes? Trap {
+
+    machine row(
+        lattice: @|enumeration|::Lattice,
+        occupied: u64
+    )
+        requires occupied < 9
+        terminates by occupied -> Nat::IncreasingTo(9)
+        crashes? Trap {
         |numbers|::decimal(occupied);
         |console|::Console::write(" ");
         |numbers|::decimal(lattice.histogram[occupied] as - |numeric_policy|::Trapping);
@@ -72,7 +126,11 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
             false -> done()
         }
     }
-    machine done() { |process_exit|::ProcessExit::exit_process(0); }
+
+    machine done() {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+
     machine invalid() {
         |console|::Console::write_line("invalid: expected NABT, N=1..8 A,B=1..3 T=o|r; ring N>=3; optional LF then EOF");
         |process_exit|::ProcessExit::exit_process(64);

@@ -178,10 +178,7 @@ machine build(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_dlsym"
-            }
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dlsym" }
         }
     );
 
@@ -266,10 +263,7 @@ machine build(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_bcopy"
-            }
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_bcopy" }
         }
     );
 
@@ -288,10 +282,7 @@ machine build(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_dlsym"
-            }
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dlsym" }
         }
     );
 
@@ -376,10 +367,7 @@ machine build(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_bcopy"
-            }
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_bcopy" }
         }
     );
 

@@ -12,8 +12,18 @@ use {system}/console/console.omg;
 // Expected exit: 0.
 // Expected output contains: PARTITION PASS
 // Complete bounded planar partition application. No external numeric package.
-data Main { reader: |input|::Reader; partition: |model|::Partition; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
+data Main {
+    reader: |input|::Reader;
+    partition: |model|::Partition;
+}
+
+machine main(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    terminates?
+    blocks?
+    crashes? Trap {
     main.reader.valid = true;
     main.partition.valid = true;
     blocks? |input|::read_integer(@mutable main.reader);
@@ -21,50 +31,114 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> blocks? count(main),
         false -> invalid()
     }
-    machine count(main: @mutable Main) blocks? terminates? crashes? Trap {
+
+    machine count(
+        main: @mutable Main
+    )
+        blocks?
+        terminates?
+        crashes? Trap {
         let converted: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(main.reader.value);
         main.partition.boundary.count = converted as - |numeric_policy|::Saturating;
-        transition { _ -> blocks? boundary(main, 0) }
+        transition {
+            _ -> blocks? boundary(main, 0)
+        }
     }
-    machine boundary(main: @mutable Main, index: u64) blocks? terminates? crashes? Trap {
+
+    machine boundary(
+        main: @mutable Main,
+        index: u64
+    )
+        blocks?
+        terminates?
+        crashes? Trap {
         transition index < main.partition.boundary.count && index < 32 {
             true -> blocks? coordinate(main, index),
             false -> blocks? site_count(main)
         }
     }
-    machine coordinate(main: @mutable Main, index: u64) requires index < 32 blocks? terminates? crashes? Trap {
+
+    machine coordinate(
+        main: @mutable Main,
+        index: u64
+    )
+        requires index < 32
+        blocks?
+        terminates?
+        crashes? Trap {
         blocks? |input|::read_integer(@mutable main.reader);
         main.partition.boundary.x[index] = main.reader.value;
         blocks? |input|::read_integer(@mutable main.reader);
         main.partition.boundary.y[index] = main.reader.value;
-        transition main.reader.valid { true -> blocks? boundary(main, index + 1), false -> invalid() }
+        transition main.reader.valid {
+            true -> blocks? boundary(main, index + 1),
+            false -> invalid()
+        }
     }
-    machine site_count(main: @mutable Main) blocks? terminates? crashes? Trap {
+
+    machine site_count(
+        main: @mutable Main
+    )
+        blocks?
+        terminates?
+        crashes? Trap {
         blocks? |input|::read_integer(@mutable main.reader);
         transition main.reader.valid && main.reader.value >= 1.0 && main.reader.value <= 8.0 {
             true -> blocks? sites(main),
             false -> invalid()
         }
     }
-    machine sites(main: @mutable Main) blocks? terminates? crashes? Trap {
+
+    machine sites(
+        main: @mutable Main
+    )
+        blocks?
+        terminates?
+        crashes? Trap {
         let converted: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(main.reader.value);
         main.partition.site_count = converted as - |numeric_policy|::Saturating;
-        transition { _ -> blocks? site(main, 0) }
+        transition {
+            _ -> blocks? site(main, 0)
+        }
     }
-    machine site(main: @mutable Main, index: u64) blocks? terminates? crashes? Trap {
+
+    machine site(
+        main: @mutable Main,
+        index: u64
+    )
+        blocks?
+        terminates?
+        crashes? Trap {
         transition index < main.partition.site_count && index < 8 {
             true -> blocks? location(main, index),
             false -> blocks? validate(main)
         }
     }
-    machine location(main: @mutable Main, index: u64) requires index < 8 blocks? terminates? crashes? Trap {
+
+    machine location(
+        main: @mutable Main,
+        index: u64
+    )
+        requires index < 8
+        blocks?
+        terminates?
+        crashes? Trap {
         blocks? |input|::read_integer(@mutable main.reader);
         main.partition.site_x[index] = main.reader.value;
         blocks? |input|::read_integer(@mutable main.reader);
         main.partition.site_y[index] = main.reader.value;
-        transition main.reader.valid { true -> blocks? site(main, index + 1), false -> invalid() }
+        transition main.reader.valid {
+            true -> blocks? site(main, index + 1),
+            false -> invalid()
+        }
     }
-    machine validate(main: @mutable Main) blocks? terminates? crashes? Trap {
+
+    machine validate(
+        main: @mutable Main
+    )
+        blocks?
+        terminates?
+        crashes? Trap {
         blocks? |input|::end_input(@mutable main.reader);
         let boundary_ok: bool = |geometry|::boundary_valid(@main.partition.boundary);
         let sites_ok: bool = |geometry|::sites_valid(@main.partition);
@@ -73,7 +147,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> invalid()
         }
     }
-    machine partition(main: @mutable Main) terminates? {
+
+    machine partition(
+        main: @mutable Main
+    )
+        terminates? {
         |clip|::construct(@mutable main.partition);
         |verify|::verify(@mutable main.partition);
         transition main.partition.valid && main.partition.nearest {
@@ -81,13 +159,34 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> failed()
         }
     }
-    machine success(main: @mutable Main) terminates? { |output|::emit(@main.partition); |process_exit|::ProcessExit::exit_process(0); }
-    machine invalid() terminates? { |console|::Console::write_line("INVALID_INPUT"); |process_exit|::ProcessExit::exit_process(64); }
-    machine failed() terminates? { |console|::Console::write_line("PARTITION_FAILED"); |process_exit|::ProcessExit::exit_process(70); }
+
+    machine success(
+        main: @mutable Main
+    )
+        terminates? {
+        |output|::emit(@main.partition);
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+
+    machine invalid()
+        terminates? {
+        |console|::Console::write_line("INVALID_INPUT");
+        |process_exit|::ProcessExit::exit_process(64);
+    }
+
+    machine failed()
+        terminates? {
+        |console|::Console::write_line("PARTITION_FAILED");
+        |process_exit|::ProcessExit::exit_process(70);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    terminates?
+    blocks?
+    crashes? Trap {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

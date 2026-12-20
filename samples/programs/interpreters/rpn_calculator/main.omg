@@ -19,11 +19,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //   program = [3, 4, -1, 5, -2]   // 3 4 + 5 *  ==  (3 + 4) * 5
 // The program exits with the value it computed. Expected exit: 35.
 
-
 data Main
-requires self.sp >= 0 && self.sp <= 16,
-    self.pc >= 0 && self.pc <= 16
-{
+    requires self.sp >= 0 && self.sp <= 16, self.pc >= 0 && self.pc <= 16 {
     // Wrapping DECLARED (program/stack/tok/a/b/acc): the operand values flow
     // through array elements, which carry no range facts yet.
     program: [i32 in |numeric_policy|::Wrapping; 16];
@@ -38,7 +35,12 @@ requires self.sp >= 0 && self.sp <= 16,
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("rpn_calculator: evaluates the postfix program 3 4 + 5 * on an operand stack");
     main.program[0] = 3i32 as + |numeric_policy|::Wrapping;
     main.program[1] = 4i32 as + |numeric_policy|::Wrapping;
@@ -51,11 +53,15 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     main.pc = 0;
 
     transition {
-        _ -> blocks? loop(main)
+        _ -> blocks? loop (main)
     }
 
     // Loop while there are tokens left.
-    machine loop(main: @mutable Main) terminates? blocks? {
+    machine loop(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.pc < main.nprog {
             true -> blocks? bound_check(main),
             _ -> blocks? finish(main)
@@ -63,14 +69,23 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Admit the program index only where it is provably in range.
-    machine bound_check(main: @mutable Main) terminates? blocks? {
+    machine bound_check(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.pc >= 0 && main.pc < 16 {
             true -> blocks? load_token(main),
             _ -> blocks? finish(main)
         }
     }
 
-    machine load_token(main: @mutable Main) requires main.pc < 16 terminates? blocks? {
+    machine load_token(
+        main: @mutable Main
+    )
+        requires main.pc < 16
+        terminates?
+        blocks? {
         main.tok = main.program[main.pc];
         transition main.tok >= 0 {
             true -> blocks? push_bound(main),
@@ -79,13 +94,23 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // --- push a number ---
-    machine push_bound(main: @mutable Main) terminates? blocks? {
+    machine push_bound(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.sp >= 0 && main.sp < 16 {
             true -> blocks? push_token(main),
             _ -> blocks? finish(main)
         }
     }
-    machine push_token(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
+
+    machine push_token(
+        main: @mutable Main
+    )
+        requires main.sp < 16
+        terminates?
+        blocks? {
         main.stack[main.sp] = main.tok;
         main.sp = main.sp + 1;
         transition {
@@ -94,25 +119,62 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // --- apply a binary operator: pop b, pop a, push (a OP b) ---
-    machine op_bound(main: @mutable Main) terminates? blocks? {
+    machine op_bound(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.sp >= 2 && main.sp <= 16 {
             true -> blocks? op_pop_b(main),
             _ -> blocks? finish(main)
         }
     }
-    machine op_pop_b(main: @mutable Main) requires main.sp >= 2 terminates? blocks? {
+
+    machine op_pop_b(
+        main: @mutable Main
+    )
+        requires main.sp >= 2
+        terminates?
+        blocks? {
         main.sp = main.sp - 1;
-        transition main.sp >= 0 && main.sp < 16 { true -> blocks? op_read_b(main), _ -> blocks? finish(main) }
+        transition main.sp >= 0 && main.sp < 16 {
+            true -> blocks? op_read_b(main),
+            _ -> blocks? finish(main)
+        }
     }
-    machine op_read_b(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
+
+    machine op_read_b(
+        main: @mutable Main
+    )
+        requires main.sp < 16
+        terminates?
+        blocks? {
         main.b = main.stack[main.sp];
-        transition main.sp >= 1 && main.sp <= 16 { true -> blocks? op_pop_a(main), _ -> blocks? finish(main) }
+        transition main.sp >= 1 && main.sp <= 16 {
+            true -> blocks? op_pop_a(main),
+            _ -> blocks? finish(main)
+        }
     }
-    machine op_pop_a(main: @mutable Main) requires main.sp >= 1 terminates? blocks? {
+
+    machine op_pop_a(
+        main: @mutable Main
+    )
+        requires main.sp >= 1
+        terminates?
+        blocks? {
         main.sp = main.sp - 1;
-        transition main.sp >= 0 && main.sp < 16 { true -> blocks? op_read_a(main), _ -> blocks? finish(main) }
+        transition main.sp >= 0 && main.sp < 16 {
+            true -> blocks? op_read_a(main),
+            _ -> blocks? finish(main)
+        }
     }
-    machine op_read_a(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
+
+    machine op_read_a(
+        main: @mutable Main
+    )
+        requires main.sp < 16
+        terminates?
+        blocks? {
         main.a = main.stack[main.sp];
         transition {
             _ -> blocks? op_dispatch(main)
@@ -120,36 +182,70 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Decode the operator code and compute into `acc`.
-    machine op_dispatch(main: @mutable Main) terminates? blocks? {
+    machine op_dispatch(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.tok == 0 - 1 {
             true -> blocks? op_add(main),
             _ -> blocks? op_dispatch_mul(main)
         }
     }
-    machine op_dispatch_mul(main: @mutable Main) terminates? blocks? {
+
+    machine op_dispatch_mul(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.tok == 0 - 2 {
             true -> blocks? op_mul(main),
             _ -> blocks? op_sub(main)
         }
     }
-    machine op_add(main: @mutable Main) terminates? blocks? {
+
+    machine op_add(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.acc = main.a + main.b;
-        transition { _ -> blocks? op_guard(main) }
+        transition {
+            _ -> blocks? op_guard(main)
+        }
     }
-    machine op_mul(main: @mutable Main) terminates? blocks? {
+
+    machine op_mul(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.acc = main.a * main.b;
-        transition { _ -> blocks? op_guard(main) }
+        transition {
+            _ -> blocks? op_guard(main)
+        }
     }
-    machine op_sub(main: @mutable Main) terminates? blocks? {
+
+    machine op_sub(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.acc = main.a - main.b;
-        transition { _ -> blocks? op_guard(main) }
+        transition {
+            _ -> blocks? op_guard(main)
+        }
     }
 
     // The add/mul/sub arms join here, then a single re-guard puts `sp < 16` on
     // the one DIRECT edge into op_push -- the dominating-guard keystone is what
     // proves the `sp = sp + 1` after the result push. (After two pops sp <= 14,
     // so the else arm is unreachable.)
-    machine op_guard(main: @mutable Main) terminates? blocks? {
+    machine op_guard(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.sp >= 0 && main.sp < 16 {
             true -> blocks? op_push(main),
             _ -> blocks? finish(main)
@@ -157,7 +253,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Push the result back (sp points at the freed slot after the two pops).
-    machine op_push(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
+    machine op_push(
+        main: @mutable Main
+    )
+        requires main.sp < 16
+        terminates?
+        blocks? {
         main.stack[main.sp] = main.acc;
         main.sp = main.sp + 1;
         transition {
@@ -167,20 +268,34 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
     // Re-assert pc's headroom on the direct edge into the increment (pc < nprog
     // <= 16 always holds, so the else arm is unreachable).
-    machine advance(main: @mutable Main) terminates? blocks? {
+    machine advance(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.pc < 16 {
             true -> blocks? bump(main),
             _ -> blocks? finish(main)
         }
     }
-    machine bump(main: @mutable Main) requires main.pc < 16 terminates? blocks? {
+
+    machine bump(
+        main: @mutable Main
+    )
+        requires main.pc < 16
+        terminates?
+        blocks? {
         main.pc = main.pc + 1;
         transition {
-            _ -> blocks? loop(main)
+            _ -> blocks? loop (main)
         }
     }
 
-    machine finish(main: @mutable Main) terminates? blocks? {
+    machine finish(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         // The result is the bottom of the stack.
         |console|::Console::write_line("result: the RPN evaluation, 35 for this program (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
@@ -190,7 +305,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

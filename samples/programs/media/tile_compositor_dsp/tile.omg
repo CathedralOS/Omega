@@ -7,8 +7,7 @@ machine horizontal(
     offset: u64
 ) -> u32
     requires row.length == 24, offset < 16
-    ensures result <= 1020
-{
+    ensures result <= 1020 {
     (row[offset] as u32) + 2 * (row[offset + 4] as u32) + (row[offset + 8] as u32)
 }
 
@@ -18,8 +17,7 @@ machine gaussian(
     bottom: @[u8],
     offset: u64
 ) -> u8
-    requires top.length == 24, middle.length == 24, bottom.length == 24, offset < 16
-{
+    requires top.length == 24, middle.length == 24, bottom.length == 24, offset < 16 {
     let upper: u32 = horizontal(top, offset);
     let center: u32 = horizontal(middle, offset);
     let lower: u32 = horizontal(bottom, offset);
@@ -44,8 +42,7 @@ public machine render(
     seed: u32
 ) -> u32
     requires top.length == 24, middle.length == 24, bottom.length == 24
-    terminates?
-{
+    terminates? {
     transition {
         _ -> pixel(top, middle, bottom, 0, seed)
     }
@@ -58,8 +55,7 @@ public machine render(
         hash: u32
     ) -> u32
         requires top.length == 24, middle.length == 24, bottom.length == 24, offset <= 12
-        terminates?
-    {
+        terminates? {
         let opacity: u8 = gaussian(top, middle, bottom, offset + 3);
         let red: u8 = over(gaussian(top, middle, bottom, offset), 24, opacity);
         let green: u8 = over(gaussian(top, middle, bottom, offset + 1), 48, opacity);
