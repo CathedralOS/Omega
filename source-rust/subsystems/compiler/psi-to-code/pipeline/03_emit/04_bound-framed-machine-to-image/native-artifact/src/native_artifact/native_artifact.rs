@@ -291,13 +291,44 @@ pub struct ProgramImageInput {
 
 impl ProgramImageInput {
     pub fn emit(self) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
-        let crate::PublishedFragmentObject { object, runtime } = self.published;
+        if self.published.object.entry() != self.providers.entry {
+            return Err(crate::native_artifact_error(
+                "native image providers",
+                "provider admission differs from the published program, entry or target",
+            ));
+        }
+        let (parts, runtime) = self.prepare()?;
+        let artifact = RequestedNativeArtifact::emit(parts)?;
+        Ok(FinishedNativeImage { artifact, runtime })
+    }
+
+    // Admit the common object once. A cohort selects its actual entry only
+    // after this step, then validates the image against the rebound object.
+    fn prepare(
+        self,
+    ) -> Result<
+        (
+            NativeArtifactParts<ExecutableImageEmissionRequest>,
+            Option<crate::TerminalRuntimeProvisions>,
+        ),
+        Vec<Diagnostic>,
+    > {
+        let Self {
+            components,
+            terminal,
+            published,
+            image,
+            providers,
+            coverage: boundary_application_coverage,
+            physical_originals,
+        } = self;
+        let crate::PublishedFragmentObject { object, runtime } = published;
         if runtime.as_ref().is_some_and(|plan| {
             !plan.matches_image(
-                &self.terminal,
-                self.providers.entry,
-                self.providers.profile,
-                self.providers.selected_provider_closure_digest.as_bytes(),
+                &terminal,
+                providers.entry,
+                providers.profile,
+                providers.selected_provider_closure_digest.as_bytes(),
             )
         }) {
             return Err(crate::native_artifact_error(
@@ -310,10 +341,10 @@ impl ProgramImageInput {
                 crate::TerminalRuntimeProvisions::from_plan(
                     plan.map_adapters(crate::emit_runtime_adapter),
                 )
-                .with_component_products(self.components)
+                .with_component_products(components)
                 .map_err(|why| crate::native_artifact_error("runtime component roster", why))?,
             ),
-            None if self.components.is_empty() => None,
+            None if components.is_empty() => None,
             None => {
                 return Err(crate::native_artifact_error(
                     "runtime component roster",
@@ -323,15 +354,62 @@ impl ProgramImageInput {
         };
         crate::TerminalRuntimeProvisions::validate_root_object(&object, runtime.as_ref())
             .map_err(|reason| crate::native_artifact_error("runtime provisions", reason))?;
-        let artifact = RequestedNativeArtifact::emit_admitted(
-            self.terminal,
+        let target = providers.profile.native_target();
+        if terminal.view().identity() != providers.psi
+            || object.psi() != providers.psi
+            || object.target() != target
+            || object
+                .profile()
+                .is_some_and(|profile| profile != providers.profile)
+        {
+            return Err(crate::native_artifact_error(
+                "native image providers",
+                "provider admission differs from the published program, entry or target",
+            ));
+        }
+        if object
+            .emission_facts()
+            .admission
+            .entry_facts()
+            .selected_provider_closure
+            != Some(*providers.selected_provider_closure_digest.as_bytes())
+        {
+            return Err(crate::native_artifact_error(
+                "native image providers",
+                "published object and provider admission name different selections",
+            ));
+        }
+        let coverage = boundary_application_coverage.as_ref().ok_or_else(|| {
+            crate::native_artifact_error(
+                "physical publication",
+                "missing boundary-application coverage",
+            )
+        })?;
+        let physical_evidence_scope =
+            NativePhysicalEvidenceScope::from_fragment_publication(coverage, &object)
+                .map_err(|reason| crate::native_artifact_error("physical publication", reason))?;
+        let parts = NativeArtifactParts {
+            target,
+            psi_artifact: terminal,
             object,
-            self.image,
-            self.providers,
-            self.coverage,
-            self.physical_originals,
-        )?;
-        Ok(FinishedNativeImage { artifact, runtime })
+            image,
+            selected_provider_closure_report_identity: providers
+                .selected_provider_closure_report_identity,
+            selected_provider_closure_digest: providers.selected_provider_closure_digest,
+            selected_provider_plans: providers.selected_provider_plans,
+            native_bindings: providers.native_bindings,
+            native_calling: providers.native_calling,
+            provider_executions: providers.provider_executions,
+            terminal_authority_policy_identity: providers.terminal_authority_policy_identity,
+            terminal_authority_permission_policy_identity: providers
+                .terminal_authority_permission_policy_identity,
+            terminal_authority_closure_review: providers.terminal_authority_closure_review,
+            behavior_exclusion_receipt: providers.behavior_exclusion_receipt,
+            boundary_application_coverage,
+            physical_evidence_scope,
+            physical_originals,
+        };
+        Ok((parts, runtime))
     }
 }
 
@@ -361,310 +439,77 @@ impl CohortImageInput {
         ),
         Vec<Diagnostic>,
     > {
+        use worker_budget::prelude::*;
+
         let crate::CohortFragmentObject {
             base_object,
             runtime,
         } = self.published;
-        if runtime.as_ref().is_some_and(|plan| {
-            !plan.matches_image(
-                &self.terminal,
-                self.providers.entry,
-                self.providers.profile,
-                self.providers.selected_provider_closure_digest.as_bytes(),
-            )
-        }) {
-            return Err(crate::native_artifact_error(
-                "runtime provisions",
-                "runtime admission differs from the image manifest, native entry, target or provider selection",
-            ));
+        let (parts, runtime) = ProgramImageInput {
+            components: self.components,
+            terminal: self.terminal,
+            published: crate::PublishedFragmentObject {
+                object: base_object,
+                runtime,
+            },
+            image: self.image,
+            providers: self.providers,
+            coverage: self.coverage,
+            physical_originals: self.physical_originals,
         }
-        let runtime = match runtime {
-            Some(plan) => Some(
-                crate::TerminalRuntimeProvisions::from_plan(
-                    plan.map_adapters(crate::emit_runtime_adapter),
-                )
-                .with_component_products(self.components)
-                .map_err(|why| crate::native_artifact_error("runtime component roster", why))?,
-            ),
-            None if self.components.is_empty() => None,
-            None => {
-                return Err(crate::native_artifact_error(
-                    "runtime component roster",
-                    "component products have no receiving runtime",
-                ));
+        .prepare()?;
+        let terminal = std::sync::Arc::clone(&parts.psi_artifact);
+        let interpreter = self.elf_interpreter.as_ref();
+        // Keep at most one pending image per worker. repeat_n transfers the
+        // original object to the last entry, even for a one-entry cohort.
+        let workers = worker_budget::current_workers().max(1);
+        let mut pending = std::iter::repeat_n(parts, entries.len())
+            .zip(entries)
+            .enumerate();
+        while pending.len() > 0 {
+            let chunk: Vec<_> = pending.by_ref().take(workers).collect();
+            let images = chunk
+                .into_par_iter()
+                .map(|(index, (parts, (entry, hosted)))| {
+                    let image = parts.emit_cohort_entry(entry, hosted, interpreter)?;
+                    Ok((index, image))
+                })
+                .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+            for (index, image) in images {
+                on_entry(index, image)?;
             }
-        };
-        crate::TerminalRuntimeProvisions::validate_root_object(&base_object, runtime.as_ref())
-            .map_err(|reason| crate::native_artifact_error("runtime provisions", reason))?;
-        let target = self.providers.profile.native_target();
-        if self.terminal.view().identity() != self.providers.psi
-            || base_object.psi() != self.providers.psi
-            || base_object.target() != target
-            || base_object
-                .profile()
-                .is_some_and(|profile| profile != self.providers.profile)
-        {
-            return Err(crate::native_artifact_error(
-                "native image providers",
-                "provider admission differs from the published program, entry or target",
-            ));
         }
-        if base_object
-            .emission_facts()
-            .admission
-            .entry_facts()
-            .selected_provider_closure
-            != Some(*self.providers.selected_provider_closure_digest.as_bytes())
-        {
-            return Err(crate::native_artifact_error(
-                "native image providers",
-                "published object and provider admission name different selections",
-            ));
-        }
-        let coverage = self.coverage.as_ref().ok_or_else(|| {
-            crate::native_artifact_error(
-                "physical publication",
-                "missing boundary-application coverage",
-            )
-        })?;
-        let physical_evidence_scope =
-            NativePhysicalEvidenceScope::from_fragment_publication(coverage, &base_object)
-                .map_err(|reason| crate::native_artifact_error("physical publication", reason))?;
+        Ok((terminal, runtime))
+    }
+}
 
-        let worker_count = worker_budget::current_workers().max(1);
-        if entries.len() >= 2 && worker_count > 1 {
-            use worker_budget::prelude::*;
-            let emit_one = |index: usize,
-                            entry_id: semantic_vocabulary::MachineId,
-                            hosted_entry: Option<image_emission::EncodedHostedProgramEntry>|
-             -> Result<(usize, FinishedNativeImage), Vec<Diagnostic>> {
-                let mut object = base_object.clone();
-                object
-                    .select_hosted_cohort_entry(entry_id)
-                    .map_err(|error| vec![error])?;
-                if let Some(hosted) = hosted_entry {
-                    image_emission::bind_hosted_program_entry(&mut object, hosted)
-                        .map_err(|error| vec![error])?;
-                }
-                let settled_request = object
-                    .settle_elf_loader(self.image.clone(), self.elf_interpreter.as_ref())
-                    .map_err(|error| vec![error.diagnostic().clone()])?;
-                let emitted = image_emission::emit_executable_image(&object, settled_request)
-                    .map_err(|error| vec![error.diagnostic().clone()])?;
-                let parts = NativeArtifactParts {
-                    target,
-                    psi_artifact: std::sync::Arc::clone(&self.terminal),
-                    object,
-                    image: (),
-                    selected_provider_closure_report_identity: self
-                        .providers
-                        .selected_provider_closure_report_identity,
-                    selected_provider_closure_digest: self
-                        .providers
-                        .selected_provider_closure_digest,
-                    selected_provider_plans: self.providers.selected_provider_plans.clone(),
-                    native_bindings: self.providers.native_bindings.clone(),
-                    native_calling: self.providers.native_calling.clone(),
-                    provider_executions: self.providers.provider_executions.clone(),
-                    terminal_authority_policy_identity: self
-                        .providers
-                        .terminal_authority_policy_identity,
-                    terminal_authority_permission_policy_identity: self
-                        .providers
-                        .terminal_authority_permission_policy_identity,
-                    terminal_authority_closure_review: self
-                        .providers
-                        .terminal_authority_closure_review
-                        .clone(),
-                    behavior_exclusion_receipt: self.providers.behavior_exclusion_receipt.clone(),
-                    boundary_application_coverage: self.coverage.clone(),
-                    physical_evidence_scope: physical_evidence_scope.clone(),
-                    physical_originals: self.physical_originals.clone(),
-                };
-                let artifact = match emitted {
-                    RequestedExecutableImage::Direct(image) => {
-                        let parts = parts.with_image(image);
-                        image_emission::validate_direct_executable_image(
-                            &parts.object,
-                            &parts.image,
-                        )
-                        .map_err(|error| vec![error])?;
-                        NativeArtifact::from_emitted_parts(parts)
-                            .map(RequestedNativeArtifact::Direct)
-                            .map_err(|error| {
-                                vec![
-                                    Diagnostic::error(format!(
-                                        "native artifact publication failed: {error}"
-                                    ))
-                                    .with_refusal_kind(
-                                        diagnostics::NativeRefusalKind::ObjectPublicationFailed,
-                                    ),
-                                ]
-                            })?
-                    }
-                    RequestedExecutableImage::DynamicElf(image) => {
-                        RequestedNativeArtifact::DynamicElf(
-                            DynamicElfNativeArtifact::from_emitted_parts(parts.with_image(image)),
-                        )
-                    }
-                };
-                Ok((
-                    index,
-                    FinishedNativeImage {
-                        artifact,
-                        runtime: None,
-                    },
-                ))
-            };
-            let mut remaining: Vec<_> = entries.into_iter().enumerate().collect();
-            let mut offset = 0usize;
-            while offset < remaining.len() {
-                let end = (offset + worker_count).min(remaining.len());
-                let chunk: Vec<_> = remaining[offset..end]
-                    .iter_mut()
-                    .map(|(idx, pair)| (*idx, pair.0, pair.1.take()))
-                    .collect();
-                offset = end;
-                let emitted_chunk = chunk
-                    .into_par_iter()
-                    .map(|(index, entry_id, hosted_entry)| emit_one(index, entry_id, hosted_entry))
-                    .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
-                for (index, finished) in emitted_chunk {
-                    on_entry(index, finished)?;
-                }
-            }
-            return Ok((self.terminal, runtime));
-        }
-
-        let last_index = entries.len().saturating_sub(1);
-        let mut base_object = Some(base_object);
-        let mut coverage = self.coverage;
-        let mut physical_originals = Some(self.physical_originals);
-        let mut selected_provider_plans = Some(self.providers.selected_provider_plans);
-        let mut native_bindings = Some(self.providers.native_bindings);
-        let mut native_calling = Some(self.providers.native_calling);
-        let mut provider_executions = Some(self.providers.provider_executions);
-        let mut terminal_authority_closure_review =
-            Some(self.providers.terminal_authority_closure_review);
-        let mut behavior_exclusion_receipt = self.providers.behavior_exclusion_receipt;
-        let mut physical_evidence_scope = Some(physical_evidence_scope);
-        // Move owned fields on the final iteration instead of cloning them one last time.
-        for (index, (entry_id, hosted_entry)) in entries.into_iter().enumerate() {
-            let is_last = index == last_index;
-            let mut object = if is_last {
-                base_object
-                    .take()
-                    .expect("last iteration takes base object")
-            } else {
-                base_object
-                    .as_ref()
-                    .expect("base object present before last iteration")
-                    .clone()
-            };
-            object
-                .select_hosted_cohort_entry(entry_id)
+impl NativeArtifactParts<ExecutableImageEmissionRequest> {
+    fn emit_cohort_entry(
+        mut self,
+        entry: semantic_vocabulary::MachineId,
+        hosted: Option<image_emission::EncodedHostedProgramEntry>,
+        interpreter: Option<&target::NormalizedElfInterpreterPlan>,
+    ) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
+        self.object
+            .select_hosted_cohort_entry(entry)
+            .map_err(|error| vec![error])?;
+        if let Some(hosted) = hosted {
+            image_emission::bind_hosted_program_entry(&mut self.object, hosted)
                 .map_err(|error| vec![error])?;
-            if let Some(hosted) = hosted_entry {
-                image_emission::bind_hosted_program_entry(&mut object, hosted)
-                    .map_err(|error| vec![error])?;
-            }
-            let settled_request = object
-                .settle_elf_loader(self.image.clone(), self.elf_interpreter.as_ref())
-                .map_err(|error| vec![error.diagnostic().clone()])?;
-            let emitted = image_emission::emit_executable_image(&object, settled_request)
-                .map_err(|error| vec![error.diagnostic().clone()])?;
-            let parts = NativeArtifactParts {
-                target,
-                psi_artifact: std::sync::Arc::clone(&self.terminal),
-                object,
-                image: (),
-                selected_provider_closure_report_identity: self
-                    .providers
-                    .selected_provider_closure_report_identity,
-                selected_provider_closure_digest: self.providers.selected_provider_closure_digest,
-                selected_provider_plans: if is_last {
-                    selected_provider_plans.take().unwrap()
-                } else {
-                    selected_provider_plans.as_ref().unwrap().clone()
-                },
-                native_bindings: if is_last {
-                    native_bindings.take().unwrap()
-                } else {
-                    native_bindings.as_ref().unwrap().clone()
-                },
-                native_calling: if is_last {
-                    native_calling.take().unwrap()
-                } else {
-                    native_calling.as_ref().unwrap().clone()
-                },
-                provider_executions: if is_last {
-                    provider_executions.take().unwrap()
-                } else {
-                    provider_executions.as_ref().unwrap().clone()
-                },
-                terminal_authority_policy_identity: self
-                    .providers
-                    .terminal_authority_policy_identity,
-                terminal_authority_permission_policy_identity: self
-                    .providers
-                    .terminal_authority_permission_policy_identity,
-                terminal_authority_closure_review: if is_last {
-                    terminal_authority_closure_review.take().unwrap()
-                } else {
-                    terminal_authority_closure_review.as_ref().unwrap().clone()
-                },
-                behavior_exclusion_receipt: if is_last {
-                    behavior_exclusion_receipt.take()
-                } else {
-                    behavior_exclusion_receipt.clone()
-                },
-                boundary_application_coverage: if is_last {
-                    coverage.take()
-                } else {
-                    coverage.clone()
-                },
-                physical_evidence_scope: if is_last {
-                    physical_evidence_scope.take().unwrap()
-                } else {
-                    physical_evidence_scope.as_ref().unwrap().clone()
-                },
-                physical_originals: if is_last {
-                    physical_originals.take().unwrap()
-                } else {
-                    physical_originals.as_ref().unwrap().clone()
-                },
-            };
-            let artifact = match emitted {
-                RequestedExecutableImage::Direct(image) => {
-                    let parts = parts.with_image(image);
-                    image_emission::validate_direct_executable_image(&parts.object, &parts.image)
-                        .map_err(|error| vec![error])?;
-                    NativeArtifact::from_emitted_parts(parts)
-                        .map(RequestedNativeArtifact::Direct)
-                        .map_err(|error| {
-                            vec![
-                                Diagnostic::error(format!(
-                                    "native artifact publication failed: {error}"
-                                ))
-                                .with_refusal_kind(
-                                    diagnostics::NativeRefusalKind::ObjectPublicationFailed,
-                                ),
-                            ]
-                        })?
-                }
-                RequestedExecutableImage::DynamicElf(image) => RequestedNativeArtifact::DynamicElf(
-                    DynamicElfNativeArtifact::from_emitted_parts(parts.with_image(image)),
-                ),
-            };
-            on_entry(
-                index,
-                FinishedNativeImage {
-                    artifact,
-                    runtime: None,
-                },
-            )?;
         }
-        Ok((self.terminal, runtime))
+        self.image = self
+            .object
+            .settle_elf_loader(self.image, interpreter)
+            .map_err(|error| vec![error.diagnostic().clone()])?;
+        let artifact = RequestedNativeArtifact::emit(self)?;
+        if let RequestedNativeArtifact::Direct(direct) = &artifact {
+            image_emission::validate_direct_executable_image(direct.object(), direct.image())
+                .map_err(|error| vec![error])?;
+        }
+        Ok(FinishedNativeImage {
+            artifact,
+            runtime: None,
+        })
     }
 }
 
@@ -737,72 +582,6 @@ impl NativeImageProviders {
 }
 
 impl RequestedNativeArtifact {
-    fn emit_admitted(
-        terminal: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-        object: image_emission::ObjectArtifact,
-        image: ExecutableImageEmissionRequest,
-        providers: NativeImageProviders,
-        boundary_application_coverage: Option<TerminalBoundaryApplicationCoverage>,
-        physical_originals: crate::NativePhysicalOriginals,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let target = providers.profile.native_target();
-        if terminal.view().identity() != providers.psi
-            || object.psi() != providers.psi
-            || object.entry() != providers.entry
-            || object.target() != target
-            || object
-                .profile()
-                .is_some_and(|profile| profile != providers.profile)
-        {
-            return Err(crate::native_artifact_error(
-                "native image providers",
-                "provider admission differs from the published program, entry or target",
-            ));
-        }
-        if object
-            .emission_facts()
-            .admission
-            .entry_facts()
-            .selected_provider_closure
-            != Some(*providers.selected_provider_closure_digest.as_bytes())
-        {
-            return Err(crate::native_artifact_error(
-                "native image providers",
-                "published object and provider admission name different selections",
-            ));
-        }
-        let coverage = boundary_application_coverage.as_ref().ok_or_else(|| {
-            crate::native_artifact_error(
-                "physical publication",
-                "missing boundary-application coverage",
-            )
-        })?;
-        let physical_evidence_scope =
-            NativePhysicalEvidenceScope::from_fragment_publication(coverage, &object)
-                .map_err(|reason| crate::native_artifact_error("physical publication", reason))?;
-        Self::emit(NativeArtifactParts {
-            target,
-            psi_artifact: terminal,
-            object,
-            image,
-            selected_provider_closure_report_identity: providers
-                .selected_provider_closure_report_identity,
-            selected_provider_closure_digest: providers.selected_provider_closure_digest,
-            selected_provider_plans: providers.selected_provider_plans,
-            native_bindings: providers.native_bindings,
-            native_calling: providers.native_calling,
-            provider_executions: providers.provider_executions,
-            terminal_authority_policy_identity: providers.terminal_authority_policy_identity,
-            terminal_authority_permission_policy_identity: providers
-                .terminal_authority_permission_policy_identity,
-            terminal_authority_closure_review: providers.terminal_authority_closure_review,
-            behavior_exclusion_receipt: providers.behavior_exclusion_receipt,
-            boundary_application_coverage,
-            physical_evidence_scope,
-            physical_originals,
-        })
-    }
-
     fn emit(
         parts: NativeArtifactParts<ExecutableImageEmissionRequest>,
     ) -> Result<Self, Vec<Diagnostic>> {
@@ -844,7 +623,7 @@ pub struct RetainedNativeArtifact {
 }
 
 /// Inputs for one native build plus its emitted image or emission request.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
     pub target: target::NativeTarget,
     pub psi_artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
