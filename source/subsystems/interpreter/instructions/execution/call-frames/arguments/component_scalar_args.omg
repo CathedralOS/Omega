@@ -328,7 +328,7 @@ machine scalar_address_probe_find(
                 false -> SCALAR_ADDR_ABSENT,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= SCALAR_ADDR_MAX_ENTRIES {
+                    match entry_index >= SCALAR_ADDR_MAX_ENTRIES || entry_index >= table.entry_count {
                         true -> SCALAR_ADDR_ABSENT,
                         false ->
                             match table.entries[entry_index].key_id == key_id {
@@ -394,6 +394,22 @@ machine scalar_address_place_slot(
     }
 }
 
+machine clear_fixed_slots_loop(
+    table: @mutable ScalarAddressTable,
+    slot_index: u64
+)
+    requires slot_index <= SCALAR_ADDR_SLOT_COUNT
+    reaches none
+    terminates by SCALAR_ADDR_SLOT_COUNT - slot_index {
+    match slot_index == SCALAR_ADDR_SLOT_COUNT {
+        true -> {},
+        false -> {
+            table.slots[slot_index] = 0u16;
+            clear_fixed_slots_loop(table, slot_index + 1u64)
+        }
+    }
+}
+
 machine scalar_address_rehash_loop(
     table: @mutable ScalarAddressTable,
     entry_index: u64,
@@ -444,6 +460,7 @@ public machine scalar_address_table_insert(
                             match next_count > SCALAR_ADDR_INLINE_LIMIT {
                                 true -> {
                                     table.use_slots = true;
+                                    clear_fixed_slots_loop(table, 0u64);
                                     scalar_address_rehash_loop(table, 0u64, next_count);
                                 },
                                 false -> {}
