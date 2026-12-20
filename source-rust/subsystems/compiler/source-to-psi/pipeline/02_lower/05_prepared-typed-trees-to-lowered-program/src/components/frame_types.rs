@@ -15,7 +15,6 @@ use crate::body::{
     Statement, Target, ValueIndexExpectation, ValueType,
 };
 
-#[cfg(test)]
 const INLINE_ID_MAP_LIMIT: usize = 16;
 
 #[inline]
@@ -114,7 +113,6 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
         }
     }
 
-    #[cfg(test)]
     fn insert(&mut self, key: K, value: V) {
         if self.slots.is_empty() {
             for (existing, slot_value) in &mut self.entries {
@@ -156,7 +154,6 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
         }
     }
 
-    #[cfg(test)]
     fn rehash(&mut self, new_capacity: usize) {
         let mut next_slots = vec![EMPTY_SLOT; new_capacity];
         let mask = new_capacity - 1;
@@ -191,12 +188,10 @@ impl FrameTypeMap {
         self.types.insert(from, to);
     }
 
-    #[cfg(test)]
     pub(crate) fn insert_field(&mut self, from: StructuralFieldId, to: StructuralFieldId) {
         self.fields.insert(from, to);
     }
 
-    #[cfg(test)]
     pub(crate) fn insert_case(&mut self, from: StructuralCaseId, to: StructuralCaseId) {
         self.cases.insert(from, to);
     }

@@ -713,11 +713,22 @@ impl TerminalExecution<'_> {
                                 },
                             ) => {
                                 if left_init != right_init {
-                                    return Err(
-                                        TerminalInterpretError::ContentTransformationMismatch(
-                                            "run merge requires matching cell initialization plans",
-                                        ),
-                                    );
+                                    let plans = self.program.access_lifecycle_plans();
+                                    let (Some(left_plan), Some(right_plan)) = (
+                                        plans.iter().find(|plan| plan.boundary == left_init),
+                                        plans.iter().find(|plan| plan.boundary == right_init),
+                                    ) else {
+                                        return Err(
+                                            TerminalInterpretError::ContentTransformationMismatch(
+                                                "run merge requires matching cell initialization plans",
+                                            ),
+                                        );
+                                    };
+                                    super::validate_resident_plan_matches(
+                                        left_plan,
+                                        right_plan,
+                                        "run merge requires matching cell initialization plans",
+                                    )?;
                                 }
                                 cells.extend(right_cells);
                                 self.provider_storage.residents.insert(

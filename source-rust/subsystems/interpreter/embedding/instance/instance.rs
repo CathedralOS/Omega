@@ -403,6 +403,15 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                 // with the operation's access and result multiplicity.
                 terminal_semantics::run_slice_contract(types, boundary).is_ok()
             }
+            Some(CheckedBoundaryExecution::EmptyRunRelease) => {
+                terminal_semantics::empty_run_release_contract(types, boundary).is_ok()
+            }
+            Some(CheckedBoundaryExecution::RunPartition(
+                language_core::sealed_intrinsics::RunPartitionOperation::Split,
+            )) => terminal_semantics::run_split_contract(types, boundary).is_ok(),
+            Some(CheckedBoundaryExecution::RunPartition(
+                language_core::sealed_intrinsics::RunPartitionOperation::Merge,
+            )) => terminal_semantics::run_merge_contract(types, boundary).is_ok(),
             _ => false,
         }
     }

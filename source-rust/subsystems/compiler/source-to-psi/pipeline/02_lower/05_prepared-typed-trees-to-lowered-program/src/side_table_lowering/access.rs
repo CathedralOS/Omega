@@ -734,16 +734,30 @@ fn float_marker(context: &SideTableContext<'_>, definition: &DomainDefinition) -
 }
 
 fn predicated_data_domain(context: &SideTableContext<'_>, definition: &DomainDefinition) -> bool {
+    let params = context
+        .syntax
+        .items
+        .type_parameters(definition.type_parameters);
+    let generic_type_only = !params.is_empty()
+        && params
+            .iter()
+            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
     definition.alias.is_none()
-        && definition.type_parameters.is_empty()
-        && definition.index_arguments.is_empty()
+        && (generic_type_only
+            || (definition.type_parameters.is_empty() && definition.index_arguments.is_empty()))
         && definition.cleanup_selection.is_none()
         && definition.classification.is_none()
         && !definition.facts.is_empty()
         && context
             .type_reference_type(definition.target_type)
             .and_then(|ty| context.typed.type_pool.kind(ty))
-            == Some(typed_trees::side_table::TypeKind::Data)
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    typed_trees::side_table::TypeKind::Data
+                        | typed_trees::side_table::TypeKind::GenericInstance
+                )
+            })
 }
 
 pub(super) fn domain_policy_plan(

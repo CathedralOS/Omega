@@ -925,12 +925,12 @@ impl<'input> SideTableTyper<'input> {
                         .active_generic_params
                         .iter()
                         .rev()
-                        .find(|param| {
-                            if param.is_const {
-                                param.param_symbol == Some(symbol)
-                            } else {
-                                param.param_name == spelling
-                            }
+                        .find(|param| param.param_symbol == Some(symbol))
+                        .or_else(|| {
+                            self.active_generic_params
+                                .iter()
+                                .rev()
+                                .find(|param| !param.is_const && param.param_name == spelling)
                         })
                         .cloned()
                     {
@@ -2001,6 +2001,7 @@ impl<'input> SideTableTyper<'input> {
                     self.validate_run_placement_pair(
                         arg_handles[0],
                         arg_handles[1],
+                        &[],
                         base_name.source_span(),
                     );
                 } else if !applies_alias && !arg_handles.is_empty() && self.type_argument_depth < 4
@@ -2620,44 +2621,51 @@ impl<'input> SideTableTyper<'input> {
         &mut self,
         placement_ref: TypeReferenceHandle,
         value_ref: TypeReferenceHandle,
+        bindings: &[(SymbolId, TypeReferenceHandle)],
         fallback_span: SourceSpan,
     ) {
         if !placement_ref.is_valid() {
             return;
         }
         let expanded_placement = self.unwrap_transparent_alias_ref(placement_ref);
-        let placement_ty = self.lower_type_reference(placement_ref, fallback_span);
-        if let Some(ty) = placement_ty
-            && self.typed.type_pool.kind(ty) == Some(TypeKind::GenericParam)
-        {
-            return;
-        }
-        let TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } = *self.ast.type_references.type_reference(expanded_placement)
-        else {
-            let label = self.type_ref_short_label(placement_ref);
-            self.record_diagnostic(
-                TypeRefusalKind::TypeMismatch,
-                fallback_span,
-                None,
-                placement_ty,
-                format!("placement index `{label}` must name a domain-qualified type"),
-            );
-            return;
+        let constrained = match *self.ast.type_references.type_reference(expanded_placement) {
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => Some((base_type, constraints)),
+            TypeReferenceNode::Named(_)
+            | TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => None,
         };
-        if constraints.is_empty() {
-            let label = self.type_ref_short_label(placement_ref);
-            self.record_diagnostic(
-                TypeRefusalKind::TypeMismatch,
-                fallback_span,
-                None,
-                placement_ty,
-                format!("placement index `{label}` must name a domain-qualified type"),
-            );
-            return;
-        }
+        let (base_type, constraints) = match constrained {
+            Some(pair) if !pair.1.is_empty() => pair,
+            _ => {
+                let placement_ty = self.lower_type_reference(placement_ref, fallback_span);
+                if let Some(ty) = placement_ty
+                    && self.typed.type_pool.kind(ty) == Some(TypeKind::GenericParam)
+                {
+                    return;
+                }
+                let label = self.type_ref_short_label(placement_ref);
+                self.record_diagnostic(
+                    TypeRefusalKind::TypeMismatch,
+                    fallback_span,
+                    None,
+                    placement_ty,
+                    format!("placement index `{label}` must name a domain-qualified type"),
+                );
+                return;
+            }
+        };
+        let _ = constraints;
         if !value_ref.is_valid() {
             return;
         }
@@ -2667,7 +2675,8 @@ impl<'input> SideTableTyper<'input> {
         if self.typed.type_pool.kind(value_ty) == Some(TypeKind::GenericParam) {
             return;
         }
-        let Some(base_ty) = self.lower_type_reference(base_type, fallback_span) else {
+        let effective_base = self.substitute_placement_type_ref(base_type, bindings);
+        let Some(base_ty) = self.lower_type_reference(effective_base, fallback_span) else {
             return;
         };
         if self.typed.type_pool.kind(base_ty) == Some(TypeKind::GenericParam) {
@@ -2758,6 +2767,7 @@ impl<'input> SideTableTyper<'input> {
                         self.validate_run_placement_pair(
                             arg_handles[0],
                             arg_handles[1],
+                            bindings,
                             fallback_span,
                         );
                     } else if !arg_handles.is_empty() {

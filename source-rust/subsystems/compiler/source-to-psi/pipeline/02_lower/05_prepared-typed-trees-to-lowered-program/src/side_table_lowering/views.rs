@@ -1529,66 +1529,97 @@ fn publish_access_lifecycles(
                 let method_sig = context.syntax.items.state_signature(req.signature);
                 method_sig.name.as_str(context.syntax) == "profile"
             };
-            let mut specialized_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
-                .specialized_boundary_methods
-                .iter()
-                .filter(|method| {
-                    method.type_args.as_slice() == [lifecycle.role_type]
-                        && is_profile_supply_requirement(method.requirement)
-                })
-                .map(|method| method.boundary_id)
-                .collect();
-            specialized_ids.sort_unstable();
-            specialized_ids.dedup();
-            let supply_id = match specialized_ids.as_slice() {
-                [id] => *id,
-                [_, _, ..] => {
-                    return Err(malformed(
-                        "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
-                    ));
-                }
-                [] => {
-                    let mut fallback_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
-                        .lowered_requirements
-                        .iter()
-                        .filter(|entry| {
-                            is_profile_supply_requirement(entry.requirement)
-                                && !context.specialized_boundary_methods.iter().any(|method| {
-                                    method.boundary_id == entry.boundary
-                                        && method.type_args.as_slice() != [lifecycle.role_type]
-                                })
-                        })
-                        .map(|entry| entry.boundary)
-                        .collect();
-                    fallback_ids.sort_unstable();
-                    fallback_ids.dedup();
-                    match fallback_ids.as_slice() {
-                        [id] => *id,
-                        [] => {
-                            return Err(malformed(
-                                "access lifecycle has no published ResourceProfileSupply::<Role>::profile boundary",
-                            ));
-                        }
-                        [_, _, ..] => {
-                            return Err(malformed(
-                                "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
-                            ));
+            let mut profile_requirements = Vec::with_capacity(lifecycle.role_types.len());
+            for &role_type in &lifecycle.role_types {
+                let mut specialized_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
+                    .specialized_boundary_methods
+                    .iter()
+                    .filter(|method| {
+                        method.type_args.as_slice() == [role_type]
+                            && is_profile_supply_requirement(method.requirement)
+                    })
+                    .map(|method| method.boundary_id)
+                    .collect();
+                specialized_ids.sort_unstable();
+                specialized_ids.dedup();
+                let supply_id = match specialized_ids.as_slice() {
+                    [id] => *id,
+                    [_, _, ..] => {
+                        return Err(malformed(
+                            "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
+                        ));
+                    }
+                    [] => {
+                        let mut fallback_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
+                            .lowered_requirements
+                            .iter()
+                            .filter(|entry| {
+                                is_profile_supply_requirement(entry.requirement)
+                                    && !context.specialized_boundary_methods.iter().any(|method| {
+                                        method.boundary_id == entry.boundary
+                                            && method.type_args.as_slice() != [role_type]
+                                    })
+                            })
+                            .map(|entry| entry.boundary)
+                            .collect();
+                        fallback_ids.sort_unstable();
+                        fallback_ids.dedup();
+                        match fallback_ids.as_slice() {
+                            [id] => *id,
+                            [] => {
+                                return Err(malformed(
+                                    "access lifecycle has no published ResourceProfileSupply::<Role>::profile boundary",
+                                ));
+                            }
+                            [_, _, ..] => {
+                                return Err(malformed(
+                                    "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
+                                ));
+                            }
                         }
                     }
+                };
+                let supply_decl = module
+                    .boundary_machine(supply_id)
+                    .ok_or_else(|| malformed("profile supply boundary was not published"))?;
+                profile_requirements.push(TerminalAccessProfileRequirement {
+                    boundary: supply_id,
+                    owner: supply_decl.owner.clone(),
+                    callable: supply_decl.identity,
+                });
+            }
+            let (extent_carrier, schema) = match &lifecycle.target {
+                crate::read::access_views::ReadAccessLifecycleTarget::Resident {
+                    extent_carrier,
+                    schema,
+                } => (*extent_carrier, *schema),
+                crate::read::access_views::ReadAccessLifecycleTarget::Run {
+                    schema,
+                    schema_identity,
+                    policy_identity,
+                    policy_plan_machine_identity,
+                } => {
+                    publish_run_access_lifecycle(
+                        context,
+                        module,
+                        &mut identities,
+                        &mut plans,
+                        lifecycle,
+                        boundary_decl,
+                        &profile_requirements,
+                        *schema,
+                        schema_identity,
+                        policy_identity,
+                        policy_plan_machine_identity,
+                        malformed,
+                    )?;
+                    continue;
                 }
             };
-            let supply_decl = module
-                .boundary_machine(supply_id)
-                .ok_or_else(|| malformed("profile supply boundary was not published"))?;
-            let profile_requirements = vec![TerminalAccessProfileRequirement {
-                boundary: supply_id,
-                owner: supply_decl.owner.clone(),
-                callable: supply_decl.identity,
-            }];
             let matched_view = context
                 .views
                 .iter()
-                .find(|view| view.schema == lifecycle.schema || view.carrier == lifecycle.schema);
+                .find(|view| view.schema == schema || view.carrier == schema);
             let storage_param = boundary_decl
                 .structural_parameters
                 .first()
@@ -1667,11 +1698,11 @@ fn publish_access_lifecycles(
             };
             let extent_record = context
                 .records
-                .get(lifecycle.extent_carrier)
+                .get(extent_carrier)
                 .ok_or_else(|| malformed("access lifecycle extent carrier is absent"))?;
             let extent_meta = context
                 .record_metadata
-                .get(lifecycle.extent_carrier)
+                .get(extent_carrier)
                 .ok_or_else(|| malformed("access lifecycle extent metadata is absent"))?;
             let StorageShape::Record(extent_fields) = &extent_record.shape else {
                 return Err(malformed("access lifecycle extent is not a record"));
@@ -1702,7 +1733,7 @@ fn publish_access_lifecycles(
                         profile_requirements,
                     },
                     storage: TerminalAccessStorage {
-                        carrier: lifecycle.extent_carrier,
+                        carrier: extent_carrier,
                         owner: TerminalAccessOwner::Extent,
                         base,
                         length,
@@ -1721,7 +1752,7 @@ fn publish_access_lifecycles(
                 && let Some(layout_row) = context
                     .layout_storage_records
                     .iter()
-                    .find(|row| row.record_id == lifecycle.schema)
+                    .find(|row| row.record_id == schema)
             {
                 let mut matching_entries: Vec<_> = context
                     .prepared
@@ -1740,10 +1771,10 @@ fn publish_access_lifecycles(
                         "access lifecycle has no fixed layout realization",
                     ));
                 }
-                let schema_meta = context.record_metadata.get(lifecycle.schema);
+                let schema_meta = context.record_metadata.get(schema);
                 let schema_identity_text = context
                     .records
-                    .get(lifecycle.schema)
+                    .get(schema)
                     .map(|rec| rec.identity.as_str())
                     .unwrap_or("");
                 let schema_identity = identities.intern(schema_identity_text);
@@ -1819,7 +1850,7 @@ fn publish_access_lifecycles(
                             profile_requirements: profile_requirements.clone(),
                         },
                         storage: TerminalAccessStorage {
-                            carrier: lifecycle.extent_carrier,
+                            carrier: extent_carrier,
                             owner: TerminalAccessOwner::Extent,
                             base,
                             length,
@@ -1827,7 +1858,7 @@ fn publish_access_lifecycles(
                             vacant,
                             resident,
                         },
-                        schema: lifecycle.schema,
+                        schema,
                         image_fields: image_fields.clone(),
                         policy_identity,
                         policy_plan_machine_identity,
@@ -1854,4 +1885,553 @@ fn publish_access_lifecycles(
     })();
     module.identities = identities.build();
     result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_run_access_lifecycle(
+    context: &SideTableContext<'_>,
+    module: &terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    plans: &mut Vec<terminal_psi::TerminalAccessLifecyclePlan>,
+    lifecycle: &crate::read::access_views::ReadAccessLifecycle,
+    boundary_decl: &terminal_psi::BoundaryMachineDeclaration,
+    profile_requirements: &[terminal_psi::TerminalAccessProfileRequirement],
+    schema: StructuralTypeId,
+    schema_identity: &str,
+    policy_identity: &str,
+    policy_plan_machine_identity: &str,
+    malformed: impl Fn(&'static str) -> terminal_check_tables::Refusal,
+) -> Checked<()> {
+    use terminal_psi::{
+        BoundaryMachineResult, StructuralPathQualification, StructuralPathSegment,
+        StructuralTypeShape, TerminalAccessLifecycleExecution, TerminalAccessLifecycleOperation,
+        TerminalAccessLifecyclePlan, TerminalAccessOwner, TerminalAccessStorage,
+    };
+
+    let (run_carrier, extent_carrier, granted, vacant, live, singleton) = match lifecycle.operation
+    {
+        TerminalAccessLifecycleOperation::Initialize => {
+            let storage_param = boundary_decl
+                .structural_parameters
+                .first()
+                .ok_or_else(|| malformed("run initialization lost its extent parameter"))?;
+            let extent_carrier = storage_param.structural_type;
+            let BoundaryMachineResult::Structural(result_decl) = &boundary_decl.result else {
+                return Err(malformed(
+                    "run initialization must return an owned structural outcome",
+                ));
+            };
+            let result_type = module
+                .structural_type(result_decl.structural_type)
+                .ok_or_else(|| malformed("run initialization outcome type is absent"))?;
+            let StructuralTypeShape::Sum { cases } = &result_type.shape else {
+                return Err(malformed("run initialization outcome is not a sum"));
+            };
+            let ready_case = cases
+                .first()
+                .ok_or_else(|| malformed("run initialization outcome has no Ready case"))?;
+            let view_field = ready_case
+                .fields
+                .first()
+                .ok_or_else(|| malformed("run initialization Ready case has no view field"))?;
+            let run_carrier = view_field
+                .field_type
+                .as_structural()
+                .ok_or_else(|| malformed("run initialization view is not a Run record"))?;
+            let (run_storage_field_ident, _) =
+                run_record_field_identities(module, run_carrier, extent_carrier)
+                    .ok_or_else(|| malformed("run initialization lost its Run fields"))?;
+            let (view_domains, _) = StructuralPathQualification::select(
+                &result_decl.qualifications,
+                &result_decl.projected_qualifications,
+                &[
+                    StructuralPathSegment::Case(ready_case.id),
+                    StructuralPathSegment::Field(view_field.identity),
+                ],
+            );
+            let (storage_domains, _) = StructuralPathQualification::select(
+                &result_decl.qualifications,
+                &result_decl.projected_qualifications,
+                &[
+                    StructuralPathSegment::Case(ready_case.id),
+                    StructuralPathSegment::Field(view_field.identity),
+                    StructuralPathSegment::Field(run_storage_field_ident),
+                ],
+            );
+            let [granted] = storage_domains.as_slice() else {
+                return Err(malformed(
+                    "run initialization lost its unique Granted domain",
+                ));
+            };
+            let input_vacant: Vec<_> = storage_param
+                .qualifications
+                .iter()
+                .copied()
+                .filter(|domain| *domain != *granted)
+                .collect();
+            let [vacant] = input_vacant.as_slice() else {
+                return Err(malformed(
+                    "run initialization lost its unique Vacant domain",
+                ));
+            };
+            let (live, singleton) = classify_run_init_domains(module, run_carrier, &view_domains)
+                .ok_or_else(|| {
+                malformed("run initialization Ready view must carry Live and Singleton domains")
+            })?;
+            (
+                run_carrier,
+                extent_carrier,
+                *granted,
+                *vacant,
+                live,
+                Some(singleton),
+            )
+        }
+        TerminalAccessLifecycleOperation::MoveOut => {
+            let run_param = boundary_decl
+                .structural_parameters
+                .first()
+                .ok_or_else(|| malformed("run extraction lost its Run parameter"))?;
+            let run_carrier = run_param.structural_type;
+            let [live] = run_param.qualifications.as_slice() else {
+                return Err(malformed("run extraction must carry exactly Run::Live"));
+            };
+            let BoundaryMachineResult::Structural(result_decl) = &boundary_decl.result else {
+                return Err(malformed(
+                    "run extraction must return an owned structural outcome",
+                ));
+            };
+            let result_type = module
+                .structural_type(result_decl.structural_type)
+                .ok_or_else(|| malformed("run extraction outcome type is absent"))?;
+            let StructuralTypeShape::Sum { cases } = &result_type.shape else {
+                return Err(malformed("run extraction outcome is not a sum"));
+            };
+            let moved_case = cases
+                .first()
+                .ok_or_else(|| malformed("run extraction outcome has no Moved case"))?;
+            let storage_field = moved_case
+                .fields
+                .first()
+                .ok_or_else(|| malformed("run extraction Moved case has no storage field"))?;
+            let extent_carrier = storage_field
+                .field_type
+                .as_structural()
+                .ok_or_else(|| malformed("run extraction storage is not an Extent record"))?;
+            let (run_storage_field_ident, _) =
+                run_record_field_identities(module, run_carrier, extent_carrier)
+                    .ok_or_else(|| malformed("run extraction lost its Run fields"))?;
+            let (in_storage_domains, _) = StructuralPathQualification::select(
+                &run_param.qualifications,
+                &run_param.projected_qualifications,
+                &[StructuralPathSegment::Field(run_storage_field_ident)],
+            );
+            let [granted] = in_storage_domains.as_slice() else {
+                return Err(malformed("run extraction lost its unique Granted domain"));
+            };
+            let (out_storage_domains, _) = StructuralPathQualification::select(
+                &result_decl.qualifications,
+                &result_decl.projected_qualifications,
+                &[
+                    StructuralPathSegment::Case(moved_case.id),
+                    StructuralPathSegment::Field(storage_field.identity),
+                ],
+            );
+            let out_vacant: Vec<_> = out_storage_domains
+                .iter()
+                .copied()
+                .filter(|domain| *domain != *granted)
+                .collect();
+            let [vacant] = out_vacant.as_slice() else {
+                return Err(malformed("run extraction lost its unique Vacant domain"));
+            };
+            (run_carrier, extent_carrier, *granted, *vacant, *live, None)
+        }
+        TerminalAccessLifecycleOperation::Relocate => {
+            let [run_param, dest_param, _, _] = boundary_decl.structural_parameters.as_slice()
+            else {
+                return Err(malformed(
+                    "run relocation lost its four structural parameters",
+                ));
+            };
+            let run_carrier = run_param.structural_type;
+            let extent_carrier = dest_param.structural_type;
+            let [live] = run_param.qualifications.as_slice() else {
+                return Err(malformed(
+                    "run relocation source must carry exactly Run::Live",
+                ));
+            };
+            let (run_storage_field_ident, _) =
+                run_record_field_identities(module, run_carrier, extent_carrier)
+                    .ok_or_else(|| malformed("run relocation lost its Run fields"))?;
+            let (in_storage_domains, _) = StructuralPathQualification::select(
+                &run_param.qualifications,
+                &run_param.projected_qualifications,
+                &[StructuralPathSegment::Field(run_storage_field_ident)],
+            );
+            let [granted] = in_storage_domains.as_slice() else {
+                return Err(malformed("run relocation lost its unique Granted domain"));
+            };
+            let dest_vacant: Vec<_> = dest_param
+                .qualifications
+                .iter()
+                .copied()
+                .filter(|domain| *domain != *granted)
+                .collect();
+            let [vacant] = dest_vacant.as_slice() else {
+                return Err(malformed(
+                    "run relocation destination lost its unique Vacant domain",
+                ));
+            };
+            (run_carrier, extent_carrier, *granted, *vacant, *live, None)
+        }
+        TerminalAccessLifecycleOperation::View => {
+            return Err(malformed(
+                "borrowed view is not supported in typed run lifecycles",
+            ));
+        }
+    };
+    let (run_storage_field, run_count_field) =
+        run_record_field_ids(module, run_carrier, extent_carrier)
+            .ok_or_else(|| malformed("run lifecycle lost its Run fields"))?;
+    let extent_record = context
+        .records
+        .get(extent_carrier)
+        .ok_or_else(|| malformed("run lifecycle extent carrier is absent"))?;
+    let extent_meta = context
+        .record_metadata
+        .get(extent_carrier)
+        .ok_or_else(|| malformed("run lifecycle extent metadata is absent"))?;
+    let StorageShape::Record(extent_fields) = &extent_record.shape else {
+        return Err(malformed("run lifecycle extent is not a record"));
+    };
+    let field_id_named = |target_name: &str| {
+        extent_meta
+            .field_names
+            .iter()
+            .position(|name| name == target_name)
+            .and_then(|idx| extent_fields.get(idx))
+            .map(|field| field.id)
+    };
+    let base = field_id_named("base")
+        .ok_or_else(|| malformed("run lifecycle extent has no base field"))?;
+    let length = field_id_named("length")
+        .ok_or_else(|| malformed("run lifecycle extent has no length field"))?;
+    let policy_identity = identities.intern(policy_identity);
+    let policy_plan_machine_identity = identities.intern(policy_plan_machine_identity);
+    let schema_identity = identities.intern(schema_identity);
+    let storage = TerminalAccessStorage {
+        carrier: extent_carrier,
+        owner: TerminalAccessOwner::Run {
+            carrier: run_carrier,
+            storage: run_storage_field,
+            count: run_count_field,
+            singleton,
+        },
+        base,
+        length,
+        granted,
+        vacant: Some(vacant),
+        resident: Some(live),
+    };
+    let realizations =
+        build_native_run_placements(module, identities, schema).map_err(malformed)?;
+    for (target_input, image_fields, placement) in realizations {
+        plans.push(TerminalAccessLifecyclePlan {
+            boundary: lifecycle.boundary,
+            target: target_input,
+            operation: lifecycle.operation,
+            execution: TerminalAccessLifecycleExecution::CompilerPrimitive {
+                profile_type: Some(lifecycle.profile_carrier),
+                profile_requirements: profile_requirements.to_vec(),
+            },
+            storage: storage.clone(),
+            schema,
+            image_fields,
+            policy_identity,
+            policy_plan_machine_identity,
+            schema_identity,
+            placement,
+        });
+    }
+    Ok(())
+}
+
+fn run_record_field_ids(
+    module: &terminal_psi::TerminalModule,
+    run_carrier: StructuralTypeId,
+    extent_carrier: StructuralTypeId,
+) -> Option<(
+    semantic_vocabulary::StructuralFieldId,
+    semantic_vocabulary::StructuralFieldId,
+)> {
+    let terminal_psi::StructuralTypeShape::Record { fields, .. } =
+        &module.structural_type(run_carrier)?.shape
+    else {
+        return None;
+    };
+    let storage = fields.iter().find(|field| {
+        !field.relevance.is_erased() && field.field_type.as_structural() == Some(extent_carrier)
+    })?;
+    let count = fields.iter().find(|field| {
+        !field.relevance.is_erased()
+            && field
+                .field_type
+                .scalar_type()
+                .and_then(|scalar| scalar.as_integer())
+                .is_some_and(|integer| {
+                    !integer.is_address()
+                        && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && integer.bits() == Some(64)
+                })
+    })?;
+    Some((storage.id, count.id))
+}
+
+fn run_record_field_identities(
+    module: &terminal_psi::TerminalModule,
+    run_carrier: StructuralTypeId,
+    extent_carrier: StructuralTypeId,
+) -> Option<(
+    terminal_psi::TerminalIdentityIndex,
+    terminal_psi::TerminalIdentityIndex,
+)> {
+    let terminal_psi::StructuralTypeShape::Record { fields, .. } =
+        &module.structural_type(run_carrier)?.shape
+    else {
+        return None;
+    };
+    let storage = fields.iter().find(|field| {
+        !field.relevance.is_erased() && field.field_type.as_structural() == Some(extent_carrier)
+    })?;
+    let count = fields.iter().find(|field| {
+        !field.relevance.is_erased()
+            && field
+                .field_type
+                .scalar_type()
+                .and_then(|scalar| scalar.as_integer())
+                .is_some_and(|integer| {
+                    !integer.is_address()
+                        && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && integer.bits() == Some(64)
+                })
+    })?;
+    Some((storage.identity, count.identity))
+}
+
+fn classify_run_init_domains(
+    module: &terminal_psi::TerminalModule,
+    run_carrier: StructuralTypeId,
+    domains: &[semantic_vocabulary::StructuralDomainId],
+) -> Option<(
+    semantic_vocabulary::StructuralDomainId,
+    semantic_vocabulary::StructuralDomainId,
+)> {
+    let [first, second] = domains else {
+        return None;
+    };
+    let is_singleton = |id: semantic_vocabulary::StructuralDomainId| {
+        module
+            .types
+            .structural_domains
+            .iter()
+            .find(|domain| domain.id == id && domain.carrier == run_carrier)
+            .is_some_and(|domain| {
+                domain.establishment_routes.is_none() && domain.predicate.is_some()
+            })
+    };
+    match (is_singleton(*first), is_singleton(*second)) {
+        (false, true) => Some((*first, *second)),
+        (true, false) => Some((*second, *first)),
+        _ => None,
+    }
+}
+
+enum NativeAccessError {
+    NeedsTarget,
+    Other(&'static str),
+}
+
+fn build_native_run_placements(
+    module: &terminal_psi::TerminalModule,
+    identities: &terminal_psi::TerminalIdentityTableBuilder,
+    schema: StructuralTypeId,
+) -> Result<
+    Vec<(
+        Option<terminal_psi::TargetLayoutInput>,
+        Vec<semantic_vocabulary::StructuralFieldId>,
+        access_admission::ValidatedPlacement,
+    )>,
+    &'static str,
+> {
+    match build_native_run_placement_for_target(module, identities, schema, None) {
+        Ok((image_fields, placement)) => Ok(vec![(None, image_fields, placement)]),
+        Err(NativeAccessError::NeedsTarget) => {
+            const HOSTED_TARGETS: [&str; 7] = [
+                "linux_arm64",
+                "linux_x86_64",
+                "macos_arm64",
+                "macos_x86_64",
+                "uefi_x86_64",
+                "windows_arm64",
+                "windows_x86_64",
+            ];
+            let mut results = Vec::with_capacity(HOSTED_TARGETS.len());
+            for target_name in HOSTED_TARGETS {
+                let input = terminal_psi::TargetLayoutInput {
+                    target: target_name.to_owned(),
+                    pointer_size: 8,
+                    pointer_alignment: 8,
+                    case_tag_size: 4,
+                    case_tag_alignment: 4,
+                    little_endian: true,
+                };
+                let (image_fields, placement) =
+                    build_native_run_placement_for_target(module, identities, schema, Some(&input))
+                        .map_err(|_| "run placement could not derive target layout")?;
+                results.push((Some(input), image_fields, placement));
+            }
+            Ok(results)
+        }
+        Err(NativeAccessError::Other(detail)) => Err(detail),
+    }
+}
+
+fn build_native_run_placement_for_target(
+    module: &terminal_psi::TerminalModule,
+    identities: &terminal_psi::TerminalIdentityTableBuilder,
+    schema: StructuralTypeId,
+    target_input: Option<&terminal_psi::TargetLayoutInput>,
+) -> Result<
+    (
+        Vec<semantic_vocabulary::StructuralFieldId>,
+        access_admission::ValidatedPlacement,
+    ),
+    NativeAccessError,
+> {
+    use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
+
+    let carriers = target_input
+        .map(|target| {
+            let descriptor_byte_size =
+                target
+                    .pointer_size
+                    .checked_mul(2)
+                    .ok_or(NativeAccessError::Other(
+                        "run placement target carrier geometry overflowed",
+                    ))?;
+            Ok(semantic_vocabulary::TargetCarrierLayout {
+                pointer_byte_size: target.pointer_size,
+                pointer_byte_alignment: target.pointer_alignment,
+                descriptor_byte_size,
+                descriptor_byte_alignment: target.pointer_alignment,
+                case_tag_byte_size: target.case_tag_size,
+                case_tag_byte_alignment: target.case_tag_alignment,
+            })
+        })
+        .transpose()?;
+    let mut geometry = terminal_semantics::ReferenceStorageGeometry::new(
+        module.types.structural_types.iter(),
+        |application| {
+            Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
+                application,
+            ))
+        },
+    )
+    .with_target_carriers(carriers);
+    let map_geometry_error = |error: terminal_semantics::StorageGeometryError| match error {
+        terminal_semantics::StorageGeometryError::MissingCarrierLayout => {
+            NativeAccessError::NeedsTarget
+        }
+        _ => NativeAccessError::Other("run placement could not compute record layout"),
+    };
+    let (total_size, total_align) = geometry.layout(schema).map_err(map_geometry_error)?;
+    let record_fields = geometry.record_fields(schema).map_err(map_geometry_error)?;
+
+    let mut entries = Vec::new();
+    let mut offsets = Vec::new();
+    let mut image_fields = Vec::new();
+    let mut field_accesses = Vec::new();
+    for (index, field) in record_fields.iter().enumerate() {
+        if field.byte_size == 0 {
+            continue;
+        }
+        let offset = field.byte_offset.ok_or(NativeAccessError::Other(
+            "run placement field has no fixed byte offset",
+        ))?;
+        let name = identities
+            .text(field.declaration.identity)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("field_{index}"));
+        entries.push(LayoutFieldEntryReport {
+            field: name,
+            member_identity: None,
+            placement: LayoutPlacementReport::At { offset },
+        });
+        offsets.push(offset);
+        image_fields.push(field.declaration.id);
+        let access = if field.declaration.field_type.scalar_type().is_some() {
+            let transfer_width_bits =
+                u16::try_from(field.byte_size.saturating_mul(8)).map_err(|_| {
+                    NativeAccessError::Other("run placement scalar field width overflowed")
+                })?;
+            access_vocabulary::FieldAccess::Stable {
+                transfer_width_bits,
+                operations: access_vocabulary::StablePermissions {
+                    read: true,
+                    take: false,
+                    write: true,
+                    swap: false,
+                },
+                exposure: access_vocabulary::AccessExposure::Exported,
+            }
+        } else {
+            let transfer_bytes = field.byte_alignment.clamp(1, 8);
+            let transfer_width_bits = u16::try_from(transfer_bytes * 8).map_err(|_| {
+                NativeAccessError::Other("run placement region transfer width overflowed")
+            })?;
+            access_vocabulary::FieldAccess::Region {
+                byte_length: field.byte_size,
+                byte_alignment: field.byte_alignment,
+                transfer_width_bits,
+                observation: access_vocabulary::ObservationModel::Stable,
+                permissions: access_vocabulary::AccessPermissions {
+                    read: true,
+                    take: false,
+                    write: true,
+                    swap: false,
+                    atomic: Default::default(),
+                },
+                exposure: access_vocabulary::AccessExposure::Exported,
+            }
+        };
+        field_accesses.push(access);
+    }
+
+    let layout_report = LayoutPlanReport {
+        schema_report_fingerprint: 0,
+        entries,
+        offsets: Some(offsets),
+        size: Some(total_size),
+        align: total_align,
+    };
+    let mut access_fields = access_admission::AccessFields::inaccessible(&layout_report)
+        .map_err(|_| NativeAccessError::Other("run placement failed to build access fields"))?;
+    for (slot_index, access) in field_accesses.into_iter().enumerate() {
+        let key = access_fields
+            .key_at(slot_index)
+            .ok_or(NativeAccessError::Other(
+                "run placement lost its access field slot key",
+            ))?;
+        access_fields
+            .set(key, access)
+            .map_err(|_| NativeAccessError::Other("run placement rejected field access"))?;
+    }
+    let placement = access_admission::validate_placement(
+        layout_report,
+        access_fields,
+        access_vocabulary::BoundaryReach::default(),
+    )
+    .map_err(|_| NativeAccessError::Other("run placement failed validation"))?;
+    Ok((image_fields, placement))
 }
