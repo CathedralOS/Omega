@@ -164,6 +164,50 @@ machine walk_dfs_loop(
     }
 }
 
+data RangeBudget [copy] {
+    valid: bool;
+    total_edges: u64;
+}
+
+machine validate_ranges_and_count_edges_loop(
+    edge_ranges: @[PackageEdgeRange],
+    package_count: u64,
+    edge_targets_length: u64,
+    budget_cap: u64,
+    package_index: u64,
+    accumulated_edges: u64
+) -> RangeBudget
+    requires package_count <= edge_ranges.length && package_index <= package_count
+    requires accumulated_edges <= budget_cap
+    ensures result.total_edges <= budget_cap
+    reaches none
+    terminates by package_count - package_index {
+    transition package_index >= package_count {
+        true -> RangeBudget { valid: true, total_edges: accumulated_edges },
+        false -> {
+            let range: PackageEdgeRange = edge_ranges[package_index];
+            match range.start_edge > range.end_edge || range.end_edge > edge_targets_length {
+                true -> RangeBudget { valid: false, total_edges: 0u64 },
+                false -> {
+                    let span: u64 = range.end_edge - range.start_edge;
+                    match span <= budget_cap - accumulated_edges {
+                        false -> RangeBudget { valid: false, total_edges: 0u64 },
+                        true ->
+                            validate_ranges_and_count_edges_loop(
+                                edge_ranges,
+                                package_count,
+                                edge_targets_length,
+                                budget_cap,
+                                package_index + 1u64,
+                                accumulated_edges + span
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Unbounded slice-backed `walk::validate`: verifies that the pre-resolved CSR subject
 // graph is closed, acyclic, and every package is reachable from `root_index`, using
 // reusable caller-owned `states` and `stack` slices (each at least `package_count` entries).
@@ -176,14 +220,16 @@ public machine validate_subject_csr_walk_with_scratch(
     stack: @mutable [WalkFrame]
 ) -> u8
     reaches none {
-    match package_count == 0u64 || package_count > MAX_UNBOUNDED_WALK_PACKAGES || package_count > edge_ranges.length || package_count > states.length
-            || package_count > stack.length || root_index >= package_count {
+    match package_count == 0u64 || package_count > MAX_UNBOUNDED_WALK_PACKAGES || edge_targets.length > MAX_UNBOUNDED_WALK_PACKAGES || package_count > edge_ranges.length
+            || package_count > states.length || package_count > stack.length || root_index >= package_count {
         true -> WALK_ERR_INVALID_GRAPH,
         false -> {
-            let root_range: PackageEdgeRange = edge_ranges[root_index];
-            match root_range.start_edge > root_range.end_edge || root_range.end_edge > edge_targets.length {
+            let budget_cap: u64 = (18446744073709551615u64 - package_count) - 1u64;
+            let range_budget: RangeBudget = validate_ranges_and_count_edges_loop(edge_ranges, package_count, edge_targets.length, budget_cap, 0u64, 0u64);
+            match !range_budget.valid {
                 true -> WALK_ERR_INVALID_GRAPH,
-                false ->
+                false -> {
+                    let root_range: PackageEdgeRange = edge_ranges[root_index];
                     match root_range.start_edge == root_range.end_edge {
                         true ->
                             match package_count == 1u64 {
@@ -198,13 +244,11 @@ public machine validate_subject_csr_walk_with_scratch(
                                 next_edge: root_range.start_edge,
                                 end_edge: root_range.end_edge
                             };
-                            let step_budget: u64 = match edge_targets.length <= MAX_UNBOUNDED_WALK_PACKAGES {
-                                true -> package_count * 2u64 + edge_targets.length + 1u64,
-                                false -> MAX_UNBOUNDED_WALK_PACKAGES
-                            };
+                            let step_budget: u64 = (package_count + range_budget.total_edges) + 1u64;
                             walk_dfs_loop(package_count, edge_ranges, edge_targets, states, stack, 1u64, 1u64, step_budget)
                         }
                     }
+                }
             }
         }
     }

@@ -150,6 +150,22 @@ data AuthoredCheck [copy] {
     total_authored: u64;
 }
 
+data CheckedAddResult [copy] {
+    ok: bool;
+    sum: u64;
+}
+
+machine checked_add_within_limit(
+    base: u64,
+    delta: u64,
+    limit: u64
+) -> CheckedAddResult {
+    transition base <= limit && delta <= limit - base {
+        false -> CheckedAddResult { ok: false, sum: base },
+        true -> CheckedAddResult { ok: true, sum: base + delta }
+    }
+}
+
 machine check_pkgs_slice_loop(
     pkgs: @[SubjectPackageRow],
     pkg_len: u64,
@@ -164,15 +180,15 @@ machine check_pkgs_slice_loop(
         false -> AuthoredCheck { err: SUBJ_OK, total_authored: acc },
         true -> {
             let row: SubjectPackageRow = pkgs[idx];
-            let pc: u64 = row.product_authored_count;
-            let bc: u64 = row.build_authored_count;
-            transition max_reqs <= 1000000000u64 && acc <= max_reqs && pc <= max_reqs && bc <= max_reqs {
+            let after_pc: CheckedAddResult = checked_add_within_limit(acc, row.product_authored_count, max_reqs);
+            transition after_pc.ok {
                 false -> AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc },
                 true -> {
-                    let next_acc: u64 = acc + pc + bc;
-                    transition next_acc <= max_reqs {
+                    let after_bc: CheckedAddResult = checked_add_within_limit(after_pc.sum, row.build_authored_count, max_reqs);
+                    transition after_bc.ok {
                         false -> AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc },
                         true -> {
+                            let next_acc: u64 = after_bc.sum;
                             transition idx > 0u64 {
                                 true -> {
                                     let prev_idx: u64 = idx - 1u64;
@@ -470,52 +486,61 @@ machine validate_catalog_rows_slice_loop(
             transition row.purpose > 1u64 {
                 true -> CAT_ERR_INVALID_PURPOSE,
                 false -> {
-                    transition maximum_packages > 1000000000u64 || maximum_requests > 1000000000u64 {
-                        true -> CAT_ERR_PACKAGE_LIMIT,
-                        false -> {
-                            transition row.provider_packages >= maximum_packages || total_packages > maximum_packages - (row.provider_packages + 1u64) {
-                                true -> CAT_ERR_PACKAGE_LIMIT,
-                                false -> {
-                                    let next_packages: u64 = total_packages + row.provider_packages + 1u64;
-                                    transition row.provider_requests >= maximum_requests || total_requests > maximum_requests - (row.provider_requests + 1u64) {
-                                        true -> CAT_ERR_REQUEST_LIMIT,
-                                        false -> {
-                                            let next_requests: u64 = total_requests + row.provider_requests + 1u64;
-                                            transition row_index > 0u64 {
+                    let pkg_plus_one: CheckedAddResult = checked_add_within_limit(total_packages, 1u64, maximum_packages);
+                    transition pkg_plus_one.ok {
+                        false -> CAT_ERR_PACKAGE_LIMIT,
+                        true -> {
+                            let pkg_next: CheckedAddResult = checked_add_within_limit(pkg_plus_one.sum, row.provider_packages, maximum_packages);
+                            transition pkg_next.ok {
+                                false -> CAT_ERR_PACKAGE_LIMIT,
+                                true -> {
+                                    let req_plus_one: CheckedAddResult = checked_add_within_limit(total_requests, 1u64, maximum_requests);
+                                    transition req_plus_one.ok {
+                                        false -> CAT_ERR_REQUEST_LIMIT,
+                                        true -> {
+                                            let req_next: CheckedAddResult = checked_add_within_limit(req_plus_one.sum, row.provider_requests, maximum_requests);
+                                            transition req_next.ok {
+                                                false -> CAT_ERR_REQUEST_LIMIT,
                                                 true -> {
-                                                    let previous_index: u64 = row_index - 1u64;
-                                                    let previous: CatalogDependencyRow = rows[previous_index];
-                                                    transition !catalog_row_strictly_before(previous, row) {
-                                                        true -> CAT_ERR_ORDER,
-                                                        false -> {
-                                                            let same_stage: bool = previous.observer_id == row.observer_id && previous.has_preparation
-                                                                && row.has_preparation && previous.preparation_ordinal == row.preparation_ordinal;
-                                                            transition same_stage && previous.successor_id != row.successor_id {
-                                                                true -> CAT_ERR_SUCCESSOR_CONFLICT,
-                                                                false ->
-                                                                    validate_catalog_rows_slice_loop(
-                                                                        rows,
-                                                                        row_count,
-                                                                        row_index + 1u64,
-                                                                        next_packages,
-                                                                        next_requests,
-                                                                        maximum_packages,
-                                                                        maximum_requests
-                                                                    )
+                                                    let next_packages: u64 = pkg_next.sum;
+                                                    let next_requests: u64 = req_next.sum;
+                                                    transition row_index > 0u64 {
+                                                        true -> {
+                                                            let previous_index: u64 = row_index - 1u64;
+                                                            let previous: CatalogDependencyRow = rows[previous_index];
+                                                            transition !catalog_row_strictly_before(previous, row) {
+                                                                true -> CAT_ERR_ORDER,
+                                                                false -> {
+                                                                    let same_stage: bool = previous.observer_id == row.observer_id && previous.has_preparation
+                                                                        && row.has_preparation && previous.preparation_ordinal == row.preparation_ordinal;
+                                                                    transition same_stage && previous.successor_id != row.successor_id {
+                                                                        true -> CAT_ERR_SUCCESSOR_CONFLICT,
+                                                                        false ->
+                                                                            validate_catalog_rows_slice_loop(
+                                                                                rows,
+                                                                                row_count,
+                                                                                row_index + 1u64,
+                                                                                next_packages,
+                                                                                next_requests,
+                                                                                maximum_packages,
+                                                                                maximum_requests
+                                                                            )
+                                                                    }
+                                                                }
                                                             }
-                                                        }
+                                                        },
+                                                        false ->
+                                                            validate_catalog_rows_slice_loop(
+                                                                rows,
+                                                                row_count,
+                                                                row_index + 1u64,
+                                                                next_packages,
+                                                                next_requests,
+                                                                maximum_packages,
+                                                                maximum_requests
+                                                            )
                                                     }
-                                                },
-                                                false ->
-                                                    validate_catalog_rows_slice_loop(
-                                                        rows,
-                                                        row_count,
-                                                        row_index + 1u64,
-                                                        next_packages,
-                                                        next_requests,
-                                                        maximum_packages,
-                                                        maximum_requests
-                                                    )
+                                                }
                                             }
                                         }
                                     }
