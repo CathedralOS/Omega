@@ -2002,3 +2002,25 @@ public machine test_padded_byte_view_recast_and_nested_packed_coverage()
     );
     assert_true(!mismatch_res.admitted);
 }
+
+// #24272: pointwise single-byte element write discharge on fixed byte arrays.
+public machine test_pointwise_byte_element_write_discharge()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap {
+    // AsciiOnly: <= 127 preserved, >= 128 opens window.
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, 65u64, false, false) == |byte_views_and_predicates|::BYTE_WRITE_PRESERVED);
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, 255u64, false, false) == |byte_views_and_predicates|::BYTE_WRITE_OPENS_WINDOW);
+
+    // NoNul: >= 1 preserved, 0 opens window.
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_NO_NUL, 65u64, false, false) == |byte_views_and_predicates|::BYTE_WRITE_PRESERVED);
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_NO_NUL, 0u64, false, false) == |byte_views_and_predicates|::BYTE_WRITE_OPENS_WINDOW);
+
+    // ValidUtf8: preserved only with ASCII byte + sibling AsciiOnly + no open AsciiOnly window.
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_VALID_UTF8, 65u64, true, false) == |byte_views_and_predicates|::BYTE_WRITE_PRESERVED);
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_VALID_UTF8, 65u64, false, false) == |byte_views_and_predicates|::BYTE_WRITE_OPENS_WINDOW);
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_VALID_UTF8, 65u64, true, true) == |byte_views_and_predicates|::BYTE_WRITE_OPENS_WINDOW);
+
+    // NonEmpty always preserved; unknown predicate kind fails closed.
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_NON_EMPTY, 0u64, false, false) == |byte_views_and_predicates|::BYTE_WRITE_PRESERVED);
+    assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(99u64, 65u64, true, false) == |byte_views_and_predicates|::BYTE_WRITE_REFUSED);
+}
