@@ -846,3 +846,132 @@ public machine test_unbounded_slice_closure_and_reachability(
         }
     }
 }
+
+public machine test_shared_edge_slice_dag_and_duplicate_reachability(
+    bufs: @mutable ClosureTestBufs
+)
+    satisfies DependencyGraphClosureTests::run
+    crashes? Trap {
+    // 8-node transitive DAG sharing 7 edge slots: total edge visits = 28, pops = 8 -> 36 DFS steps (> 8*2 + 7 + 1 = 24).
+    fill_shared_dag(bufs, 0u64);
+    let shared_dag: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_APPLICATION,
+        @bufs.nodes[..],
+        8u64,
+        @bufs.edges[0u64..7u64],
+        @mutable bufs.cycle_out
+    );
+    require_true(shared_dag.error_mask == 0u32 && shared_dag.cycle_len == 0u64);
+
+    // Adding a back-edge from node 8 -> node 6 still detects the exact cycle [6, 7, 8, 6].
+    bufs.edges[7u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 99u32,
+        target_key: 6u32
+    };
+    bufs.nodes[7u64].edges_start = 7u64;
+    bufs.nodes[7u64].edges_len = 1u64;
+    let shared_cycle: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_APPLICATION,
+        @bufs.nodes[..],
+        8u64,
+        @bufs.edges[0u64..8u64],
+        @mutable bufs.cycle_out
+    );
+    require_true(shared_cycle.error_mask == |cg|::ERR_BIT_DEPENDENCY_CYCLE);
+    require_true(shared_cycle.cycle_len == 4u64 && bufs.cycle_out[0u64] == 6u32 && bufs.cycle_out[1u64] == 7u32 && bufs.cycle_out[2u64] == 8u32
+        && bufs.cycle_out[3u64] == 6u32);
+
+    // Duplicate package entry when all unique keys are reachable must NOT falsely set ERR_BIT_UNREACHABLE_PACKAGE.
+    bufs.edges[0u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 1u32,
+        target_key: 2u32
+    };
+    bufs.nodes[0u64] = |cg|::ClosureNode {
+        key_id: 1u32,
+        resolution_hash: 10u64,
+        edges_start: 0u64,
+        edges_len: 1u64
+    };
+    bufs.nodes[1u64] = |cg|::ClosureNode {
+        key_id: 2u32,
+        resolution_hash: 20u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.nodes[2u64] = |cg|::ClosureNode {
+        key_id: 2u32,
+        resolution_hash: 20u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    let dup_reachable: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_PACKAGE,
+        @bufs.nodes[..],
+        3u64,
+        @bufs.edges[0u64..1u64],
+        @mutable bufs.cycle_out
+    );
+    require_true(dup_reachable.error_mask == |cg|::ERR_BIT_DUPLICATE_PACKAGE && dup_reachable.cycle_len == 0u64);
+
+    // Adding a genuinely unreachable unique node sets both ERR_BIT_DUPLICATE_PACKAGE and ERR_BIT_UNREACHABLE_PACKAGE.
+    bufs.nodes[3u64] = |cg|::ClosureNode {
+        key_id: 99u32,
+        resolution_hash: 99u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    let dup_plus_unreachable: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_PACKAGE,
+        @bufs.nodes[..],
+        4u64,
+        @bufs.edges[0u64..1u64],
+        @mutable bufs.cycle_out
+    );
+    require_true(dup_plus_unreachable.error_mask == (|cg|::ERR_BIT_DUPLICATE_PACKAGE | |cg|::ERR_BIT_UNREACHABLE_PACKAGE));
+
+    machine fill_shared_dag(
+        bufs: @mutable ClosureTestBufs,
+        node_index: u64
+    )
+        requires node_index <= 8u64
+        terminates by 8u64 - node_index {
+        transition node_index >= 8u64 {
+            true -> {},
+            false -> {
+                let remaining_edges: u64 = 7u64 - match node_index < 7u64 {
+                    true -> node_index,
+                    false -> 7u64
+                };
+                bufs.nodes[node_index] = |cg|::ClosureNode {
+                    key_id: (node_index + 1u64) as u32,
+                    resolution_hash: node_index + 10u64,
+                    edges_start: match node_index < 7u64 {
+                        true -> node_index,
+                        false -> 0u64
+                    },
+                    edges_len: remaining_edges
+                };
+                match node_index < 7u64 {
+                    true -> {
+                        bufs.edges[node_index] = |cg|::ClosureEdge {
+                            purpose: |cg|::PURPOSE_PRODUCT,
+                            dependency_index: node_index,
+                            alias_id: (node_index + 1u64) as u32,
+                            target_key: (node_index + 2u64) as u32
+                        };
+                    },
+                    false -> {}
+                };
+                fill_shared_dag(bufs, node_index + 1u64)
+            }
+        }
+    }
+}
