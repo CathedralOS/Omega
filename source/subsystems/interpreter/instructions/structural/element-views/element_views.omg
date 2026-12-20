@@ -108,7 +108,8 @@ public machine element_view_subslice(
 ) -> SubsliceResult {
     let len: u64 = element_view_len(view);
     let ws: u64 = view.window_start;
-    transition !|referent|::subslice_in_bounds(start, end, len) || !access_admits_referent(access, view.access) || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end {
+    transition view.window_end < view.window_start || !|referent|::subslice_in_bounds(start, end, len) || !access_admits_referent(access, view.access)
+            || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end {
         true -> SubsliceResult { ok: false, view: view },
         false ->
             SubsliceResult {
@@ -138,9 +139,9 @@ public machine lends_same_array_storage(
     expected: ElementViewMeta,
     actual: ElementViewMeta
 ) -> bool {
-    transition (expected.backing_kind != BACKING_STRUCTURAL || actual.backing_kind != BACKING_STRUCTURAL || expected.collection_identity != actual.collection_identity
-            || expected.collection_type != actual.collection_type || expected.window_start != actual.window_start || expected.window_end != actual.window_end
-            || !access_admits_referent(actual.access, expected.access) || expected.collection_path_tag != actual.collection_path_tag) {
+    transition (expected.backing_kind != BACKING_STRUCTURAL || actual.backing_kind != BACKING_STRUCTURAL || expected.window_end < expected.window_start
+            || expected.collection_identity != actual.collection_identity || expected.collection_type != actual.collection_type || expected.window_start != actual.window_start
+            || expected.window_end != actual.window_end || !access_admits_referent(actual.access, expected.access) || expected.collection_path_tag != actual.collection_path_tag) {
         true -> false,
         false -> {
             transition (expected.has_home != actual.has_home) {
@@ -230,7 +231,7 @@ public machine relocated_descriptor(
 public machine exclusive_reborrow(
     view: ElementViewMeta
 ) -> SubsliceResult {
-    transition (view.access != ACCESS_SHARED_BORROW || view.backing_kind != BACKING_STRUCTURAL) {
+    transition (view.access != ACCESS_SHARED_BORROW || view.backing_kind != BACKING_STRUCTURAL || view.window_end < view.window_start) {
         true -> SubsliceResult { ok: false, view: view },
         false ->
             SubsliceResult {

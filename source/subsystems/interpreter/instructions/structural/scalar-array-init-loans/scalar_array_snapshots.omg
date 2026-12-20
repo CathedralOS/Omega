@@ -237,6 +237,35 @@ machine remainder_u64_exact(
     numerator % denominator
 }
 
+machine validate_leaf_coordinate_dimensions(
+    dimensions: @[u64],
+    dimension_index: u64,
+    current_stride: u64
+) -> bool
+    requires dimension_index <= dimensions.length
+    terminates by dimensions.length - dimension_index {
+    match dimension_index < dimensions.length {
+        false -> current_stride == 1u64,
+        true -> {
+            let dimension_length: u64 = dimensions[dimension_index];
+            match dimension_length == 0u64 {
+                true -> false,
+                false ->
+                    match remainder_u64_exact(current_stride, dimension_length) != 0u64 {
+                        true -> false,
+                        false -> {
+                            let next_stride: u64 = divide_u64_exact(current_stride, dimension_length);
+                            match next_stride > 0u64 {
+                                false -> false,
+                                true -> validate_leaf_coordinate_dimensions(dimensions, dimension_index + 1u64, next_stride)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine decompose_leaf_coordinates_step(
     dimensions: @[u64],
     output_coordinates: @mutable [u64],
@@ -247,22 +276,26 @@ machine decompose_leaf_coordinates_step(
     requires dimension_index <= dimensions.length
     terminates by dimensions.length - dimension_index {
     match dimension_index < dimensions.length {
-        false -> true,
+        false -> current_stride == 1u64 && remaining_leaf_offset == 0u64,
         true -> {
             let dimension_length: u64 = dimensions[dimension_index];
             match dimension_length == 0u64 || dimension_index >= output_coordinates.length {
                 true -> false,
-                false -> {
-                    let next_stride: u64 = divide_u64_exact(current_stride, dimension_length);
-                    match next_stride > 0u64 {
-                        false -> false,
-                        true -> {
-                            output_coordinates[dimension_index] = divide_u64_exact(remaining_leaf_offset, next_stride);
-                            let next_remainder: u64 = remainder_u64_exact(remaining_leaf_offset, next_stride);
-                            decompose_leaf_coordinates_step(dimensions, output_coordinates, dimension_index + 1u64, next_remainder, next_stride)
+                false ->
+                    match remainder_u64_exact(current_stride, dimension_length) != 0u64 {
+                        true -> false,
+                        false -> {
+                            let next_stride: u64 = divide_u64_exact(current_stride, dimension_length);
+                            match next_stride > 0u64 {
+                                false -> false,
+                                true -> {
+                                    output_coordinates[dimension_index] = divide_u64_exact(remaining_leaf_offset, next_stride);
+                                    let next_remainder: u64 = remainder_u64_exact(remaining_leaf_offset, next_stride);
+                                    decompose_leaf_coordinates_step(dimensions, output_coordinates, dimension_index + 1u64, next_remainder, next_stride)
+                                }
+                            }
                         }
                     }
-                }
             }
         }
     }
@@ -274,7 +307,11 @@ public machine decompose_scalar_array_leaf_coordinates(
     leaf_index: u64,
     output_coordinates: @mutable [u64]
 ) -> bool {
-    match dimensions.length == output_coordinates.length && leaf_index < total_leaf_count && total_leaf_count > 0u64 {
+    match dimensions.length == output_coordinates.length && leaf_index < total_leaf_count && total_leaf_count > 0u64 && validate_leaf_coordinate_dimensions(
+            dimensions,
+            0u64,
+            total_leaf_count
+        ) {
         false -> false,
         true -> decompose_leaf_coordinates_step(dimensions, output_coordinates, 0u64, leaf_index, total_leaf_count)
     }

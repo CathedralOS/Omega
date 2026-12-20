@@ -352,7 +352,8 @@ machine provider_scalar_position(
         false -> {
             let pos: ScalarPositionResult = leaf_position(rep, view.window_start, view.window_end, index, path_tag, scalar_tag);
             let start: u64 = pos.byte_position;
-            match !pos.ok || start > rep.storage_byte_len || pos.width > rep.storage_byte_len - start || rep.storage_offset > U64_MAX_REP - start {
+            match !pos.ok || start > rep.storage_byte_len || pos.width > rep.storage_byte_len - start || rep.storage_offset > U64_MAX_REP - start
+                    || rep.storage_offset + start > U64_MAX_REP - pos.width {
                 true -> fail_scalar_pos(),
                 false -> ScalarPositionResult {
                         ok: true,
@@ -674,7 +675,8 @@ machine provider_scalar_position_slice(
         false -> {
             let position: ScalarPositionResult = leaf_position_slice(rep, leaves, view.window_start, view.window_end, element_index, path_tag, scalar_tag);
             let start_offset: u64 = position.byte_position;
-            match !position.ok || start_offset > rep.storage_byte_len || position.width > rep.storage_byte_len - start_offset || rep.storage_offset > U64_MAX_REP - start_offset {
+            match !position.ok || start_offset > rep.storage_byte_len || position.width > rep.storage_byte_len - start_offset || rep.storage_offset > U64_MAX_REP - start_offset
+                    || rep.storage_offset + start_offset > U64_MAX_REP - position.width {
                 true -> fail_scalar_pos(),
                 false -> ScalarPositionResult {
                         ok: true,

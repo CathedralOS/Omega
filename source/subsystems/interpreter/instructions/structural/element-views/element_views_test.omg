@@ -599,3 +599,61 @@ public machine test_element_views_unbounded_slices()
     let read_back: |codec|::OptU64 = |entry|::read_provider_element_slice(view, rep_header, @rep_leaves_12[..], allocation, @bytes_128[..], 0u64, 411u64, 64u64);
     assert_true(read_back.some && read_back.value == 0x12345678u64);
 }
+
+public machine test_element_views_hardened_atomicity_windows_and_overflow()
+    satisfies InterpreterElementViewsTests::run
+    crashes? Trap {
+    // 1. build_immutable_sequence_slice leaves out_elements untouched when a late element fails validation.
+    mutable seq_in: [|im|::StructuralValueSummary; 4];
+    mutable seq_out: [|im|::StructuralValueSummary; 4];
+    seq_in[0u64] = |im|::StructuralValueSummary {
+        opaque_identity: 10u64,
+        structural_type: 1u64,
+        path_len: 0u64,
+        lead_segment: 0u64,
+        has_lead_fixed_index: false,
+        qual_count: 0u64,
+        projected_qual_count: 0u64
+    };
+    seq_in[1u64] = |im|::StructuralValueSummary {
+        opaque_identity: 20u64,
+        structural_type: 1u64,
+        path_len: 1u64,
+        lead_segment: 0u64,
+        has_lead_fixed_index: false,
+        qual_count: 0u64,
+        projected_qual_count: 0u64
+    };
+    seq_out[0u64] = |im|::StructuralValueSummary {
+        opaque_identity: 999u64,
+        structural_type: 77u64,
+        path_len: 0u64,
+        lead_segment: 0u64,
+        has_lead_fixed_index: false,
+        qual_count: 0u64,
+        projected_qual_count: 0u64
+    };
+    let seq_fail: |im|::ImmutableSequenceSliceOutcome = |im|::build_immutable_sequence_slice(2u64, 2u64, 16u64, 64u64, @seq_in[..], @mutable seq_out[..]);
+    assert_true(!seq_fail.ok && seq_out[0u64].opaque_identity == 999u64 && seq_out[0u64].structural_type == 77u64);
+
+    // 2. Inverted windows fail closed in subslice, lends_same_array_storage, and exclusive_reborrow.
+    mutable inverted: |ev|::ElementViewMeta;
+    inverted.backing_kind = |ev|::BACKING_STRUCTURAL;
+    inverted.collection_identity = 42u64;
+    inverted.collection_type = 7u64;
+    inverted.window_start = 8u64;
+    inverted.window_end = 2u64;
+    inverted.access = |ev|::ACCESS_SHARED_BORROW;
+    assert_true(!|ev|::element_view_subslice(inverted, 0u64, 0u64, |ev|::ACCESS_SHARED_BORROW).ok);
+    assert_true(!|ev|::lends_same_array_storage(inverted, inverted));
+    assert_true(!|ev|::exclusive_reborrow(inverted).ok);
+
+    // 3. Provider scalar position rejects end-of-width u64 overflow even when storage_offset + start fits.
+    mutable rep: |rv|::RepresentationViewMeta = packed_provider_view();
+    rep.storage_offset = |rv|::U64_MAX_REP - 5u64;
+    let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
+    let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
+    mutable bytes: [u8; 16];
+    assert_true(!|rv|::read_provider_element(view, rep, allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    assert_true(!|rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+}

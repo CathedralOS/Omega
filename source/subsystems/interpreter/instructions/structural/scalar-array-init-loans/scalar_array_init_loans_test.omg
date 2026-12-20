@@ -634,3 +634,59 @@ public machine test_binary16_all_1023_subnormals_round_trip()
     crashes? Trap {
     verify_all_binary16_subnormals_loop(1u32);
 }
+
+public machine test_scalar_array_hardened_coordinates_loans_and_zero_length_coverage()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap {
+    // 1. decompose_scalar_array_leaf_coordinates rejects mismatched total_leaf_count and preserves output_coordinates atomically.
+    let dims_2x3: [u64; 2] = [2u64, 3u64];
+    mutable coords_2: [u64; 2] = [77u64, 88u64];
+    assert_true(!|snapshots|::decompose_scalar_array_leaf_coordinates(@dims_2x3[..], 7u64, 6u64, @mutable coords_2[..]));
+    assert_true(coords_2[0u64] == 77u64 && coords_2[1u64] == 88u64);
+    assert_true(!|snapshots|::decompose_scalar_array_leaf_coordinates(@dims_2x3[..], 12u64, 11u64, @mutable coords_2[..]));
+    assert_true(coords_2[0u64] == 77u64 && coords_2[1u64] == 88u64);
+    let dims_zero_second: [u64; 2] = [2u64, 0u64];
+    assert_true(!|snapshots|::decompose_scalar_array_leaf_coordinates(@dims_zero_second[..], 4u64, 1u64, @mutable coords_2[..]));
+    assert_true(coords_2[0u64] == 77u64 && coords_2[1u64] == 88u64);
+    assert_true(|snapshots|::decompose_scalar_array_leaf_coordinates(@dims_2x3[..], 6u64, 5u64, @mutable coords_2[..]));
+    assert_true(coords_2[0u64] == 1u64 && coords_2[1u64] == 2u64);
+
+    // 2. Unknown/non-borrowed access tags fail closed in borrowed_array_memberships_match and prepare_scalar_array_loan_check.
+    assert_true(!|al|::borrowed_array_memberships_match(|al|::ACCESS_OWNED, 2u64, 0u64, 2u64, 0u64));
+    assert_true(!|al|::borrowed_array_memberships_match(99u64, 2u64, 0u64, 2u64, 0u64));
+    let forged_access_loan: |al|::LoanCheckInput = |al|::LoanCheckInput {
+        param_access: 99u64,
+        arg_access: 99u64,
+        param_multiplicity: |al|::MULT_UNRESTRICTED,
+        has_lent_collection: true,
+        fixed_array_formal: false,
+        param_whole_mask: 0u64,
+        param_proj_mask: 0u64,
+        value_whole_mask: 0u64,
+        value_proj_mask: 0u64,
+        source_access_admits: true,
+        collection_len_matches: true,
+        descriptor_home_matches: true
+    };
+    assert_true(|al|::prepare_scalar_array_loan_check(forged_access_loan) == |al|::LOAN_MALFORMED);
+
+    // 3. Observed element indices against a zero-length array are malformed in both fast-path and scratch coverage checks.
+    let observed_one: [u64; 1] = [0u64];
+    mutable scratch_small: [bool; 1] = [false];
+    let zero_nonempty_fast: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@observed_one[..], 1u64, 0u64);
+    assert_true(zero_nonempty_fast.malformed && !zero_nonempty_fast.covered);
+    let zero_nonempty_scratch: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(
+        @observed_one[..],
+        1u64,
+        0u64,
+        @mutable scratch_small[..]
+    );
+    assert_true(zero_nonempty_scratch.malformed && !zero_nonempty_scratch.covered);
+    let zero_empty_scratch: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(
+        @observed_one[..],
+        0u64,
+        0u64,
+        @mutable scratch_small[..]
+    );
+    assert_true(!zero_empty_scratch.malformed && !zero_empty_scratch.covered);
+}
