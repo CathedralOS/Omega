@@ -88,8 +88,7 @@ machine binary_search_u64_loop(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= sorted_values.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> false,
         false -> {
@@ -122,8 +121,7 @@ machine contains_sorted_u64_fast(
     count: u64,
     target_value: u64
 ) -> bool
-    requires count <= sorted_values.length
-{
+    requires count <= sorted_values.length {
     match count == 0u64 {
         true -> false,
         false -> {
@@ -162,8 +160,7 @@ public machine validate_native_binding_producer(
     sorted_closure_packages: @[u64],
     closure_package_count: u64
 ) -> bool
-    requires closure_package_count <= sorted_closure_packages.length
-{
+    requires closure_package_count <= sorted_closure_packages.length {
     match producer_package_id != supplier_package_id {
         true -> false,
         false -> contains_sorted_u64_fast(sorted_closure_packages, closure_package_count, supplier_package_id)
@@ -211,8 +208,7 @@ machine sift_down_receipts_by_boundary(
 )
     requires heap_size <= entries.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -249,8 +245,7 @@ machine build_receipts_by_boundary_heap(
 )
     requires heap_size <= entries.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -266,8 +261,7 @@ machine extract_receipts_by_boundary_heap(
     heap_size: u64
 )
     requires heap_size <= entries.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -285,8 +279,7 @@ machine sort_receipts_by_boundary_heapsort(
     entries: @mutable [SortedReceiptEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> {},
         false -> {
@@ -303,8 +296,7 @@ machine has_duplicate_sorted_receipt_boundary_loop(
 ) -> bool
     requires entry_count <= entries.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_count <= 1u64 || entry_index >= entry_count - 1u64 {
         true -> false,
         false ->
@@ -322,8 +314,7 @@ machine sift_down_receipts_by_digest(
 )
     requires heap_size <= entries.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -363,8 +354,7 @@ machine build_receipts_by_digest_heap(
 )
     requires heap_size <= entries.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -380,8 +370,7 @@ machine extract_receipts_by_digest_heap(
     heap_size: u64
 )
     requires heap_size <= entries.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -399,8 +388,7 @@ machine sort_receipts_by_digest_heapsort(
     entries: @mutable [SortedReceiptEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> {},
         false -> {
@@ -419,8 +407,7 @@ machine binary_search_receipt_custody_loop(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> false,
         false -> {
@@ -454,8 +441,7 @@ machine contains_receipt_custody_fast(
     receipt_digest: u64,
     requirement_identity: u64
 ) -> bool
-    requires count <= sorted_entries.length
-{
+    requires count <= sorted_entries.length {
     match count == 0u64 {
         true -> false,
         false -> {
@@ -505,8 +491,7 @@ machine copy_and_check_reviewed_receipts_loop(
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_count <= receipt_scratch.length
     requires row_index <= reviewed_row_count
-    terminates by reviewed_row_count - row_index
-{
+    terminates by reviewed_row_count - row_index {
     match row_index == reviewed_row_count {
         true -> true,
         false -> {
@@ -537,8 +522,7 @@ machine verify_selected_bindings_loop(
     requires selected_binding_count <= selected_bindings.length
     requires receipt_count <= sorted_receipts.length
     requires selected_index <= selected_binding_count
-    terminates by selected_binding_count - selected_index
-{
+    terminates by selected_binding_count - selected_index {
     match selected_index == selected_binding_count {
         true -> NATIVE_CUSTODY_OK,
         false -> {
@@ -582,8 +566,7 @@ public machine verify_native_receipt_custody(
 ) -> u8
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_count <= receipt_scratch.length
-    requires selected_binding_count <= selected_bindings.length
-{
+    requires selected_binding_count <= selected_bindings.length {
     match !copy_and_check_reviewed_receipts_loop(reviewed_rows, reviewed_row_count, expected_target_id, receipt_scratch, 0u64) {
         true -> NATIVE_CUSTODY_TARGET_OR_BOUNDARY_MISMATCH,
         false -> {
@@ -639,8 +622,7 @@ machine lower_bound_installation_reach_loop(
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> low_index,
         false -> {
@@ -670,8 +652,7 @@ machine lower_bound_installation_reach_fast(
     requirement_identity: u64
 ) -> u64
     requires count <= sorted_entries.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count == 0u64 {
         true -> 0u64,
         false ->
@@ -707,8 +688,7 @@ public machine resolve_installation_reach_row(
     sorted_reach_entries: @[InstallationReachEntry],
     reach_entry_count: u64
 ) -> InstallationReachLookupResult
-    requires reach_entry_count <= sorted_reach_entries.length
-{
+    requires reach_entry_count <= sorted_reach_entries.length {
     let first_match_index: u64 = lower_bound_installation_reach_fast(sorted_reach_entries, reach_entry_count, plan_fingerprint, requirement_identity);
     let has_first_match: bool = first_match_index < reach_entry_count && reach_entry_matches_key(
         sorted_reach_entries[first_match_index],
@@ -786,8 +766,7 @@ machine validate_reviewed_boundary_coverage_loop(
     requires boundary_count <= reviewed_boundaries.length
     requires boundary_count <= accepted_boundaries.length
     requires boundary_index <= boundary_count
-    terminates by boundary_count - boundary_index
-{
+    terminates by boundary_count - boundary_index {
     match boundary_index == boundary_count {
         true -> true,
         false ->
@@ -809,8 +788,7 @@ public machine validate_reviewed_boundary_coverage(
     accepted_boundary_count: u64
 ) -> bool
     requires reviewed_boundary_count <= reviewed_boundaries.length
-    requires accepted_boundary_count <= accepted_boundaries.length
-{
+    requires accepted_boundary_count <= accepted_boundaries.length {
     match reviewed_boundary_count != accepted_boundary_count {
         true -> false,
         false -> validate_reviewed_boundary_coverage_loop(reviewed_boundaries, accepted_boundaries, reviewed_boundary_count, 0u64)
@@ -826,8 +804,7 @@ machine binary_search_installed_pair_loop(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= sorted_installed_pairs.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> false,
         false -> {
@@ -861,8 +838,7 @@ machine contains_installed_pair_fast(
     slot_id: u64,
     provider_id: u64
 ) -> bool
-    requires count <= sorted_installed_pairs.length
-{
+    requires count <= sorted_installed_pairs.length {
     match count == 0u64 {
         true -> false,
         false -> {
@@ -915,8 +891,7 @@ machine provider_covered_by_ancestors_loop(
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
     requires ancestor_index <= ancestor_count
-    terminates by ancestor_count - ancestor_index
-{
+    terminates by ancestor_count - ancestor_index {
     match ancestor_index == ancestor_count {
         true -> false,
         false -> {
@@ -970,8 +945,7 @@ machine check_authored_slot_providers_loop(
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
     requires entry_index <= authored_count
-    terminates by authored_count - entry_index
-{
+    terminates by authored_count - entry_index {
     match entry_index == authored_count {
         true -> found_slot_provider,
         false -> {
@@ -1037,8 +1011,7 @@ public machine supplied_slot_has_valid_custody(
     requires reviewed_slot_count <= sorted_reviewed_slots.length
     requires authored_count <= authored_entries.length
     requires ancestor_count <= ancestor_slots.length
-    requires installed_pair_count <= sorted_installed_pairs.length
-{
+    requires installed_pair_count <= sorted_installed_pairs.length {
     match contains_sorted_u64_fast(sorted_reviewed_slots, reviewed_slot_count, slot_id) {
         true -> true,
         false ->
@@ -1058,5 +1031,113 @@ public machine supplied_slot_has_valid_custody(
                         false
                     )
             }
+    }
+}
+
+// --- #24028 Canonical package-qualified native requirement key matching ---
+
+machine bytes_range_equal_loop(
+    left_bytes: @[u8],
+    left_offset: u64,
+    right_bytes: @[u8],
+    right_offset: u64,
+    length: u64,
+    cursor: u64
+) -> bool
+    requires left_offset <= left_bytes.length
+    requires length <= left_bytes.length - left_offset
+    requires right_offset <= right_bytes.length
+    requires length <= right_bytes.length - right_offset
+    requires cursor <= length
+    terminates by length - cursor {
+    match cursor == length {
+        true -> true,
+        false ->
+            match left_bytes[left_offset + cursor] == right_bytes[right_offset + cursor] {
+                false -> false,
+                true -> bytes_range_equal_loop(left_bytes, left_offset, right_bytes, right_offset, length, cursor + 1u64)
+            }
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> bytes_range_equal_loop(left_bytes, 0u64, right_bytes, 0u64, left_bytes.length, 0u64)
+    }
+}
+
+machine bytes_starts_with(
+    text: @[u8],
+    prefix: @[u8]
+) -> bool {
+    match prefix.length <= text.length {
+        false -> false,
+        true -> bytes_range_equal_loop(text, 0u64, prefix, 0u64, prefix.length, 0u64)
+    }
+}
+
+machine bytes_starts_with_hash_suffix(
+    text: @[u8],
+    prefix: @[u8]
+) -> bool {
+    match prefix.length < text.length {
+        false -> false,
+        true -> bytes_range_equal_loop(text, 0u64, prefix, 0u64, prefix.length, 0u64) && text[prefix.length] == 35u8
+    }
+}
+
+machine bytes_ends_with_colon_colon_suffix(
+    text: @[u8],
+    suffix: @[u8]
+) -> bool {
+    match text.length >= 2u64 {
+        false -> false,
+        true -> {
+            let prefix_limit: u64 = text.length - 2u64;
+            match suffix.length <= prefix_limit {
+                false -> false,
+                true -> {
+                    let colon_offset: u64 = prefix_limit - suffix.length;
+                    let second_colon: u64 = colon_offset + 1u64;
+                    let suffix_offset: u64 = colon_offset + 2u64;
+                    match colon_offset < text.length && second_colon < text.length && suffix_offset <= text.length && suffix.length <= text.length - suffix_offset {
+                        false -> false,
+                        true ->
+                            text[colon_offset] == 58u8 && text[second_colon] == 58u8 && bytes_range_equal_loop(
+                                text,
+                                suffix_offset,
+                                suffix,
+                                0u64,
+                                suffix.length,
+                                0u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#24028` `native_bindings.rs::build_native_service_method_and_calling`:
+// recognizes short names, `<short>#...`, exact paths, and package-qualified
+// `package:<hash>::<file>::<Trait>::<method>` requirement identities while
+// preserving pre-existing structured `named-callable(...)` keys.
+public machine native_requirement_identity_matches_canonical(
+    abi_identity: @[u8],
+    short_requirement: @[u8],
+    exact_path: @[u8]
+) -> bool {
+    let is_named_callable: bool = bytes_starts_with(abi_identity, "named-callable(");
+    match is_named_callable {
+        true -> false,
+        false ->
+            bytes_equal(abi_identity, short_requirement) || bytes_starts_with_hash_suffix(abi_identity, short_requirement) || bytes_equal(
+                abi_identity,
+                exact_path
+            ) || bytes_ends_with_colon_colon_suffix(abi_identity, exact_path) || bytes_ends_with_colon_colon_suffix(abi_identity, short_requirement)
     }
 }
