@@ -11,7 +11,7 @@ use crate::source_acquisition::limits::{LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE
 use super::AuthenticatedGitTreeGraph;
 use super::authentication::{authenticate_git_tree, authenticate_git_tree_graph_iter};
 use super::batch::read_git_blobs_batch;
-use super::tree::{git_path_from_bytes, validate_git_path};
+use super::tree::{git_path_from_bytes, validate_git_path, validate_git_symlink_target};
 use super::{GitTreeEntry, GitTreeEntryKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -565,6 +565,9 @@ fn hydrate_projected_entry(
         ));
     };
     *opened_index += 1;
+    if let GitTreeEntryKind::Symlink { target_bytes } = &opened_entry.kind {
+        validate_git_symlink_target(&row.projected.relative_bytes, target_bytes.as_slice())?;
+    }
     row.projected.kind = opened_entry.kind.clone();
     Ok(row.projected)
 }

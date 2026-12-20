@@ -387,6 +387,59 @@ fn selective_git_member_opens_only_authenticated_declarations_and_member_payload
     remove_fixture(&repo, &cache);
 }
 
+#[cfg(unix)]
+#[test]
+fn selective_git_projection_rejects_member_symlink_escaping_projected_root() {
+    use std::os::unix::fs::symlink;
+
+    let (repo, _) = create_git_source("selective-member-symlink-escape");
+    std::fs::create_dir_all(repo.join("packages/member/sub")).expect("create member directories");
+    std::fs::write(repo.join("secret.omg"), b"outside member\n").expect("write root secret");
+    std::fs::write(
+        repo.join("packages/member/build.omg"),
+        b"member declaration\n",
+    )
+    .expect("write member declaration");
+    symlink("../build.omg", repo.join("packages/member/sub/local-ok"))
+        .expect("create in-bounds member symlink");
+    // Valid from the repository root (`packages/member` has depth 2), but escapes
+    // once projected to member-relative path `escape` (depth 0).
+    symlink("../../secret.omg", repo.join("packages/member/escape"))
+        .expect("create member-escaping symlink");
+    run_test_git(&repo, ["add", "."]);
+    run_test_git(&repo, ["commit", "--quiet", "-m", "add member symlinks"]);
+
+    let cache = temp_root("selective-member-symlink-escape-cache");
+    let request = local_git_request(&repo, "HEAD");
+    let resolved =
+        resolve_git_source_from_hardened_base(&request, &cache, LocalSourceLimits::default())
+            .expect("prime authenticated repository cache");
+    let tree = resolved.tree().to_owned();
+    let repository = open_verified_git_repository(&cache, &request);
+    let executor =
+        test_system_git_executor(GitExecutionTransport::Https).expect("system Git executor");
+
+    let error = inspect_git_tree_projection(
+        &executor,
+        &repository,
+        &tree,
+        &GitTreeProjectionRequest::new(
+            [b"packages/member/build.omg".to_vec()],
+            b"packages/member".to_vec(),
+        ),
+        LocalSourceLimits::default(),
+    )
+    .expect_err("projected member symlink escaping the member root must be rejected");
+    assert!(matches!(
+        error,
+        SourceResolveError::GitTreeInvalid { ref path, ref message }
+            if path == b"escape" && message.contains("escapes the snapshot")
+    ));
+
+    drop(repository);
+    remove_fixture(&repo, &cache);
+}
+
 #[test]
 fn selective_git_projection_rejects_duplicate_missing_and_wrong_type_paths() {
     let (repo, _) = create_git_source("selective-member-path-errors");
