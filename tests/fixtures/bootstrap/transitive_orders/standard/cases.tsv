@@ -1832,3 +1832,7 @@ pr227_nested_borrow_field_slice_clobbered_bad	refuse	2	0	fv(@mutable parser.list
 pr227_nested_borrow_field_slice_wrong_slice_bad	refuse	2	0	fv(@mutable parser.lists, b)
 pr227_open_suffix_wrong_cap_bad	refuse	2	0	eq_len(@src[BAD_CAP - n..], @mutable dst[0..n]);
 pr227_open_suffix_wrong_len_bad	refuse	2	0	eq_len(@src[CAP - n..], @mutable dst[0..n + 1u64]);
+pr228_nested_finish_values_ok	exit	42
+pr228_nested_finish_values_missing_cap_bad	refuse	2	0	finish_values(@mutable parser.lists, @parser.pending[..], 0, handles)
+pr228_nested_finish_values_missing_slice_bad	refuse	2	0	finish_values(@mutable parser.lists, @parser.pending[..], 0, @mutable table.handles[..])
+pr228_nested_finish_values_clobbered_bad	refuse	2	0	finish_values(@mutable parser.lists, @parser.pending[..], 0, @mutable table.handles[..])
