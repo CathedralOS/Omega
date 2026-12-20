@@ -672,7 +672,9 @@ machine authored_record(
 // Authored records have no cases. Until each mapping is consumed, its
 // case stamp holds the width or a marker in the low byte. Whole integers
 // also retain the carrier tag so equal widths cannot hide a sign change.
+// The upper bits retain the representation width for fragmented storage.
 // A structural link still needs its selected child layout.
+const BYTE_FOOTPRINT_MASK: u64 = 65535;
 const WIDTH_MASK: u64 = 255;
 const ERASED_FIELD: u64 = 0;
 const UNKNOWN_WIDTH: u64 = 17;
@@ -689,7 +691,7 @@ machine field_footprint(
                 |fields|::FieldType::Atomic { value } -> scalar_footprint(value),
                 |fields|::FieldType::BoundedInteger { bounds } -> scalar_footprint(bounds.integer_type),
                 |fields|::FieldType::AtomicBoundedInteger { bounds } -> scalar_footprint(bounds.integer_type),
-                |fields|::FieldType::IeeeFloat { format } -> float_width(format),
+                |fields|::FieldType::IeeeFloat { format } -> float_footprint(format),
                 |fields|::FieldType::Structural { type_id } -> STRUCTURAL_FIELD,
                 _ -> UNKNOWN_WIDTH
             }
@@ -699,50 +701,128 @@ machine field_footprint(
 machine scalar_footprint(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
-    let width: u64 = scalar_width(scalar);
-    match scalar.tag == |places|::SCALAR_INTEGER {
-        true -> ((scalar.sub_tag as u64) << 8u64) | width,
-        false -> width
-    }
-}
-
-// Match reference_storage_byte_width on portable wire tags. Addresses,
-// open widths and non-byte-sized integers have no fixed byte extent.
-machine scalar_width(
-    scalar: |places|::ScalarTypeWire
-) -> u64 {
-    let bits: u16 = scalar.width_bits;
     transition {
-        scalar.tag == |places|::SCALAR_BOOLEAN -> 1,
+        // Boolean truth uses one selected bit in a fragment, one byte in a slot.
+        scalar.tag == |places|::SCALAR_BOOLEAN -> (1u64 << 16u64) | 1u64,
         scalar.tag == |places|::SCALAR_CALLABLE -> 8,
-        scalar.tag == |places|::SCALAR_IEEE_FLOAT -> float_width(scalar.sub_tag),
-        scalar.tag != |places|::SCALAR_INTEGER || scalar.sub_tag > 2 -> UNKNOWN_WIDTH,
-        bits == 0 || bits > 128 || bits % 8 != 0 -> UNKNOWN_WIDTH,
-        _ -> ((bits / 8) as u64)
+        scalar.tag == |places|::SCALAR_IEEE_FLOAT -> float_footprint(scalar.sub_tag),
+        scalar.tag == |places|::SCALAR_INTEGER -> {
+            let bits: u16 = scalar.width_bits;
+            // Only byte-sized whole integers through 128 bits have a
+            // target-independent byte extent. Retain all closed bit widths.
+            let width: u64 = match scalar.sub_tag <= 2 && bits != 0 && bits <= 128 && bits % 8 == 0 {
+                true -> ((bits / 8) as u64),
+                false -> UNKNOWN_WIDTH
+            };
+            ((bits as u64) << 16u64) | ((scalar.sub_tag as u64) << 8u64) | width
+        },
+        _ -> UNKNOWN_WIDTH
     }
 }
 
-machine float_width(
+machine float_footprint(
     format: u8
 ) -> u64 {
     match format == |places|::FLOAT_BINARY32 {
-        true -> 4,
-        false -> 8
+        true -> (32u64 << 16u64) | 4u64,
+        false -> (64u64 << 16u64) | 8u64
+    }
+}
+
+// decode_authored_field_storage already bounded the five words of each
+// fragment. Validate inline scalars here, where the field and record size
+// are both known. Structural links need the selected child declaration.
+machine valid_fragments(
+    bytes: @[u8],
+    storage: @|types|::FieldStorageDecoded,
+    source_width: u64,
+    size: u64
+) -> bool {
+    transition {
+        source_width == 0 || source_width > 4096 || storage.fragment_count > source_width -> false,
+        storage.fragment_count * 40 > storage.offset || storage.offset > bytes.length -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: storage.offset - storage.fragment_count * 40 };
+            // One bit per possible source bit, independent of recipe order.
+            mutable seen: [u64; 64];
+            scan(@mutable reader, bytes, @mutable seen[..], source_width, size, storage.fragment_count, source_width)
+        }
+    }
+
+    machine scan(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        seen: @mutable [u64],
+        source_width: u64,
+        size: u64,
+        remaining: u64,
+        uncovered: u64
+    ) -> bool
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> uncovered == 0,
+            false -> {
+                let offset: u64 = |wire|::read_u64(reader, bytes).value;
+                let container: u64 = |wire|::read_u64(reader, bytes).value;
+                let destination: u64 = |wire|::read_u64(reader, bytes).value;
+                let source: u64 = |wire|::read_u64(reader, bytes).value;
+                let width: u64 = |wire|::read_u64(reader, bytes).value;
+                transition {
+                    container == 0 || container % 8 != 0 || width == 0 || width > uncovered -> false,
+                    offset > size || container / 8 > size - offset -> false,
+                    destination > container || width > container - destination -> false,
+                    source > source_width || width > source_width - source -> false,
+                    !mark(seen, source, width) -> false,
+                    _ -> scan(reader, bytes, seen, source_width, size, remaining - 1, uncovered - width)
+                }
+            }
+        }
+    }
+
+    machine mark(
+        seen: @mutable [u64],
+        start: u64,
+        width: u64
+    ) -> bool
+        terminates by width {
+        let word: u64 = start / 64;
+        let shift: u64 = start % 64;
+        let count: u64 = match width < 64 - shift {
+            true -> width,
+            false -> 64 - shift
+        };
+        transition {
+            width == 0 -> true,
+            start >= 4096 || word >= seen.length || count == 0 || count > width || count > 64 -> false,
+            _ -> {
+                let mask: u64 = (18446744073709551615u64 >>(64 - count)) <<% shift;
+                transition (seen[word] & mask) != 0 {
+                    true -> false,
+                    false -> {
+                        seen[word] = seen[word] | mask;
+                        mark(seen, start + count, width - count)
+                    }
+                }
+            }
+        }
     }
 }
 
 machine valid_extent(
+    bytes: @[u8],
     storage: @|types|::FieldStorageDecoded,
-    footprint: u64,
+    descriptor: u64,
     size: u64
 ) -> bool {
+    let footprint: u64 = descriptor & BYTE_FOOTPRINT_MASK;
     let width: u64 = footprint & WIDTH_MASK;
     transition {
-        storage.tag == |types|::FIELD_STORAGE_NONE || storage.tag == |types|::FIELD_STORAGE_FRAGMENTED -> true,
+        storage.tag == |types|::FIELD_STORAGE_NONE -> true,
+        storage.tag == |types|::FIELD_STORAGE_FRAGMENTED -> footprint == STRUCTURAL_FIELD || valid_fragments(bytes, storage, descriptor >> 16u64, size),
         storage.tag == |types|::FIELD_STORAGE_REPEATED -> (footprint == STRUCTURAL_FIELD),
         storage.byte_offset > size -> false,
         storage.tag == |types|::FIELD_STORAGE_SCALAR_STORED -> {
-            let stored: u64 = scalar_footprint(storage.stored_scalar);
+            let stored: u64 = scalar_footprint(storage.stored_scalar) & BYTE_FOOTPRINT_MASK;
             let stored_width: u64 = stored & WIDTH_MASK;
             stored_width != UNKNOWN_WIDTH && stored_width <= size - storage.byte_offset && (footprint <= WIDTH_MASK || footprint == stored)
         },
@@ -766,7 +846,7 @@ machine storage_list(
             let storage: |types|::FieldStorageDecoded = |types|::decode_authored_field_storage(bytes, reader.offset);
             transition {
                 storage.status != |codec|::CODEC_OK -> storage.status,
-                !valid_mapping(row, @storage, names[remaining - 1].end) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                !valid_mapping(bytes, row, @storage, names[remaining - 1].end) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     // A later case list offset may equal an integer footprint.
                     names[remaining - 1].end = 0;
@@ -778,6 +858,7 @@ machine storage_list(
     }
 
     machine valid_mapping(
+        bytes: @[u8],
         row: @StructuralRow,
         storage: @|types|::FieldStorageDecoded,
         footprint: u64
@@ -794,7 +875,7 @@ machine storage_list(
                 field.byte_offset = storage.byte_offset;
                 field.has_element_stride = storage.tag == |types|::FIELD_STORAGE_REPEATED;
                 field.element_stride = storage.element_stride;
-                |foundation|::authored_field_status(@field, row.byte_size) == |foundation|::ERR_OK && valid_extent(storage, footprint, row.byte_size)
+                |foundation|::authored_field_status(@field, row.byte_size) == |foundation|::ERR_OK && valid_extent(bytes, storage, footprint, row.byte_size)
             }
         }
     }

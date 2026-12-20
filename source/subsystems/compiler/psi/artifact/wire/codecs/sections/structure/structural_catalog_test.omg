@@ -844,6 +844,113 @@ public machine test_authored_scalar_extents()
     check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
+public machine test_authored_fragmented_boolean()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 153];
+    single_header(@mutable bytes[..], 10);
+    bytes[28] = 2;
+    bytes[36] = 1;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[56] = 3;
+    bytes[64] = 1;
+    bytes[66] = 1;
+    bytes[67] = 1; // Boolean
+    bytes[68] = 6; // fragmented
+    bytes[69] = 1;
+    bytes[73] = 1; // last byte of the record
+    bytes[81] = 8;
+    bytes[89] = 7;
+    bytes[105] = 1;
+    check_status(@bytes[..113], |codec|::CODEC_OK);
+    bytes[89] = 8;
+    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[89] = 0;
+    bytes[105] = 8; // a byte fits the container but exceeds the selected bit
+    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[105] = 1;
+    bytes[97] = 1;
+    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[97] = 0;
+    bytes[81] = 16; // container crosses the end of the record
+    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[81] = 7;
+    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[81] = 8;
+    mutable writer: |wire|::WireWriter;
+    writer.offset = 73;
+    require_true(|wire|::write_u64(@mutable writer, @mutable bytes[..], 18446744073709551615u64) == |codec|::CODEC_OK);
+    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    writer.offset = 73;
+    require_true(|wire|::write_u64(@mutable writer, @mutable bytes[..], 1) == |codec|::CODEC_OK);
+    check_status(@bytes[..113], |codec|::CODEC_OK);
+    bytes[69] = 2;
+    bytes[121] = 8;
+    bytes[145] = 1;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+public machine test_authored_fragmented_scalar_tiling()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 156];
+    single_header(@mutable bytes[..], 10);
+    bytes[28] = 2;
+    bytes[36] = 1;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[56] = 3;
+    bytes[64] = 1;
+    bytes[66] = 1;
+    bytes[67] = 2;
+    bytes[68] = 2;
+    bytes[69] = 9; // u9, in reverse source order
+    bytes[71] = 6;
+    bytes[72] = 2;
+    bytes[84] = 8;
+    bytes[100] = 8;
+    bytes[108] = 1;
+    bytes[116] = 1;
+    bytes[124] = 8;
+    bytes[148] = 8;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[100] = 7; // same total width, duplicated bit seven
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[100] = 8;
+    bytes[148] = 7; // missing bit seven
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[148] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // The high fragment starts in one scratch word and ends in the next.
+    bytes[28] = 9;
+    bytes[69] = 65;
+    bytes[84] = 64;
+    bytes[100] = 1;
+    bytes[108] = 64;
+    bytes[116] = 8;
+    bytes[148] = 1;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[100] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // One transfer spans all 64 source words at the closed width limit.
+    bytes[28] = 0;
+    bytes[29] = 2; // 512 bytes
+    bytes[69] = 0;
+    bytes[70] = 16; // u4096
+    bytes[72] = 1;
+    bytes[84] = 0;
+    bytes[85] = 16;
+    bytes[100] = 0;
+    bytes[108] = 0;
+    bytes[109] = 16;
+    check_status(@bytes[..116], |codec|::CODEC_OK);
+    bytes[92] = 1;
+    check_status(@bytes[..116], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
 public machine test_authored_storage_follows_relevance_in_field_order()
     satisfies StructuralCatalogTests::run
     crashes? Trap {
