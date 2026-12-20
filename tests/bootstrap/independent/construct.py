@@ -1236,7 +1236,8 @@ CLI_DEPENDENCIES = {
     'compiler_compile_time_fixed_layouts_recasts': (),
     'compiler_compile_time_fixed_layouts_tagged': ('psi_layouts_geometry',),
     'compiler_compile_time_fixed_layouts_validation': (
-        'compiler_foundation', 'compiler_compile_time_fixed_layouts_schema', 'psi_layouts_geometry',
+        'compiler_foundation', 'compiler_compile_time_fixed_layouts_schema',
+        'compiler_compile_time_fixed_layouts_reflection', 'psi_layouts_geometry',
     ),
     'checked_program': (),
     'lowered_program_names': (
