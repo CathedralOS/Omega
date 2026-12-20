@@ -1,0 +1,10 @@
+machine need_u64(limit: u64) -> u64
+    requires limit != 3000000000u64 {
+    limit
+}
+
+public machine main(limit: u64) -> u8
+    requires limit != 3000000001u64 {
+    let value: u64 = need_u64(limit);
+    transition value == 0u64 { true -> 1u8, _ -> 42u8 }
+}

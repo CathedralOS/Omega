@@ -1,0 +1,8 @@
+machine need_u8(cursor: u8) -> u8
+    requires cursor != 3u8 {
+    cursor
+}
+
+public machine main() -> u8 {
+    need_u8(3u8)
+}

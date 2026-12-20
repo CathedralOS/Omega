@@ -2091,6 +2091,67 @@ machine OmegaScalarCompiler::signed_not_equal_literal(
     }
 }
 
+machine OmegaScalarCompiler::unsigned_not_equal_literal(
+    @mutable self, state_index: i32, before: i32, expression: i32, low: i32, high: i32, guard: i32, truth: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Literal -> (high != 0) || (self.value_payloads[origin] != low)
+        OmegaCheckedValueKind::WideLiteral -> (self.value_payloads[origin] != low) || (self.wide_literal_highs[origin] != high)
+        OmegaCheckedValueKind::Place -> place_or_direct(origin)
+        _ -> place_or_direct(expression)
+    }
+    machine place_or_direct(expr: i32) {
+        transition expr >= 0 {
+            true -> place_or_direct_kind(expr)
+            _ -> 0
+        }
+    }
+    machine place_or_direct_kind(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> place_or_direct_bounds(expr)
+            _ -> fallback_direct(expr)
+        }
+    }
+    machine place_or_direct_bounds(expr: i32) {
+        transition (self.place_roots[expr] >= 0) && (self.place_offsets[expr] >= 0) &&
+            (omega_unsigned_width(self.place_types[expr]) > 0) {
+            true -> check_place_ne(expr, self.place_roots[expr], self.place_offsets[expr],
+                self.place_fields[expr], self.place_types[expr])
+            _ -> fallback_direct(expr)
+        }
+    }
+    machine fallback_direct(expr: i32) {
+        transition expr != expression {
+            true -> place_or_direct(expression)
+            _ -> 0
+        }
+    }
+    machine check_place_ne(expr: i32, root: i32, offset: i32, field: i32, kind: i32) {
+        let word_goal: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqualWord(root, offset, low, high);
+        transition ((guard >= 0) && (self.guard_implies(word_goal, guard, truth) == 1)) ||
+            (self.active_scope_goal(expression, word_goal, 0) == 1) ||
+            (self.statement_arm_goal(state_index, before, root, offset, field, kind, word_goal) == 1) ||
+            (self.entry_unsigned_not_equal(state_index, before, root, offset, field, low, high) == 1) {
+            true -> 1
+            _ -> check_narrow_ne(expr, root, offset, field, kind)
+        }
+    }
+    machine check_narrow_ne(expr: i32, root: i32, offset: i32, field: i32, kind: i32) {
+        transition (high == 0) && (low >= 0) {
+            true -> check_narrow_goal(expr, root, offset, field, kind, OmegaGuardGoal::PlaceNotEqual(root, offset, low))
+            _ -> fallback_direct(expr)
+        }
+    }
+    machine check_narrow_goal(expr: i32, root: i32, offset: i32, field: i32, kind: i32, narrow_goal: OmegaGuardGoal) {
+        transition ((guard >= 0) && (self.guard_implies(narrow_goal, guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, root, offset, field, kind, narrow_goal) == 1) {
+            true -> 1
+            _ -> fallback_direct(expr)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::signed_i64_binary_guard(
     @mutable self, state_index: i32, before: i32, op: i32, left: i32, right: i32, guard: i32, truth: i32
 ) -> i32 {
