@@ -912,8 +912,7 @@ public machine test_logical_results_choose_width_without_converting_operands()
 
 public machine test_machine_widths_require_static_parameters()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let ordinary: @[u8] = "machine size<N: u64>() -> u64 requires N > 0 { N }";
     check(|envelope|::parse_resolve_and_type_text(ordinary, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
