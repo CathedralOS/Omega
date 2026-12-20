@@ -1487,7 +1487,7 @@
   <defs>
     <style>
       #el-cuts { fill-opacity: .33 }
-      #el-cuts .el-blue { fill-opacity: .50 }
+      #el-cuts .el-blue { fill-opacity: .60 }
       #el-cuts .el-pale { fill-opacity: .75 }
       #el-cuts .el-lit { fill-opacity: .60 }
     </style>
