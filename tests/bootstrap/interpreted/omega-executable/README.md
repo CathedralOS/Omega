@@ -25,7 +25,12 @@ can register a Product dependency by canonical relative path within one
 workspace. Each edge requires the supplier's default alias, matching
 lineage and member paths, and exactly one registration. Local Builds with
 Build-purpose edges, service grants or provider selections still return
-Incomplete. The smoke program
+Incomplete.
+
+A dependency's fixture-free test registrations must resolve to supported
+local requirements with no parameters or result. Ordinary publication does
+not run tests. Test providers, private filesystem inputs, adapters and
+application groups remain outside this profile. The smoke program
 returns [42](../../conformance/omega/expected.txt).
 
 The test [execution driver](execution_driver.delta) frames the Epsilon source

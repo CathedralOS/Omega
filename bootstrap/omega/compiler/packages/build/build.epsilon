@@ -763,7 +763,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     machine snapshot(package: i32) {
         transition (package == self.parser.sources.units[config].package) &&
             (self.parser.sources.valid_snapshot_build(source, config) == 1) {
-            true -> products(package)
+            true -> products(self.parser.sources.request_root)
             _ -> 0
         }
     }
