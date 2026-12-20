@@ -110,8 +110,12 @@ pub(crate) fn access_result_contract_with<'module>(
                 .ok_or("borrowed placement lost its exact storage parameter")?;
             if !matches!(access, terminal_psi::reading_borrow_pair_pattern!())
                 || *access != storage.access
-                || !module.access.access_view_plans.iter().any(|view| {
-                    view.carrier == *referent && crate::access_view_matches_lifecycle(view, plan)
+                || !type_index.find(*referent).is_some_and(|carrier| {
+                    crate::borrowed_view_matches_lifecycle(
+                        carrier,
+                        &module.access.access_view_plans,
+                        plan,
+                    )
                 })
             {
                 return Err("borrowed placement Ready changed its exact placed interpretation");

@@ -2735,23 +2735,21 @@ fn compile_product_for_extent_target(
                         let scope = &mut elaboration.module.scalars.scalar_applications.proof_scope;
                         if let Some(id) = scope.callable_declaration(
                             terminal_psi::TargetMachineCallable::Boundary(boundary_id),
-                        ) {
-                            if let Some(handle) = scope
-                                .declaration(id)
-                                .and_then(|row| scope.declarations.handle_of(row))
-                                && let terminal_psi::ProofScopeDeclaration::Callable(retained) =
-                                    scope.declarations.get_mut(handle)
-                                && *retained == decl.source
-                            {
-                                retained.callable = new_id;
-                                scope.callable_headers.for_each_mut(|_, header| {
-                                    if header.declaration == id
-                                        && header.callable == Ok(decl.source.callable)
-                                    {
-                                        header.callable = Ok(new_id);
-                                    }
-                                });
-                            }
+                        ) && let Some(handle) = scope
+                            .declaration(id)
+                            .and_then(|row| scope.declarations.handle_of(row))
+                            && let terminal_psi::ProofScopeDeclaration::Callable(retained) =
+                                scope.declarations.get_mut(handle)
+                            && *retained == decl.source
+                        {
+                            retained.callable = new_id;
+                            scope.callable_headers.for_each_mut(|_, header| {
+                                if header.declaration == id
+                                    && header.callable == Ok(decl.source.callable)
+                                {
+                                    header.callable = Ok(new_id);
+                                }
+                            });
                         }
                         decl.source.callable = new_id;
                     }

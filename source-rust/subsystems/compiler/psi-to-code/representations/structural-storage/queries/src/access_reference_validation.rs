@@ -89,11 +89,11 @@ pub fn borrowed_view_formation(
     }
     let (path, carrier) =
         terminal_semantics::access_view_reference_slot(types, result.structural_type)?;
-    let placed = types
-        .access_views()
-        .iter()
-        .find(|placed| placed.carrier == carrier)?;
-    if !terminal_semantics::access_view_matches_lifecycle(placed, plan) {
+    if !terminal_semantics::borrowed_view_matches_lifecycle(
+        find_structural_type(types, carrier)?,
+        types.access_views(),
+        plan,
+    ) {
         return None;
     }
     Some((
