@@ -72,13 +72,7 @@ pub(super) fn validate(
             .offset
             .checked_sub(opcode)
             .ok_or_else(|| invalid("invalid Linux body call"))?;
-        let mapped = matches!(
-            binding.context().backing,
-            physical_recipes::hosted_program::HostedStackBacking::Linux {
-                stack: machine_code::hosted_entry::LinuxStack::Mapped { .. },
-                ..
-            }
-        );
+        let mapped = artifact.entry_stack_mapping_bytes() != 0;
         if (prefix != 0) != mapped
             || call.destination != machine_code::hosted_entry::EntrySymbol::Body
         {

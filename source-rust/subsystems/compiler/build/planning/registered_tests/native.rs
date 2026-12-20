@@ -23,6 +23,7 @@ pub(super) enum StagedNativeTest {
     Native {
         directory: platform_custody::temporary_directory::TemporaryDirectory, // Owns the published binary and `fixture/` subdir until execution finishes.
         executable: std::path::PathBuf,
+        limits: NativeEntryLimits,
         can_exit: bool, // True if the checked Psi module can invoke explicit process exit (makes exit 0 ambiguous).
     },
     Wasm {
@@ -33,44 +34,33 @@ pub(super) enum StagedNativeTest {
 
 pub(super) type PreparedNativeTest = Result<StagedNativeTest, EngineError>;
 
-pub(super) fn stage(report: CompletedProduct) -> PreparedNativeTest {
-    if report.retained_wasm_artifact().is_some() {
-        return Ok(StagedNativeTest::Wasm {
-            report,
-            entry: None,
-        });
-    }
-    let program = report.retained_native_program().ok_or_else(|| {
-        EngineError::Failed("the scheduled native test lost its retained Psi program".into())
-    })?;
-    let can_exit = program
-        .psi_artifact()
-        .semantic_module()
-        .can_end_the_process();
-    stage_with_can_exit(report, can_exit)
-}
-
-pub(super) fn stage_cohort_entry(
+pub(super) fn stage(
     report: CompletedProduct,
-    entry: semantic_vocabulary::MachineId,
+    entry: Option<semantic_vocabulary::MachineId>,
 ) -> PreparedNativeTest {
     if report.retained_wasm_artifact().is_some() {
-        return Ok(StagedNativeTest::Wasm {
-            report,
-            entry: Some(entry),
-        });
+        return Ok(StagedNativeTest::Wasm { report, entry });
     }
     let program = report.retained_native_program().ok_or_else(|| {
         EngineError::Failed("the scheduled native test lost its retained Psi program".into())
     })?;
-    let can_exit = program
-        .psi_artifact()
-        .semantic_module()
-        .can_end_the_process_from(entry);
-    stage_with_can_exit(report, can_exit)
-}
-
-fn stage_with_can_exit(report: CompletedProduct, can_exit: bool) -> PreparedNativeTest {
+    let module = program.psi_artifact().semantic_module();
+    let can_exit = match entry {
+        Some(entry) => module.can_end_the_process_from(entry),
+        None => module.can_end_the_process(),
+    };
+    let mapping_bytes = report
+        .retained_native_artifact()
+        .map(|artifact| artifact.object())
+        .or_else(|| {
+            report
+                .retained_dynamic_elf_artifact()
+                .map(|artifact| artifact.object())
+        })
+        .map_or(0, |object| object.entry_stack_mapping_bytes());
+    let limits = NativeEntryLimits::for_native_entry(mapping_bytes).ok_or_else(|| {
+        EngineError::Failed("native test stack exceeds the address-space limit".into())
+    })?;
     let directory =
         platform_custody::temporary_directory::TemporaryDirectory::create("test", false).map_err(
             |error| EngineError::Unavailable(format!("cannot create a test directory: {error}")),
@@ -90,6 +80,7 @@ fn stage_with_can_exit(report: CompletedProduct, can_exit: bool) -> PreparedNati
     Ok(StagedNativeTest::Native {
         directory,
         executable,
+        limits,
         can_exit,
     })
 }
@@ -105,15 +96,16 @@ pub(super) fn execute(
             "the scheduled native test lost its retained Psi program".into(),
         ))
     })?;
-    let (directory, executable, can_exit) = match staged {
+    let (directory, executable, limits, can_exit) = match staged {
         StagedNativeTest::Wasm { report, entry } => {
             return super::wasm::execute(report, entry, inputs, expected, target);
         }
         StagedNativeTest::Native {
             directory,
             executable,
+            limits,
             can_exit,
-        } => (directory, executable, can_exit),
+        } => (directory, executable, limits, can_exit),
     };
     let working = directory.path().join("fixture");
     std::fs::create_dir(&working).map_err(|error| {
@@ -126,7 +118,7 @@ pub(super) fn execute(
     command.env_clear().current_dir(&working);
     let NativeCapture { output, files } = capture(
         command,
-        NativeEntryLimits::INSTALLED,
+        limits,
         inputs.private_filesystem.then(|| {
             (
                 working.as_path(),

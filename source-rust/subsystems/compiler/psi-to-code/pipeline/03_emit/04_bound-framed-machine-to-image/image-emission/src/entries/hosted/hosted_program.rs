@@ -11,6 +11,26 @@ pub type EncodedHostedProgramEntry = published_object::HostedProgramObject<
         program_entry_contracts::hosted_receiver::AdmittedHostedReceiver,
     >,
 >;
+
+impl crate::ObjectArtifact {
+    /// Additional virtual address space reserved at process entry, including
+    /// the guard. Read the selected backing so launchers never recompute WCSU.
+    pub fn entry_stack_mapping_bytes(&self) -> u64 {
+        use physical_recipes::hosted_program::HostedStackBacking;
+        match self
+            .hosted_entry
+            .as_ref()
+            .map(|entry| &entry.context().backing)
+        {
+            Some(HostedStackBacking::Linux {
+                stack: machine_code::hosted_entry::LinuxStack::Mapped { mapping_bytes },
+                ..
+            }) => *mapping_bytes,
+            _ => 0,
+        }
+    }
+}
+
 pub fn bind_hosted_program_entry(
     artifact: &mut crate::ObjectArtifact,
     encoded: EncodedHostedProgramEntry,
