@@ -697,6 +697,26 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             }
         };
 
+    // Checking a package without executable roots still proves storage
+    // recasts. Demand both representations and let the same type walk find
+    // nested layouts. Merely declaring a layout or querying a size in an
+    // unreached constant does not require target geometry.
+    if entry_specialization.is_none() && root_symbols.is_empty() {
+        for (handle, expression) in typed.ast.expressions.iter_expressions() {
+            if let ExpressionNode::Cast(cast) = expression
+                && cast.form.recast_access().is_some()
+            {
+                for endpoint in [cast.value, handle] {
+                    if let Some(slot) = typed.dense_index.expression_slot(endpoint)
+                        && let Some(ty) = typed.typed.expression_type(slot)
+                    {
+                        enqueue_type(ty, &mut visited_types, &mut type_worklist);
+                    }
+                }
+            }
+        }
+    }
+
     if let Some(entry_spec) = entry_specialization {
         enqueue_spec(entry_spec, &mut visited_specs, &mut spec_worklist);
         if let Some(entry_row) = prepared.specialization(entry_spec) {

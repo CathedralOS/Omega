@@ -562,24 +562,12 @@ fn prepare_product_from_side_tables_runs_end_to_end_without_typed_trees() {
     assert_eq!(prepared.roster.layout_scopes.len(), 1);
     assert_eq!(prepared.roster.provider_choices.selections.len(), 1);
 
-    let slot_sym = prepared.providers[0].subject.symbol;
-    let provider_sym = prepared.providers[0].provider.symbol;
-    let work = settle_provider_work_from_side_tables(
-        &[slot_sym],
-        &[],
-        &prepared.providers,
-        &[],
-        &[],
-        "linux_x86_64",
+    let scope = &prepared.roster.layout_scopes[0];
+    assert_eq!(scope.target, "linux_x86_64");
+    assert_eq!(scope.providers, prepared.providers);
+    assert!(
+        scope
+            .entry_declarations
+            .contains(&prepared.root_bindings[0].implementation_symbol)
     );
-    assert!(matches!(work, SideTableProviderWork::JudgeProviders(ref s) if s.len() == 1));
-    let settled = settle_provider_work_from_side_tables(
-        &[slot_sym],
-        &[provider_sym],
-        &prepared.providers,
-        &[],
-        &[],
-        "linux_x86_64",
-    );
-    assert_eq!(settled, SideTableProviderWork::Complete);
 }

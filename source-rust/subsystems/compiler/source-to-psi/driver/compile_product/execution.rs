@@ -6,9 +6,7 @@ use super::dependency_reach::{ceiling_applications, resolve_deferred_services};
 use super::layout_demand::collect_demanded_layout_storage_types_for_scope;
 use super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
 use super::package_review::in_contract;
-use super::provider_binding::{
-    resolve_provider_application_type_args, settle_compiled_product_provider_work,
-};
+use super::provider_binding::resolve_provider_application_type_args;
 use super::publication::{
     authored_root_grant_from_side_table, publish_side_table_behavior_exclusion,
 };
@@ -16,8 +14,8 @@ use super::resolution::resolve_product;
 use super::root_selection::{is_subject_root_file, unselected_test_only_helper_symbols};
 use super::{
     Arc, Diagnostic, DriverRefusalKind, LoweredExport, PackageDeclarations,
-    SideTableChosenDefaultLayout, SideTableCompiledProduct, collect_user_providers, declarations,
-    judge_product_roster, materialize_exported_data_objects_from_side_tables, member_identities,
+    SideTableCompiledProduct, collect_user_providers, declarations, judge_product_roster,
+    materialize_exported_data_objects_from_side_tables, member_identities,
     native_binding_declarations, prepare_product_from_side_tables,
     select_program_entry_contract_from_side_tables, stages,
 };
@@ -1290,20 +1288,7 @@ pub(super) fn compile_product_for_extent_target(
             } else {
                 None
             };
-            if scope_roots.is_empty() && scope_entry_spec.is_none() {
-                if scope.checks_subject
-                    && let Some(target_facts) = &scope.facts
-                {
-                    crate::compile_time_invocations::settle_demanded_layout_storage_plans_from_side_tables(
-                        &typed.ast,
-                        &typed.dense_index,
-                        &typed.resolved,
-                        &typed.typed,
-                        &mut prepared_side_table,
-                        std::slice::from_ref(target_facts),
-                        None,
-                    )?;
-                }
+            if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
                 continue;
             }
             let demanded = collect_demanded_layout_storage_types_for_scope(
@@ -1311,7 +1296,7 @@ pub(super) fn compile_product_for_extent_target(
                 &prepared_side_table,
                 scope_entry_spec,
                 &scope_roots,
-                &scope.side_table_providers,
+                &scope.providers,
                 &prepared_provider_selections,
                 Some(scope.target.as_str()),
             );
@@ -1911,37 +1896,6 @@ pub(super) fn compile_product_for_extent_target(
         .iter()
         .map(publish_side_table_behavior_exclusion)
         .collect();
-    // A default can discharge layout preparation only when Stage 04 used
-    // that exact binding and lowering attached it for the requested target.
-    // Target-varying choices still need their own preparation pass.
-    let mut prepared_defaults = Vec::new();
-    for selection in &prepared_product.default_providers {
-        if !extent_providers.iter().any(|binding| {
-            binding.requirement_symbol_id == selection.subject.symbol.raw()
-                && binding.provider_symbol_id == selection.provider.symbol.raw()
-        }) {
-            continue;
-        }
-        for attached in &prepared_provider_selections {
-            if attached.trait_symbol_id == selection.subject.symbol.raw()
-                && attached.conformance_symbol_id == selection.provider.symbol.raw()
-                && selection
-                    .target
-                    .is_none_or(|target| target.canonical_name() == attached.target_name)
-            {
-                prepared_defaults.push(SideTableChosenDefaultLayout {
-                    target: attached.target_name.clone(),
-                    selection: selection.clone(),
-                });
-            }
-        }
-    }
-    let provider_work = settle_compiled_product_provider_work(
-        &prepared_product,
-        &source.product,
-        &prepared_defaults,
-    );
-
     let declaration_user_sources: Vec<source_text::SourceId> = source
         .parsed
         .files
@@ -2270,7 +2224,6 @@ pub(super) fn compile_product_for_extent_target(
         exports,
         lowered_requirements,
         native_supplies,
-        provider_work,
         runtime_declarations,
         behavior_exclusions,
         unsafe_services,

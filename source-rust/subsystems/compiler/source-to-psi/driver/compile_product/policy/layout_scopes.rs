@@ -1,100 +1,85 @@
-// Support builder that groups per-target layout facts with the entry, provider, and claimed native root declarations that demand them.
+// Assemble per-target layout demand from resolved Product roots and provider selections.
 
 use super::super::entries::entry_contracts::selected_program_entry_schema_symbol_from_side_tables;
 use super::super::entries::entry_roots::SideTableRootBinding;
 use super::super::entries::source_targets::{SourceTarget, target_named, target_owner};
-use super::super::providers::provider_settlement::ChosenDefaultLayout;
+use super::super::{SideTableProviderSelection, prepare_provider_choices_from_side_tables};
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use provider_choice_inputs::ProviderSelection;
+use semantic_vocabulary::source_selections::ProductTarget;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`FixedLayoutTargetScope`] keyed by Stage 02 [`SymbolId`]s,
-/// decoupled from `TypedTrees`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SideTableFixedLayoutTargetScope {
-    pub target: String, // Canonical target name (e.g. `linux_x86_64`).
-    pub facts: Option<layout_plans::LayoutTargetFacts>, // Pre-admitted target layout facts, if supplied.
-    /// Check geometry consumed by subject declarations for this requested output.
-    pub checks_subject: bool,
-    pub entry_declarations: Vec<SymbolId>, // Deduplicated entry, boundary schema, and claimed native root symbols.
-    pub provider_declarations: Vec<ProviderSelection>, // Target-matching explicit and chosen-default providers.
-    pub side_table_providers: Vec<super::super::provider_declarations::SideTableProviderSelection>, // Target-matching explicit and unoverridden default side-table providers.
+/// Source declarations which can demand target layout. Defaults supply reached
+/// slots. They do not independently make a library body reachable.
+#[derive(Default)]
+pub struct LayoutRoots<'a> {
+    pub entries: &'a [SideTableRootBinding],
+    pub providers: &'a [SideTableProviderSelection],
+    pub defaults: &'a [SideTableProviderSelection],
+    pub native_bindings: &'a [SideTableClaimedNativeRoot],
+    pub native_exports: &'a [(ProductTarget, SymbolId)],
+    pub callbacks: &'a [SymbolId],
 }
 
-/// Side-table native binding layout root pairing a target with its Stage 02 subject
-/// and requirement [`SymbolId`]s.
+/// Layout facts, roots and resolved provider slots for one target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutTargetScope {
+    pub target: String,
+    pub facts: Option<layout_plans::LayoutTargetFacts>,
+    pub checks_subject: bool,
+    pub entry_declarations: Vec<SymbolId>,
+    pub providers: Vec<SideTableProviderSelection>,
+}
+
+impl LayoutTargetScope {
+    fn include(&mut self, declaration: SymbolId) {
+        if !self.entry_declarations.contains(&declaration) {
+            self.entry_declarations.push(declaration);
+        }
+    }
+}
+
+/// A native binding demands both the owning boundary trait and its requirement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SideTableClaimedNativeRoot {
-    pub target: semantic_vocabulary::source_selections::ProductTarget, // Target whose native binding claims these roots.
-    pub subject: SymbolId,     // Stage 02 symbol of the owning boundary trait.
-    pub requirement: SymbolId, // Stage 02 symbol of the bound requirement signature.
+    pub target: ProductTarget,
+    pub subject: SymbolId,
+    pub requirement: SymbolId,
 }
 
-/// Shared `TypedTrees`-free target-scope builder parameterized by declaration
-/// symbol type (`SymbolHandle` on the legacy path, [`SymbolId`] on the side-table path).
-fn collect_layout_target_scopes<Symbol: Copy + PartialEq>(
-    root_bindings: &[(&str, Symbol)],
-    provider_selections: &[ProviderSelection],
-    chosen_defaults: &[ChosenDefaultLayout],
-    claimed: &[(
-        semantic_vocabulary::source_selections::ProductTarget,
-        Symbol,
-        Symbol,
-    )],
+/// Build the scope once from the resolved Product roster. A target-keyed row
+/// still demands validation outside the requested set of outputs.
+pub fn layout_target_scopes_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    roots: LayoutRoots<'_>,
     targets: &[SourceTarget],
     checked_targets: &[&str],
-    resolve_entry_schema: impl Fn(&SourceTarget, Option<&str>) -> Option<Symbol>,
-) -> Result<
-    Vec<(
-        String,
-        Option<layout_plans::LayoutTargetFacts>,
-        bool,
-        Vec<Symbol>,
-        Vec<ProviderSelection>,
-    )>,
-    Vec<Diagnostic>,
-> {
-    type ScopeRow<S> = (
-        String,
-        Option<layout_plans::LayoutTargetFacts>,
-        bool,
-        Vec<S>,
-        Vec<ProviderSelection>,
-    );
-
-    fn include_entry<S: Copy + PartialEq>(entries: &mut Vec<S>, symbol: S) {
-        if !entries.contains(&symbol) {
-            entries.push(symbol);
-        }
-    }
-
-    fn new_scope<S>(profile: &SourceTarget, checked_targets: &[&str]) -> ScopeRow<S> {
-        (
-            profile.name.to_owned(),
-            profile.layout.clone(),
-            checked_targets.contains(&profile.name),
-            Vec::new(),
-            Vec::new(),
-        )
-    }
-
-    fn include_profile<'scopes, S>(
-        scopes: &'scopes mut Vec<ScopeRow<S>>,
+) -> Result<Vec<LayoutTargetScope>, Vec<Diagnostic>> {
+    fn include_profile<'a>(
+        scopes: &'a mut Vec<LayoutTargetScope>,
         profile: &SourceTarget,
         checked_targets: &[&str],
-    ) -> &'scopes mut ScopeRow<S> {
-        if let Some(index) = scopes.iter().position(|scope| scope.0 == profile.name) {
+    ) -> &'a mut LayoutTargetScope {
+        if let Some(index) = scopes.iter().position(|scope| scope.target == profile.name) {
             return &mut scopes[index];
         }
-        scopes.push(new_scope(profile, checked_targets));
+        scopes.push(LayoutTargetScope {
+            target: profile.name.to_owned(),
+            facts: profile.layout.clone(),
+            checks_subject: checked_targets.contains(&profile.name),
+            entry_declarations: Vec::new(),
+            providers: Vec::new(),
+        });
         scopes.last_mut().expect("just added the target scope")
     }
 
-    let mut scopes: Vec<ScopeRow<Symbol>> = Vec::with_capacity(targets.len());
-    for &(slot, implementation_symbol) in root_bindings {
+    let mut scopes = Vec::with_capacity(targets.len());
+    for binding in roots.entries {
         let semantic_vocabulary::ProgramEntrySlotName { owner, .. } =
-            semantic_vocabulary::ProgramEntrySlotName::parse(slot).ok_or_else(|| {
+            semantic_vocabulary::ProgramEntrySlotName::parse(&binding.slot).ok_or_else(|| {
                 vec![
                     Diagnostic::error("fixed representation scope has an invalid Build root slot")
                         .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
@@ -102,131 +87,86 @@ fn collect_layout_target_scopes<Symbol: Copy + PartialEq>(
             })?;
         let profile = target_owner(targets, owner).map_err(|error| vec![error])?;
         let scope = include_profile(&mut scopes, profile, checked_targets);
-        include_entry(&mut scope.3, implementation_symbol);
-        if scope.2 {
+        scope.include(binding.implementation_symbol);
+        if scope.checks_subject {
             let boundary_schema = profile
-                .entry_slot_for_binding(slot)
+                .entry_slot_for_binding(&binding.slot)
                 .and_then(|entry_slot| entry_slot.boundary_schema);
-            if let Some(schema) = resolve_entry_schema(profile, boundary_schema) {
-                include_entry(&mut scope.3, schema);
-            }
-        }
-    }
-    for choice in provider_selections {
-        if let Some(target) = choice.target {
-            let profile =
-                target_named(targets, target.canonical_name()).map_err(|error| vec![error])?;
-            include_profile(&mut scopes, profile, checked_targets);
-        }
-    }
-    for chosen in chosen_defaults {
-        let profile = target_named(targets, &chosen.target).map_err(|error| vec![error])?;
-        include_profile(&mut scopes, profile, checked_targets);
-    }
-    for &(target, subject, requirement) in claimed {
-        let profile =
-            target_named(targets, target.canonical_name()).map_err(|error| vec![error])?;
-        let scope = include_profile(&mut scopes, profile, checked_targets);
-        include_entry(&mut scope.3, subject);
-        include_entry(&mut scope.3, requirement);
-    }
-    // When no binding, provider, or native root names a specific target, seed
-    // scopes for every target profile that carries layout facts so subject
-    // geometry checks still run.
-    if scopes.is_empty() {
-        scopes.extend(
-            targets
-                .iter()
-                .filter(|profile| profile.layout.is_some())
-                .map(|profile| new_scope(profile, checked_targets)),
-        );
-    }
-    for target in checked_targets {
-        let profile = target_named(targets, target).map_err(|error| vec![error])?;
-        include_profile(&mut scopes, profile, checked_targets);
-    }
-    for scope in &mut scopes {
-        let providers = &mut scope.4;
-        providers.extend(
-            provider_selections
-                .iter()
-                .filter(|choice| {
-                    choice
-                        .target
-                        .is_none_or(|target| target.canonical_name() == scope.0)
-                })
-                .cloned(),
-        );
-        for chosen in chosen_defaults {
-            if chosen.target == scope.0 && !providers.contains(&chosen.selection) {
-                providers.push(chosen.selection.clone());
-            }
-        }
-    }
-    Ok(scopes)
-}
-
-/// Side-table counterpart of [`layout_target_scopes`]: computes per-target layout
-/// scopes directly from frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`,
-/// with zero `TypedTrees` dependency.
-pub fn layout_target_scopes_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    root_bindings: &[SideTableRootBinding],
-    provider_selections: &[ProviderSelection],
-    chosen_defaults: &[ChosenDefaultLayout],
-    claimed: &[SideTableClaimedNativeRoot],
-    targets: &[SourceTarget],
-    checked_targets: &[&str],
-) -> Result<Vec<SideTableFixedLayoutTargetScope>, Vec<Diagnostic>> {
-    let root_rows: Vec<(&str, SymbolId)> = root_bindings
-        .iter()
-        .map(|binding| (binding.slot.as_str(), binding.implementation_symbol))
-        .collect();
-    let claimed_rows: Vec<_> = claimed
-        .iter()
-        .map(|root| (root.target, root.subject, root.requirement))
-        .collect();
-    let scopes = collect_layout_target_scopes(
-        &root_rows,
-        provider_selections,
-        chosen_defaults,
-        &claimed_rows,
-        targets,
-        checked_targets,
-        |profile, boundary_schema| {
-            selected_program_entry_schema_symbol_from_side_tables(
+            if let Some(schema) = selected_program_entry_schema_symbol_from_side_tables(
                 syntax,
                 dense_index,
                 resolved,
                 sources,
                 profile,
                 boundary_schema,
-            )
-        },
-    )?;
-    Ok(scopes
-        .into_iter()
-        .map(
-            |(target, facts, checks_subject, entry_declarations, provider_declarations)| {
-                SideTableFixedLayoutTargetScope {
-                    target,
-                    facts,
-                    checks_subject,
-                    entry_declarations,
-                    provider_declarations,
-                    side_table_providers: Vec::new(),
-                }
-            },
-        )
-        .collect())
+            ) {
+                scope.include(schema);
+            }
+        }
+    }
+    let named = |name: &str| target_named(targets, name).map_err(|error| vec![error]);
+    for binding in roots.native_bindings {
+        let profile = named(binding.target.canonical_name())?;
+        let scope = include_profile(&mut scopes, profile, checked_targets);
+        scope.include(binding.subject);
+        scope.include(binding.requirement);
+    }
+    // Entryless packages can check subject geometry while leaving the
+    // declaration roots empty. Imported bodies stay deferred.
+    if scopes.is_empty() {
+        for profile in targets.iter().filter(|profile| profile.layout.is_some()) {
+            include_profile(&mut scopes, profile, checked_targets);
+        }
+    }
+    for &name in checked_targets {
+        include_profile(&mut scopes, named(name)?, checked_targets);
+    }
+    for selection in roots.providers {
+        if let Some(target) = selection.target {
+            include_profile(
+                &mut scopes,
+                named(target.canonical_name())?,
+                checked_targets,
+            );
+        }
+    }
+    // A dependency default only introduces its target when it can supply
+    // a slot. An explicit target already has its own scope above.
+    for selection in roots.defaults {
+        if let Some(target) = selection.target
+            && !roots.providers.iter().any(|explicit| {
+                explicit.target.is_none() && explicit.subject.same_slot(&selection.subject)
+            })
+            && let Some(profile) = targets
+                .iter()
+                .find(|profile| profile.name == target.canonical_name())
+        {
+            include_profile(&mut scopes, profile, checked_targets);
+        }
+    }
+    for &(target, declaration) in roots.native_exports {
+        let profile = named(target.canonical_name())?;
+        include_profile(&mut scopes, profile, checked_targets).include(declaration);
+    }
+    for scope in &mut scopes {
+        if !scope.entry_declarations.is_empty() {
+            for &callback in roots.callbacks {
+                scope.include(callback);
+            }
+        }
+        scope.providers = prepare_provider_choices_from_side_tables(
+            roots.providers,
+            roots.defaults,
+            Some(&scope.target),
+        )?
+        .selections;
+    }
+    Ok(scopes)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SideTableClaimedNativeRoot, layout_target_scopes_from_side_tables};
+    use super::{LayoutRoots, SideTableClaimedNativeRoot, layout_target_scopes_from_side_tables};
     use crate::compile_product::entries::entry_roots::SideTableRootBinding;
     use crate::compile_product::entries::source_targets::{SourceEntryContract, SourceTarget};
     use diagnostics::DriverRefusalKind;
@@ -313,19 +253,20 @@ mod tests {
             &resolved.dense_index,
             &resolved.side_table,
             &sources,
-            &[SideTableRootBinding {
-                slot: "linux_x86_64::ProgramEntry".to_owned(),
-                implementation: "app::main".to_owned(),
-                implementation_symbol: entry_sym,
-                source_span: None,
-            }],
-            &[],
-            &[],
-            &[SideTableClaimedNativeRoot {
-                target: ProductTarget::LinuxX86_64,
-                subject: native_subject,
-                requirement: native_requirement,
-            }],
+            LayoutRoots {
+                entries: &[SideTableRootBinding {
+                    slot: "linux_x86_64::ProgramEntry".to_owned(),
+                    implementation: "app::main".to_owned(),
+                    implementation_symbol: entry_sym,
+                    source_span: None,
+                }],
+                native_bindings: &[SideTableClaimedNativeRoot {
+                    target: ProductTarget::LinuxX86_64,
+                    subject: native_subject,
+                    requirement: native_requirement,
+                }],
+                ..Default::default()
+            },
             &targets,
             &["linux_x86_64"],
         )
@@ -345,15 +286,15 @@ mod tests {
             &resolved.dense_index,
             &resolved.side_table,
             &sources,
-            &[SideTableRootBinding {
-                slot: "unqualified_slot".to_owned(),
-                implementation: "app::main".to_owned(),
-                implementation_symbol: entry_sym,
-                source_span: None,
-            }],
-            &[],
-            &[],
-            &[],
+            LayoutRoots {
+                entries: &[SideTableRootBinding {
+                    slot: "unqualified_slot".to_owned(),
+                    implementation: "app::main".to_owned(),
+                    implementation_symbol: entry_sym,
+                    source_span: None,
+                }],
+                ..Default::default()
+            },
             &targets,
             &["linux_x86_64"],
         )

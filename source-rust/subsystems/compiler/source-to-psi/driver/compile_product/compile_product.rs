@@ -127,7 +127,7 @@ pub use policy::declarations::{
     admit_from_side_tables as admit_product_declarations_from_side_tables,
 };
 pub use policy::layout_scopes::{
-    SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope,
+    LayoutRoots, LayoutTargetScope, SideTableClaimedNativeRoot,
     layout_target_scopes_from_side_tables,
 };
 use policy::product_policy::admit_product_policy_from_side_tables;
@@ -149,10 +149,6 @@ pub use providers::provider_declarations::{
     rejoin_provider_defaults_from_side_tables,
 };
 pub use providers::provider_requests::admit_product_provider_requests_from_side_tables;
-pub use providers::provider_settlement::{
-    SideTableChosenDefaultLayout, SideTableProviderWork, SideTableSupply,
-    selected_supply_from_side_tables, settle_provider_work_from_side_tables,
-};
 use publication::contains_native_borrows;
 
 pub(crate) use policy::declaration_lookup;
@@ -207,7 +203,7 @@ struct LoweredExport {
 /// End-to-end zero-`TypedTrees` Product compilation result combining
 /// Product preparation (`prepare_product_from_side_tables`) with Stage 05/06/07
 /// checking, a source-free [`checked_program_to_psi::AcceptedTerminalSummary`],
-/// settled provider work, checked runtime permission declarations, published
+/// checked runtime permission declarations, published
 /// behavior exclusions, and a sealed portable [`crate::PublishedPsi`].
 pub struct SideTableCompiledProduct {
     /// Checked test entries in registration order, empty for ordinary products.
@@ -217,7 +213,6 @@ pub struct SideTableCompiledProduct {
     exports: Vec<LoweredExport>,
     lowered_requirements: Vec<LoweredRequirement>,
     native_supplies: Vec<CompletedNativeSupply>,
-    pub provider_work: Vec<(String, SideTableProviderWork)>,
     pub runtime_declarations: crate::RuntimePermissionDeclarations,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,

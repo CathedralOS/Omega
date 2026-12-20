@@ -2,17 +2,6 @@
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 
-/// Layout observations and the exact source declarations that demand them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FixedLayoutTargetScope {
-    pub target: String, // Canonical target name (e.g. `linux_x86_64`).
-    pub facts: Option<layout_plans::LayoutTargetFacts>, // Pre-admitted target ABI/layout facts.
-    /// Check geometry consumed by subject declarations for this requested output.
-    pub checks_subject: bool,
-    pub entry_declarations: Vec<symbols::SymbolHandle>, // Root declarations checked under this target.
-    pub provider_declarations: Vec<provider_choice_inputs::ProviderSelection>, // Providers active on this target.
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceEntrySlot {
     pub entry: semantic_vocabulary::ProgramEntrySourceContract, // Slot owner, name, schema, and arrival args.

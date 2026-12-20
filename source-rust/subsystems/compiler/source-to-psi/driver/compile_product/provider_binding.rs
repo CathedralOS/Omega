@@ -1,47 +1,5 @@
 use super::root_selection::is_subject_root_file;
-use super::{
-    Diagnostic, ProductSourceInputs, SideTableChosenDefaultLayout, SideTablePreparedProduct,
-    SideTableProviderSelection, SideTableProviderWork, settle_provider_work_from_side_tables,
-};
-
-pub(super) fn settle_compiled_product_provider_work(
-    prepared: &SideTablePreparedProduct,
-    product: &ProductSourceInputs<'_>,
-    prepared_defaults: &[SideTableChosenDefaultLayout],
-) -> Vec<(String, SideTableProviderWork)> {
-    let mut required_slots: Vec<symbol_resolved_trees::side_table::SymbolId> = prepared
-        .providers
-        .iter()
-        .chain(prepared.default_providers.iter())
-        .map(|selection| selection.subject.symbol)
-        .collect();
-    required_slots.sort_unstable();
-    required_slots.dedup();
-
-    let mut targets: Vec<&str> = product
-        .realization_targets
-        .iter()
-        .chain(product.calling_targets.iter())
-        .copied()
-        .collect();
-    targets.sort_unstable();
-    targets.dedup();
-
-    targets
-        .into_iter()
-        .map(|target| {
-            let work = settle_provider_work_from_side_tables(
-                &required_slots,
-                &[],
-                &prepared.providers,
-                &prepared.default_providers,
-                prepared_defaults,
-                target,
-            );
-            (target.to_owned(), work)
-        })
-        .collect()
-}
+use super::{Diagnostic, SideTableProviderSelection};
 
 pub(in crate::driver) fn collect_user_providers(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
