@@ -133,19 +133,7 @@ pub(crate) fn operand_pointer(
             if !source.path.is_empty() {
                 return crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(function, builder, row, source, &[]);
             }
-            let pointer = byte_views::backing_pointer(function, builder, row, source.place)?;
-            if let Some(view) = builder.transport.view(source.place).copied() {
-                let address = transport_register(builder, source.place, 0)?;
-                builder.emit_byte_view_address(
-                    pointer,
-                    view.byte_offset,
-                    address,
-                    provenance(row),
-                )?;
-                Ok(address)
-            } else {
-                Ok(pointer)
-            }
+            byte_views::start_pointer(function, builder, row, source.place)
         }
         ByteSequenceOperand::Field { source, field, .. } => {
             let geometry =

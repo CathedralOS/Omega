@@ -2213,16 +2213,15 @@ fn try_fold_mov_into_alu_or_cmp(
     }
     let op = *bytes.get(idx)?;
     idx += 1;
-    // IMUL has a two-byte register opcode or a trailing signed immediate.
-    // All three forms can use the same register/memory source operand.
+    // Keep the original immediate bytes, including sign-extended imm8 forms.
     let immediate_len = match op {
         0x0f if *bytes.get(idx)? == 0xaf => {
             idx += 1;
             0
         }
         0x0f => return None,
-        0x6b => 1,
-        0x69 => 4,
+        0x6b | 0x83 => 1,
+        0x69 | 0x81 | 0xf7 => 4,
         _ => 0,
     };
     if idx + 1 + immediate_len != bytes.len() {
@@ -2237,10 +2236,17 @@ fn try_fold_mov_into_alu_or_cmp(
     let reg = ((modrm >> 3) & 7) | (rex_r << 3);
     let rm = (modrm & 7) | (rex_b << 3);
 
-    // `mov mem, %tmp; test %tmp, %tmp` -> `cmp $0, mem` (`0x83 /7 0x00`), which sets
-    // ZF/SF/PF/CF=0/OF=0 identically to `test %tmp, %tmp` when `%tmp` is dead after.
-    if op == 0x85 && reg == load.dst && rm == load.dst {
-        if !is_gpr_dead_from(region, j + 1, load.dst, live_gpr_at_end) {
+    // CMP /7 and TEST /0 read the loaded value and write only flags. Their
+    // ModRM.reg is an opcode extension, never a destination register.
+    let comparison = match op {
+        0x81 | 0x83 if reg == 7 => Some((op, 7, &bytes[idx + 1..])),
+        0xf7 if reg == 0 => Some((op, 0, &bytes[idx + 1..])),
+        // A self-test can compare the same memory operand against zero.
+        0x85 if reg == rm => Some((0x83, 7, &[0][..])),
+        _ => None,
+    };
+    if let Some((opcode, extension, immediate)) = comparison {
+        if rm != load.dst || !is_gpr_dead_from(region, j + 1, load.dst, live_gpr_at_end) {
             return None;
         }
         let new_rex_w = u8::from(load.is_64);
@@ -2249,9 +2255,9 @@ fn try_fold_mov_into_alu_or_cmp(
         if new_rex != 0x40 {
             out.push(new_rex);
         }
-        out.push(0x83);
-        load.addr.emit(7, &mut out);
-        out.push(0x00);
+        out.push(opcode);
+        load.addr.emit(extension, &mut out);
+        out.extend_from_slice(immediate);
         return Some(out);
     }
 
