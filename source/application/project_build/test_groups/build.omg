@@ -1,3 +1,4 @@
+use engine_policy_test.omg as engines;
 use comparison_diagnostic_test.omg as comparison;
 use counts_test.omg as counts;
 use {omega}/build/dependency.omg;
@@ -32,6 +33,10 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/results" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/test-groups" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
@@ -73,4 +78,5 @@ machine build(
     _ = builder.tests.group::<|comparison|::ComparisonDiagnosticTests::run>();
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();
     _ = builder.tests.group::<|counts|::GroupCountsTests::run>();
+    _ = builder.tests.group::<|engines|::EnginePolicyTests::run>();
 }

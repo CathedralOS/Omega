@@ -1,0 +1,49 @@
+// Each executed TestGroup owns its choices. Build addresses a target by
+// product code, while the runner receives a backend profile number.
+use {build_evaluation_host_test_groups}/test_groups.omg as settings;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+
+public data Policies [copy] {
+    psi: u8;
+    native: u8;
+}
+
+// The installed Build policy for omitted choices is zero (IfAvailable).
+public data Settings [copy] {
+    targets: [Policies; 17];
+}
+
+public machine configure(
+    output: @mutable Settings,
+    target: u64,
+    engine: u64,
+    policy: u64
+) -> bool {
+    let code: u8 = |catalog|::product_target_from_code(target);
+    let choice: |settings|::DecodedEngineConfig = |settings|::decode_test_engine_config(target, code != |catalog|::TARGET_NONE, engine, policy);
+    transition {
+        choice.status != |settings|::ENGINE_CONFIG_OK || target >= output.targets.length -> false,
+        choice.is_native -> {
+            output.targets[target].native = choice.policy;
+            true
+        },
+        _ -> {
+            output.targets[target].psi = choice.policy;
+            true
+        }
+    }
+}
+
+public machine for_profile(
+    input: @Settings,
+    profile: u8
+) -> Policies {
+    let target: u64 = |catalog|::product_target_from_canonical_name(|catalog|::profile_target_name(profile)) as u64;
+    match target < input.targets.length {
+        true -> input.targets[target],
+        false -> Policies {
+                psi: |settings|::ENGINE_POLICY_DISABLED,
+                native: |settings|::ENGINE_POLICY_DISABLED
+            }
+    }
+}

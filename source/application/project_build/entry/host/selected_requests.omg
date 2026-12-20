@@ -124,6 +124,10 @@ machine response(
     let call: |requests|::Pending = vm.waiting.call;
     let count: u64 = companion.count;
     let selections: u64 = companion.providers.count;
+    let setting: |group_response|::Setting = match call.result_tag == |tags|::CALL_RESULT_UNIT && count <= companion.calls.length {
+        true -> |group_response|::setting_at(@companion.calls[..count], call.site, 0),
+        false -> |group_response|::Setting::Other
+    };
     transition {
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |binding_response|::refuse(),
         count > companion.calls.length || selections > companion.providers.rows.length -> |binding_response|::refuse(),
@@ -133,9 +137,9 @@ machine response(
             |group_response|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
         },
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count -> structural(@companion.calls[..count], host, artifact, vm, 0),
-        call.result_tag == |tags|::CALL_RESULT_UNIT && |group_response|::tag_site(@companion.calls[..count], call.site, 0) -> {
+        !(setting in |group_response|::Setting::Other) -> {
             host.last_serial = call.serial;
-            match |group_response|::tag(@mutable host.roots, host.registrations.owner.activation_id, semantic, types, vm) {
+            match |group_response|::configure(@mutable host.roots, host.registrations.owner.activation_id, setting, semantic, types, vm) {
                 true -> |requests|::Response::Unit { serial: call.serial },
                 false -> |binding_response|::refuse()
             }

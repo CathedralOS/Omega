@@ -214,6 +214,7 @@ machine collect(
                             true
                         },
                         |source|::Request::ConfigureTestTag -> true,
+                        |source|::Request::ConfigureTestEngine -> true,
                         |source|::Request::ProductQuery { .. } -> true,
                         |source|::Request::ExtendReach -> {
                             rows.extends = true;

@@ -3,6 +3,7 @@
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use service_catalog.omg as reflection;
+use group_engines.omg;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 
@@ -104,6 +105,7 @@ public data GroupTags [copy] {
 }
 
 public data Group [copy] {
+    engines: |group_engines|::Settings;
     settings_root: u64;
     index: u64;
     disabled: bool;
@@ -270,8 +272,7 @@ machine locate(
         slot: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || slot >= host.sites.length -> SITE_SLOTS,
             _ -> {
@@ -340,8 +341,7 @@ public machine discard_unissued_pairs(
         at: u64
     )
         requires at <= slots.length
-        terminates by slots.length - at
-    {
+        terminates by slots.length - at {
         transition at < slots.length {
             true -> {
                 match (slots[at] as u64) > retained {
@@ -423,8 +423,7 @@ public machine install_product_service(
         index: u64
     )
         requires index <= source.length && output.length == source.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             true -> {
                 output[index] = source[index];
@@ -528,8 +527,7 @@ machine same_fingerprint(
     end: u64
 ) -> bool
     requires end <= 32
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> true,
         left[end - 1] != right[end - 1] -> false,
@@ -667,6 +665,7 @@ machine commit(
                         root <= host.original.root || (at != 0 && root <= host.groups[at - 1].settings_root) -> Result::Refused,
                         _ -> {
                             host.groups[at] = Group {
+                                engines: |group_engines|::Settings { .. },
                                 index: index,
                                 settings_root: root,
                                 disabled: false,
@@ -821,8 +820,7 @@ public machine issued_group(
     root: u64,
     end: u64
 ) -> ProviderScope
-    terminates by end
-{
+    terminates by end {
     transition {
         root == 0 || end == 0 || end > host.groups.length -> ProviderScope::Product,
         host.groups[end - 1].settings_root == root -> ProviderScope::Group { registration: end - 1 },

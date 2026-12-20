@@ -5,11 +5,13 @@ use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_evaluation_host_results}/group_engines.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
 public data Registration [copy] {
+    engines: |group_engines|::Settings;
     selecting_machine: |syntax|::SyntaxSourceSpan;
     request: |types|::ProductOperands;
     disabled: bool;
@@ -96,6 +98,7 @@ machine collect(
                         saved.subject.name == 0 || (fixture != 0 && saved.provider.name == 0) -> false,
                         _ -> {
                             output.rows[cursor] = Registration {
+                                engines: group.engines,
                                 selecting_machine: publication.rows[index].selecting_machine,
                                 request: saved,
                                 disabled: group.disabled,
