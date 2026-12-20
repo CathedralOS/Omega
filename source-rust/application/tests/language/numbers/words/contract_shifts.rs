@@ -11,7 +11,10 @@ fn contract_shift_checks_the_shifted_bound_at_the_call() {
     let invalid = WINDOW.replace("85u64", "86u64");
     let (output, report) = program::invoke(&invalid, &["--check"]);
     assert!(
-        !output.status.success() && report.contains("cannot prove requires clause"),
+        !output.status.success()
+            && report.contains("cannot prove requires contract for call check_window from main")
+            && report.contains("86 + (1024 >> 2) <= 341")
+            && report.contains("(obligation 3)"),
         "{report}"
     );
 }
