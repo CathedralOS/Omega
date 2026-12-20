@@ -59,4 +59,5 @@ machine build(
     _ = builder.tests.group::<|check_tests|::ByteFieldSubsliceQualificationTests::run>();
     _ = builder.tests.group::<|check_tests|::LoanRetirementTests::run>();
     _ = builder.tests.group::<|check_tests|::ResultLowerBoundCheckTests::run>();
+    _ = builder.tests.group::<|check_tests|::ArrayLengthRequiresTests::run>();
 }
