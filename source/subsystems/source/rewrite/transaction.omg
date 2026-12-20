@@ -324,6 +324,34 @@ machine find_tab_in_range(
     }
 }
 
+machine manifest_has_duplicate_entry(
+    manifest_bytes: @[u8],
+    existing_entries: @[ManifestEntryRow],
+    entry_index: u64,
+    entry_count: u64,
+    candidate_backup: |st|::SourceByteRange,
+    candidate_target: |st|::SourceByteRange
+) -> bool
+    requires entry_count <= existing_entries.length && entry_index <= entry_count
+    reaches none
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        false -> false,
+        true -> {
+            let existing: ManifestEntryRow = existing_entries[entry_index];
+            let existing_backup: |st|::SourceByteRange = |st|::SourceByteRange { start: existing.backup_start, end: existing.backup_end };
+            let existing_target: |st|::SourceByteRange = |st|::SourceByteRange { start: existing.target_start, end: existing.target_end };
+            let duplicate_backup: bool = |st|::source_bytes_eq(manifest_bytes, existing_backup, manifest_bytes, candidate_backup);
+            let duplicate_target: bool = |st|::source_bytes_eq(manifest_bytes, existing_target, manifest_bytes, candidate_target);
+            transition duplicate_backup || duplicate_target {
+                true -> true,
+                false -> manifest_has_duplicate_entry(manifest_bytes, existing_entries, entry_index + 1u64, entry_count, candidate_backup, candidate_target)
+            }
+        }
+    }
+}
+
 /// Parses `manifest_bytes` into an arbitrary caller-owned `out_entries` slice
 /// (removes the legacy `MAX_MANIFEST_ENTRIES = 64` cap).
 public machine parse_manifest_entries_slice(
@@ -334,7 +362,10 @@ public machine parse_manifest_entries_slice(
 {
     mutable parse_state: ManifestParseSliceResult = ManifestParseSliceResult { status: TXN_OK, entry_count: 0u64 };
     let status: u8 = parse_lines_from(manifest_bytes, 0u64, out_entries, @mutable parse_state);
-    parse_state.status = status;
+    parse_state.status = match status == TXN_OK && parse_state.entry_count == 0u64 {
+        true -> TXN_ERR_CORRUPT_MANIFEST,
+        false -> status
+    };
     parse_state
 
     machine parse_lines_from(
@@ -383,14 +414,34 @@ public machine parse_manifest_entries_slice(
                                                 transition current_count < out_entries.length {
                                                     false -> TXN_ERR_CAPACITY_EXCEEDED,
                                                     true -> {
-                                                        out_entries[current_count] = ManifestEntryRow {
-                                                            backup_start: line_start,
-                                                            backup_end: tab_index,
-                                                            target_start: target_start,
-                                                            target_end: line_end
+                                                        let candidate_backup: |st|::SourceByteRange = |st|::SourceByteRange {
+                                                            start: line_start,
+                                                            end: tab_index
                                                         };
-                                                        parse_state.entry_count = current_count + 1u64;
-                                                        parse_lines_from(manifest_bytes, next_line_start, out_entries, parse_state)
+                                                        let candidate_target: |st|::SourceByteRange = |st|::SourceByteRange {
+                                                            start: target_start,
+                                                            end: line_end
+                                                        };
+                                                        transition manifest_has_duplicate_entry(
+                                                                manifest_bytes,
+                                                                @out_entries[..],
+                                                                0u64,
+                                                                current_count,
+                                                                candidate_backup,
+                                                                candidate_target
+                                                            ) {
+                                                            true -> TXN_ERR_CORRUPT_MANIFEST,
+                                                            false -> {
+                                                                out_entries[current_count] = ManifestEntryRow {
+                                                                    backup_start: line_start,
+                                                                    backup_end: tab_index,
+                                                                    target_start: target_start,
+                                                                    target_end: line_end
+                                                                };
+                                                                parse_state.entry_count = current_count + 1u64;
+                                                                parse_lines_from(manifest_bytes, next_line_start, out_entries, parse_state)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

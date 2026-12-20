@@ -441,14 +441,25 @@ public machine test_transaction_manifest_roundtrip_and_refusals(
     let refused_write: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(0u64, @bad_tab_path[..], @mutable workspace.output[..], 0u64);
     require_true(refused_write.status == |txn|::TXN_ERR_INVALID_TARGET_PATH);
 
-    // 3. Negative twins: path-traversal backup names, missing tabs, and empty targets refused on parse.
+    // 3. Negative twins: path-traversal backup names, missing tabs, empty targets, empty manifests, and duplicate entries refused on parse.
     let traversal_manifest: [u8; 28] = "../escape.orig\tsrc/main.omg\n";
     let slash_manifest: [u8; 29] = "sub/backup.orig\tsrc/main.omg\n";
     let missing_tab_manifest: [u8; 17] = "missing_tab_line\n";
     let empty_target_manifest: [u8; 20] = "backup_000000.orig\t\n";
+    let blank_manifest: [u8; 3] = "\r\n\n";
+    let duplicate_backup_manifest: [u8; 50] = "backup_000000.orig\ta.omg\nbackup_000000.orig\tb.omg\n";
+    let duplicate_target_manifest: [u8; 50] = "backup_000000.orig\ta.omg\nbackup_000001.orig\ta.omg\n";
     require_true(|txn|::parse_manifest_entries(@traversal_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
     require_true(|txn|::parse_manifest_entries(@slash_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
     require_true(|txn|::parse_manifest_entries(@missing_tab_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries(@empty_target_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries("", @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(workspace.manifest.entry_count == 0u64);
+    require_true(|txn|::parse_manifest_entries(@blank_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(workspace.manifest.entry_count == 0u64);
+    require_true(|txn|::parse_manifest_entries(@duplicate_backup_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries(@duplicate_target_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+
     // 4. Positive twin: CRLF and blank lines parse cleanly under fuel-free structural termination.
     let crlf_manifest: [u8; 29] = "\r\nbackup_000007.orig\ta.omg\r\n\n";
     require_true(|txn|::parse_manifest_entries(@crlf_manifest[..], @mutable workspace.manifest) == |txn|::TXN_OK);
