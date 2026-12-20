@@ -242,9 +242,7 @@ pub(crate) fn run_structural_rewrites(
         ));
     }
     let rewrites = selected_structural_rewrites(selections);
-    if rewrites.is_empty() {
-        return Ok(None);
-    }
+    let has_rewrites = !rewrites.is_empty();
     require_applicable(&rewrites, environment)?;
     let mut current = Arc::clone(&program.plan);
     for rewrite in rewrites {
@@ -255,7 +253,10 @@ pub(crate) fn run_structural_rewrites(
             custody.budget_per_pass,
         )?);
     }
-    Ok(Some(current))
+    // Choose feature-specific forms only after inlining and CFG rewrites have
+    // finished, before liveness and allocation see the final operands.
+    let specialized = super::vector_promotion::select_x86_forms(&mut current, environment)?;
+    Ok((has_rewrites || specialized).then_some(current))
 }
 
 fn require_applicable(

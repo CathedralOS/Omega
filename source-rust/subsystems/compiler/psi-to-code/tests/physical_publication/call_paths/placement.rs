@@ -565,6 +565,8 @@ impl Expected {
                 | Kind::BitwiseOrI64
                 | Kind::BitwiseXorI64
                 | Kind::BitwiseNotI64
+                | Kind::Bmi1TrailingZerosU64
+                | Kind::Bmi1TrailingZerosU32
                 | Kind::TrailingZerosU64
                 | Kind::TrailingZerosU32
                 | Kind::LeadingZerosU64
@@ -1323,6 +1325,8 @@ impl Expected {
                 | Kind::BitwiseOrI64
                 | Kind::BitwiseXorI64
                 | Kind::BitwiseNotI64
+                | Kind::Bmi1TrailingZerosU64
+                | Kind::Bmi1TrailingZerosU32
                 | Kind::TrailingZerosU64
                 | Kind::TrailingZerosU32
                 | Kind::LeadingZerosU64

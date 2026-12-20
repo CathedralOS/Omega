@@ -69,6 +69,10 @@ fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> I
             destination_xmm,
             source_xmm,
         },
+        SseIntegerOp::UnpackLowQuadwords => Insn::UnpackLowQuadwords {
+            destination_xmm,
+            source_xmm,
+        },
         SseIntegerOp::SadUnsignedBytes => Insn::SadUnsignedBytes {
             destination_xmm,
             source_xmm,

@@ -258,6 +258,8 @@ fn declaration(
         | Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseNotI64
+        | Semantic::Bmi1TrailingZerosU64
+        | Semantic::Bmi1TrailingZerosU32
         | Semantic::TrailingZerosU64
         | Semantic::TrailingZerosU32
         | Semantic::LeadingZerosU64
@@ -581,6 +583,8 @@ fn encoded_effects(
             effects
         }
         Semantic::ExtendIntegerWord
+        | Semantic::Bmi1TrailingZerosU64
+        | Semantic::Bmi1TrailingZerosU32
         | Semantic::TrailingZerosU64
         | Semantic::TrailingZerosU32
         | Semantic::LeadingZerosU64
@@ -1437,6 +1441,8 @@ fn size(semantic: Semantic) -> Size {
         Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
         // Baseline BSF/BSR + JNZ + MOV r32,imm32 (+ XOR r32,imm8 for leading zeros); the maxima add REX.B
         // on an extended destination (encode_trailing_zeros/ppend_baseline_bit_scan).
+        Semantic::Bmi1TrailingZerosU64 => Size::ExactBytes(5),
+        Semantic::Bmi1TrailingZerosU32 => crate::encoder_resolved(4, Some(5)),
         Semantic::TrailingZerosU64 => crate::encoder_resolved(11, Some(12)),
         Semantic::TrailingZerosU32 => crate::encoder_resolved(10, Some(12)),
         Semantic::LeadingZerosU64 => crate::encoder_resolved(14, Some(16)),

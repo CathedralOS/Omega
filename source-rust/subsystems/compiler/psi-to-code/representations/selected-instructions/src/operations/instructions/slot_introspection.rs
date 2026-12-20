@@ -589,6 +589,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::BitwiseOrI64
         | SelectedInstructionKind::BitwiseXorI64
         | SelectedInstructionKind::BitwiseNotI64
+        | SelectedInstructionKind::Bmi1TrailingZerosU64
+        | SelectedInstructionKind::Bmi1TrailingZerosU32
         | SelectedInstructionKind::TrailingZerosU64
         | SelectedInstructionKind::TrailingZerosU32
         | SelectedInstructionKind::LeadingZerosU64

@@ -2135,6 +2135,8 @@ fn encoded_effects(
         | S::PackedSdotAddI8x32ToI32x8Reg
         | S::PackedUsdotAddU8I8x32ToI32x8Reg
         | S::PackedAvxVnniDotAddU8I8x32Reg
+        | S::Bmi1TrailingZerosU64
+        | S::Bmi1TrailingZerosU32
         | S::Bmi2WrappingShiftI64
         | S::Bmi2ExactShiftI64
         | S::PackedAesEncryptRound

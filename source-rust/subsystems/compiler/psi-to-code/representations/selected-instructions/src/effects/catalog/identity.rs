@@ -1028,6 +1028,8 @@ macro_rules! effect_tag_arms {
             $enum::WrappingDivideI64 => 92,
             $enum::BitwiseOrI64 => 93,
             $enum::BitwiseNotI64 => 94,
+            $enum::Bmi1TrailingZerosU64 => 1991,
+            $enum::Bmi1TrailingZerosU32 => 1992,
             $enum::TrailingZerosU64 => 469,
             $enum::TrailingZerosU32 => 470,
             $enum::LeadingZerosU64 => 471,

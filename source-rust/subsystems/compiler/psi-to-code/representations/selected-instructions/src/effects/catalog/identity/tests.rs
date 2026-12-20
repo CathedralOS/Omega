@@ -1152,7 +1152,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 667] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 669] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -2016,6 +2016,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 667] = [
     (MachineAlternativeFamily::WrappingDivideI64, 92),
     (MachineAlternativeFamily::BitwiseOrI64, 93),
     (MachineAlternativeFamily::BitwiseNotI64, 94),
+    (MachineAlternativeFamily::Bmi1TrailingZerosU64, 1991),
+    (MachineAlternativeFamily::Bmi1TrailingZerosU32, 1992),
     (MachineAlternativeFamily::TrailingZerosU64, 469),
     (MachineAlternativeFamily::TrailingZerosU32, 470),
     (MachineAlternativeFamily::LeadingZerosU64, 471),

@@ -177,3 +177,4 @@ mod licm_tests;
 mod origin_preservation;
 mod packed_promotion;
 mod vec256_and_scalar_float;
+mod x86_forms;

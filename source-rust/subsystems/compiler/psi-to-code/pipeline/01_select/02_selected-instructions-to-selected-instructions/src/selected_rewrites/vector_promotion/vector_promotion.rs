@@ -5211,6 +5211,8 @@ mod loop_unroll;
 mod packed_inst_promotion;
 #[path = "addressing/pair_memory.rs"]
 mod pair_memory;
+mod x86_forms;
+pub(crate) use x86_forms::select_x86_forms;
 #[path = "scalar/scalar_float_promotion.rs"]
 mod scalar_float_promotion;
 #[path = "scalar/scalar_immediates.rs"]
