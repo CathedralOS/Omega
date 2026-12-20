@@ -379,6 +379,8 @@ struct PermissionsContext<'a> {
     module: &'a TerminalModule,
     any_scalar_rules: bool,
     graph: DescriptorRowView<'a>,
+    // All checked alternatives, including those without a policy route.
+    checked_boundaries: std::sync::OnceLock<Vec<semantic_vocabulary::BoundaryMachineId>>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
     // Inventory roots never participate in executable boundary dispatch.
@@ -435,6 +437,48 @@ fn failure(machine: MachineId, detail: &'static str) -> StructuralQualificationE
     }
 }
 impl<'a> PermissionsContext<'a> {
+    fn direct_calling_signature(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+        let Ok(signature) = self.module.boundary_calling_abi(boundary) else {
+            return false;
+        };
+        let Ok(storage) = &signature.storage else {
+            return false;
+        };
+        if signature
+            .formals
+            .iter()
+            .any(|formal| formal.callback.is_some())
+            || !storage.telescope.binders.is_empty()
+            || !storage.telescope.direct_callbacks.is_empty()
+        {
+            return false;
+        }
+
+        // A checked provider can have a calling signature too. The routed
+        // subset contains only requirements named by an access policy.
+        // Do not use absence from that subset as evidence of a native call.
+        let checked = self.checked_boundaries.get_or_init(|| {
+            let interfaces = &self.module.interfaces;
+            let mut boundaries: Vec<_> = interfaces
+                .provider_candidates
+                .iter()
+                .map(|candidate| candidate.boundary)
+                .chain(
+                    interfaces
+                        .provider_exports
+                        .iter()
+                        .flat_map(|export| &export.members)
+                        .map(|member| member.boundary),
+                )
+                .chain(self.review_members.iter().map(|member| member.0))
+                .collect();
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            boundaries
+        });
+        !sorted_contains(checked, &boundary)
+    }
+
     fn declaration(&self, identity: MachineId) -> Judged<usize> {
         sorted_index_by_u64_id(&self.declarations, identity.get(), |(body, _)| {
             body.id.get()
@@ -1830,13 +1874,13 @@ impl<'a> Permissions<'_, 'a> {
                 .get(position.1 as usize);
             // A selected body can account for its own writes, but it cannot
             // bound the effects of another service on a mutable operand.
-            if let Some(op) = operation
-                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
+            if let Some(operation) = operation
+                && call.owner == terminal_psi::InvocationOwner::Operation(operation.id)
                 && let OperationKind::BoundaryCall {
                     boundary,
                     structural_arguments,
                     ..
-                } = &op.kind
+                } = &operation.kind
                 && structural_arguments.iter().any(|argument| {
                     argument.access == terminal_psi::StructuralAccess::MutableBorrow
                 })
@@ -1849,7 +1893,25 @@ impl<'a> Permissions<'_, 'a> {
                             .any(|service| !self.module.is_core_operand_bounded_service(service))
                     })
             {
-                return Ok(None);
+                // A direct calling signature without callbacks can still lend
+                // entirely unrestricted storage. Prove this from every actual
+                // operand, independently of what the foreign code may write.
+                // Neither a routed body nor an authorized provider's access to
+                // a protected domain proves that for another service.
+                if !self.direct_calling_signature(*boundary)
+                    || !self.ungoverned_boundary_call(
+                        machine,
+                        *position,
+                        operation,
+                        call,
+                        scalar_type,
+                        false,
+                    )?
+                {
+                    return Ok(None);
+                }
+                sites.push((*position, call.owner));
+                continue;
             }
             if let Some(op) = operation
                 && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
@@ -1892,7 +1954,7 @@ impl<'a> Permissions<'_, 'a> {
                 continue;
             }
             if let Some(op) = operation
-                && self.ungoverned_boundary_call(machine, *position, op, call, scalar_type)?
+                && self.ungoverned_boundary_call(machine, *position, op, call, scalar_type, true)?
             {
                 sites.push((*position, call.owner));
                 continue;
@@ -1954,6 +2016,7 @@ impl<'a> Permissions<'_, 'a> {
         operation: &Operation,
         call: &crate::descriptor_results::DescriptorInvocation,
         scalar_type: impl Fn(ValueId) -> Option<semantic_vocabulary::ScalarType>,
+        allow_boundary_authority: bool,
     ) -> Judged<bool> {
         let OperationKind::BoundaryCall {
             boundary,
@@ -1972,6 +2035,7 @@ impl<'a> Permissions<'_, 'a> {
         };
         if header.declaration.is_none()
             || header.attachment.is_some()
+            || (!allow_boundary_authority && header.service_reach_is_installation_bound)
             || arguments.len() != header.scalar_parameters.len()
             || !arguments
                 .iter()
@@ -2018,6 +2082,7 @@ impl<'a> Permissions<'_, 'a> {
                             0,
                         )
                         .is_ok_and(|leaves| leaves.is_empty())
+                            || !allow_boundary_authority
                             || !self.boundary_authorizes_issuance(header, id)
                     });
                 if result_governed_unauthorized
@@ -2042,7 +2107,9 @@ impl<'a> Permissions<'_, 'a> {
                     .map(|row| row.domain),
             ) {
                 if has_operation_rules(self.module, id) {
-                    if !self.boundary_authorizes_access(header, id, formal.access) {
+                    if !allow_boundary_authority
+                        || !self.boundary_authorizes_access(header, id, formal.access)
+                    {
                         return Ok(false);
                     }
                     if !allowed_domains.contains(&id) {
@@ -3421,6 +3488,7 @@ fn validate_collecting(
     }
     let mut ctx = PermissionsContext {
         module,
+        checked_boundaries: std::sync::OnceLock::new(),
         any_scalar_rules,
         routed_providers,
         review_members,
