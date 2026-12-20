@@ -2,6 +2,7 @@
 // Delegates PSIART decoding and lowering to `psiart_to_admitted_input`, then
 // invokes the full hosted/Wasm `canonical_native_pipeline` driver.
 
+use {backend_target}/target_profile.omg as targets;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {target_vocabulary}/publication.omg;
@@ -88,6 +89,20 @@ public machine register_import(
     symbol: @[u8]
 ) -> bool {
     register_external(imports, source, library, symbol, false, 0u32)
+}
+
+// The artifact has one process-exit completion regardless of how the host implements it.
+public machine register_process_exit(
+    imports: @mutable ExternalImports,
+    target: u8
+) -> bool {
+    transition {
+        target == |targets|::PROFILE_WINDOWS_X64 -> register_import(imports, ImportSource::ProcessExit, "kernel32.dll", "ExitProcess"),
+        target == |targets|::PROFILE_MACOS_X64 || target == |targets|::PROFILE_MACOS_ARM64 ->
+            register_import(imports, ImportSource::ProcessExit, "/usr/lib/libSystem.B.dylib", "_exit"),
+        target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> register_linux_syscall(imports, ImportSource::ProcessExit, 0u64),
+        _ -> false
+    }
 }
 
 public machine register_linux_syscall(

@@ -117,8 +117,9 @@ machine imports_match_profile(
     transition {
         index == table.count -> true,
         index >= table.entries.length -> false,
-        table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 -> false,
-        !table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_WINDOWS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_X64 ->
+        table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 ->
+            false,
+        !table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_WINDOWS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_ARM64 ->
             false,
         _ -> imports_match_profile(table, profile, index + 1u64)
     }
