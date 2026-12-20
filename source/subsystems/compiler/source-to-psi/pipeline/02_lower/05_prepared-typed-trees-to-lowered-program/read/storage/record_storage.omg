@@ -686,7 +686,7 @@ machine direct_field(
         context: FieldUse
     ) -> bool {
         transition {
-            !(context in FieldUse::Default) || reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > typed.type_ref_types.length || typed.type_ref_types[reference - 1] != field_type ->
+            context in FieldUse::Payload || reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > typed.type_ref_types.length || typed.type_ref_types[reference - 1] != field_type ->
                 false,
             _ ->
                 match tables.type_references.nodes[reference - 1] {
@@ -714,7 +714,11 @@ machine direct_field(
                                             field_type
                                         ) && |policies|::numeric_policy_from_type_id(resolved, typed, field_type) != 0,
                                     false ->
-                                        !resolved.has_file_selection && |policies|::numeric_policy_from_constraint(source, @tables.type_references, constraint) != 0
+                                        context in FieldUse::Default && !resolved.has_file_selection && |policies|::numeric_policy_from_constraint(
+                                            source,
+                                            @tables.type_references,
+                                            constraint
+                                        ) != 0
                                 }
                             }
                         }
