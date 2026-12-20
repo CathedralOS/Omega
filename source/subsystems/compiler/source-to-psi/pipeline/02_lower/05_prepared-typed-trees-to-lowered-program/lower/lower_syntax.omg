@@ -4335,7 +4335,11 @@ machine drain_lower_worklist(
                         },
                         work.kind == WORK_STORE_LOCAL -> {
                             let val_id: u32 = get_expr_val(val_map, work.handle);
-                            let val_ty: u32 = land_integer_destination(tables, typed, prepared, work.handle, val_id, work.aux_u32, program);
+                            let val_ty: u32 = instance_type(
+                                @val_map.substitutions,
+                                land_integer_destination(tables, typed, prepared, work.handle, val_id, work.aux_u32, program),
+                                program
+                            );
                             _ = |lpir|::append_inst(program, block_id, |lpir|::OP_STORE_LOCAL, val_ty, work.local_id, val_id, 0u64);
                             block_id
                         },
@@ -4353,13 +4357,9 @@ machine drain_lower_worklist(
                                                         typed,
                                                         instance_type(@val_map.substitutions, get_expr_type(typed, value.target), program)
                                                     );
-                                                    let rhs_ty: u32 = land_integer_destination(
-                                                        tables,
-                                                        typed,
-                                                        prepared,
-                                                        value.value,
-                                                        rhs_val,
-                                                        destination,
+                                                    let rhs_ty: u32 = instance_type(
+                                                        @val_map.substitutions,
+                                                        land_integer_destination(tables, typed, prepared, value.value, rhs_val, destination, program),
                                                         program
                                                     );
                                                     emit_assign_store(
