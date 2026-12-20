@@ -113,6 +113,11 @@ pub(crate) fn is_scalar_float_scratch_def(
         | SelectedInstructionKind::Vector128ToFloat64
         | SelectedInstructionKind::Float64ToVector128
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+        | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+        | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
+        | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+        | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
         | SelectedInstructionKind::LoadFloat64Frame { .. }
         | SelectedInstructionKind::Load64Frame { .. }
         | SelectedInstructionKind::Load32Frame { .. }
