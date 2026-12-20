@@ -397,7 +397,7 @@ public machine close_records(
         program: @mutable |ir|::LoweredProgram,
         count: u64
     )
-        requires count <= |ir|::MAX_RECORD_SYMBOLS
+        requires count <= |ir|::MAX_RECORD_CANDIDATES
         terminates by count {
         let remaining: u64 = sweep(typed, program, count, 0, 0);
         transition remaining > 0 && remaining < count {
@@ -413,7 +413,7 @@ public machine close_records(
         index: u64,
         waiting: u64
     ) -> u64
-        requires waiting <= index && index <= count && count <= |ir|::MAX_RECORD_SYMBOLS
+        requires waiting <= index && index <= count && count <= |ir|::MAX_RECORD_CANDIDATES
         terminates by count - index {
         transition index < count {
             false -> waiting,

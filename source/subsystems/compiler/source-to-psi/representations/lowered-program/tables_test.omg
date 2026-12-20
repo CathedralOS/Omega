@@ -301,11 +301,11 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     require_true(|lpir|::field_bound_index_ready(@bufs.program));
     require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
 
-    // Interleaved field bounds including colliding low-byte owners (10 and 266 share bucket 10)
+    // Interleaved field bounds including colliding low-bit owners (10 and 8202 share bucket 10)
     // and an unrelated owner (20) verify bucket isolation and FIFO slot order.
     require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 10u32, depth: 1u64, upper: true, endpoint: 50u64,.. }));
     require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 20u32, depth: 1u64, lower: true, endpoint: 1u64,.. }));
-    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 266u32, depth: 1u64, upper: true, endpoint: 99u64,.. }));
+    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 8202u32, depth: 1u64, upper: true, endpoint: 99u64,.. }));
     require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 10u32, depth: 1u64, lower: true, endpoint: 5u64,.. }));
     require_true(|lpir|::field_bound_index_ready(@bufs.program));
 
@@ -436,7 +436,7 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     require_true(!|lpir|::guard_index_ready(@bufs.program));
 
     // Boundary tables (`boundary_requires`, `boundary_crashes`, `boundary_result_ranges`):
-    // per-member chaining across same-bucket collisions (member 5 vs member 133),
+    // per-member chaining across same-bucket collisions (member 5 vs member 4101),
     // last-wins LIFO lookup for boundary_result_ranges, direct mutation invalidation/rebuild, and O(1) epoch reset.
     |lpir|::init_lowered_program(@mutable bufs.program);
     require_true(|lpir|::boundary_requires_index_ready(@bufs.program));
@@ -449,7 +449,7 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     ));
     require_true(|lpir|::append_boundary_requires(
         @mutable bufs.program,
-        |lpir|::BoundaryRequirementPrecondition { member: 133u32, kind: |lpir|::BOUNDARY_REQ_UNPROVED, .. }
+        |lpir|::BoundaryRequirementPrecondition { member: 4101u32, kind: |lpir|::BOUNDARY_REQ_UNPROVED, .. }
     ));
     require_true(|lpir|::append_boundary_requires(
         @mutable bufs.program,
@@ -468,7 +468,7 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     require_true(|lpir|::first_boundary_requires_for_member(@bufs.program, 9u32) == 4u64);
 
     require_true(|lpir|::append_boundary_crash(@mutable bufs.program, |lpir|::BoundaryCrash { member: 5u32, cause: |lpir|::CRASH_TRAP,.. }));
-    require_true(|lpir|::append_boundary_crash(@mutable bufs.program, |lpir|::BoundaryCrash { member: 133u32, cause: |lpir|::CRASH_ABORT,.. }));
+    require_true(|lpir|::append_boundary_crash(@mutable bufs.program, |lpir|::BoundaryCrash { member: 4101u32, cause: |lpir|::CRASH_ABORT,.. }));
     require_true(|lpir|::append_boundary_crash(@mutable bufs.program, |lpir|::BoundaryCrash { member: 5u32, cause: |lpir|::CRASH_ABORT,.. }));
     require_true(|lpir|::boundary_crash_index_ready(@bufs.program));
     let bc0: u64 = |lpir|::first_boundary_crash_for_member(@bufs.program, 5u32);
@@ -483,14 +483,14 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     require_true(|lpir|::first_boundary_crash_for_member(@bufs.program, 12u32) == 4u64);
 
     require_true(|lpir|::append_boundary_result_range(@mutable bufs.program, |lpir|::BoundaryResultRange { member: 5u32, parameter: 1u32,.. }));
-    require_true(|lpir|::append_boundary_result_range(@mutable bufs.program, |lpir|::BoundaryResultRange { member: 133u32, parameter: 2u32,.. }));
+    require_true(|lpir|::append_boundary_result_range(@mutable bufs.program, |lpir|::BoundaryResultRange { member: 4101u32, parameter: 2u32,.. }));
     require_true(|lpir|::append_boundary_result_range(@mutable bufs.program, |lpir|::BoundaryResultRange { member: 5u32, parameter: 3u32,.. }));
     require_true(|lpir|::boundary_result_range_index_ready(@bufs.program));
     let found5: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(@bufs.program, 5u32);
-    let found133: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(@bufs.program, 133u32);
+    let found4101: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(@bufs.program, 4101u32);
     let found_miss: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(@bufs.program, 77u32);
     require_true(found5.member == 5u32 && found5.parameter == 3u32);
-    require_true(found133.member == 133u32 && found133.parameter == 2u32);
+    require_true(found4101.member == 4101u32 && found4101.parameter == 2u32);
     require_true(found_miss.member == 0u32);
     bufs.program.boundary_result_ranges[3u64] = |lpir|::BoundaryResultRange { member: 5u32, parameter: 4u32, .. };
     bufs.program.boundary_result_range_count = 4u64;

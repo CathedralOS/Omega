@@ -23,17 +23,17 @@ public data CallGraph {
     stores: [u32; |ir|::MAX_LOWERED_LOCALS];
     // The CSR coalesces calls. Retain the direct target at each instruction
     // and the caller of a tail site for the operational return-path check.
-    callees: [u16; |ir|::MAX_LOWERED_INSTS];
-    tail_callers: [u16; |ir|::MAX_LOWERED_BLOCKS];
+    callees: [u32; |ir|::MAX_LOWERED_INSTS];
+    tail_callers: [u32; |ir|::MAX_LOWERED_BLOCKS];
     component: [u64; |ir|::MAX_LOWERED_MACHINES];
     compared_limit: u64;
     has_preserving_edges: bool;
     has_unproved_edges: bool;
     overflowed: bool;
     // 1-based head edge index per caller slot (0 = no outgoing edges).
-    head: [u16; |ir|::MAX_LOWERED_MACHINES];
+    head: [u32; |ir|::MAX_LOWERED_MACHINES];
     // Progress scratch indexes the checked edge pool by one-based ID.
-    edge_next: [u16; MAX_CALL_EDGES];
+    edge_next: [u32; MAX_CALL_EDGES];
     edge_kind: [u8; MAX_CALL_EDGES];
 }
 
@@ -413,13 +413,13 @@ machine add_csr_edge(
             transition next_slot < MAX_CALL_EDGES {
                 true -> {
                     calls.edges[next_slot] = |checked|::CheckedCall {
-                        caller_slot: caller_slot as u16,
-                        callee_slot: callee_slot as u16
+                        caller_slot: caller_slot as u32,
+                        callee_slot: callee_slot as u32
                     };
                     graph.edge_next[next_slot] = graph.head[caller_slot];
                     graph.edge_kind[next_slot] = kind;
                     calls.count = next_slot + 1u64;
-                    graph.head[caller_slot] = (next_slot + 1u64) as u16;
+                    graph.head[caller_slot] = (next_slot + 1u64) as u32;
                 },
                 false -> {
                     graph.overflowed = true;
@@ -459,10 +459,10 @@ machine record_site(
 )
     requires caller < |ir|::MAX_LOWERED_MACHINES && callee < |ir|::MAX_LOWERED_MACHINES
     requires block < |ir|::MAX_LOWERED_BLOCKS && instruction < |ir|::MAX_LOWERED_INSTS {
-    graph.callees[instruction] = (callee + 1) as u16;
+    graph.callees[instruction] = (callee + 1) as u32;
     match tail {
         true -> {
-            graph.tail_callers[block] = (caller + 1) as u16;
+            graph.tail_callers[block] = (caller + 1) as u32;
         },
         false -> {}
     }
@@ -514,12 +514,12 @@ public machine record(
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !program.progress[caller_slot].may_diverge {
                 true -> {
-                    transition value > verdict.progress_calls.length || caller > 65535 || callee > 65535 {
+                    transition value > verdict.progress_calls.length || caller > |ir|::MAX_LOWERED_MACHINES || callee > |ir|::MAX_LOWERED_MACHINES {
                         true -> {
                             graph.overflowed = true;
                         },
                         false -> {
-                            verdict.progress_calls[value - 1] = |checked|::ProgressCall { caller: caller as u16, callee: callee as u16, .. };
+                            verdict.progress_calls[value - 1] = |checked|::ProgressCall { caller: caller as u32, callee: callee as u32, .. };
                             match graph.compared_limit < value {
                                 true -> {
                                     graph.compared_limit = value;
@@ -1097,7 +1097,7 @@ public machine check(
                         let component: u64 = components[caller - 1];
                         match component <= |ir|::MAX_LOWERED_MACHINES {
                             true -> {
-                                calls[slot].component = component as u16;
+                                calls[slot].component = component as u32;
                             },
                             false -> {}
                         }
@@ -1615,11 +1615,12 @@ machine refine_inherited_scc_ranks(
                                     Comparison::Unknown -> EDGE_UNPROVED
                                 };
                                 add_csr_edge(graph, @mutable verdict.calls, m_slot, callee_slot, edge_k);
-                                match edge_k != EDGE_UNPROVED && i_slot < verdict.progress_calls.length && m_slot + 1u64 <= 65535u64 && callee_slot + 1u64 <= 65535u64 {
+                                match edge_k != EDGE_UNPROVED && i_slot < verdict.progress_calls.length && m_slot + 1u64 <= |ir|::MAX_LOWERED_MACHINES
+                                        && callee_slot + 1u64 <= |ir|::MAX_LOWERED_MACHINES {
                                     true -> {
                                         verdict.progress_calls[i_slot] = |checked|::ProgressCall {
-                                            caller: (m_slot + 1u64) as u16,
-                                            callee: (callee_slot + 1u64) as u16,
+                                            caller: (m_slot + 1u64) as u32,
+                                            callee: (callee_slot + 1u64) as u32,
                                             ..
                                         };
                                         match graph.compared_limit < i_slot + 1u64 {

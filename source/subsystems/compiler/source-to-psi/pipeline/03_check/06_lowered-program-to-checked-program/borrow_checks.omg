@@ -176,7 +176,7 @@ machine register_and_check_borrow(
                                                         true -> {
                                                             workspace.loan_access[active_count] = ref_access;
                                                             workspace.loan_region[active_count] = new_region;
-                                                            workspace.loan_root_slots[active_count] = local_slot as u16;
+                                                            workspace.loan_root_slots[active_count] = local_slot as u32;
                                                             workspace.local_loan_bits[local_slot] = local_mask | (1u64 << active_count);
                                                             workspace.loan_count = active_count + 1u64;
                                                             workspace.loan_instruction[active_count] = inst_id;
