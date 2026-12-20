@@ -144,7 +144,7 @@ machine parse_psi_inspect_loop(
                                     }
                             }
                         },
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
+                        |tokens|::bytes_equal(token, "--help") -> {
                             match state.help {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateHelp },
                                 false -> {
@@ -305,7 +305,7 @@ public machine psi_command(
                     let token: @[u8] = @output[0..length];
                     transition {
                         |tokens|::bytes_equal(token, "inspect") -> parse_psi_inspect(args, output),
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::PsiHelp,
+                        |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::PsiHelp,
                         _ -> |request|::Invocation::UnknownPsi { length: length }
                     }
                 }

@@ -169,7 +169,7 @@ machine parse_run_loop(
                                 |cursor|::SectionRead::Complete { guest_first } -> finish_arguments(state, inputs, guest_first, args.index),
                                 |cursor|::SectionRead::Failed { command } -> command
                             },
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
+                        |tokens|::bytes_equal(token, "--help") -> {
                             match state.help {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateHelp },
                                 false -> {

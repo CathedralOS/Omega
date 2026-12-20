@@ -314,7 +314,7 @@ public machine classify_source_subcommand(
         bytes_equal(token, "analyze") -> SourceSubcommand::Analyze,
         bytes_equal(token, "complexity") -> SourceSubcommand::Complexity,
         bytes_equal(token, "rewrite") -> SourceSubcommand::Rewrite,
-        bytes_equal(token, "-h") || bytes_equal(token, "--help") -> SourceSubcommand::Help,
+        bytes_equal(token, "--help") -> SourceSubcommand::Help,
         _ -> SourceSubcommand::Unknown
     }
 }

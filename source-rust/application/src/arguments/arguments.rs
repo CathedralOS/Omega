@@ -10,7 +10,7 @@
 // Every subcommand parser in `compile`, `run`, `inspect`, `packages`, and
 // `audit` returns `Result<Option<T>, String>`:
 // - `Ok(Some(request))` for a complete, validated request.
-// - `Ok(None)` when `--help` or `-h` was seen anywhere in the argument list.
+// - `Ok(None)` when the parser recognizes `--help` as an option.
 // - `Err(reason)` with the specific problem; `finish_subcommand` appends that
 //   subcommand's `USAGE` string so the caller gets both the exact mistake and
 //   the synopsis.
@@ -1006,7 +1006,14 @@ mod tests {
             &["source", "complexity", "-h"],
             &["source", "rewrite", "-h"],
         ] {
-            assert!(parse_slice(invocation).is_err(), "{invocation:?}");
+            let Err(error) = parse(invocation.iter().map(OsString::from)) else {
+                panic!("{invocation:?} should reject");
+            };
+            let expected_exit = match invocation {
+                ["source", "parse" | "format" | "rewrite", "-h"] => 2,
+                _ => super::USAGE_ERROR_EXIT,
+            };
+            assert_eq!(error.exit, expected_exit, "{invocation:?}");
         }
 
         for invocation in [

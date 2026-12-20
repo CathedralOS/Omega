@@ -107,7 +107,7 @@ machine parse_complexity_loop(
                 true -> {
                     let token: @[u8] = @output[0u64..length];
                     transition {
-                        |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "-h") -> |request|::Invocation::ComplexityHelp,
+                        |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::ComplexityHelp,
                         _ -> {
                             let bit: u32 = complexity_flag_bit(token);
                             transition bit != 0u32 && (state.seen_flags & bit) != 0u32 {

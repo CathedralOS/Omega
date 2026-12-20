@@ -160,7 +160,7 @@ machine parse_analyze_loop(
                 true -> {
                     let token: @[u8] = @output[0..length];
                     transition {
-                        |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "-h") -> |request|::Invocation::AnalyzeHelp,
+                        |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::AnalyzeHelp,
                         _ -> {
                             let bit: u32 = analyze_flag_bit(token);
                             transition bit != 0u32 && (state.seen_flags & bit) != 0u32 {

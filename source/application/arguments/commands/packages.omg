@@ -281,7 +281,7 @@ machine parse_packages_audit_loop(
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
                     transition {
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") ->
+                        |tokens|::bytes_equal(token, "--help") ->
                             match state.help {
                                 true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
                                 false -> {
@@ -552,7 +552,7 @@ machine parse_packages_command_loop(
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
                     transition {
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") ->
+                        |tokens|::bytes_equal(token, "--help") ->
                             match state.help {
                                 true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
                                 false -> {
@@ -838,7 +838,7 @@ public machine packages_command(
                         |tokens|::bytes_equal(token, "install") -> parse_packages_command(|tokens|::PackageCommandKind::Install, args, output, names, storage),
                         |tokens|::bytes_equal(token, "update") -> parse_packages_command(|tokens|::PackageCommandKind::Update, args, output, names, storage),
                         |tokens|::bytes_equal(token, "audit") -> parse_packages_audit(args, output, names),
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::PackagesHelp,
+                        |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::PackagesHelp,
                         _ -> |request|::Invocation::UnknownPackages { length: length }
                     }
                 }

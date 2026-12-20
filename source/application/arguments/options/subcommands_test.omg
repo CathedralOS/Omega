@@ -171,84 +171,33 @@ public machine test_source_and_token_policies()
     assert_true(!|args|::has_psi_extension(@dot_psi[..]));
     assert_true(!|args|::has_psi_extension(@main_omg[..]));
 
-    let parse_tok: [u8; 5] = [112u8, 97u8, 114u8, 115u8, 101u8];
-    let fmt_tok: [u8; 6] = [102u8, 111u8, 114u8, 109u8, 97u8, 116u8];
-    let rew_tok: [u8; 7] = [114u8, 101u8, 119u8, 114u8, 105u8, 116u8, 101u8];
-    let help_tok: [u8; 2] = [45u8, 104u8];
-    let empty: [u8; 0] = [];
+    assert_true(|args|::classify_source_subcommand(false, "") in |args|::SourceSubcommand::Missing);
+    assert_true(|args|::classify_source_subcommand(true, "parse") in |args|::SourceSubcommand::Parse);
+    assert_true(|args|::classify_source_subcommand(true, "format") in |args|::SourceSubcommand::Format);
+    assert_true(|args|::classify_source_subcommand(true, "analyze") in |args|::SourceSubcommand::Analyze);
+    assert_true(|args|::classify_source_subcommand(true, "complexity") in |args|::SourceSubcommand::Complexity);
+    assert_true(|args|::classify_source_subcommand(true, "rewrite") in |args|::SourceSubcommand::Rewrite);
+    assert_true(|args|::classify_source_subcommand(true, "--help") in |args|::SourceSubcommand::Help);
+    assert_true(|args|::classify_source_subcommand(true, "-h") in |args|::SourceSubcommand::Unknown);
+    assert_true(|args|::classify_source_subcommand(true, "analyze!") in |args|::SourceSubcommand::Unknown);
+    assert_true(|args|::classify_source_subcommand(true, "") in |args|::SourceSubcommand::Unknown);
 
-    match |args|::classify_source_subcommand(false, @empty[..]) {
-        |args|::SourceSubcommand::Missing -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, @parse_tok[..]) {
-        |args|::SourceSubcommand::Parse -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, @fmt_tok[..]) {
-        |args|::SourceSubcommand::Format -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, "analyze") {
-        |args|::SourceSubcommand::Analyze -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, "complexity") {
-        |args|::SourceSubcommand::Complexity -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, "analyze!") {
-        |args|::SourceSubcommand::Unknown -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, "") {
-        |args|::SourceSubcommand::Unknown -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, @rew_tok[..]) {
-        |args|::SourceSubcommand::Rewrite -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::classify_source_subcommand(true, @help_tok[..]) {
-        |args|::SourceSubcommand::Help -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    assert_true(!|rewrite|::valid_target_name("-h"));
+    assert_true(|rewrite|::valid_target_name("parse"));
 
-    assert_true(!|rewrite|::valid_target_name(@help_tok[..]));
-    assert_true(|rewrite|::valid_target_name(@parse_tok[..]));
-
-    let offline_tok: [u8; 9] = [45u8, 45u8, 111u8, 102u8, 102u8, 108u8, 105u8, 110u8, 101u8];
-    match |args|::validate_run_target_name(@offline_tok[..]) {
+    match |args|::validate_run_target_name("--offline") {
         |args|::RunTargetStatus::OfflineUnsupported -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_run_target_name(@help_tok[..]) {
+    match |args|::validate_run_target_name("-h") {
         |args|::RunTargetStatus::EmptyOrFlag -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_run_target_name(@parse_tok[..]) {
+    match |args|::validate_run_target_name("parse") {
         |args|::RunTargetStatus::Valid -> {},
         _ -> {
             crash Trap;
