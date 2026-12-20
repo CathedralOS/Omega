@@ -2564,6 +2564,30 @@ fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
 }
 
 #[test]
+fn undeclared_types_point_to_the_written_name_without_arguments() {
+    for (reference, name) in [
+        ("Missing", "Missing"),
+        ("Missing<u32>", "Missing"),
+        ("Container::Missing", "Container::Missing"),
+        (
+            "|wire|::Container::Missing<u32>",
+            "|wire|::Container::Missing",
+        ),
+    ] {
+        let source = format!("machine inspect(value: {reference}) {{}}");
+        let program = parse_resolve_and_type(&source);
+        let refusal = program
+            .refusals()
+            .iter()
+            .find(|refusal| refusal.kind == TypeRefusalKind::UndeclaredType)
+            .unwrap_or_else(|| panic!("{reference}: {:?}", program.refusals()));
+        let span = refusal.span.span;
+        assert_eq!(&source[span.start..span.end], name);
+        assert_eq!((refusal.expected_type, refusal.found_type), (None, None));
+    }
+}
+
+#[test]
 fn named_openings_keep_the_package_type_and_bind_the_witness_separately() {
     use syntax_trees::types::TypeReferenceNode;
 

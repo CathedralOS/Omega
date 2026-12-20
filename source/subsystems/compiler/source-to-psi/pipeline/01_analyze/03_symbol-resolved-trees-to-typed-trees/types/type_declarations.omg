@@ -22,8 +22,6 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {typed_trees_type_system_indices}/substitution.omg;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {stage03_items_and_atomics}/items.omg as item_rules;
-use {stage03_type_reference_lowering}/arithmetic_and_constraint_subjects.omg as ref_arith;
-use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
 use types/build_prelude_types.omg as build_prelude;
 use types/type_packages_and_borrows.omg as pkg_bor;
 use types/implementation_values.omg;
@@ -78,18 +76,6 @@ public machine lookup_symbol_kind(
                 false -> 0u8
             }
         }
-    }
-}
-
-machine map_symbol_kind_to_type_ref_kind(
-    symbol_kind: u8
-) -> u32 {
-    match {
-        symbol_kind == |rside|::KIND_DATA -> |ref_arith|::TYPE_REFERENCE_SYMBOL_KIND_DATA,
-        symbol_kind == |rside|::KIND_CONSTANT -> |ref_arith|::TYPE_REFERENCE_SYMBOL_KIND_CONST,
-        symbol_kind == |rside|::KIND_GENERIC_PARAM -> |ref_arith|::TYPE_REFERENCE_SYMBOL_KIND_TYPE_PARAMETER,
-        symbol_kind == |rside|::KIND_MACHINE -> |ref_arith|::TYPE_REFERENCE_SYMBOL_KIND_MACHINE,
-        _ -> |ref_arith|::TYPE_REFERENCE_SYMBOL_KIND_OTHER
     }
 }
 
@@ -580,6 +566,61 @@ public machine index_argument(
         false -> {}
     };
     result
+}
+
+// Rust stores a single identifier for a static name. This syntax table
+// retains each member separately. Recover the authored range only on failure.
+machine undeclared_type(
+    references: @|types|::TypeReferenceTable,
+    name: |types|::StaticName,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = name.path.start.arena_index as u64;
+    let count: u64 = name.path.count as u64;
+    let last: u64 = match count == 0 {
+        true -> 0,
+        false -> first + count - 1
+    };
+    let span: |rel|::SyntaxSpan = match {
+        first == 0 || first > references.names.length || last == 0 || last > references.names.length || last > references.used -> |rel|::SyntaxSpan { .. },
+        _ -> {
+            let start: u64 = match name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> references.names[first - 1].source_span.span.start,
+                false -> name.qualifier_offset
+            };
+            let end: u64 = references.names[last - 1].source_span.span.end;
+            match start < end {
+                true -> |rel|::SyntaxSpan { start: start, end: end },
+                false -> |rel|::SyntaxSpan { .. }
+            }
+        }
+    };
+    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNDECLARED_TYPE, span.start, span.end, |tside|::TYPE_NONE, |tside|::TYPE_NONE);
+    |tside|::TYPE_NONE
+}
+
+machine lower_named_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    name: |types|::StaticName,
+    symbol: u32,
+    stack: @mutable TypeWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let kind: u8 = lookup_symbol_kind(resolved, symbol);
+    let carrier: u32 = get_sym_type(typed, symbol);
+    transition {
+        symbol == |rside|::SYMBOL_NONE -> undeclared_type(@tables.type_references, name, typed),
+        carrier == |tside|::TYPE_NONE -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, symbol, 0);
+            |tside|::TYPE_NONE
+        },
+        kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, symbol) ->
+            instance_type(tables, resolved, symbol, |rel|::PageHandleSpan { .. }, TYPE_PHASE_FINISH, stack, typed),
+        kind == |rside|::KIND_GENERIC_PARAM && carrier == |tside|::TYPE_U64 ->
+            |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, symbol, 0, 0),
+        _ -> named_argument(typed, kind, symbol, carrier)
+    }
 }
 
 public machine named_argument(
@@ -1238,89 +1279,8 @@ public machine lower_type_or_application(
                                                         };
                                                         ty
                                                     },
-                                                    |types|::TypeReferenceNode::Named { .. } -> {
-                                                        let sym: u32 = resolved.type_syms[slot];
-                                                        let sym_kind: u8 = lookup_symbol_kind(resolved, sym);
-                                                        _ = |ref_arith|::should_probe_named_type_const_origin(
-                                                            sym != |rside|::SYMBOL_NONE,
-                                                            map_symbol_kind_to_type_ref_kind(sym_kind)
-                                                        );
-                                                        let sym_ty: u32 = get_sym_type(typed, sym);
-                                                        match sym == |rside|::SYMBOL_NONE {
-                                                            true -> {
-                                                                let probe_nodes: [|undecl|::TypeRefNode; 1] = [|undecl|::TypeRefNode { kind: |undecl|::TYPE_REF_NAMED, symbol_valid: false, name_id: slot, child_index: 0u64 }];
-                                                                let unresolved: |undecl|::UnresolvedTypeResult = |undecl|::find_unresolved_type_name(
-                                                                    @probe_nodes[..],
-                                                                    0u64
-                                                                );
-                                                                match unresolved.found {
-                                                                    true ->
-                                                                        |tside|::record_refusal(
-                                                                            typed,
-                                                                            |tside|::TYPE_REFUSAL_UNDECLARED_TYPE,
-                                                                            0u64,
-                                                                            0u64,
-                                                                            slot as u32,
-                                                                            0u32
-                                                                        ),
-                                                                    false ->
-                                                                        |tside|::record_refusal(
-                                                                            typed,
-                                                                            |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
-                                                                            0u64,
-                                                                            0u64,
-                                                                            0u32,
-                                                                            0u32
-                                                                        )
-                                                                };
-                                                                |tside|::TYPE_NONE
-                                                            },
-                                                            false ->
-                                                                match sym_ty == |tside|::TYPE_NONE {
-                                                                    true -> {
-                                                                        |tside|::record_refusal(
-                                                                            typed,
-                                                                            |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
-                                                                            0u64,
-                                                                            0u64,
-                                                                            sym,
-                                                                            0u32
-                                                                        );
-                                                                        |tside|::TYPE_NONE
-                                                                    },
-                                                                    false ->
-                                                                        match sym_kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, sym) {
-                                                                            true ->
-                                                                                instance_type(
-                                                                                    tables,
-                                                                                    resolved,
-                                                                                    sym,
-                                                                                    |rel|::PageHandleSpan { .. },
-                                                                                    TYPE_PHASE_FINISH,
-                                                                                    stack,
-                                                                                    typed
-                                                                                ),
-                                                                            false ->
-                                                                                match sym_kind == |rside|::KIND_GENERIC_PARAM && sym_ty == |tside|::TYPE_U64 {
-                                                                                    true ->
-                                                                                        |tside|::intern_type(
-                                                                                            @mutable typed.pool,
-                                                                                            |tside|::TY_KIND_GENERIC_PARAM,
-                                                                                            sym,
-                                                                                            0,
-                                                                                            0
-                                                                                        ),
-                                                                                    false -> named_argument(typed, sym_kind, sym, sym_ty)
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                    },
-                                                    |types|::TypeReferenceNode::Constrained { base_type,.. } -> {
-                                                        typed.metrics.domain_checks = increment_metric_u32(typed.metrics.domain_checks);
-                                                        let carrier: u32 = get_type_ref_type(typed, base_type);
-                                                        constrained_type(resolved, slot, carrier, typed)
-                                                    },
+                                                    |types|::TypeReferenceNode::Named { name } ->
+                                                        lower_named_type(tables, resolved, name, resolved.type_syms[slot], stack, typed),
                                                     |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
                                                         let inner_ty: u32 = get_type_ref_type(typed, referee);
                                                         let ref_ty: u32 = |tside|::intern_type(
@@ -1367,14 +1327,9 @@ public machine lower_type_or_application(
                                                             false -> arr_ty
                                                         }
                                                     },
-                                                    |types|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
+                                                    |types|::TypeReferenceNode::Generic { base_name, arguments, lifetime_arguments } -> {
                                                         let base_sym: u32 = resolved.type_syms[slot];
                                                         let base_kind: u8 = lookup_symbol_kind(resolved, base_sym);
-                                                        _ = |ref_arith|::should_probe_trait_parameters_for_application(
-                                                            base_sym != |rside|::SYMBOL_NONE,
-                                                            map_symbol_kind_to_type_ref_kind(base_kind),
-                                                            arguments.count as u64
-                                                        );
                                                         match {
                                                             integer_family(resolved, base_sym) != 255 || boolean_family(resolved, base_sym) ->
                                                                 open_const_application(tables, resolved, base_sym, arguments, typed),
@@ -1392,17 +1347,7 @@ public machine lower_type_or_application(
                                                                     }
                                                                 }
                                                             },
-                                                            base_sym == |rside|::SYMBOL_NONE -> {
-                                                                |tside|::record_refusal(
-                                                                    typed,
-                                                                    |tside|::TYPE_REFUSAL_UNDECLARED_TYPE,
-                                                                    0u64,
-                                                                    0u64,
-                                                                    slot as u32,
-                                                                    0u32
-                                                                );
-                                                                |tside|::TYPE_NONE
-                                                            },
+                                                            base_sym == |rside|::SYMBOL_NONE -> undeclared_type(@tables.type_references, base_name, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count == 0 && stored_index(typed, base_sym) in |tside|::IndexValue::Literal ->
                                                                 apply_array_alias(tables, resolved, base_sym, arguments, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_sym) ->
