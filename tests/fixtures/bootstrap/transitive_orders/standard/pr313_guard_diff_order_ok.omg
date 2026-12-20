@@ -1,0 +1,46 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+
+data Partitions [copy] {
+    saved_offset: u64;
+    stack_offset: u64;
+    stack_bytes: u64;
+    alloc_offset: u64;
+    end_offset: u64;
+}
+
+machine check_sum_order(p: Partitions, base_addr: u64) -> u64 {
+    match 16u64 > MAX_U64 - p.saved_offset {
+        true -> 1u64,
+        false -> {
+            let cont_end: u64 = p.saved_offset + 16u64;
+            match p.stack_bytes > MAX_U64 - p.stack_offset {
+                true -> 1u64,
+                false -> {
+                    let stack_end: u64 = p.stack_offset + p.stack_bytes;
+                    match cont_end > p.stack_offset || stack_end != p.alloc_offset || p.alloc_offset > p.end_offset {
+                        true -> 1u64,
+                        false ->
+                            match p.end_offset > MAX_U64 - base_addr {
+                                true -> 1u64,
+                                false -> (base_addr + p.saved_offset) + 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let p: Partitions = Partitions {
+        saved_offset: 16u64,
+        stack_offset: 32u64,
+        stack_bytes: 8u64,
+        alloc_offset: 40u64,
+        end_offset: 64u64
+    };
+    transition check_sum_order(p, 26u64) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
