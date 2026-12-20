@@ -1,12 +1,33 @@
 // Positive and negative-twin tests for `invariants.omg` (1:1 port of `invariants.rs`).
 
-use compaction_analysis.omg as ae;
 use analysis/invariants.omg as inv;
 use analysis/scratch.omg as sc;
 
+data StampStorage {
+    state: |sc|::StampSetState;
+    stamps: [u32; 4];
+    overflow: [u32; 2];
+}
+
 public data InvariantsTestBufs {
-    scratch: |inv|::SelectedInvariantScratch;
-    func: |inv|::InvariantFunctionSpec;
+    header: |inv|::FlatInvariantHeader;
+    local_slots: [u64; 10];
+    outgoing_slots: [u64; 1];
+    vregs: [|inv|::InvariantVreg; 4];
+    blocks: [|inv|::FlatInvariantBlock; 2];
+    insts: [|inv|::FlatInvariantInstruction; 3];
+    operands: [|inv|::InvariantOperand; 4];
+    succs: [|inv|::FlatInvariantSuccessor; 1];
+    val_bindings: [|inv|::InvariantValueBinding; 1];
+    struct_bindings: [|inv|::InvariantStructuralBinding; 1];
+    case_payloads: [|inv|::InvariantCasePayload; 1];
+    local_scratch: [u64; 10];
+    out_scratch: [u64; 1];
+    blocks_set: StampStorage;
+    insts_set: StampStorage;
+    declared_set: StampStorage;
+    defined_set: StampStorage;
+    referenced_set: StampStorage;
 }
 
 public trait InvariantsTests {
@@ -21,7 +42,11 @@ public data InvariantsTestFn = machine(bufs: @mutable InvariantsTestBufs) crashe
 public machine with_invariants_bufs<const Test: InvariantsTestFn>()
     crashes? Trap {
     mutable bufs: InvariantsTestBufs;
-    |inv|::invariant_scratch_init(@mutable bufs.scratch);
+    bufs.blocks_set.state = |sc|::stamp_set_state_init(@mutable bufs.blocks_set.overflow[..]);
+    bufs.insts_set.state = |sc|::stamp_set_state_init(@mutable bufs.insts_set.overflow[..]);
+    bufs.declared_set.state = |sc|::stamp_set_state_init(@mutable bufs.declared_set.overflow[..]);
+    bufs.defined_set.state = |sc|::stamp_set_state_init(@mutable bufs.defined_set.overflow[..]);
+    bufs.referenced_set.state = |sc|::stamp_set_state_init(@mutable bufs.referenced_set.overflow[..]);
     Test(@mutable bufs);
 }
 
@@ -43,21 +68,79 @@ machine require_true(
     }
 }
 
+machine check_fixture(
+    bufs: @mutable InvariantsTestBufs
+) -> |inv|::SelectedInvariantError
+    crashes? Trap {
+    let header: |inv|::FlatInvariantHeader = bufs.header;
+    mutable blocks_state: |sc|::StampSetState = bufs.blocks_set.state;
+    mutable insts_state: |sc|::StampSetState = bufs.insts_set.state;
+    mutable declared_state: |sc|::StampSetState = bufs.declared_set.state;
+    mutable defined_state: |sc|::StampSetState = bufs.defined_set.state;
+    mutable referenced_state: |sc|::StampSetState = bufs.referenced_set.state;
+    let checked: |inv|::SelectedInvariantError = match header.local_slot_count <= 10u64 && header.outgoing_slot_count <= 1u64 && header.block_count <= 2u64
+            && header.inst_count <= 3u64 && header.vreg_count <= 4u64 && blocks_state.dense_len <= 4u64 && blocks_state.overflow_occupied <= 2u64
+            && insts_state.dense_len <= 4u64 && insts_state.overflow_occupied <= 2u64 && declared_state.dense_len <= 4u64 && declared_state.overflow_occupied <= 2u64
+            && defined_state.dense_len <= 4u64 && defined_state.overflow_occupied <= 2u64 && referenced_state.dense_len <= 4u64 && referenced_state.overflow_occupied <= 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true ->
+            |inv|::verify_selected_function_invariants_from(
+                header,
+                @bufs.local_slots[..],
+                @bufs.outgoing_slots[..],
+                @bufs.vregs[..],
+                @bufs.blocks[..],
+                @bufs.insts[..],
+                @bufs.operands[..],
+                @bufs.succs[..],
+                @bufs.val_bindings[..],
+                @bufs.struct_bindings[..],
+                @bufs.case_payloads[..],
+                @mutable bufs.local_scratch[..],
+                @mutable bufs.out_scratch[..],
+                @mutable blocks_state,
+                @mutable bufs.blocks_set.stamps[..],
+                @mutable bufs.blocks_set.overflow[..],
+                @mutable insts_state,
+                @mutable bufs.insts_set.stamps[..],
+                @mutable bufs.insts_set.overflow[..],
+                @mutable declared_state,
+                @mutable bufs.declared_set.stamps[..],
+                @mutable bufs.declared_set.overflow[..],
+                @mutable defined_state,
+                @mutable bufs.defined_set.stamps[..],
+                @mutable bufs.defined_set.overflow[..],
+                @mutable referenced_state,
+                @mutable bufs.referenced_set.stamps[..],
+                @mutable bufs.referenced_set.overflow[..]
+            )
+    };
+    bufs.blocks_set.state = blocks_state;
+    bufs.insts_set.state = insts_state;
+    bufs.declared_set.state = declared_state;
+    bufs.defined_set.state = defined_state;
+    bufs.referenced_set.state = referenced_state;
+    checked
+}
+
 machine seed_minimal_valid_function(
-    f: @mutable |inv|::InvariantFunctionSpec
+    f: @mutable InvariantsTestBufs
 ) {
-    f.
-
-    machine = 1u64;
-
-    f.ids_are_positions = true;
-    f.local_slot_count = 2u64;
+    f.header = |inv|::FlatInvariantHeader {
+        machine: 1u64,
+        ids_are_positions: true,
+        local_slot_count: 2u64,
+        outgoing_slot_count: 1u64,
+        vreg_count: 4u64,
+        inst_count: 3u64,
+        block_count: 2u64
+    };
     f.local_slots[0u64] = 10u64;
     f.local_slots[1u64] = 20u64;
-    f.outgoing_slot_count = 1u64;
     f.outgoing_slots[0u64] = 5u64;
 
-    f.vreg_count = 4u64;
     // v0: defined by inst 0
     f.vregs[0u64] = |inv|::InvariantVreg {
         id: 0u32,
@@ -99,45 +182,51 @@ machine seed_minimal_valid_function(
         origin_block: 888u32
     };
 
-    f.inst_count = 3u64;
     // inst 0: local slot load defining v0
+    f.insts[0u64].operand_start = 0u64;
+    f.insts[1u64].operand_start = 1u64;
+    f.insts[2u64].operand_start = 3u64;
     f.insts[0u64].id = 0u32;
     f.insts[0u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_LOCAL;
     f.insts[0u64].slot_id = 10u64;
     f.insts[0u64].operand_count = 1u64;
-    f.insts[0u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
+    f.operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
     // inst 1: outgoing slot store reading v0 & v1
     f.insts[1u64].id = 1u32;
     f.insts[1u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_OUTGOING;
     f.insts[1u64].slot_id = 5u64;
     f.insts[1u64].operand_count = 2u64;
-    f.insts[1u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
-    f.insts[1u64].operands[1u64] = |inv|::InvariantOperand { vreg: 1u32, access: |inv|::OP_ACCESS_USE };
+    f.operands[1u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
+    f.operands[2u64] = |inv|::InvariantOperand { vreg: 1u32, access: |inv|::OP_ACCESS_USE };
     // inst 2: block 1 return reading v2
     f.insts[2u64].id = 2u32;
     f.insts[2u64].slot_ref_kind = |inv|::SLOT_REF_DEDICATED_LOCAL;
     f.insts[2u64].slot_id = 20u64;
     f.insts[2u64].operand_count = 1u64;
-    f.insts[2u64].operands[0u64] = |inv|::InvariantOperand { vreg: 2u32, access: |inv|::OP_ACCESS_USE };
+    f.operands[3u64] = |inv|::InvariantOperand { vreg: 2u32, access: |inv|::OP_ACCESS_USE };
 
-    f.block_count = 2u64;
     f.blocks[0u64].id = 0u32;
     f.blocks[0u64].inst_start = 0u64;
     f.blocks[0u64].inst_count = 2u64;
+    f.blocks[0u64].succ_start = 0u64;
+    f.blocks[1u64].succ_start = 1u64;
     f.blocks[0u64].succ_count = 1u64;
-    f.blocks[0u64].succs[0u64].val_binding_count = 1u64;
-    f.blocks[0u64].succs[0u64].val_bindings[0u64] = |inv|::InvariantValueBinding { is_registers: true, argument: 0u32, parameter: 2u32 };
-    f.blocks[0u64].succs[0u64].struct_binding_count = 1u64;
-    f.blocks[0u64].succs[0u64].struct_bindings[0u64] = |inv|::InvariantStructuralBinding {
+    f.succs[0u64].val_binding_start = 0u64;
+    f.succs[0u64].struct_binding_start = 0u64;
+    f.succs[0u64].case_payload_start = 0u64;
+    f.succs[0u64].val_binding_count = 1u64;
+    f.val_bindings[0u64] = |inv|::InvariantValueBinding { is_registers: true, argument: 0u32, parameter: 2u32 };
+    f.succs[0u64].struct_binding_count = 1u64;
+    f.struct_bindings[0u64] = |inv|::InvariantStructuralBinding {
         transport_kind: |inv|::STRANS_ADDRESS_LOCAL,
         destination_slot: 20u64,
         base_slot: 10u64,
         reg: 0u32
     };
-    f.blocks[0u64].succs[0u64].case_source_kind = |inv|::CASE_SRC_BORROWED;
-    f.blocks[0u64].succs[0u64].case_source_reg = 1u32;
-    f.blocks[0u64].succs[0u64].case_payload_count = 1u64;
-    f.blocks[0u64].succs[0u64].case_payloads[0u64] = |inv|::InvariantCasePayload {
+    f.succs[0u64].case_source_kind = |inv|::CASE_SRC_BORROWED;
+    f.succs[0u64].case_source_reg = 1u32;
+    f.succs[0u64].case_payload_count = 1u64;
+    f.case_payloads[0u64] = |inv|::InvariantCasePayload {
         transport_kind: |inv|::CPAYLOAD_UNMATERIALIZED,
         argument: 0u32,
         parameter: 2u32
@@ -154,27 +243,76 @@ public machine test_invariants_valid_tombstones_non_contiguous_and_scratch_reuse
 )
     satisfies InvariantsTests::run
     crashes? Trap {
-    seed_minimal_valid_function(@mutable bufs.func);
-    let ok1: |inv|::SelectedInvariantError = |ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    seed_minimal_valid_function(bufs);
+    let ok1: |inv|::SelectedInvariantError = check_fixture(bufs);
     require_true(ok1.kind == |inv|::INV_OK);
 
     // Non-contiguous instruction IDs & non-dense blocks + >8 local slots (exercises SortedScratchSet + StampSet backfill)
-    bufs.func.ids_are_positions = false;
-    bufs.func.local_slot_count = 10u64;
-    bufs.func.local_slots[2u64] = 30u64;
-    bufs.func.local_slots[3u64] = 40u64;
-    bufs.func.local_slots[4u64] = 50u64;
-    bufs.func.local_slots[5u64] = 60u64;
-    bufs.func.local_slots[6u64] = 70u64;
-    bufs.func.local_slots[7u64] = 80u64;
-    bufs.func.local_slots[8u64] = 90u64;
-    bufs.func.local_slots[9u64] = 100u64;
-    bufs.func.insts[0u64].id = 7u32;
-    bufs.func.vregs[0u64].origin_inst = 7u32;
-    bufs.func.blocks[1u64].id = 9u32;
-    bufs.func.vregs[2u64].origin_block = 9u32;
-    let ok2: |inv|::SelectedInvariantError = |ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    bufs.header.ids_are_positions = false;
+    bufs.header.local_slot_count = 10u64;
+    bufs.local_slots[2u64] = 30u64;
+    bufs.local_slots[3u64] = 40u64;
+    bufs.local_slots[4u64] = 50u64;
+    bufs.local_slots[5u64] = 60u64;
+    bufs.local_slots[6u64] = 70u64;
+    bufs.local_slots[7u64] = 80u64;
+    bufs.local_slots[8u64] = 90u64;
+    bufs.local_slots[9u64] = 100u64;
+    bufs.insts[0u64].id = 7u32;
+    bufs.vregs[0u64].origin_inst = 7u32;
+    bufs.blocks[1u64].id = 9u32;
+    bufs.vregs[2u64].origin_block = 9u32;
+    let ok2: |inv|::SelectedInvariantError = check_fixture(bufs);
     require_true(ok2.kind == |inv|::INV_OK);
+}
+
+public machine test_invalid_subranges_cannot_disappear_during_verification(
+    bufs: @mutable InvariantsTestBufs
+)
+    satisfies InvariantsTests::run
+    crashes? Trap {
+    seed_minimal_valid_function(bufs);
+    bufs.blocks[1u64].inst_count = 2u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+    seed_minimal_valid_function(bufs);
+    bufs.insts[2u64].operand_count = 18446744073709551615u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+    seed_minimal_valid_function(bufs);
+    bufs.blocks[0u64].succ_count = 2u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+    seed_minimal_valid_function(bufs);
+    bufs.succs[0u64].val_binding_count = 2u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+    seed_minimal_valid_function(bufs);
+    bufs.succs[0u64].struct_binding_start = 2u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+    seed_minimal_valid_function(bufs);
+    bufs.succs[0u64].case_payload_count = 2u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+}
+
+public machine test_invariant_scratch_exhaustion_must_not_hide_dangling_origins(
+    bufs: @mutable InvariantsTestBufs
+)
+    satisfies InvariantsTests::run
+    crashes? Trap {
+    seed_minimal_valid_function(bufs);
+    bufs.header.ids_are_positions = false;
+    bufs.vregs[0u64].id = 40u32;
+    bufs.vregs[1u64].id = 41u32;
+    bufs.vregs[2u64].id = 42u32;
+    bufs.operands[0u64].vreg = 40u32;
+    bufs.operands[1u64].vreg = 40u32;
+    bufs.operands[2u64].vreg = 41u32;
+    bufs.operands[3u64].vreg = 42u32;
+    bufs.val_bindings[0u64].argument = 40u32;
+    bufs.val_bindings[0u64].parameter = 42u32;
+    bufs.succs[0u64].case_source_reg = 41u32;
+    bufs.case_payloads[0u64].parameter = 42u32;
+    bufs.vregs[2u64].origin_block = 99u32;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_SCRATCH_EXHAUSTED);
+    seed_minimal_valid_function(bufs);
+    require_true(check_fixture(bufs).kind == |inv|::INV_OK);
 }
 
 public machine test_invariants_all_error_classes_and_plan_ranges(
@@ -183,58 +321,58 @@ public machine test_invariants_all_error_classes_and_plan_ranges(
     satisfies InvariantsTests::run
     crashes? Trap {
     // 1. UnmappedLocalSlot
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.insts[0u64].slot_id = 999u64;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNMAPPED_LOCAL_SLOT);
+    seed_minimal_valid_function(bufs);
+    bufs.insts[0u64].slot_id = 999u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_UNMAPPED_LOCAL_SLOT);
 
     // 2. UnmappedOutgoingSlot
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.insts[1u64].slot_id = 999u64;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNMAPPED_OUTGOING_SLOT);
+    seed_minimal_valid_function(bufs);
+    bufs.insts[1u64].slot_id = 999u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_UNMAPPED_OUTGOING_SLOT);
 
     // 3. UnmappedSuccessorLocalSlot
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.blocks[0u64].succs[0u64].struct_bindings[0u64].base_slot = 777u64;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNMAPPED_SUCCESSOR_LOCAL_SLOT);
+    seed_minimal_valid_function(bufs);
+    bufs.struct_bindings[0u64].base_slot = 777u64;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_UNMAPPED_SUCCESSOR_LOCAL_SLOT);
 
     // 4. DanglingVirtualRegisterOrigin
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.vregs[0u64].origin_inst = 42u32;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_DANGLING_VREG_ORIGIN);
+    seed_minimal_valid_function(bufs);
+    bufs.vregs[0u64].origin_inst = 42u32;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_DANGLING_VREG_ORIGIN);
 
     // 5. DanglingBlockParameterOrigin
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.vregs[2u64].origin_block = 42u32;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_DANGLING_BLOCK_PARAM_ORIGIN);
+    seed_minimal_valid_function(bufs);
+    bufs.vregs[2u64].origin_block = 42u32;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_DANGLING_BLOCK_PARAM_ORIGIN);
 
     // 6. UndeclaredVirtualRegister
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.insts[1u64].operands[1u64].vreg = 99u32;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDECLARED_VREG);
+    seed_minimal_valid_function(bufs);
+    bufs.operands[2u64].vreg = 99u32;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_UNDECLARED_VREG);
 
     // 7. UndefinedVirtualRegisterUse
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.vregs[1u64].has_entry_fixed_view = false;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDEFINED_VREG_USE);
+    seed_minimal_valid_function(bufs);
+    bufs.vregs[1u64].has_entry_fixed_view = false;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_UNDEFINED_VREG_USE);
 
     // 8. UndeclaredEdgeVirtualRegister & UndefinedEdgeVirtualRegisterUse
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.blocks[0u64].succs[0u64].val_bindings[0u64].parameter = 88u32;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDECLARED_EDGE_VREG);
+    seed_minimal_valid_function(bufs);
+    bufs.val_bindings[0u64].parameter = 88u32;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_UNDECLARED_EDGE_VREG);
 
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.vregs[3u64].has_origin_inst = false;
-    bufs.func.vregs[3u64].has_origin_block = false;
-    bufs.func.blocks[0u64].succs[0u64].val_bindings[0u64].argument = 3u32;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDEFINED_EDGE_VREG_USE);
+    seed_minimal_valid_function(bufs);
+    bufs.vregs[3u64].has_origin_inst = false;
+    bufs.vregs[3u64].has_origin_block = false;
+    bufs.val_bindings[0u64].argument = 3u32;
+    require_true(check_fixture(bufs).kind == |inv|::INV_ERR_UNDEFINED_EDGE_VREG_USE);
 
     // 9. verify_selected_plan_value_ranges: strictly sorted valid vs duplicate/unordered
     mutable entries: [|inv|::PlanRangeEntry; 16];
     entries[0u64] = |inv|::PlanRangeEntry { machine_id: 1u64, invariants_valid: true };
     entries[1u64] = |inv|::PlanRangeEntry { machine_id: 5u64, invariants_valid: true };
-    require_true(|inv|::verify_selected_plan_value_ranges(@entries, 2u64).kind == |inv|::INV_OK);
+    require_true(|inv|::verify_selected_plan_value_ranges_from(@entries[..], 2u64).kind == |inv|::INV_OK);
     entries[1u64].machine_id = 1u64;
-    require_true(|inv|::verify_selected_plan_value_ranges(@entries, 2u64).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+    require_true(|inv|::verify_selected_plan_value_ranges_from(@entries[..], 2u64).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
 }
 
 machine fill_u64_stride(
@@ -609,7 +747,6 @@ public machine test_unbounded_invariants_flat_slices_past_all_caps(
     require_true(|inv|::verify_selected_plan_value_ranges_from(@plan_entries[..], 24u64).kind == |inv|::INV_OK);
     plan_entries[23u64].machine_id = 23u64;
     require_true(|inv|::verify_selected_plan_value_ranges_from(@plan_entries[..], 24u64).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
-    |ae|::sic_invariant_scratch_reset(@mutable bufs.scratch);
 }
 
 machine seed_10_deferred_vregs(
@@ -645,42 +782,42 @@ public machine test_invariants_deferred_reads_and_precedence(
 )
     satisfies InvariantsTests::run
     crashes? Trap {
-    // 1. Fixed path: Block 0 reads v0 before Block 1 defines v0 (deferred_reads fast path).
-    seed_minimal_valid_function(@mutable bufs.func);
-    bufs.func.block_count = 2u64;
-    bufs.func.blocks[0u64].inst_start = 0u64;
-    bufs.func.blocks[0u64].inst_count = 1u64;
-    bufs.func.blocks[0u64].succ_count = 0u64;
-    bufs.func.blocks[1u64].id = 1u32;
-    bufs.func.blocks[1u64].inst_start = 1u64;
-    bufs.func.blocks[1u64].inst_count = 1u64;
-    bufs.func.blocks[1u64].succ_count = 0u64;
+    // Block 0 reads v0 before Block 1 defines v0 (deferred_reads fast path).
+    seed_minimal_valid_function(bufs);
+    bufs.header.block_count = 2u64;
+    bufs.blocks[0u64].inst_start = 0u64;
+    bufs.blocks[0u64].inst_count = 1u64;
+    bufs.blocks[0u64].succ_count = 0u64;
+    bufs.blocks[1u64].id = 1u32;
+    bufs.blocks[1u64].inst_start = 1u64;
+    bufs.blocks[1u64].inst_count = 1u64;
+    bufs.blocks[1u64].succ_count = 0u64;
     // Inst 0 (block 0): USE v0; Inst 1 (block 1): DEF v0.
-    bufs.func.inst_count = 2u64;
-    bufs.func.insts[0u64].id = 0u32;
-    bufs.func.insts[0u64].slot_ref_kind = |inv|::SLOT_REF_NONE;
-    bufs.func.insts[0u64].operand_count = 1u64;
-    bufs.func.insts[0u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
-    bufs.func.insts[1u64].id = 1u32;
-    bufs.func.insts[1u64].slot_ref_kind = |inv|::SLOT_REF_NONE;
-    bufs.func.insts[1u64].operand_count = 1u64;
-    bufs.func.insts[1u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
-    bufs.func.vregs[0u64].origin_inst = 1u32;
-    require_true(|ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_OK);
+    bufs.header.inst_count = 2u64;
+    bufs.insts[0u64].id = 0u32;
+    bufs.insts[0u64].slot_ref_kind = |inv|::SLOT_REF_NONE;
+    bufs.insts[0u64].operand_count = 1u64;
+    bufs.operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
+    bufs.insts[1u64].id = 1u32;
+    bufs.insts[1u64].slot_ref_kind = |inv|::SLOT_REF_NONE;
+    bufs.insts[1u64].operand_count = 1u64;
+    bufs.operands[1u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
+    bufs.vregs[0u64].origin_inst = 1u32;
+    require_true(check_fixture(bufs).kind == |inv|::INV_OK);
 
     // Negative twin 1: drop DEF on inst 1 -> cold Pass 3 reports INV_ERR_UNDEFINED_VREG_USE.
-    bufs.func.insts[1u64].operand_count = 0u64;
-    let err_undef: |inv|::SelectedInvariantError = |ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    bufs.insts[1u64].operand_count = 0u64;
+    let err_undef: |inv|::SelectedInvariantError = check_fixture(bufs);
     require_true(err_undef.kind == |inv|::INV_ERR_UNDEFINED_VREG_USE && err_undef.inst_or_block == 0u32 && err_undef.slot_or_reg == 0u64);
 
     // Negative twin 2: both Pass 2 dangling origin AND Pass 3 undeclared vreg -> Pass 2 wins.
-    bufs.func.vregs[0u64].origin_inst = 99u32;
-    bufs.func.insts[0u64].operand_count = 2u64;
-    bufs.func.insts[0u64].operands[1u64] = |inv|::InvariantOperand { vreg: 77u32, access: |inv|::OP_ACCESS_USE };
-    let err_prec: |inv|::SelectedInvariantError = |ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    bufs.vregs[0u64].origin_inst = 99u32;
+    bufs.insts[0u64].operand_count = 2u64;
+    bufs.operands[1u64] = |inv|::InvariantOperand { vreg: 77u32, access: |inv|::OP_ACCESS_USE };
+    let err_prec: |inv|::SelectedInvariantError = check_fixture(bufs);
     require_true(err_prec.kind == |inv|::INV_ERR_DANGLING_VREG_ORIGIN && err_prec.inst_or_block == 99u32);
 
-    // 2. Flat-slice path: 10 deferred reads in block 0 (overflows 8-slot inline deferred buffer)
+    // 10 deferred reads in block 0 (overflows 8-slot inline deferred buffer)
     // all defined in block 1 -> passes via Pass 3 fallback; dropping the 10th def rejects v9.
     mutable local_slots: [u64; 1];
     mutable outgoing_slots: [u64; 1];
@@ -815,5 +952,4 @@ public machine test_invariants_deferred_reads_and_precedence(
         @mutable ref_ov[..]
     );
     require_true(err_v9.kind == |inv|::INV_ERR_UNDEFINED_VREG_USE && err_v9.slot_or_reg == 9u64);
-    |ae|::sic_invariant_scratch_reset(@mutable bufs.scratch);
 }
