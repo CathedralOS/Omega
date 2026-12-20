@@ -7,72 +7,69 @@ use product_publication::{
     CompletedProduct, LoadedPsiProgram, RetainedPsiProgram, SpilledPsiProgram,
 };
 use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
-use std::sync::Arc;
 use target::TargetProfile;
+use terminal_runtime::retained_image::PreparedNativeImageLayouts;
 use terminal_runtime::{
     TerminalDomainExitDelegation, TerminalExecutionResult, TerminalExecutionStatus,
     TerminalFilesystemDelegation, TerminalRuntimeError, TerminalRuntimeRequest,
 };
 
-pub(super) enum PsiArtifactSource {
-    Owned(Result<Option<SpilledPsiProgram>, EngineError>), // Spilled to disk to bound RSS across many single tests.
-    OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>), // Kept in memory (first test).
-    Shared {
-        spilled: Arc<SpilledPsiProgram>, // Shared across a cohort; reloaded once per cohort or per entry.
-        entry: semantic_vocabulary::MachineId,
-    },
-    SharedLoaded {
-        loaded: Arc<Result<LoadedPsiProgram, String>>, // Shared in-memory cohort artifact.
-        entry: semantic_vocabulary::MachineId,
-    },
+// A compiled group owns its program once, including when it has just one test.
+// Only the first program stays resident while the rest of the plan is built.
+enum Storage {
+    Resident(LoadedPsiProgram),
+    Spilled(SpilledPsiProgram),
 }
 
-pub(super) struct PreparedPsiTest {
-    source: PsiArtifactSource,
-    layouts: Arc<
-        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
-    >, // Shared across cohort entries when native image layouts were prepared.
+pub(super) struct StagedPsi {
+    storage: Storage,
+    layouts: Option<PreparedNativeImageLayouts>,
 }
 
-impl PreparedPsiTest {
-    pub(super) fn shared_spilled(&self) -> Option<&Arc<SpilledPsiProgram>> {
-        match &self.source {
-            PsiArtifactSource::Shared { spilled, .. } => Some(spilled),
-            PsiArtifactSource::Owned(_)
-            | PsiArtifactSource::OwnedLoaded(_)
-            | PsiArtifactSource::SharedLoaded { .. } => None,
-        }
+pub(super) struct LoadedPsi {
+    pub(super) program: LoadedPsiProgram,
+    pub(super) layouts: Option<PreparedNativeImageLayouts>,
+}
+
+impl StagedPsi {
+    pub(super) fn prepare(
+        program: Option<RetainedPsiProgram>,
+        layouts: Result<Option<PreparedNativeImageLayouts>, EngineError>,
+        keep_in_memory: &mut bool,
+    ) -> Result<Self, EngineError> {
+        let layouts = layouts?;
+        let program = program
+            .ok_or_else(|| EngineError::Failed("the test report lost its Psi artifact".into()))?;
+        let storage = if *keep_in_memory {
+            let loaded = program.into_loaded().map_err(EngineError::Failed)?;
+            *keep_in_memory = false;
+            Storage::Resident(loaded)
+        } else {
+            Storage::Spilled(program.spill().map_err(EngineError::Failed)?)
+        };
+        Ok(Self { storage, layouts })
     }
 
-    pub(super) fn shared_loaded(&self) -> Option<&Arc<Result<LoadedPsiProgram, String>>> {
-        match &self.source {
-            PsiArtifactSource::SharedLoaded { loaded, .. } => Some(loaded),
-            PsiArtifactSource::Owned(_)
-            | PsiArtifactSource::OwnedLoaded(_)
-            | PsiArtifactSource::Shared { .. } => None,
-        }
-    }
-
-    pub(super) fn cohort_entry(&self) -> Option<semantic_vocabulary::MachineId> {
-        match &self.source {
-            PsiArtifactSource::Shared { entry, .. }
-            | PsiArtifactSource::SharedLoaded { entry, .. } => Some(*entry),
-            PsiArtifactSource::Owned(_) | PsiArtifactSource::OwnedLoaded(_) => None,
-        }
-    }
-
-    pub(super) fn shared_layouts(
-        &self,
-    ) -> &Arc<
-        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
-    > {
-        &self.layouts
+    pub(super) fn load(self, reload: &mut std::time::Duration) -> Result<LoadedPsi, EngineError> {
+        let program = match self.storage {
+            Storage::Resident(program) => program,
+            Storage::Spilled(spilled) => {
+                let start = std::time::Instant::now();
+                let loaded = spilled.reload();
+                *reload += start.elapsed();
+                loaded.map_err(EngineError::Failed)?
+            }
+        };
+        Ok(LoadedPsi {
+            program,
+            layouts: self.layouts,
+        })
     }
 }
 
 pub(super) fn prepare_cohort_host<'program>(
     program: &'program LoadedPsiProgram,
-    layouts: Option<&terminal_runtime::retained_image::PreparedNativeImageLayouts>,
+    layouts: Option<&PreparedNativeImageLayouts>,
     profile: TargetProfile,
     entry_id: semantic_vocabulary::MachineId,
 ) -> Result<terminal_runtime::retained_image::PreparedCohortHost<'program>, EngineError> {
@@ -97,98 +94,15 @@ pub(super) fn prepare_cohort_host<'program>(
     .map_err(map_runtime_error)
 }
 
-pub(super) fn prepare(report: &CompletedProduct, profile: TargetProfile) -> PreparedPsiTest {
-    let program = spill_psi_program(report.retain_psi_program());
-    let layouts = Arc::new(prepare_layouts(report, profile));
-    PreparedPsiTest {
-        source: PsiArtifactSource::Owned(program),
-        layouts,
-    }
-}
-
-pub(super) fn prepare_loaded(report: &CompletedProduct, profile: TargetProfile) -> PreparedPsiTest {
-    let program = load_psi_program(report.retain_psi_program());
-    let layouts = Arc::new(prepare_layouts(report, profile));
-    PreparedPsiTest {
-        source: PsiArtifactSource::OwnedLoaded(program),
-        layouts,
-    }
-}
-
-pub(super) fn prepare_owned(report: CompletedProduct, profile: TargetProfile) -> PreparedPsiTest {
-    let layouts = Arc::new(prepare_layouts(&report, profile));
-    let program = spill_psi_program(report.into_retained_psi_program());
-    PreparedPsiTest {
-        source: PsiArtifactSource::Owned(program),
-        layouts,
-    }
-}
-
-pub(super) fn prepare_owned_loaded(
-    report: CompletedProduct,
-    profile: TargetProfile,
-) -> PreparedPsiTest {
-    let layouts = Arc::new(prepare_layouts(&report, profile));
-    let program = load_psi_program(report.into_retained_psi_program());
-    PreparedPsiTest {
-        source: PsiArtifactSource::OwnedLoaded(program),
-        layouts,
-    }
-}
-
 pub(super) fn prepare_layouts(
     report: &CompletedProduct,
     profile: TargetProfile,
-) -> Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError> {
+) -> Result<Option<PreparedNativeImageLayouts>, EngineError> {
     report
         .retained_native_artifact()
         .map(|image| terminal_runtime::retained_image::prepare(image, profile.target_name()))
         .transpose()
         .map_err(map_runtime_error)
-}
-
-pub(super) fn spill_psi_program(
-    program: Option<RetainedPsiProgram>,
-) -> Result<Option<SpilledPsiProgram>, EngineError> {
-    program
-        .map(RetainedPsiProgram::spill)
-        .transpose()
-        .map_err(EngineError::Failed)
-}
-
-pub(super) fn load_psi_program(
-    program: Option<RetainedPsiProgram>,
-) -> Result<Option<LoadedPsiProgram>, EngineError> {
-    program
-        .map(RetainedPsiProgram::into_loaded)
-        .transpose()
-        .map_err(EngineError::Failed)
-}
-
-pub(super) fn prepare_cohort_entry(
-    spilled: Arc<SpilledPsiProgram>,
-    layouts: Arc<
-        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
-    >,
-    entry: semantic_vocabulary::MachineId,
-) -> PreparedPsiTest {
-    PreparedPsiTest {
-        source: PsiArtifactSource::Shared { spilled, entry },
-        layouts,
-    }
-}
-
-pub(super) fn prepare_cohort_loaded_entry(
-    loaded: Arc<Result<LoadedPsiProgram, String>>,
-    layouts: Arc<
-        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
-    >,
-    entry: semantic_vocabulary::MachineId,
-) -> PreparedPsiTest {
-    PreparedPsiTest {
-        source: PsiArtifactSource::SharedLoaded { loaded, entry },
-        layouts,
-    }
 }
 
 fn map_runtime_error(error: TerminalRuntimeError) -> EngineError {
@@ -205,78 +119,28 @@ fn map_runtime_error(error: TerminalRuntimeError) -> EngineError {
 
 #[derive(Clone, Copy)]
 pub(super) struct TestInterpreter<'run, 'host, 'program> {
-    pub shared_loaded: Option<&'run Result<LoadedPsiProgram, String>>, // Preloaded cohort program reused across entries.
+    pub loaded: Option<&'run Result<LoadedPsi, EngineError>>,
     pub cohort_session:
         Option<&'run terminal_runtime::retained_image::PreparedCohortSession<'host, 'program>>, // Reusable cohort host session when running multiple entries.
     pub work_budget: u64,
 }
 
 pub(super) fn execute(
-    prepared: Option<PreparedPsiTest>,
+    cohort_entry: Option<semantic_vocabulary::MachineId>,
     interpreter: TestInterpreter<'_, '_, '_>,
     profile: TargetProfile,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
 ) -> EngineRun {
     let TestInterpreter {
-        shared_loaded,
+        loaded,
         cohort_session,
         work_budget,
     } = interpreter;
-    let Some(prepared) = prepared else {
-        return Err(EngineError::Failed(
-            "the test report lost its Psi artifact".to_owned(),
-        ));
-    };
-    let layouts = prepared.layouts.as_ref().as_ref().map_err(Clone::clone)?;
-    let (owned_program, shared_loaded_owner, cohort_entry);
-    let program: &LoadedPsiProgram = match prepared.source {
-        PsiArtifactSource::Owned(program) => {
-            let Some(spilled) = program? else {
-                return Err(EngineError::Failed(
-                    "the test report lost its Psi artifact".to_owned(),
-                ));
-            };
-            owned_program = spilled.reload().map_err(EngineError::Failed)?;
-            cohort_entry = None;
-            &owned_program
-        }
-        PsiArtifactSource::OwnedLoaded(program) => {
-            let Some(loaded) = program? else {
-                return Err(EngineError::Failed(
-                    "the test report lost its Psi artifact".to_owned(),
-                ));
-            };
-            owned_program = loaded;
-            cohort_entry = None;
-            &owned_program
-        }
-        PsiArtifactSource::Shared { spilled, entry } => {
-            cohort_entry = Some(entry);
-            if let Some(preloaded) = shared_loaded {
-                preloaded
-                    .as_ref()
-                    .map_err(|error| EngineError::Failed(error.clone()))?
-            } else {
-                owned_program = spilled.reload().map_err(EngineError::Failed)?;
-                &owned_program
-            }
-        }
-        PsiArtifactSource::SharedLoaded { loaded, entry } => {
-            cohort_entry = Some(entry);
-            if let Some(preloaded) = shared_loaded {
-                preloaded
-                    .as_ref()
-                    .map_err(|error| EngineError::Failed(error.clone()))?
-            } else {
-                shared_loaded_owner = loaded;
-                shared_loaded_owner
-                    .as_ref()
-                    .as_ref()
-                    .map_err(|error| EngineError::Failed(error.clone()))?
-            }
-        }
-    };
+    let LoadedPsi { program, layouts } = loaded
+        .ok_or_else(|| EngineError::Failed("the test report lost its Psi artifact".into()))?
+        .as_ref()
+        .map_err(Clone::clone)?;
     let artifact = program.psi_artifact();
     let limits = crate::NativeEntryLimits::INSTALLED;
     let target = profile.target_name();

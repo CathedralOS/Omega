@@ -940,6 +940,69 @@ fn registered_test_replays_an_inline_run_slice_with_a_distinct_specialization() 
 }
 
 #[test]
+fn interleaved_engine_groups_keep_roster_order_across_psi_reload() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "interleaved_tests" }};
+    _ = builder.tests.group::<|app|::Checks::first>();
+    let second: TestGroup = builder.tests.group::<|app|::Checks::second>();
+    _ = builder.tests.group::<|app|::Checks::third>();
+    let fourth: TestGroup = builder.tests.group::<|app|::Checks::fourth>();
+    TestGroup::engine(second, {target}, TestEngine::Native, TestEnginePolicy::Disabled);
+    TestGroup::engine(fourth, {target}, TestEngine::Native, TestEnginePolicy::Disabled);
+}}"#
+    );
+    let main = "trait Checks {
+    machine first();
+    machine second();
+    machine third();
+    machine fourth();
+}
+machine a() satisfies Checks::first {}
+machine b() satisfies Checks::second {}
+machine c() satisfies Checks::third {}
+machine d() satisfies Checks::fourth {}
+";
+    let scratch = project::stage(
+        "interleaved-tests",
+        &[("main.omg", main), ("build.omg", &build)],
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_TEST_TIMINGS", "1")
+        .args(["build", "--tests", "--target", target, "build.omg"])
+        .current_dir(scratch.path())
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("cohorts=2 cohort_tests=4 single_tests=0"),
+        "{report}"
+    );
+    for prefix in ["test plan for `", "test `"] {
+        let roster: Vec<_> = report
+            .lines()
+            .filter_map(|line| {
+                let (_, test) = line.split_once(prefix)?;
+                test.split_once("` in group `Checks::")
+                    .map(|(name, _)| name)
+            })
+            .collect();
+        assert_eq!(roster, ["a", "b", "c", "d"], "{report}");
+    }
+    assert_eq!(
+        report.matches("passed on Psi interpreter, native").count(),
+        2,
+        "{report}"
+    );
+}
+
+#[test]
 fn configured_group_service_providers_apply_independently_on_both_engines() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
