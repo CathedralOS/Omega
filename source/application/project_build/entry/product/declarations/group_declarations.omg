@@ -95,6 +95,60 @@ public machine select_pools(
     signatures: @|machines|::MachinePage,
     names: @[|ids|::Identifier]
 ) -> Selection {
+    let role: |groups|::Role = role_of(declaration);
+    mutable request: |authored|::EntryImports;
+    let result: |deferred|::Selection = |groups|::select(session, index, role, build, build_pool, resolved, scope, generation, items, members, @mutable request);
+    select_imported(
+        session,
+        index,
+        build,
+        items,
+        build_pool,
+        product_pool,
+        result,
+        @request,
+        file,
+        product,
+        typed,
+        text,
+        roots,
+        root,
+        declaration,
+        signatures,
+        names
+    )
+}
+
+machine role_of(
+    declaration: Root
+) -> |groups|::Role {
+    match declaration {
+        Root::Trait { .. } -> |groups|::Role::Requirement,
+        Root::Machine { .. } -> |groups|::Role::Fixture
+    }
+}
+
+// The import describes a Build occurrence. Recheck its alias against
+// the current Product file before using any of that file's symbols.
+machine select_imported(
+    session: @|installed|::Session,
+    index: u64,
+    build: @|custody|::SourceFile,
+    items: @[|imports|::UseItem],
+    build_pool: @[u8],
+    product_pool: @[u8],
+    result: |deferred|::Selection,
+    request: @|authored|::EntryImports,
+    file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    text: @|retained|::SyntaxTextOwner,
+    roots: @[u32],
+    root: u64,
+    declaration: Root,
+    signatures: @|machines|::MachinePage,
+    names: @[|ids|::Identifier]
+) -> Selection {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     transition {
@@ -102,25 +156,8 @@ public machine select_pools(
         !|requirements|::selected(build, file, product, typed, text) -> Selection::Refused,
         start > product_pool.length || size > product_pool.length - start || root >= roots.length -> Selection::Refused,
         _ -> {
-            let role: |groups|::Role = match declaration {
-                Root::Trait { .. } -> |groups|::Role::Requirement,
-                Root::Machine { .. } -> |groups|::Role::Fixture
-            };
-            mutable request: |authored|::EntryImports;
-            let result: |deferred|::Selection = |groups|::select(
-                session,
-                index,
-                role,
-                build,
-                build_pool,
-                resolved,
-                scope,
-                generation,
-                items,
-                members,
-                @mutable request
-            );
-            let alias: @[u8] = |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, @request);
+            let role: |groups|::Role = role_of(declaration);
+            let alias: @[u8] = |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, request);
             let operand: |typing|::ProductOperand = match role {
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider

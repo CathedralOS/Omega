@@ -5,6 +5,8 @@ use product/declarations/group_declarations.omg as declarations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
+use product/product_imports.omg as deferred;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -23,6 +25,18 @@ machine check(
             crash Trap;
         }
     }
+}
+
+data Import {
+    request: |authored|::EntryImports;
+    result: |deferred|::Selection;
+}
+
+data Inputs {
+    file: |custody|::SourceFile;
+    items: [|imports|::UseItem; 2];
+    requirement: Import;
+    fixture: Import;
 }
 
 data Page {
@@ -48,22 +62,20 @@ machine name(
 machine select(
     session: @|installed|::Session,
     build: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    items: @[|imports|::UseItem],
-    members: @[|ids|::Identifier],
+    inputs: @Inputs,
+    imported: @Import,
     page: @Page
 ) -> |declarations|::Selection {
     let pool: @[u8] = "/p/suite.omg/p/data/setup.omguse suite.omg; use data/setup.omg as fx; public machine build(b: @mutable Build) { _ = b.tests.group::<|suite|::Tests::run, |fx|::setup>(); }public trait Tests { machine run(); }public data Body = machine(); public machine setup<const Test: Body>() { Test(); }";
-    |declarations|::select(
+    |declarations|::select_imported(
         session,
         0,
         build,
-        resolved,
-        |symbols|::ROOT_SYMBOL,
-        1,
-        items,
-        members,
+        @inputs.items[..],
         pool,
+        pool,
+        imported.result,
+        @imported.request,
         @page.file,
         @page.product,
         @page.typed,
@@ -113,13 +125,10 @@ machine insert(
 
 machine verify(
     session: @|installed|::Session,
-    original: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    items: @[|imports|::UseItem],
-    members: @[|ids|::Identifier]
+    inputs: @Inputs
 )
     crashes? Trap {
-    mutable build: |custody|::SourceFile = $original;
+    mutable build: |custody|::SourceFile = inputs.file;
     build.source.start = 29;
     build.package_root = |custody|::TextSpan { start: 0, len: 2 };
     build.has_package_identity = true;
@@ -142,7 +151,7 @@ machine verify(
     page.roots[0] = owner;
     let run: u32 = insert(@mutable page, "run", |symbols|::KIND_STATE, owner, 0, 29);
     check(
-        match select(session, @build, resolved, items, members, @page) {
+        match select(session, @build, inputs, @inputs.requirement, @page) {
             |declarations|::Selection::Requirement { owner as actual, symbol } -> actual == owner && symbol == run,
             _ -> false
         }
@@ -150,16 +159,16 @@ machine verify(
     check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
     let outer: u64 = (owner - 1) as u64;
     page.product.symbol_is_boundary_trait[outer] = true;
-    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     page.product.symbol_is_boundary_trait[outer] = false;
     page.product.type_parameters[outer].count = 1;
-    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     page.product.type_parameters[outer].count = 0;
     page.file.package_identity.digest[0] = 2;
-    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     page.file.package_identity.digest[0] = 1;
     page.file.path = |custody|::TextSpan { start: 12, len: 17 };
-    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
 
     setup(@mutable page, 8, 82);
     page.file.source = |custody|::TextSpan { start: 207, len: 82 };
@@ -176,20 +185,20 @@ machine verify(
     let fixture: u32 = insert(@mutable page, "setup", |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, 1, 45);
     page.roots[1] = fixture;
     check(
-        match select(session, @build, resolved, items, members, @page) {
+        match select(session, @build, inputs, @inputs.fixture, @page) {
             |declarations|::Selection::Fixture { symbol } -> symbol == fixture,
             _ -> false
         }
     );
     body.bodyless = true;
     page.declaration = |declarations|::Root::Machine { declaration: body };
-    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     body.bodyless = false;
     page.declaration = |declarations|::Root::Machine { declaration: body };
     page.names[0].source_gen = 7;
-    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     page.names[0].source_gen = 8;
     check(fixture > 0 && (fixture as u64) <= page.typed.sym_types.length);
     page.typed.sym_types[(fixture - 1) as u64] = |typing|::TYPE_U64;
-    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
 }
