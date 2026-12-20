@@ -204,11 +204,12 @@ public machine test_multifile_groups_1_to_3()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let expected_positives: [@[u8]; 11] = [
+    let expected_positives: [@[u8]; 12] = [
         "local-build-riscv-entry",
         "local-build-first",
         "local-build-second",
         "local-build-anonymous",
+        "provider-directory",
         "provider-linux-targets",
         "provider-first",
         "provider-second",
@@ -217,7 +218,7 @@ public machine test_multifile_groups_1_to_3()
         "provider-cross-file",
         "provider-cross-file-indexed"
     ];
-    verify_group_range(1u64, 4u64, @expected_positives[..], 12u64, 9u64);
+    verify_group_range(1u64, 4u64, @expected_positives[..], 14u64, 10u64);
 }
 
 public machine test_multifile_groups_4_to_5()

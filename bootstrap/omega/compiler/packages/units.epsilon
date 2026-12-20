@@ -99,7 +99,7 @@ data OmegaConstructionDirectory {
     // Complete implementations occupy contiguous machine rows. Only an
     // ordinary block is directly callable. A provider needs a Build choice.
     member_blocks: [OmegaMemberBlock; 4096];
-    provider_bindings: [OmegaProviderBinding; 256];
+    provider_bindings: [OmegaProviderBinding; 1024];
     catalog_hasher: OmegaBlake3;
     collected_blocks: i32;
     pooled_inline_count: i32;
