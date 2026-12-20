@@ -1747,7 +1747,15 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::AccessView => CheckedBoundaryExecution::AccessView,
         Intrinsic::AlphaConsoleReadByte => CheckedBoundaryExecution::AlphaConsoleReadByte,
         Intrinsic::AlphaConsoleWriteByte => CheckedBoundaryExecution::AlphaConsoleWriteByte,
-        Intrinsic::NumericPrimitive => return None,
+        Intrinsic::NumericPrimitive
+        | Intrinsic::ActivationTryClaim
+        | Intrinsic::ActivationClaimBytes
+        | Intrinsic::ActivationClaimRelease
+        | Intrinsic::NativeBorrowSharedAt
+        | Intrinsic::NativeBorrowMutableAt
+        | Intrinsic::NativeBorrowSharedSliceAt
+        | Intrinsic::NativeBorrowMutableSliceAt
+        | Intrinsic::NativeBorrowUpgrade => return None,
     })
 }
 
