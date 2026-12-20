@@ -251,7 +251,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
                                 ) | StorageShape::ElementView { .. }
                             )
-                        )
+                        ) || self
+                            .context
+                            .views
+                            .iter()
+                            .any(|view| view.carrier == rec_id)
                 );
                 // A loan lives until the last use of its descriptor, even for
                 // a shared borrow under a domain cast. Views carry their own loan.

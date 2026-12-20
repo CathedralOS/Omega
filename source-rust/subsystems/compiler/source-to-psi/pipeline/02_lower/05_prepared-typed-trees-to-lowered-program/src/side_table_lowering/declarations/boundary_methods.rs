@@ -1388,12 +1388,40 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 let type_arg_domains: Vec<Vec<u32>> = type_arg_refs
                     .iter()
                     .map(|&arg_ref| {
+                        let mut resolved_ref = arg_ref;
+                        for _ in 0..16 {
+                            if !resolved_ref.is_valid() {
+                                break;
+                            }
+                            let syntax_trees::types::TypeReferenceNode::Named(_) =
+                                context.syntax.type_references.type_reference(resolved_ref)
+                            else {
+                                break;
+                            };
+                            let Some(alias_sym) = context
+                                .resolved
+                                .type_symbol(context.dense_index, resolved_ref)
+                            else {
+                                break;
+                            };
+                            let Some(item_handle) = context.item_for_symbol(alias_sym.raw()) else {
+                                break;
+                            };
+                            let Item::TypeAlias(alias) = context.syntax.items.item(item_handle)
+                            else {
+                                break;
+                            };
+                            if !alias.type_parameters.is_empty() || !alias.expansion.is_valid() {
+                                break;
+                            }
+                            resolved_ref = alias.expansion;
+                        }
                         let mut domains = Vec::new();
-                        if arg_ref.is_valid()
+                        if resolved_ref.is_valid()
                             && let syntax_trees::types::TypeReferenceNode::Constrained {
                                 constraints,
                                 ..
-                            } = context.syntax.type_references.type_reference(arg_ref)
+                            } = context.syntax.type_references.type_reference(resolved_ref)
                         {
                             let count = context
                                 .syntax
@@ -1403,7 +1431,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                             for idx in 0..count {
                                 if let Some(domain_sym) = context.resolved.constraint_domain(
                                     context.dense_index,
-                                    arg_ref,
+                                    resolved_ref,
                                     idx,
                                 ) {
                                     domains.push(domain_sym.raw());
