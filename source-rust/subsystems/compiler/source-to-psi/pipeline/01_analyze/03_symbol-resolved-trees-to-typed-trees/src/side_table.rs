@@ -692,8 +692,6 @@ struct TraitSchemaEntry {
     type_param_count: u32,
     lifetime_param_count: u32,
     declaration: ItemHandle,
-    is_refinement: bool,
-    parent_traits: Vec<SymbolId>,
     parent_applications: Vec<TypeId>,
     refined_application: Option<TypeId>,
     const_param_trait_requirements: Vec<(u32, SymbolId)>,

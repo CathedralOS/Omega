@@ -627,25 +627,9 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn trait_inherits_or_equals(&self, concrete: SymbolId, required: SymbolId) -> bool {
-        if concrete == required {
-            return true;
-        }
-        let mut pending = vec![concrete];
-        let mut cursor = 0;
-        while let Some(&current) = pending.get(cursor) {
-            cursor += 1;
-            if let Some(schema) = self.find_trait_schema(current.raw()) {
-                for &parent in &schema.parent_traits {
-                    if parent == required {
-                        return true;
-                    }
-                    if !pending.contains(&parent) {
-                        pending.push(parent);
-                    }
-                }
-            }
-        }
-        false
+        self.typed
+            .qualifications
+            .inherits(concrete.raw(), required.raw())
     }
 
     pub(super) fn resolved_trait_method(

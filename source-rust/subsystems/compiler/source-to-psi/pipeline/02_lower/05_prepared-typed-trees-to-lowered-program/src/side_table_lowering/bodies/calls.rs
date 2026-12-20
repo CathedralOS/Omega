@@ -1013,30 +1013,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     _ => None,
                 };
                 if let Some(actual_domain) = known_actual
-                    && actual_domain != Some(expected_domain)
-                {
-                    let carrier = super::super::contracts::carrier_name_for_type_reference(
-                        self.context,
+                    && let Some(mismatch) = self.context.parameter_domain_mismatch(
                         formal.type_reference,
+                        expected_domain,
+                        actual_domain,
                     )
-                    .unwrap_or_else(|| "value".to_owned());
-                    let expected_name = self
-                        .context
-                        .qualified_domain_name(expected_domain.raw(), &carrier);
+                {
                     let body_owner = &self.names.machine;
-                    let detail = match actual_domain {
-                        None => format!(
-                            "this value's type carries no domain and the parameter it is passed for declares `{expected_name}` while reading the body of `{body_owner}`"
-                        ),
-                        Some(actual_symbol) => {
-                            let actual_name = self
-                                .context
-                                .qualified_domain_name(actual_symbol.raw(), &carrier);
-                            format!(
-                                "this value's type carries `{actual_name}` and the parameter it is passed for declares `{expected_name}` while reading the body of `{body_owner}`"
-                            )
-                        }
-                    };
+                    let detail = format!("{mismatch} while reading the body of `{body_owner}`");
                     return Err(crate::reject(self.machine_id, argument.source, detail));
                 }
             }

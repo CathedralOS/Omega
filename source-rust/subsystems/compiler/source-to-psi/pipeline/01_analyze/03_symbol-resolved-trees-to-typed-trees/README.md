@@ -1,5 +1,7 @@
 # Symbol-resolved trees to typed trees: generated-source continuation
 
+The typer records declared trait parents separately from refinement edges. Provider selection follows only declared parents. Static arguments retain the common base needed to compare generic arguments. For fully resolved constraints, each type reference records its first semantic domain and first arithmetic policy independently. Carrier-dependent constraints remain open until specialization.
+
 This stage implements [build execution](../../../../../../../wiki/spec/build/execution.md) in Rust. Any limit on which appended cohorts (groups of declarations) work is a compiler limit, not a separate language rule.
 
 When a file supplies both Build and product declarations, the typer records the item slots of machines whose `BuildPlan` parameter is outside the product scope. Stage 04 uses these slots to exclude Build helpers from product specialization.

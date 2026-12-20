@@ -1070,39 +1070,9 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(in super::super) fn trait_satisfies(&self, supplied: SymbolId, required: SymbolId) -> bool {
-        if supplied == required {
-            return true;
-        }
-        let mut pending = vec![(supplied, required)];
-        let mut cursor = 0;
-        while let Some(&(implementation, requirement)) = pending.get(cursor) {
-            cursor += 1;
-            if implementation == requirement {
-                return true;
-            }
-            if let Some(definition) = self.trait_definition(implementation) {
-                let parents = self
-                    .syntax
-                    .type_references
-                    .type_reference_handles(definition.parents);
-                for parent in parents.iter().copied().chain(definition.refines) {
-                    if let Some(symbol) = self.resolved.type_symbol(self.dense_index, parent)
-                        && !pending.contains(&(symbol, requirement))
-                    {
-                        pending.push((symbol, requirement));
-                    }
-                }
-            }
-            if let Some(base) = self
-                .trait_definition(requirement)
-                .and_then(|definition| definition.refines)
-                && let Some(symbol) = self.resolved.type_symbol(self.dense_index, base)
-                && !pending.contains(&(implementation, symbol))
-            {
-                pending.push((implementation, symbol));
-            }
-        }
-        false
+        self.typed
+            .qualifications
+            .satisfies(supplied.raw(), required.raw())
     }
 
     pub(in super::super) fn conformance_satisfies_trait(

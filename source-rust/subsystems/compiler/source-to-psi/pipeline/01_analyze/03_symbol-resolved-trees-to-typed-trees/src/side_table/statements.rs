@@ -20,16 +20,24 @@ impl<'input> SideTableTyper<'input> {
         })
     }
 
-    pub(super) fn binding_domain(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {
+    fn constrained_binding(
+        &self,
+        reference: TypeReferenceHandle,
+        expand_aliases: bool,
+    ) -> Option<TypeReferenceHandle> {
+        let reference = if expand_aliases {
+            self.unwrap_transparent_alias_ref(reference)
+        } else {
+            reference
+        };
         if !reference.is_valid() {
             return None;
         }
         match self.ast.type_references.type_reference(reference) {
-            TypeReferenceNode::Constrained { .. } => self
-                .resolved
-                .constraint_domain(self.dense_index, reference, 0)
-                .or_else(|| self.resolved.type_symbol(self.dense_index, reference)),
-            TypeReferenceNode::Reference { referee, .. } => self.binding_domain(*referee),
+            TypeReferenceNode::Constrained { .. } => Some(reference),
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.constrained_binding(*referee, expand_aliases)
+            }
             TypeReferenceNode::Generic { arguments, .. } => {
                 if self
                     .resolved
@@ -38,7 +46,7 @@ impl<'input> SideTableTyper<'input> {
                     == Some(IntrinsicDeclaration::Atomic)
                     && let [inner] = self.ast.type_references.type_reference_handles(*arguments)
                 {
-                    self.binding_domain(*inner)
+                    self.constrained_binding(*inner, expand_aliases)
                 } else {
                     None
                 }
@@ -53,6 +61,24 @@ impl<'input> SideTableTyper<'input> {
             | TypeReferenceNode::SomeOpening(_)
             | TypeReferenceNode::Unit => None,
         }
+    }
+
+    pub(super) fn binding_constraint(
+        &self,
+        reference: TypeReferenceHandle,
+        ordinal: usize,
+    ) -> Option<SymbolId> {
+        self.resolved
+            .constraint_domain(self.dense_index, reference, ordinal)
+            .or_else(|| {
+                (ordinal == 0)
+                    .then(|| self.resolved.type_symbol(self.dense_index, reference))
+                    .flatten()
+            })
+    }
+
+    pub(super) fn binding_domain(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {
+        self.binding_constraint(self.constrained_binding(reference, false)?, 0)
     }
 
     pub(super) fn named_binding(&self, value: ExpressionHandle) -> Option<&LocalBindingEntry> {
@@ -84,49 +110,14 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn has_compound_domain_constraint(&self, reference: TypeReferenceHandle) -> bool {
-        if !reference.is_valid() {
+        let Some(reference) = self.constrained_binding(reference, true) else {
             return false;
-        }
-        let reference = self.unwrap_transparent_alias_ref(reference);
-        if !reference.is_valid() {
-            return false;
-        }
-        match self.ast.type_references.type_reference(reference) {
-            TypeReferenceNode::Constrained { constraints, .. } => {
-                if constraints.len() > 1 {
-                    return true;
-                }
-                self.resolved
-                    .constraint_domain(self.dense_index, reference, 0)
-                    .or_else(|| self.resolved.type_symbol(self.dense_index, reference))
-                    .is_some_and(|sym| self.is_compound_domain_symbol(sym))
-            }
-            TypeReferenceNode::Reference { referee, .. } => {
-                self.has_compound_domain_constraint(*referee)
-            }
-            TypeReferenceNode::Generic { arguments, .. } => {
-                if self
-                    .resolved
-                    .type_symbol(self.dense_index, reference)
-                    .and_then(|symbol| self.resolved.intrinsic(symbol.raw()))
-                    == Some(IntrinsicDeclaration::Atomic)
-                    && let [inner] = self.ast.type_references.type_reference_handles(*arguments)
-                {
-                    self.has_compound_domain_constraint(*inner)
-                } else {
-                    false
-                }
-            }
-            TypeReferenceNode::FixedArray { .. }
-            | TypeReferenceNode::Slice { .. }
-            | TypeReferenceNode::StaticSelection(_)
-            | TypeReferenceNode::ConstructorCarrier(_)
-            | TypeReferenceNode::Callable { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Named(_)
-            | TypeReferenceNode::SomeOpening(_)
-            | TypeReferenceNode::Unit => false,
-        }
+        };
+        matches!(self.ast.type_references.type_reference(reference),
+            TypeReferenceNode::Constrained { constraints, .. } if constraints.len() > 1)
+            || self
+                .binding_constraint(reference, 0)
+                .is_some_and(|symbol| self.is_compound_domain_symbol(symbol))
     }
 
     fn binding_has_compound_domain(&self, binding: &LocalBindingEntry) -> bool {
@@ -424,54 +415,23 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn binding_domains(&self, reference: TypeReferenceHandle) -> Option<Vec<SymbolId>> {
-        if !reference.is_valid() {
-            return Some(Vec::new());
-        }
-        match self.ast.type_references.type_reference(reference) {
-            TypeReferenceNode::Constrained { constraints, .. } => {
-                let mut out = Vec::new();
-                let count = self.ast.type_references.constraints(*constraints).len();
-                for ordinal in 0..count {
-                    let sym = self
-                        .resolved
-                        .constraint_domain(self.dense_index, reference, ordinal)
-                        .or_else(|| {
-                            (ordinal == 0)
-                                .then(|| self.resolved.type_symbol(self.dense_index, reference))
-                                .flatten()
-                        });
-                    let sym = sym?;
-                    if !self.is_tracked_domain(sym) {
-                        return None;
-                    }
-                    self.expand_domain_symbol_full(sym, &mut out);
-                }
-                Some(out)
+        let mut domains = Vec::new();
+        let Some(reference) = self.constrained_binding(reference, false) else {
+            return Some(domains);
+        };
+        let TypeReferenceNode::Constrained { constraints, .. } =
+            self.ast.type_references.type_reference(reference)
+        else {
+            return None;
+        };
+        for ordinal in 0..self.ast.type_references.constraints(*constraints).len() {
+            let symbol = self.binding_constraint(reference, ordinal)?;
+            if !self.is_tracked_domain(symbol) {
+                return None;
             }
-            TypeReferenceNode::Reference { referee, .. } => self.binding_domains(*referee),
-            TypeReferenceNode::Generic { arguments, .. } => {
-                if self
-                    .resolved
-                    .type_symbol(self.dense_index, reference)
-                    .and_then(|symbol| self.resolved.intrinsic(symbol.raw()))
-                    == Some(IntrinsicDeclaration::Atomic)
-                    && let [inner] = self.ast.type_references.type_reference_handles(*arguments)
-                {
-                    self.binding_domains(*inner)
-                } else {
-                    Some(Vec::new())
-                }
-            }
-            TypeReferenceNode::FixedArray { .. }
-            | TypeReferenceNode::Slice { .. }
-            | TypeReferenceNode::StaticSelection(_)
-            | TypeReferenceNode::ConstructorCarrier(_)
-            | TypeReferenceNode::Callable { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Named(_)
-            | TypeReferenceNode::SomeOpening(_)
-            | TypeReferenceNode::Unit => Some(Vec::new()),
+            self.expand_domain_symbol_full(symbol, &mut domains);
         }
+        Some(domains)
     }
 
     // A domain Stage 03 can account for exactly: a declared, non-policy, non-const-indexed domain.
