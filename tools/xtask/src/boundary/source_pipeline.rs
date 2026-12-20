@@ -699,7 +699,6 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
             "front_half_pipeline",
             "image",
             "inputs",
-            "psi_to_native_facade",
             "psiart_to_admitted_input",
             "runtime",
             "saved_psi_to_native",

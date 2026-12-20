@@ -34,6 +34,7 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front_half;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
+use {native_image}/verification/obj_verify.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
 
 public const STAGE_NONE: u8 = 0u8;
@@ -157,8 +158,53 @@ machine run_canonical_native_pipeline(
                 0,
                 input.function_count
             );
+            // Alpha emits a tape. The other register targets must produce
+            // a checked executable containing the final, relocated text.
+            match result.admitted && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && (result.target_profile != selected_profile
+                    || !verify_native_executable(result, @workspace.emit_workspace.text_bytes[..], @image_output[..])) {
+                true -> {
+                    workspace.completed = AllocationSummary { .. };
+                    result = CanonicalNativeResult {
+                        failed_stage: STAGE_EMIT,
+                        status_code: |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: input.function_count,
+                        target_profile: selected_profile,
+                        ..
+                    };
+                },
+                false -> {}
+            };
             result.program_fingerprint = published.terminal.program_fingerprint;
             result
+        }
+    }
+}
+
+// Explicit publication check for hosted register targets. The output buffer
+// may have spare capacity beyond the image written by the canonical driver.
+public machine verify_native_executable(
+    emission: CanonicalNativeResult,
+    patched_text: @[u8],
+    image_output: @[u8]
+) -> bool {
+    match !emission.admitted || emission.failed_stage != STAGE_NONE || emission.status_code != EMIT_OK || emission.image_byte_length > image_output.length {
+        true -> false,
+        false -> {
+            let bytes: @[u8] = @image_output[..emission.image_byte_length];
+            let checked: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_native_executable(
+                bytes,
+                emission.target_profile,
+                emission.object_format,
+                emission.architecture,
+                emission.entry_address
+            );
+            checked.error == |obj_verify|::VERIFY_OK && checked.image_byte_count == bytes.length && |obj_verify|::verify_published_text(
+                bytes,
+                emission.text_file_offset,
+                emission.text_byte_length,
+                patched_text
+            )
         }
     }
 }
