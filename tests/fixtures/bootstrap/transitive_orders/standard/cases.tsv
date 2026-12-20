@@ -1664,3 +1664,10 @@ pr212_cond_order_slice_flag_weak_slot_bad	refuse	2	0	block_entry_head[slot]
 pr212_match_subrange_call_missing_ne_bad	refuse	2	0	destination[position] = value;
 pr212_match_subrange_call_no_ensures_bad	refuse	2	0	destination[position] = value;
 pr212_match_subrange_call_wrong_slice_bad	refuse	2	0	destination[position] = value;
+pr199_entry_order_ne_upper_ok	exit	42
+pr199_entry_order_guard_rhs_upper_ok	exit	42
+pr199_entry_order_ne_missing_guard_bad	refuse	2	0	pack_one(sig, out_params, idx * 4u64)
+pr199_entry_order_ne_inverted_polarity_bad	refuse	2	0	pack_one(sig, out_params, idx * 4u64)
+pr199_entry_order_ne_loose_cap_bad	refuse	2	0	pack_one(@signatures[idx], out_params, idx * 4u64)
+pr199_entry_order_ne_short_slice_bad	refuse	2	0	pack_one(@signatures[idx], out_params, idx * 4u64)
+pr199_entry_order_guard_rhs_loose_bad	refuse	2	0	pack_one(@signatures[idx], out_params, idx * 4u64)

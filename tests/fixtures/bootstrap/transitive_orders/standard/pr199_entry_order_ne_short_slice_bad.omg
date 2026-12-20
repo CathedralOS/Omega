@@ -1,0 +1,40 @@
+data Sig [copy] { v: u64; }
+data Span [copy] { v: u64; }
+machine pack_one(sig: @Sig, out_params: @mutable [u64], base: u64) -> Span
+    requires out_params.length >= 4u64 && base <= out_params.length - 4u64 {
+    out_params[base] = sig.v;
+    Span { v: base }
+}
+machine pack_all(
+    signatures: @[Sig],
+    machine_count: u64,
+    out_params: @mutable [u64],
+    out_spans: @mutable [Span],
+    idx: u64
+)
+    requires machine_count <= 4u64
+    requires machine_count <= signatures.length
+    requires out_params.length >= 15u64
+    requires out_spans.length >= 4u64
+    requires idx <= machine_count
+    terminates by machine_count - idx {
+    match idx == machine_count {
+        true -> {},
+        false -> {
+            out_spans[idx] = pack_one(@signatures[idx], out_params, idx * 4u64);
+            pack_all(signatures, machine_count, out_params, out_spans, idx + 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable sigs: [Sig; 2];
+    sigs[0u64] = Sig { v: 10u64 };
+    sigs[1u64] = Sig { v: 32u64 };
+    mutable params: [u64; 16];
+    mutable spans: [Span; 4];
+    pack_all(@sigs[..], 2u64, @mutable params[..], @mutable spans[..], 0u64);
+    match params[0u64] == 10u64 && params[4u64] == 32u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
