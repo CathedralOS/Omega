@@ -301,6 +301,87 @@ fn probe_roster_must_match_the_committed_frame() {
 }
 
 #[test]
+fn encodes_vex_xmm_callee_save_slots_and_unwind_effects() {
+    let model = crate::validated_x86_64_physical_register_model();
+    let rbx = model.model().view_named("rbx").unwrap().id;
+    let xmm6 = model.model().view_named("xmm6").unwrap().id;
+    let xmm12 = model.model().view_named("xmm12").unwrap().id;
+    let plan = super::plan_system_v_amd64_frame_protocol(
+        model,
+        64,
+        NO_PROBE,
+        &[
+            X86_64FrameSlot {
+                view: rbx,
+                offset_bytes: 0,
+                size_bytes: 8,
+            },
+            X86_64FrameSlot {
+                view: xmm6,
+                offset_bytes: 16,
+                size_bytes: 16,
+            },
+            X86_64FrameSlot {
+                view: xmm12,
+                offset_bytes: 32,
+                size_bytes: 16,
+            },
+        ],
+    )
+    .unwrap()
+    .with_vex_xmm_saves(true);
+    let encoded = super::encode_planned_system_v_amd64_frame_protocol(model, &plan).unwrap();
+    assert_eq!(
+        encoded.prologue,
+        &[
+            0x48, 0x83, 0xec, 64, // sub rsp, 64
+            0x48, 0x89, 0x1c, 0x24, // mov [rsp], rbx
+            0xc5, 0xf8, 0x11, 0x74, 0x24, 16, // vmovups [rsp+16], xmm6
+            0xc5, 0x78, 0x11, 0x64, 0x24, 32, // vmovups [rsp+32], xmm12
+        ]
+    );
+    assert_eq!(
+        encoded.epilogue,
+        &[
+            0xc5, 0x78, 0x10, 0x64, 0x24, 32, // vmovups xmm12, [rsp+32]
+            0xc5, 0xf8, 0x10, 0x74, 0x24, 16, // vmovups xmm6, [rsp+16]
+            0x48, 0x8b, 0x1c, 0x24, // mov rbx, [rsp]
+            0x48, 0x83, 0xc4, 64, // add rsp, 64
+        ]
+    );
+    assert_eq!(
+        encoded.prologue_steps,
+        [
+            FrameProtocolStep {
+                end_offset: 4,
+                effect: FrameProtocolEffect::AdjustStack { bytes: 64 },
+            },
+            FrameProtocolStep {
+                end_offset: 8,
+                effect: FrameProtocolEffect::Register {
+                    register: MachineRegister::X86Rbx,
+                    frame_offset_bytes: 0,
+                },
+            },
+            FrameProtocolStep {
+                end_offset: 14,
+                effect: FrameProtocolEffect::Register {
+                    register: MachineRegister::X86Xmm(6),
+                    frame_offset_bytes: 16,
+                },
+            },
+            FrameProtocolStep {
+                end_offset: 20,
+                effect: FrameProtocolEffect::Register {
+                    register: MachineRegister::X86Xmm(12),
+                    frame_offset_bytes: 32,
+                },
+            },
+        ]
+    );
+}
+
+#[test]
 fn encodes_xmm_callee_save_slots_and_unwind_effects() {
     let model = crate::validated_x86_64_physical_register_model();
     let rbx = model.model().view_named("rbx").unwrap().id;

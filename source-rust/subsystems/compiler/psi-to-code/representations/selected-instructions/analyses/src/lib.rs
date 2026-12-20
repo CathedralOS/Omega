@@ -62,7 +62,7 @@ pub use admission::{allocation_legality, allocator_availability};
 pub use dataflow::{live_ranges, liveness, machine_effects, register_writes};
 pub use feature_availability::{
     AvailableFeatures, FeatureAvailability, analyze_feature_availability,
-    analyze_feature_availability_with_entry,
+    analyze_feature_availability_with_entry, compute_x86_entry_avx_proven,
 };
 pub use inputs::work_accounting;
 pub use precolored::{fixed_precolored_intervals, fixed_precolored_split_requirements};

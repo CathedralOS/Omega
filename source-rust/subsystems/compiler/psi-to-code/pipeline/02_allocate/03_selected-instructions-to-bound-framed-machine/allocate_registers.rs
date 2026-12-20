@@ -319,6 +319,8 @@ fn frame_instructions(
     .map_err(PhysicalFrameError::CalleeSaveStorage)?;
     let layout = stage_target_frame_layout(
         &program.machine,
+        Some(&program.contracts),
+        &program.functions,
         requirements,
         &storage,
         environment,

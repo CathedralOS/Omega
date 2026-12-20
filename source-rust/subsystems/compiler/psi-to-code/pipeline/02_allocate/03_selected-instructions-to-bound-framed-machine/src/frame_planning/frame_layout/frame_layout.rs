@@ -56,6 +56,8 @@ use storage::{FrameArea, place_storage};
 /// that retains its stage inputs (`audit`) replays them through frame admission.
 pub(crate) fn stage_target_frame_layout(
     machine: &Arc<PostAllocationMachinePlan>,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    selected_functions: &selected_instructions::SelectedFunctions,
     requirements: &AllocatedCalleeSavedRequirements,
     storage: &ValidatedNonAuthoritativeCalleeSaveStorage,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -63,9 +65,26 @@ pub(crate) fn stage_target_frame_layout(
     audit: bool,
 ) -> Result<ValidatedTargetFrameLayout, TargetFrameLayoutError> {
     let demands = Arc::new(prepare_frame_demands(machine, environment)?);
+    let use_vex_xmm_saves = if environment.target().architecture == target::Architecture::X86_64 {
+        let vec256_class = environment
+            .physical()
+            .model()
+            .view_named("ymm0")
+            .map(|view| view.class);
+        let function_refs: Vec<&selected_instructions::SelectedFunction> =
+            selected_functions.iter().collect();
+        selected_instruction_analyses::compute_x86_entry_avx_proven(
+            &function_refs,
+            contracts,
+            vec256_class,
+        )
+    } else {
+        vec![false; machine.functions.len()]
+    };
     let plan = derive_frame_layout(
         machine,
         &demands,
+        &use_vex_xmm_saves,
         requirements,
         storage,
         environment,
@@ -81,6 +100,7 @@ pub(crate) fn stage_target_frame_layout(
 fn derive_frame_layout(
     machine: &Arc<PostAllocationMachinePlan>,
     demands: &machine_code::frame_demands::MachineFrameDemands,
+    use_vex_xmm_saves: &[bool],
     requirements: &AllocatedCalleeSavedRequirements,
     storage: &ValidatedNonAuthoritativeCalleeSaveStorage,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -146,7 +166,7 @@ fn derive_frame_layout(
                 alignment_bytes: slot.alignment_bytes,
             })
             .collect::<Vec<_>>();
-        function_layout(
+        let mut layout = function_layout(
             environment,
             requirement_plan.abi,
             policy,
@@ -160,7 +180,9 @@ fn derive_frame_layout(
             demand.stable_address_loans.clone(),
             storage_function.abstract_area_bytes,
             callee_save_slots,
-        )
+        )?;
+        layout.use_vex_xmm_saves = use_vex_xmm_saves.get(index).copied().unwrap_or(false);
+        Ok(layout)
     };
     let functions = if worker_budget::current_workers() > 1 && machine_plan.functions.len() >= 2 {
         use worker_budget::prelude::*;
@@ -478,6 +500,7 @@ fn function_layout(
             released_bytes: committed_bytes,
             return_address,
         },
+        use_vex_xmm_saves: false,
     })
 }
 

@@ -41,6 +41,7 @@ pub struct X86_64FrameProtocolPlan {
     frame_size_bytes: u64, // Bounded by `i32::MAX` so `sub rsp, imm32` and `[rsp + disp32]` stay encodable.
     probe: X86_64StackProbe,
     slots: Vec<X86_64FrameSlot>, // Sorted, non-overlapping, naturally aligned, and within `frame_size_bytes`.
+    use_vex_xmm_saves: bool, // Emit VEX `vmovups` instead of legacy SSE `movups` for XMM callee-save slots.
 }
 
 pub fn plan_system_v_amd64_frame_protocol(
@@ -63,6 +64,7 @@ pub fn plan_system_v_amd64_frame_protocol(
         frame_size_bytes,
         probe,
         slots: slots.to_vec(),
+        use_vex_xmm_saves: false,
     })
 }
 
@@ -118,5 +120,12 @@ impl X86_64FrameProtocolPlan {
     }
     pub fn slots(&self) -> &[X86_64FrameSlot] {
         &self.slots
+    }
+    pub fn use_vex_xmm_saves(&self) -> bool {
+        self.use_vex_xmm_saves
+    }
+    pub fn with_vex_xmm_saves(mut self, enabled: bool) -> Self {
+        self.use_vex_xmm_saves = enabled;
+        self
     }
 }

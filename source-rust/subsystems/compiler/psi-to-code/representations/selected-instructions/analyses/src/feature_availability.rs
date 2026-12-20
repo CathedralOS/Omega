@@ -20,15 +20,16 @@
 // stripped at entry, on every edge refinement, and on every query. Unreachable
 // or unknown blocks report no available features.
 
+use register_model::RegisterClassId;
 use selected_instructions::{
     RegisterOperation, SelectedBlock, SelectedBlockId, SelectedFunction, SelectedInstruction,
-    SelectedInstructionKind, SelectedSuccessor, SelectedTerminator, SelectedValueTransport,
-    VirtualRegisterId, terminator_successors,
+    SelectedInstructionKind, SelectedProgramContracts, SelectedSuccessor, SelectedTerminator,
+    SelectedValueTransport, VirtualRegisterId, terminator_instruction, terminator_successors,
 };
-use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{IntegerValue, MachineId};
 use target::{
     Aarch64FeatureSet, Aarch64TargetFeature, CpuFeature, CpuFeaturePolicy, CpuFeatureSet,
-    TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature,
+    TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature, target_cpu_feature_policies,
 };
 
 /// Proven available CPU features at a program point for one target architecture.
@@ -671,6 +672,253 @@ fn apply_edge_bindings(probe_facts: &[ProbeFact], successor: &SelectedSuccessor)
     updated
 }
 
+/// Computes for each function in `functions` whether every valid execution
+/// entering that function is guaranteed to be running on an x86-64 CPU with
+/// `X86TargetFeature::Avx` support.
+///
+/// A function's entry is AVX-proven when any of the following holds:
+/// 1. Static deployment features (`contracts.x86_deployment_features()`) imply `Avx`.
+/// 2. Its entry block unconditionally executes a 256-bit `vec256_class` instruction
+///    before any call or trapping instruction.
+/// 3. It is strictly internal (not an entry root, exported symbol, asm entry, or
+///    indirect `Callable` target, and has at least one internal caller) and every
+///    direct internal call/tail-call site targeting it executes in an AVX-proven
+///    context (from an AVX-proven caller, under a dominating `cpu_supports(Avx/Avx2)`
+///    guard via `FeatureAvailability`, or after a `vec256_class` instruction in the
+///    same basic block).
+///
+/// Used identically by both `vector_promotion` (selective internal `vzeroupper`)
+/// and frame-protocol/post-alloc lowering (VEX `vmovups` Win64 callee saves and
+/// full-function VEX-128 promotion).
+pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
+    functions: &[F],
+    contracts: Option<&SelectedProgramContracts>,
+    vec256_class: Option<RegisterClassId>,
+) -> Vec<bool> {
+    let function_count = functions.len();
+    if function_count == 0 {
+        return Vec::new();
+    }
+    let deployment_features = contracts
+        .map(|program| program.x86_deployment_features().with_implied())
+        .unwrap_or(X86FeatureSet::EMPTY);
+    if deployment_features.contains(X86TargetFeature::Avx) {
+        return vec![true; function_count];
+    }
+
+    let lookup_index = if functions.is_sorted_by_key(|func| func.borrow().machine) {
+        None
+    } else {
+        let mut index: Vec<(MachineId, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(position, func)| (func.borrow().machine, position))
+            .collect();
+        index.sort_unstable_by_key(|&(machine, _)| machine);
+        Some(index)
+    };
+    let lookup_machine = |machine: MachineId| -> Option<usize> {
+        if let Some(index) = lookup_index.as_deref() {
+            index
+                .binary_search_by_key(&machine, |&(candidate, _)| candidate)
+                .ok()
+                .map(|position| index[position].1)
+        } else {
+            functions
+                .binary_search_by_key(&machine, |func| func.borrow().machine)
+                .ok()
+        }
+    };
+
+    let profile = contracts
+        .and_then(|program| program.profile())
+        .unwrap_or(target::TargetProfile::LinuxX64);
+    let policies = target_cpu_feature_policies(profile, deployment_features, &[])
+        .ok()
+        .flatten();
+
+    let mut rule2_entry_avx = vec![false; function_count];
+    let mut has_internal_caller = vec![false; function_count];
+    let mut incoming_sites: Vec<Vec<(usize, bool)>> = vec![Vec::new(); function_count];
+
+    for (caller_index, function) in functions.iter().enumerate() {
+        let function = function.borrow();
+        let vec256_vregs = vec256_class.map(|class| build_vec256_vreg_mask(function, class));
+        if let Some(mask) = vec256_vregs.as_deref()
+            && entry_block_unconditionally_executes_vec256(function, mask)
+        {
+            rule2_entry_avx[caller_index] = true;
+        }
+
+        let has_probe = function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: RegisterOperation::CpuFeatureProbe(_),
+                    }
+                )
+            })
+        });
+        let availability = has_probe
+            .then_some(policies)
+            .flatten()
+            .map(|resolved_policies| analyze_feature_availability(function, resolved_policies));
+
+        for block in &function.blocks {
+            let block_avx_guarded = availability.as_ref().is_some_and(|avail| {
+                avail.is_available_at_block(block.id, CpuFeature::X86_64(X86TargetFeature::Avx))
+            });
+            let mut saw_vec256_in_block = false;
+            for instruction in &block.instructions {
+                if let Some(target_machine) = direct_call_machine(&instruction.kind)
+                    && let Some(callee_index) = lookup_machine(target_machine)
+                {
+                    has_internal_caller[callee_index] = true;
+                    let site_locally_avx = block_avx_guarded || saw_vec256_in_block;
+                    incoming_sites[callee_index].push((caller_index, site_locally_avx));
+                }
+                if let Some(mask) = vec256_vregs.as_deref()
+                    && instruction_uses_vec256(instruction, mask)
+                {
+                    saw_vec256_in_block = true;
+                }
+            }
+            let terminator_inst = terminator_instruction(&block.terminator);
+            if let Some(target_machine) = direct_call_machine(&terminator_inst.kind)
+                && let Some(callee_index) = lookup_machine(target_machine)
+            {
+                has_internal_caller[callee_index] = true;
+                let site_locally_avx = block_avx_guarded || saw_vec256_in_block;
+                incoming_sites[callee_index].push((caller_index, site_locally_avx));
+            }
+        }
+    }
+
+    let mut externally_entered = vec![true; function_count];
+    if let Some(program_contracts) = contracts
+        && let Some(execution) = program_contracts.execution()
+    {
+        let roots = &execution.callable_invocations().roots;
+        for (function_index, function) in functions.iter().enumerate() {
+            let function = function.borrow();
+            let is_external = program_contracts
+                .requires_entry_integer_normalization(function.machine)
+                || roots.binary_search(&function.machine).is_ok()
+                || function.machine == execution.roots().entry
+                || !has_internal_caller[function_index]
+                || program_contracts
+                    .function_abi(function.machine)
+                    .is_some_and(|abi| {
+                        abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                    });
+            externally_entered[function_index] = is_external;
+        }
+    }
+
+    // Greatest fixpoint over strictly-internal call graph: an internal function
+    // remains AVX-proven iff every incoming call site is either locally AVX-proven
+    // or comes from an AVX-proven caller.
+    let mut entry_avx_proven = vec![false; function_count];
+    for function_index in 0..function_count {
+        entry_avx_proven[function_index] =
+            rule2_entry_avx[function_index] || !externally_entered[function_index];
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for function_index in 0..function_count {
+            if !entry_avx_proven[function_index] || rule2_entry_avx[function_index] {
+                continue;
+            }
+            if incoming_sites[function_index]
+                .iter()
+                .any(|&(caller_index, site_locally_avx)| {
+                    !site_locally_avx && !entry_avx_proven[caller_index]
+                })
+            {
+                entry_avx_proven[function_index] = false;
+                changed = true;
+            }
+        }
+    }
+    entry_avx_proven
+}
+
+fn direct_call_machine(kind: &SelectedInstructionKind) -> Option<MachineId> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match *kind {
+        SelectedInstructionKind::CallUnit { target }
+        | SelectedInstructionKind::CallScalar { target }
+        | SelectedInstructionKind::CallAggregate { target }
+        | SelectedInstructionKind::InvokeNoNormal { target }
+        | SelectedInstructionKind::TailCall { target } => target.machine(),
+        _ => None,
+    }
+}
+
+fn build_vec256_vreg_mask(function: &SelectedFunction, vec256_class: RegisterClassId) -> Vec<bool> {
+    let max_vreg = function
+        .virtual_registers
+        .iter()
+        .map(|register| register.id.0 as usize)
+        .max()
+        .map_or(0, |max| max + 1);
+    let mut mask = vec![false; max_vreg];
+    for register in &function.virtual_registers {
+        if register.class == vec256_class {
+            mask[register.id.0 as usize] = true;
+        }
+    }
+    mask
+}
+
+fn instruction_uses_vec256(instruction: &SelectedInstruction, vec256_vregs: &[bool]) -> bool {
+    instruction.operands.iter().any(|operand| {
+        vec256_vregs
+            .get(operand.virtual_register.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    })
+}
+
+fn instruction_may_exit_or_call(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::CallUnit { .. }
+            | SelectedInstructionKind::CallScalar { .. }
+            | SelectedInstructionKind::CallAggregate { .. }
+            | SelectedInstructionKind::InvokeNoNormal { .. }
+            | SelectedInstructionKind::TailCall { .. }
+            | SelectedInstructionKind::NormalizedForeignCall { .. }
+            | SelectedInstructionKind::HostedWriteByteI32 { .. }
+            | SelectedInstructionKind::HostedExitProcessI32
+            | SelectedInstructionKind::Crash
+    )
+}
+
+fn entry_block_unconditionally_executes_vec256(
+    function: &SelectedFunction,
+    vec256_vregs: &[bool],
+) -> bool {
+    let Some(entry_block) = function
+        .blocks
+        .iter()
+        .find(|block| block.id == function.entry_block)
+    else {
+        return false;
+    };
+    for instruction in &entry_block.instructions {
+        if instruction_uses_vec256(instruction, vec256_vregs) {
+            return true;
+        }
+        if instruction_may_exit_or_call(&instruction.kind) {
+            return false;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1069,5 +1317,98 @@ mod tests {
         );
         assert!(with_entry_fma.is_available_at_block(block_id(0), avx2));
         assert!(with_entry_fma.is_available_at_block(block_id(0), fma3));
+    }
+
+    #[test]
+    fn entry_avx_proven_handles_deployment_entry_vec256_and_guarded_callers() {
+        let vec256_class = RegisterClassId(9);
+        let make_vreg = |raw: u32, class: RegisterClassId| VirtualRegister {
+            id: VirtualRegisterId(raw),
+            scalar_type: u64_scalar(),
+            class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(raw),
+                source_value: ValueId::new(u64::from(raw) + 1).unwrap(),
+            },
+            entry_fixed_view: None,
+            definition_site: None,
+        };
+        let make_func = |machine_raw: u64,
+                         vregs: Vec<VirtualRegister>,
+                         blocks: Vec<SelectedBlock>| SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(machine_raw).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: block_id(0),
+            blocks: SelectedBlocks::from(blocks),
+        };
+
+        // Function 1: entry block unconditionally uses a vec256 vreg -> proven even without contracts.
+        let mut vec256_op = operand(0, 0, RegisterOperandAccess::Def);
+        vec256_op.class = vec256_class;
+        let entry_vec256_fn = make_func(
+            1,
+            vec![make_vreg(0, vec256_class)],
+            vec![SelectedBlock {
+                id: block_id(0),
+                origin: selected_instructions::SelectedBlockOrigin::Source(source_block(1)),
+                instructions: vec![instruction(
+                    0,
+                    SelectedInstructionKind::CopyI64,
+                    vec![vec256_op],
+                )],
+                terminator: return_terminator(1),
+            }],
+        );
+        // Function 2: calls before any vec256 op in entry block -> NOT proven by Rule 2.
+        let call_before_vec256_fn = make_func(
+            2,
+            vec![make_vreg(0, vec256_class)],
+            vec![SelectedBlock {
+                id: block_id(0),
+                origin: selected_instructions::SelectedBlockOrigin::Source(source_block(1)),
+                instructions: vec![
+                    instruction(
+                        0,
+                        SelectedInstructionKind::CallUnit {
+                            target: selected_instructions::SelectedCallTarget::Machine(
+                                MachineId::new(1).unwrap(),
+                            ),
+                        },
+                        Vec::new(),
+                    ),
+                    instruction(1, SelectedInstructionKind::CopyI64, vec![vec256_op]),
+                ],
+                terminator: return_terminator(2),
+            }],
+        );
+
+        let proven = compute_x86_entry_avx_proven(
+            &[entry_vec256_fn.clone(), call_before_vec256_fn.clone()],
+            None,
+            Some(vec256_class),
+        );
+        assert_eq!(proven, vec![true, false]);
+
+        // With deployment Avx, every function is proven.
+        let avx_contracts = SelectedProgramContracts::default()
+            .with_x86_deployment_features(X86FeatureSet::from_feature(X86TargetFeature::Avx));
+        let proven_deploy = compute_x86_entry_avx_proven(
+            &[entry_vec256_fn, call_before_vec256_fn],
+            Some(&avx_contracts),
+            Some(vec256_class),
+        );
+        assert_eq!(proven_deploy, vec![true, true]);
     }
 }
