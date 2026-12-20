@@ -201,9 +201,21 @@ public machine test_positive_package_and_application_manifests()
             crash Trap;
         }
     };
+    require_true(validated_plan.measurement_current && validated_plan.can_retain_psi);
     parsed_manifest.dependencies[1].service_end = 3;
     |planner|::plan_build_manifest(@parsed_manifest, "source/subsystems/sample/build.omg", "windows_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+    // This refusal follows a successful plan in the same output storage.
+    // Neither prior evidence nor this attempt's partially resolved edges survive.
+    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE && validated_plan.selected_target_profile == |target_prof|::PROFILE_WINDOWS_X64);
+    require_true(!validated_plan.measurement_current && !validated_plan.can_retain_psi);
+    require_true(!digest_is_nonzero(@validated_plan.root_owner_digest, 0u64));
+    require_true(!digest_is_nonzero(@validated_plan.root_package_digest.bytes, 0u64));
+    require_true(validated_plan.dependency_count == 0 && validated_plan.service_count == 0 && validated_plan.normalized_pool_len == 0);
+    require_true(validated_plan.path_dependency_count == 0 && validated_plan.bundled_dependency_count == 0 && validated_plan.test_group_count == 0);
+    require_true(validated_plan.product_name.length == 0 && !validated_plan.has_package_root && validated_plan.entry_contracts.count == 0);
+    require_true(validated_plan.optimization_report_request == |settings_opt|::OPT_REPORT_SUPPRESSED);
+    require_true(validated_plan.evaluated_settings.proof_index_expansion_terms == 0);
     parsed_manifest.dependencies[1].service_end = 4;
     parsed_manifest.services[1].offset = parsed_manifest.text_len;
     |planner|::plan_build_manifest(@parsed_manifest, "source/subsystems/sample/build.omg", "windows_x86_64", request, @mutable validated_plan);
@@ -375,6 +387,37 @@ public machine test_negative_malformed_and_missing_product_twins()
     parsed_manifest.product_kind = |planner|::PRODUCT_KIND_WORKSPACE;
     |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_WORKSPACE_NO_PRODUCT);
+}
+
+public machine test_settings_refusal_follows_build_value_order()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap {
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "unknown");
+    manifest.has_subsystem = true;
+    manifest.subsystem_variant = manifest.product_name;
+    manifest.has_x86_claim = true;
+    manifest.x86_claim_variant = manifest.product_name;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_X86_CLAIM);
+
+    manifest.has_x86_claim = false;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
+
+    manifest.has_subsystem = false;
+    manifest.has_subsystem_unspec_value = true;
+    manifest.subsystem_unspec_value = 2;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
+
+    manifest.has_subsystem_unspec_value = false;
+    manifest.has_identifier = true;
+    manifest.identifier = |planner|::ManifestTextSpan { offset: manifest.text_len, length: 1 };
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_IDENTIFIER);
 }
 
 public machine test_optimization_overrides_precede_rollback()
