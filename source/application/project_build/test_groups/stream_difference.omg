@@ -110,6 +110,7 @@ public machine write(
     let first: u64 = append_failure(output, 0, psi, "Psi interpreter");
     let next: u64 = append_failure(output, first, native, "native");
     transition {
+        next == 0 -> 0,
         psi.termination in End::Returned && !failed(psi) -> |text|::append_bytes(output, next, "; passed on Psi interpreter"),
         native.termination in End::Returned && !failed(native) -> |text|::append_bytes(output, next, "; passed on native"),
         _ -> next

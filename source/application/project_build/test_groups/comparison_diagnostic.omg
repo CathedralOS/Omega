@@ -60,7 +60,10 @@ public machine write(
             transition compared {
                 false -> end,
                 true -> {
-                    let start: u64 = |text|::append_bytes(output, end, "; ");
+                    let start: u64 = match end == 0 {
+                        true -> 0,
+                        false -> |text|::append_bytes(output, end, "; ")
+                    };
                     match verdict == |assess|::OBS_CMP_AGREES {
                         true -> |text|::append_bytes(output, start, "native/Psi comparison agrees"),
                         false -> append_reason(difference(verdict, offset), output, start)
