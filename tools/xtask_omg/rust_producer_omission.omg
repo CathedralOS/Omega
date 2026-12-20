@@ -1,0 +1,2130 @@
+// Lexical audit of bootstrap source manifests and shell step lists (`rust-producer-omission`).
+// Mirrors `tools/xtask/src/rust_producer_omission.rs`.
+
+use bytes.omg;
+use filesystem_helpers.omg as fs_helpers;
+use json.omg;
+use platform.omg as host_platform;
+use repository.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/extent.omg as extent_mod;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as fs_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const MAX_AUDIT_FILE_BYTES: u64 = 16777216;
+const MAX_FINDINGS: u64 = 1024;
+const MAX_FINDING_ARENA: u64 = 262144;
+const MAX_PATH_ITEMS: u64 = 256;
+const MAX_CANON_ARENA: u64 = 131072;
+const MAX_TOKENS: u64 = 1024;
+const MAX_TOKEN_ARENA: u64 = 65536;
+
+domain OmissionWorkspace::OmissionStorage;
+
+public data Span [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data FindingEntry [copy] {
+    check: Span;
+    member: Span;
+    detail: Span;
+}
+
+data LineSplit [copy] {
+    line_start: u64;
+    line_end: u64;
+    next_offset: u64;
+}
+
+public data OmissionWorkspace {
+    findings: [FindingEntry; 1024];
+    finding_count: u64;
+    finding_arena: [u8; 262144];
+    finding_arena_len: u64;
+    finding_overflow: bool;
+
+    canon_manifests: [Span; 256];
+    canon_manifest_count: u64;
+    canon_steps: [Span; 256];
+    canon_step_count: u64;
+    canon_arena: [u8; 131072];
+    canon_arena_len: u64;
+
+    token_spans: [Span; 1024];
+    token_count: u64;
+    token_arena: [u8; 65536];
+    token_arena_len: u64;
+
+    root_path: [u8; 4096];
+    root_len: u64;
+
+    member_count: u64;
+    step_count: u64;
+}
+
+public machine is_closure_header(
+    line: @[u8]
+) -> bool
+    reaches none {
+    transition |bytes|::find_subslice_from(line, "SourceClosureV", 0) {
+        |bytes|::FindOutcome::NotFound -> false,
+        |bytes|::FindOutcome::Found { index } ->
+            match line.length >= 14 && index <= line.length - 14 {
+                false -> false,
+                true -> {
+                    let lang: @[u8] = @line[0..index];
+                    let ver: @[u8] = @line[(index + 14)..line.length];
+                    lang.length > 0 && ver.length > 0 && all_alpha(lang, 0, lang.length) && all_digits(ver, 0, ver.length)
+                }
+            }
+    }
+
+    machine all_alpha(
+        slice: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= slice.length && index == slice.length - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> true,
+            true -> {
+                let byte: u8 = slice[index];
+                match (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
+                    true -> all_alpha(slice, index + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine all_digits(
+        slice: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= slice.length && index == slice.length - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> true,
+            true ->
+                match |bytes|::is_ascii_digit(slice[index]) {
+                    true -> all_digits(slice, index + 1, remaining - 1),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine all_ascii(
+    bytes: @[u8]
+) -> bool
+    reaches none {
+    scan(bytes, 0, bytes.length)
+
+    machine scan(
+        bytes: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= bytes.length && index == bytes.length - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> true,
+            true ->
+                match bytes[index] <= 127 {
+                    true -> scan(bytes, index + 1, remaining - 1),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine next_line(
+    text: @[u8],
+    offset: u64
+) -> LineSplit
+    requires offset <= text.length
+    ensures result.line_start == offset
+        && result.line_end >= offset
+        && result.line_end <= text.length
+        && result.next_offset >= result.line_end
+        && result.next_offset <= text.length
+    reaches none {
+    let end: u64 = find_eol(text, offset);
+    let next: u64 = match end < text.length {
+        false -> end,
+        true ->
+            match text[end] == 13 && (end + 1) < text.length && text[end + 1] == 10 {
+                true -> end + 2,
+                false -> end + 1
+            }
+    };
+    LineSplit { line_start: offset, line_end: end, next_offset: next }
+
+    machine find_eol(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= text.length
+        ensures result >= position && result <= text.length
+        reaches none
+        terminates by text.length - position {
+        transition position < text.length {
+            false -> position,
+            true ->
+                match text[position] == 10 || text[position] == 13 {
+                    true -> position,
+                    false -> find_eol(text, position + 1)
+                }
+        }
+    }
+}
+
+machine alloc_finding_text(
+    workspace: @mutable OmissionWorkspace,
+    part1: @[u8],
+    part2: @[u8]
+) -> Span
+    reaches none {
+    let start: u64 = |bytes|::min_u64(workspace.finding_arena_len, MAX_FINDING_ARENA);
+    let room: u64 = MAX_FINDING_ARENA - start;
+    match part1.length > room || part2.length >(room - part1.length) {
+        true -> {
+            workspace.finding_overflow = true;
+            Span { offset: 0, length: 0 }
+        },
+        false -> {
+            let copied_first: u64 = |bytes|::copy_bytes(@mutable workspace.finding_arena[start..MAX_FINDING_ARENA], part1);
+            let mid: u64 = |bytes|::min_u64(start +| copied_first, MAX_FINDING_ARENA);
+            let copied_second: u64 = |bytes|::copy_bytes(@mutable workspace.finding_arena[mid..MAX_FINDING_ARENA], part2);
+            let total: u64 = copied_first +| copied_second;
+            workspace.finding_arena_len = |bytes|::min_u64(start +| total, MAX_FINDING_ARENA);
+            Span { offset: start, length: total }
+        }
+    }
+}
+
+machine record_finding(
+    workspace: @mutable OmissionWorkspace,
+    check: @[u8],
+    member: @[u8],
+    detail_prefix: @[u8],
+    detail_suffix: @[u8]
+)
+    reaches none {
+    transition workspace.finding_overflow || workspace.finding_count >= MAX_FINDINGS {
+        true -> {
+            workspace.finding_overflow = true;
+        },
+        false -> {
+            let check_span: Span = alloc_finding_text(workspace, check, "");
+            let member_span: Span = alloc_finding_text(workspace, member, "");
+            let detail_span: Span = alloc_finding_text(workspace, detail_prefix, detail_suffix);
+            match workspace.finding_overflow {
+                true -> {},
+                false -> {
+                    let index: u64 = workspace.finding_count;
+                    workspace.findings[index] = FindingEntry { check: check_span, member: member_span, detail: detail_span };
+                    workspace.finding_count = index + 1;
+                }
+            }
+        }
+    }
+}
+
+machine record_canon_manifest(
+    workspace: @mutable OmissionWorkspace,
+    path: @[u8]
+) -> bool
+    reaches none {
+    let idx: u64 = workspace.canon_manifest_count;
+    let start: u64 = workspace.canon_arena_len;
+    transition idx >= MAX_PATH_ITEMS || start > MAX_CANON_ARENA || path.length >(MAX_CANON_ARENA - start) {
+        true -> false,
+        false -> {
+            let copied: u64 = |bytes|::copy_bytes(@mutable workspace.canon_arena[start..MAX_CANON_ARENA], path);
+            workspace.canon_manifests[idx] = Span { offset: start, length: copied };
+            workspace.canon_manifest_count = idx + 1;
+            workspace.canon_arena_len = start + copied;
+            true
+        }
+    }
+}
+
+machine record_canon_step(
+    workspace: @mutable OmissionWorkspace,
+    path: @[u8]
+) -> bool
+    reaches none {
+    let idx: u64 = workspace.canon_step_count;
+    let start: u64 = workspace.canon_arena_len;
+    transition idx >= MAX_PATH_ITEMS || start > MAX_CANON_ARENA || path.length >(MAX_CANON_ARENA - start) {
+        true -> false,
+        false -> {
+            let copied: u64 = |bytes|::copy_bytes(@mutable workspace.canon_arena[start..MAX_CANON_ARENA], path);
+            workspace.canon_steps[idx] = Span { offset: start, length: copied };
+            workspace.canon_step_count = idx + 1;
+            workspace.canon_arena_len = start + copied;
+            true
+        }
+    }
+}
+
+machine is_bad_member_spelling(
+    spelling: @[u8]
+) -> bool
+    reaches none {
+    transition spelling.length == 0 {
+        true -> true,
+        false -> has_bad_bytes(spelling, 0, spelling.length) || has_bad_component(spelling, 0, spelling.length)
+    }
+
+    machine has_bad_bytes(
+        spelling: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= spelling.length && index == spelling.length - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> false,
+            true -> {
+                let byte: u8 = spelling[index];
+                match byte < 33 || byte > 126 || byte == 92 || byte == 58 {
+                    true -> true,
+                    false -> has_bad_bytes(spelling, index + 1, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine has_bad_component(
+        spelling: @[u8],
+        start: u64,
+        limit: u64
+    ) -> bool
+        requires start <= limit && limit == spelling.length
+        reaches none
+        terminates by limit - start {
+        transition start < limit {
+            false -> spelling.length == 0 || spelling[spelling.length - 1] == 47,
+            true -> {
+                let slash: u64 = match |bytes|::find_byte_from(spelling, 47, start) {
+                    |bytes|::FindOutcome::Found { index } -> index,
+                    |bytes|::FindOutcome::NotFound -> limit
+                };
+                match start <= slash && slash <= limit {
+                    false -> true,
+                    true -> {
+                        let part: @[u8] = @spelling[start..slash];
+                        match part.length == 0 || |bytes|::slice_equal(part, ".") || |bytes|::slice_equal(part, "..") {
+                            true -> true,
+                            false ->
+                                match slash < limit {
+                                    true -> has_bad_component(spelling, slash + 1, limit),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_rust_producer_tree_component(
+    path: @[u8]
+) -> u8
+    reaches none {
+    // Returns: 0 = none, 1 = source-rust, 2 = omega-rust-v2, 3 = omega-rust.
+    scan(path, 0, path.length)
+
+    machine scan(
+        path: @[u8],
+        start: u64,
+        limit: u64
+    ) -> u8
+        requires start <= limit && limit == path.length
+        reaches none
+        terminates by limit - start {
+        transition start < limit {
+            false -> 0,
+            true -> {
+                let sep_pos: u64 = next_sep(path, start, limit);
+                let part: @[u8] = @path[start..sep_pos];
+                let hit: u8 = match |bytes|::slice_equal(part, "source-rust") {
+                    true -> 1,
+                    false ->
+                        match |bytes|::slice_equal(part, "omega-rust-v2") {
+                            true -> 2,
+                            false ->
+                                match |bytes|::slice_equal(part, "omega-rust") {
+                                    true -> 3,
+                                    false -> 0
+                                }
+                        }
+                };
+                match hit != 0 {
+                    true -> hit,
+                    false ->
+                        match sep_pos < limit {
+                            true -> scan(path, sep_pos + 1, limit),
+                            false -> 0
+                        }
+                }
+            }
+        }
+    }
+
+    machine next_sep(
+        path: @[u8],
+        position: u64,
+        limit: u64
+    ) -> u64
+        requires position <= limit && limit <= path.length
+        ensures result >= position && result <= limit
+        reaches none
+        terminates by limit - position {
+        transition position < limit {
+            false -> position,
+            true ->
+                match |bytes|::is_path_separator(path[position]) {
+                    true -> position,
+                    false -> next_sep(path, position + 1, limit)
+                }
+        }
+    }
+}
+
+machine strip_root_prefix<'a>(
+    root: @[u8],
+    resolved: @'a [u8]
+) -> |bytes|::FindOutcome
+    reaches none {
+    // Returns `Found { index: offset }` inside `resolved` if `resolved` starts with `root` at a separator boundary.
+    let clean_root: @[u8] = match root.length > 0 && |bytes|::is_path_separator(root[root.length - 1]) {
+        true -> @root[0..(root.length - 1)],
+        false -> root
+    };
+    transition resolved.length < clean_root.length {
+        true -> |bytes|::FindOutcome::NotFound,
+        false ->
+            match prefix_paths_equal(clean_root, @resolved[0..clean_root.length], 0, clean_root.length) {
+                false -> |bytes|::FindOutcome::NotFound,
+                true ->
+                    match resolved.length == clean_root.length {
+                        true -> |bytes|::FindOutcome::Found { index: clean_root.length },
+                        false ->
+                            match |bytes|::is_path_separator(resolved[clean_root.length]) {
+                                true -> |bytes|::FindOutcome::Found { index: clean_root.length + 1 },
+                                false -> |bytes|::FindOutcome::NotFound
+                            }
+                    }
+            }
+    }
+
+    machine prefix_paths_equal(
+        left: @[u8],
+        right: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        requires left.length == right.length && remaining <= left.length && index == left.length - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> true,
+            true -> {
+                let left_b: u8 = left[index];
+                let right_b: u8 = right[index];
+                let eq: bool = (left_b == right_b) || (|bytes|::is_path_separator(left_b) && |bytes|::is_path_separator(right_b));
+                match eq {
+                    true -> prefix_paths_equal(left, right, index + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine split_shell_tokens(
+    line: @[u8],
+    workspace: @mutable OmissionWorkspace
+)
+    terminates?
+    reaches none {
+    workspace.token_count = 0;
+    workspace.token_arena_len = 0;
+    let ok: bool = shlex_scan(line, 0, workspace, false);
+    transition ok {
+        true -> {},
+        false -> {
+            workspace.token_count = 0;
+            workspace.token_arena_len = 0;
+            whitespace_scan(line, 0, workspace);
+        }
+    }
+
+    machine push_token_byte(
+        workspace: @mutable OmissionWorkspace,
+        token_start: u64,
+        byte: u8
+    ) -> bool
+        reaches none {
+        let cur: u64 = workspace.token_arena_len;
+        let _unused: u64 = token_start;
+        transition cur >= MAX_TOKEN_ARENA {
+            true -> false,
+            false -> {
+                workspace.token_arena[cur] = byte;
+                workspace.token_arena_len = cur + 1;
+                true
+            }
+        }
+    }
+
+    machine finish_token(
+        workspace: @mutable OmissionWorkspace,
+        token_start: u64
+    ) -> bool
+        reaches none {
+        let idx: u64 = workspace.token_count;
+        let end: u64 = workspace.token_arena_len;
+        transition idx >= MAX_TOKENS || end < token_start {
+            true -> false,
+            false -> {
+                workspace.token_spans[idx] = Span { offset: token_start, length: end - token_start };
+                workspace.token_count = idx + 1;
+                true
+            }
+        }
+    }
+
+    machine shlex_scan(
+        line: @[u8],
+        position: u64,
+        workspace: @mutable OmissionWorkspace,
+        in_token: bool
+    ) -> bool
+        reaches none
+        terminates? {
+        transition position < line.length {
+            false -> true,
+            true -> {
+                let byte: u8 = line[position];
+                match |bytes|::is_ascii_whitespace(byte) {
+                    true -> shlex_scan(line, position + 1, workspace, false),
+                    false ->
+                        match byte == 35 && !in_token {
+                            true -> true,
+                            false -> {
+                                let token_start: u64 = workspace.token_arena_len;
+                                let next_pos: u64 = shlex_word(line, position, workspace, token_start);
+                                match next_pos > line.length {
+                                    true -> false,
+                                    false ->
+                                        match finish_token(workspace, token_start) {
+                                            false -> false,
+                                            true -> shlex_scan(line, next_pos, workspace, false)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    // Returns `line.length +| 1` on syntax error (unclosed quote or trailing `\`).
+    machine shlex_word(
+        line: @[u8],
+        position: u64,
+        workspace: @mutable OmissionWorkspace,
+        token_start: u64
+    ) -> u64
+        reaches none
+        terminates? {
+        transition position < line.length {
+            false -> position,
+            true -> {
+                let byte: u8 = line[position];
+                match |bytes|::is_ascii_whitespace(byte) {
+                    true -> position,
+                    false ->
+                        match byte {
+                            39 -> {
+                                let after_sq: u64 = read_single_quoted(line, position + 1, workspace, token_start);
+                                match after_sq > line.length {
+                                    true -> line.length +| 1,
+                                    false -> shlex_word(line, after_sq, workspace, token_start)
+                                }
+                            },
+                            34 -> {
+                                let after_dq: u64 = read_double_quoted(line, position + 1, workspace, token_start);
+                                match after_dq > line.length {
+                                    true -> line.length +| 1,
+                                    false -> shlex_word(line, after_dq, workspace, token_start)
+                                }
+                            },
+                            92 ->
+                                match position < line.length - 1 {
+                                    false -> line.length +| 1,
+                                    true ->
+                                        match push_token_byte(workspace, token_start, line[position + 1]) {
+                                            false -> line.length +| 1,
+                                            true -> shlex_word(line, position + 2, workspace, token_start)
+                                        }
+                                },
+                            _ ->
+                                match push_token_byte(workspace, token_start, byte) {
+                                    false -> line.length +| 1,
+                                    true -> shlex_word(line, position + 1, workspace, token_start)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine read_single_quoted(
+        line: @[u8],
+        position: u64,
+        workspace: @mutable OmissionWorkspace,
+        token_start: u64
+    ) -> u64
+        requires position <= line.length
+        reaches none
+        terminates by line.length - position {
+        transition position < line.length {
+            false -> line.length +| 1,
+            true -> {
+                let byte: u8 = line[position];
+                match byte == 39 {
+                    true -> position + 1,
+                    false ->
+                        match push_token_byte(workspace, token_start, byte) {
+                            false -> line.length +| 1,
+                            true -> read_single_quoted(line, position + 1, workspace, token_start)
+                        }
+                }
+            }
+        }
+    }
+
+    machine read_double_quoted(
+        line: @[u8],
+        position: u64,
+        workspace: @mutable OmissionWorkspace,
+        token_start: u64
+    ) -> u64
+        requires position <= line.length
+        reaches none
+        terminates by line.length - position {
+        transition position < line.length {
+            false -> line.length +| 1,
+            true -> {
+                let byte: u8 = line[position];
+                match byte == 34 {
+                    true -> position + 1,
+                    false ->
+                        match byte == 92 {
+                            false ->
+                                match push_token_byte(workspace, token_start, byte) {
+                                    false -> line.length +| 1,
+                                    true -> read_double_quoted(line, position + 1, workspace, token_start)
+                                },
+                            true ->
+                                match (position + 1) < line.length {
+                                    false -> line.length +| 1,
+                                    true -> {
+                                        let escaped: u8 = line[position + 1];
+                                        let is_special: bool = escaped == 34 || escaped == 92 || escaped == 36 || escaped == 96;
+                                        let ok_write: bool = match is_special {
+                                            true -> push_token_byte(workspace, token_start, escaped),
+                                            false ->
+                                                match escaped == 10 {
+                                                    true -> true,
+                                                    false -> push_token_byte(workspace, token_start, 92) && push_token_byte(workspace, token_start, escaped)
+                                                }
+                                        };
+                                        match ok_write {
+                                            false -> line.length +| 1,
+                                            true -> read_double_quoted(line, position + 2, workspace, token_start)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine whitespace_scan(
+        line: @[u8],
+        position: u64,
+        workspace: @mutable OmissionWorkspace
+    )
+        reaches none
+        terminates? {
+        transition position < line.length {
+            false -> {},
+            true ->
+                match |bytes|::is_ascii_whitespace(line[position]) {
+                    true -> whitespace_scan(line, position + 1, workspace),
+                    false -> {
+                        let token_start: u64 = workspace.token_arena_len;
+                        let end: u64 = copy_ws_word(line, position, workspace, token_start);
+                        _ = finish_token(workspace, token_start);
+                        whitespace_scan(line, end, workspace)
+                    }
+                }
+        }
+    }
+
+    machine copy_ws_word(
+        line: @[u8],
+        position: u64,
+        workspace: @mutable OmissionWorkspace,
+        token_start: u64
+    ) -> u64
+        requires position <= line.length
+        ensures result >= position && result <= line.length
+        reaches none
+        terminates by line.length - position {
+        transition position < line.length {
+            false -> position,
+            true -> {
+                let byte: u8 = line[position];
+                match |bytes|::is_ascii_whitespace(byte) {
+                    true -> position,
+                    false -> {
+                        _ = push_token_byte(workspace, token_start, byte);
+                        copy_ws_word(line, position + 1, workspace, token_start)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_rust_tool_name(
+    name: @[u8]
+) -> bool
+    reaches none {
+    |bytes|::slice_equal(name, "cargo") || |bytes|::slice_equal(name, "rustc") || |bytes|::slice_equal(name, "rustup") || |bytes|::slice_equal(name, "mbx")
+        || |bytes|::slice_equal(name, "nextest") || |bytes|::slice_equal(name, "cargo-nextest")
+}
+
+machine contains_rust_producer_tree(
+    token: @[u8]
+) -> bool
+    reaches none {
+    let f1: bool = match |bytes|::find_subslice_from(token, "source-rust", 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound -> false
+    };
+    let f2: bool = match |bytes|::find_subslice_from(token, "omega-rust-v2", 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound -> false
+    };
+    let f3: bool = match |bytes|::find_subslice_from(token, "omega-rust", 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound -> false
+    };
+    f1 || f2 || f3
+}
+
+machine is_checkout_derived_token(
+    token: @[u8]
+) -> bool
+    reaches none {
+    let has_manifest_dir: bool = match |bytes|::find_subslice_from(token, "CARGO_MANIFEST_DIR", 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound -> false
+    };
+    let has_out_dir: bool = match |bytes|::find_subslice_from(token, "OUT_DIR", 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound -> false
+    };
+    let has_dotdot: bool = match |bytes|::find_subslice_from(token, "..", 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound -> false
+    };
+    let has_src_lib: bool = match |bytes|::find_subslice_from(token, "source/library", 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound -> false
+    };
+    has_manifest_dir || has_out_dir || (has_dotdot && has_src_lib)
+}
+
+data MemberExtractOutcome<'a> {
+    case Ok(spelling: @'a [u8]);
+    case Malformed;
+}
+
+public machine run_cli(
+    arguments: @[@[u8]]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |vm|::OsPageMemory {
+    mutable manifest_indices: [u64; 64];
+    mutable manifest_count: u64 = 0;
+    mutable step_indices: [u64; 64];
+    mutable step_count: u64 = 0;
+    mutable root_idx: u64 = 0;
+    mutable has_root: bool = false;
+    mutable record_idx: u64 = 0;
+    mutable has_record: bool = false;
+    mutable expected_omitted: bool = true;
+
+    transition parse_args(
+            arguments,
+            0,
+            @mutable manifest_indices[..],
+            @mutable manifest_count,
+            @mutable step_indices[..],
+            @mutable step_count,
+            @mutable root_idx,
+            @mutable has_root,
+            @mutable record_idx,
+            @mutable has_record,
+            @mutable expected_omitted
+        ) {
+        false -> 2,
+        true ->
+            match manifest_count == 0 && step_count == 0 {
+                true -> err_exit("nothing to audit: supply --manifest or --steps", 2),
+                false -> {
+                    let safe_man: u64 = |bytes|::min_u64(manifest_count, 64);
+                    let safe_step: u64 = |bytes|::min_u64(step_count, 64);
+                    let root_arg: @[u8] = match has_root && root_idx < arguments.length {
+                        true -> arguments[root_idx],
+                        false -> ""
+                    };
+                    let record_arg: @[u8] = match has_record && record_idx < arguments.length {
+                        true -> arguments[record_idx],
+                        false -> ""
+                    };
+                    blocks? execute_audit(arguments, @manifest_indices[0..safe_man], @step_indices[0..safe_step], root_arg, record_arg, expected_omitted)
+                }
+            }
+    }
+
+    machine err_exit(
+        message: @[u8],
+        code: i32
+    ) -> i32
+        reaches |proc_auth|::StandardError {
+        |stderr|::ErrorConsole::write("rust producer omission: ");
+        |stderr|::ErrorConsole::write_line(message);
+        code
+    }
+
+    machine parse_args(
+        arguments: @[@[u8]],
+        index: u64,
+        manifest_indices: @mutable [u64],
+        manifest_count: @mutable u64,
+        step_indices: @mutable [u64],
+        step_count: @mutable u64,
+        root_idx: @mutable u64,
+        has_root: @mutable bool,
+        record_idx: @mutable u64,
+        has_record: @mutable bool,
+        expected_omitted: @mutable bool
+    ) -> bool
+        reaches |proc_auth|::StandardError
+        terminates? {
+        transition index < arguments.length {
+            false -> true,
+            true -> {
+                let option: @[u8] = arguments[index];
+                let val_index: u64 = index + 1;
+                match val_index < arguments.length {
+                    false -> {
+                        |stderr|::ErrorConsole::write("rust producer omission: missing value for ");
+                        |stderr|::ErrorConsole::write_line(option);
+                        false
+                    },
+                    true -> {
+                        let value: @[u8] = arguments[val_index];
+                        match |bytes|::slice_equal(option, "--manifest") {
+                            true -> {
+                                let mc: u64 = $manifest_count;
+                                match mc >= MAX_PATH_ITEMS || mc >= manifest_indices.length {
+                                    true -> {
+                                        |stderr|::ErrorConsole::write_line("rust producer omission: too many --manifest entries");
+                                        false
+                                    },
+                                    false -> {
+                                        manifest_indices[mc] = val_index;
+                                        $manifest_count = mc + 1;
+                                        parse_args(
+                                            arguments,
+                                            index + 2,
+                                            manifest_indices,
+                                            manifest_count,
+                                            step_indices,
+                                            step_count,
+                                            root_idx,
+                                            has_root,
+                                            record_idx,
+                                            has_record,
+                                            expected_omitted
+                                        )
+                                    }
+                                }
+                            },
+                            false ->
+                                match |bytes|::slice_equal(option, "--steps") {
+                                    true -> {
+                                        let sc: u64 = $step_count;
+                                        match sc >= MAX_PATH_ITEMS || sc >= step_indices.length {
+                                            true -> {
+                                                |stderr|::ErrorConsole::write_line("rust producer omission: too many --steps entries");
+                                                false
+                                            },
+                                            false -> {
+                                                step_indices[sc] = val_index;
+                                                $step_count = sc + 1;
+                                                parse_args(
+                                                    arguments,
+                                                    index + 2,
+                                                    manifest_indices,
+                                                    manifest_count,
+                                                    step_indices,
+                                                    step_count,
+                                                    root_idx,
+                                                    has_root,
+                                                    record_idx,
+                                                    has_record,
+                                                    expected_omitted
+                                                )
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match |bytes|::slice_equal(option, "--root") {
+                                            true -> {
+                                                $root_idx = val_index;
+                                                $has_root = true;
+                                                parse_args(
+                                                    arguments,
+                                                    index + 2,
+                                                    manifest_indices,
+                                                    manifest_count,
+                                                    step_indices,
+                                                    step_count,
+                                                    root_idx,
+                                                    has_root,
+                                                    record_idx,
+                                                    has_record,
+                                                    expected_omitted
+                                                )
+                                            },
+                                            false ->
+                                                match |bytes|::slice_equal(option, "--record") {
+                                                    true -> {
+                                                        $record_idx = val_index;
+                                                        $has_record = true;
+                                                        parse_args(
+                                                            arguments,
+                                                            index + 2,
+                                                            manifest_indices,
+                                                            manifest_count,
+                                                            step_indices,
+                                                            step_count,
+                                                            root_idx,
+                                                            has_root,
+                                                            record_idx,
+                                                            has_record,
+                                                            expected_omitted
+                                                        )
+                                                    },
+                                                    false ->
+                                                        match |bytes|::slice_equal(option, "--require") {
+                                                            true ->
+                                                                match |bytes|::slice_equal(value, "omitted") {
+                                                                    true -> {
+                                                                        $expected_omitted = true;
+                                                                        parse_args(
+                                                                            arguments,
+                                                                            index + 2,
+                                                                            manifest_indices,
+                                                                            manifest_count,
+                                                                            step_indices,
+                                                                            step_count,
+                                                                            root_idx,
+                                                                            has_root,
+                                                                            record_idx,
+                                                                            has_record,
+                                                                            expected_omitted
+                                                                        )
+                                                                    },
+                                                                    false ->
+                                                                        match |bytes|::slice_equal(value, "present") {
+                                                                            true -> {
+                                                                                $expected_omitted = false;
+                                                                                parse_args(
+                                                                                    arguments,
+                                                                                    index + 2,
+                                                                                    manifest_indices,
+                                                                                    manifest_count,
+                                                                                    step_indices,
+                                                                                    step_count,
+                                                                                    root_idx,
+                                                                                    has_root,
+                                                                                    record_idx,
+                                                                                    has_record,
+                                                                                    expected_omitted
+                                                                                )
+                                                                            },
+                                                                            false -> {
+                                                                                |stderr|::ErrorConsole::write("rust producer omission: unknown option or value: ");
+                                                                                |stderr|::ErrorConsole::write(option);
+                                                                                |stderr|::ErrorConsole::write(" ");
+                                                                                |stderr|::ErrorConsole::write_line(value);
+                                                                                false
+                                                                            }
+                                                                        }
+                                                                },
+                                                            false -> {
+                                                                |stderr|::ErrorConsole::write("rust producer omission: unknown option or value: ");
+                                                                |stderr|::ErrorConsole::write(option);
+                                                                |stderr|::ErrorConsole::write(" ");
+                                                                |stderr|::ErrorConsole::write_line(value);
+                                                                false
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine execute_audit(
+        arguments: @[@[u8]],
+        manifest_indices: @[u64],
+        step_indices: @[u64],
+        root_arg: @[u8],
+        record_arg: @[u8],
+        expected_omitted: bool
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let size: u64 = size_of::<OmissionWorkspace>();
+        let capacity: u64 = |vm|::page_round_up_4k(size);
+        transition capacity == 0 || capacity < size {
+            true -> 2,
+            false ->
+                match |vm|::VirtualMemoryHost::try_allocate(capacity) {
+                    |vm|::VirtualMemoryResult::Failed { code as _ } -> 2,
+                    |vm|::VirtualMemoryResult::Ok { extent } -> {
+                        mutable storage: |run_mod|::Run<OmissionWorkspace in OmissionWorkspace::OmissionStorage, OmissionWorkspace> in |run_mod|::Run::Live<OmissionWorkspace in OmissionWorkspace::OmissionStorage, OmissionWorkspace> = |run_mod|::Run::initialize_zeroed::<OmissionWorkspace in OmissionWorkspace::OmissionStorage, OmissionWorkspace>(move extent);
+                        let slots: @mutable [OmissionWorkspace] = |run_mod|::Run::as_mut_slice::<OmissionWorkspace in OmissionWorkspace::OmissionStorage, OmissionWorkspace>(@mutable storage);
+                        match slots.length > 0 {
+                            false -> {
+                                let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<OmissionWorkspace in OmissionWorkspace::OmissionStorage, OmissionWorkspace>(move storage);
+                                |vm|::VirtualMemoryHost::deallocate(move retired);
+                                2
+                            },
+                            true -> {
+                                let code: i32 = blocks? run_audit_with_workspace(
+                                    arguments,
+                                    manifest_indices,
+                                    step_indices,
+                                    root_arg,
+                                    record_arg,
+                                    expected_omitted,
+                                    @mutable slots[0]
+                                );
+                                let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<OmissionWorkspace in OmissionWorkspace::OmissionStorage, OmissionWorkspace>(move storage);
+                                |vm|::VirtualMemoryHost::deallocate(move retired);
+                                code
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine run_audit_with_workspace(
+        arguments: @[@[u8]],
+        manifest_indices: @[u64],
+        step_indices: @[u64],
+        root_arg: @[u8],
+        record_arg: @[u8],
+        expected_omitted: bool,
+        workspace: @mutable OmissionWorkspace
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition blocks? resolve_declared_root(root_arg, workspace) {
+            false -> 2,
+            true -> {
+                mutable manifest_failures: u64 = 0;
+                blocks? audit_all_manifests(arguments, manifest_indices, 0, manifest_indices.length, workspace, @mutable manifest_failures);
+                match manifest_failures > 0 {
+                    true -> 2,
+                    false -> {
+                        mutable step_failures: u64 = 0;
+                        blocks? audit_all_steps(arguments, step_indices, 0, step_indices.length, workspace, @mutable step_failures);
+                        match step_failures > 0 {
+                            true -> 2,
+                            false ->
+                                match workspace.finding_overflow {
+                                    true -> {
+                                        |stderr|::ErrorConsole::write_line("rust producer omission: findings capacity exceeded");
+                                        2
+                                    },
+                                    false -> {
+                                        let record_ok: bool = match record_arg.length == 0 {
+                                            true -> true,
+                                            false -> blocks? write_record_json(record_arg, workspace)
+                                        };
+                                        match record_ok {
+                                            false -> 2,
+                                            true -> {
+                                                let is_omitted: bool = workspace.finding_count == 0;
+                                                print_summary(workspace, is_omitted);
+                                                print_findings(workspace, 0, |bytes|::min_u64(workspace.finding_count, MAX_FINDINGS));
+                                                match is_omitted == expected_omitted {
+                                                    true -> 0,
+                                                    false -> 1
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_declared_root(
+        root_arg: @[u8],
+        workspace: @mutable OmissionWorkspace
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> false,
+            |bytes|::BufferCreateOutcome::Ok { buffer as root_buf } ->
+                match root_arg.length > 0 {
+                    true ->
+                        match |bytes|::buffer_append_bytes(move root_buf, root_arg) {
+                            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> {
+                                |bytes|::buffer_release(move f);
+                                false
+                            },
+                            |bytes|::BufferAppendOutcome::Ok { buffer as raw_root_buf } -> blocks? canonicalize_declared_root(move raw_root_buf, workspace)
+                        },
+                    false ->
+                        match blocks? |repository|::discover_current_repository(move root_buf) {
+                            |repository|::RepoDiscoverOutcome::NotFound { root_buffer as missed } -> {
+                                |stderr|::ErrorConsole::write_line("rust producer omission: could not locate Omega repository root");
+                                |bytes|::buffer_release(move missed);
+                                false
+                            },
+                            |repository|::RepoDiscoverOutcome::Found { root_buffer as found } -> blocks? canonicalize_declared_root(move found, workspace)
+                        }
+                }
+        }
+    }
+
+    machine canonicalize_declared_root(
+        raw_root_buf: |bytes|::DynamicBytes,
+        workspace: @mutable OmissionWorkspace
+    ) -> bool
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        let res: bool = match |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> false,
+            |bytes|::BufferCreateOutcome::Ok { buffer as canon_buf } -> {
+                let raw_in: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@raw_root_buf.run);
+                let in_slice: @[u8] = @raw_in[0..|bytes|::min_u64(raw_root_buf.length, raw_in.length)];
+                match blocks? |fs_helpers|::canonicalize_to_buffer(in_slice, move canon_buf) {
+                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
+                        |bytes|::buffer_release(move failed_buffer);
+                        |stderr|::ErrorConsole::write_line("rust producer omission: declared root canonicalize failed");
+                        false
+                    },
+                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
+                        let raw_can: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@canonical.run);
+                        let root_slice: @[u8] = @raw_can[0..|bytes|::min_u64(canonical.length, raw_can.length)];
+                        let is_dir: bool = blocks? path_is_directory(root_slice);
+                        let ok: bool = match is_dir {
+                            false -> {
+                                |stderr|::ErrorConsole::write_line("rust producer omission: declared root is not a directory");
+                                false
+                            },
+                            true -> {
+                                workspace.root_len = |bytes|::copy_bytes(@mutable workspace.root_path[..], root_slice);
+                                true
+                            }
+                        };
+                        |bytes|::buffer_release(move canonical);
+                        ok
+                    }
+                }
+            }
+        };
+        |bytes|::buffer_release(move raw_root_buf);
+        res
+    }
+
+    machine path_is_directory(
+        path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataQuery {
+        transition |byte_obs|::no_nul(path) {
+            false -> false,
+            true ->
+                match blocks? |fs|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
+                    |fs|::MetadataResult::Ok { meta } ->
+                        match meta.kind {
+                            |fs|::FileKind::Directory -> true,
+                            _ -> false
+                        },
+                    |fs|::MetadataResult::Error { kind as _ } -> false
+                }
+        }
+    }
+
+    machine query_symlink_metadata(
+        path: @[u8]
+    ) -> |fs|::MetadataResult
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataQuery {
+        transition |byte_obs|::no_nul(path) {
+            false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+            true -> blocks? |fs|::Filesystem::symlink_metadata(path as + |fs_paths|::Path)
+        }
+    }
+
+    machine read_regular_text_checked(
+        path: @[u8],
+        out_buf: |bytes|::DynamicBytes
+    ) -> |fs_helpers|::BytesReadOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition |byte_obs|::no_nul(path) {
+            false -> |fs_helpers|::BytesReadOutcome::InvalidPath { buffer: move out_buf },
+            true ->
+                match blocks? query_symlink_metadata(path) {
+                    |fs|::MetadataResult::Error { kind as _ } -> {
+                        |stderr|::ErrorConsole::write("rust producer omission: ");
+                        |stderr|::ErrorConsole::write(path);
+                        |stderr|::ErrorConsole::write_line(": missing or unreadable");
+                        |fs_helpers|::BytesReadOutcome::Failed { buffer: move out_buf }
+                    },
+                    |fs|::MetadataResult::Ok { meta } ->
+                        match meta.kind {
+                            |fs|::FileKind::File -> blocks? |fs_helpers|::read_entire_file_bounded(path, MAX_AUDIT_FILE_BYTES, move out_buf),
+                            _ -> {
+                                |stderr|::ErrorConsole::write("rust producer omission: not a regular file: ");
+                                |stderr|::ErrorConsole::write_line(path);
+                                |fs_helpers|::BytesReadOutcome::Failed { buffer: move out_buf }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine audit_all_manifests(
+        arguments: @[@[u8]],
+        manifest_indices: @[u64],
+        index: u64,
+        remaining: u64,
+        workspace: @mutable OmissionWorkspace,
+        failure_count: @mutable u64
+    )
+        requires remaining <= manifest_indices.length && index == manifest_indices.length - remaining
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                let arg_idx: u64 = manifest_indices[index];
+                match arg_idx < arguments.length {
+                    false -> {
+                        $failure_count = $failure_count +| 1;
+                    },
+                    true -> blocks? audit_one_manifest_step(arguments[arg_idx], workspace, failure_count)
+                };
+                blocks? audit_all_manifests(arguments, manifest_indices, index + 1, remaining - 1, workspace, failure_count)
+            }
+        }
+
+        machine audit_one_manifest_step(
+            manifest_path: @[u8],
+            workspace: @mutable OmissionWorkspace,
+            failure_count: @mutable u64
+        )
+            blocks?
+            terminates?
+            crashes? Trap
+            crashes? Abort
+            reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+            transition $failure_count == 0 {
+                false -> {},
+                true ->
+                    match blocks? audit_one_manifest(manifest_path, workspace) {
+                        true -> {},
+                        false -> {
+                            $failure_count = $failure_count +| 1;
+                        }
+                    }
+            }
+        }
+    }
+
+    machine audit_one_manifest(
+        manifest_path: @[u8],
+        workspace: @mutable OmissionWorkspace
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition |bytes|::buffer_allocate(16384) {
+            |bytes|::BufferCreateOutcome::Failed -> false,
+            |bytes|::BufferCreateOutcome::Ok { buffer as text_buf } ->
+                match blocks? read_regular_text_checked(manifest_path, move text_buf) {
+                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
+                        |bytes|::buffer_release(move bytes_buffer);
+                        false
+                    },
+                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
+                        |bytes|::buffer_release(move bytes_buffer);
+                        false
+                    },
+                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
+                        |bytes|::buffer_release(move bytes_buffer);
+                        false
+                    },
+                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
+                        let raw_loaded: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                        let loaded_slice: @[u8] = @raw_loaded[0..|bytes|::min_u64(loaded.length, raw_loaded.length)];
+                        let res: bool = blocks? process_loaded_manifest(manifest_path, loaded_slice, workspace);
+                        |bytes|::buffer_release(move loaded);
+                        res
+                    }
+                }
+        }
+    }
+
+    machine process_loaded_manifest(
+        manifest_path: @[u8],
+        text: @[u8],
+        workspace: @mutable OmissionWorkspace
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition all_ascii(text) {
+            false -> {
+                |stderr|::ErrorConsole::write("rust producer omission: manifest is not ASCII: ");
+                |stderr|::ErrorConsole::write_line(manifest_path);
+                false
+            },
+            true ->
+                match |bytes|::buffer_allocate(4096) {
+                    |bytes|::BufferCreateOutcome::Failed -> false,
+                    |bytes|::BufferCreateOutcome::Ok { buffer as canon_buf } ->
+                        match blocks? |fs_helpers|::canonicalize_to_buffer(manifest_path, move canon_buf) {
+                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
+                                |bytes|::buffer_release(move failed_buffer);
+                                false
+                            },
+                            |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
+                                let raw_can: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@canonical.run);
+                                let canon_slice: @[u8] = @raw_can[0..|bytes|::min_u64(canonical.length, raw_can.length)];
+                                let ok_rec: bool = record_canon_manifest(workspace, canon_slice);
+                                let parent_len: u64 = match |bytes|::last_separator_index(canon_slice) {
+                                    |bytes|::FindOutcome::NotFound -> 0,
+                                    |bytes|::FindOutcome::Found { index } ->
+                                        match index < canon_slice.length {
+                                            false -> 0,
+                                            true ->
+                                                match index == 0 {
+                                                    true -> 1,
+                                                    false -> index
+                                                }
+                                        }
+                                };
+                                let safe_parent_len: u64 = |bytes|::min_u64(parent_len, canon_slice.length);
+                                let manifest_base: @[u8] = @canon_slice[0..safe_parent_len];
+                                let is_closure: bool = match text.length > 0 {
+                                    true -> {
+                                        let first_split: LineSplit = next_line(text, 0);
+                                        is_closure_header(|bytes|::trim_ascii_whitespace(@text[first_split.line_start..first_split.line_end]))
+                                    },
+                                    false -> false
+                                };
+                                let lines_ok: bool = match ok_rec && manifest_base.length > 0 {
+                                    true -> scan_manifest_lines(manifest_path, manifest_base, text, 0, 0, is_closure, workspace),
+                                    false -> false
+                                };
+                                |bytes|::buffer_release(move canonical);
+                                lines_ok
+                            }
+                        }
+                }
+        }
+    }
+
+    machine scan_manifest_lines(
+        manifest_path: @[u8],
+        manifest_base: @[u8],
+        text: @[u8],
+        offset: u64,
+        line_index: u64,
+        is_closure: bool,
+        workspace: @mutable OmissionWorkspace
+    ) -> bool
+        requires offset <= text.length
+        reaches |proc_auth|::StandardError
+        terminates? {
+        transition offset < text.length {
+            false -> true,
+            true -> {
+                let split: LineSplit = next_line(text, offset);
+                let trimmed: @[u8] = |bytes|::trim_ascii_whitespace(@text[split.line_start..split.line_end]);
+                let skip: bool = (line_index == 0 && is_closure) || trimmed.length == 0 || trimmed[0] == 35;
+                match skip {
+                    true -> scan_manifest_lines(manifest_path, manifest_base, text, split.next_offset, line_index +| 1, is_closure, workspace),
+                    false -> {
+                        let spelling_res: MemberExtractOutcome = match is_closure {
+                            false -> MemberExtractOutcome::Ok { spelling: trimmed },
+                            true -> extract_closure_member(trimmed)
+                        };
+                        match spelling_res {
+                            MemberExtractOutcome::Malformed -> {
+                                mutable digits: [u8; 24];
+                                let digit_count: u64 = |bytes|::format_u64(line_index +| 1, @mutable digits[..]);
+                                |stderr|::ErrorConsole::write("rust producer omission: malformed member row at ");
+                                |stderr|::ErrorConsole::write(manifest_path);
+                                |stderr|::ErrorConsole::write(":");
+                                |stderr|::ErrorConsole::write_line(@digits[0..digit_count]);
+                                false
+                            },
+                            MemberExtractOutcome::Ok { spelling } -> {
+                                workspace.member_count = workspace.member_count +| 1;
+                                match is_bad_member_spelling(spelling) {
+                                    true -> {
+                                        record_finding(workspace, "canonical-spelling", spelling, "noncanonical member path: ", spelling);
+                                    },
+                                    false -> check_member_containment_and_tree(manifest_base, spelling, workspace)
+                                };
+                                scan_manifest_lines(manifest_path, manifest_base, text, split.next_offset, line_index +| 1, is_closure, workspace)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine extract_closure_member<'a>(
+        line: @'a [u8]
+    ) -> MemberExtractOutcome<'a>
+        reaches none {
+        transition line.length >= 7 && |bytes|::starts_with(line, "member ") {
+            false -> MemberExtractOutcome::Malformed,
+            true ->
+                match |bytes|::find_byte_from(line, 32, 7) {
+                    |bytes|::FindOutcome::NotFound -> MemberExtractOutcome::Malformed,
+                    |bytes|::FindOutcome::Found { index as space_one } ->
+                        match space_one > 7 && space_one < line.length - 1 {
+                            false -> MemberExtractOutcome::Malformed,
+                            true ->
+                                match |bytes|::find_byte_from(line, 32, space_one + 1) {
+                                    |bytes|::FindOutcome::NotFound -> MemberExtractOutcome::Malformed,
+                                    |bytes|::FindOutcome::Found { index as space_two } ->
+                                        match space_two >(space_one + 1) && space_two < line.length - 1 {
+                                            false -> MemberExtractOutcome::Malformed,
+                                            true ->
+                                                match |bytes|::find_byte_from(line, 32, space_two + 1) {
+                                                    |bytes|::FindOutcome::NotFound -> MemberExtractOutcome::Malformed,
+                                                    |bytes|::FindOutcome::Found { index as space_three } ->
+                                                        match space_three >(space_two + 1) && space_three < line.length - 1 {
+                                                            false -> MemberExtractOutcome::Malformed,
+                                                            true ->
+                                                                match |bytes|::find_byte_from(line, 32, space_three + 1) {
+                                                                    |bytes|::FindOutcome::Found { index as _ } -> MemberExtractOutcome::Malformed,
+                                                                    |bytes|::FindOutcome::NotFound ->
+                                                                        MemberExtractOutcome::Ok { spelling: @line[(space_three + 1)..line.length] }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine check_member_containment_and_tree(
+        manifest_base: @[u8],
+        spelling: @[u8],
+        workspace: @mutable OmissionWorkspace
+    )
+        reaches none {
+        mutable resolved: [u8; 8192];
+        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let n_base: u64 = |bytes|::copy_bytes(@mutable resolved[..], manifest_base);
+        let sep: u8 = match is_win {
+            true -> 92,
+            false -> 47
+        };
+        let n_sep: u64 = match n_base < 8192 && n_base > 0 && !|bytes|::is_path_separator(resolved[n_base - 1]) {
+            true -> {
+                resolved[n_base] = sep;
+                n_base + 1
+            },
+            false -> n_base
+        };
+        let n_spell: u64 = |bytes|::copy_bytes(@mutable resolved[n_sep..8192], spelling);
+        let resolved_len: u64 = |bytes|::min_u64(n_sep +| n_spell, 8192);
+        let root_len: u64 = |bytes|::min_u64(workspace.root_len, 4096);
+        let root_slice: @[u8] = @workspace.root_path[0..root_len];
+        let resolved_slice: @[u8] = @resolved[0..resolved_len];
+        let dep_slice: @[u8] = match strip_root_prefix(root_slice, resolved_slice) {
+            |bytes|::FindOutcome::Found { index } ->
+                match index <= resolved_slice.length {
+                    true -> @resolved_slice[index..resolved_slice.length],
+                    false -> spelling
+                },
+            |bytes|::FindOutcome::NotFound -> {
+                record_finding(workspace, "checkout-derived-path", spelling, "member resolves outside declared root: ", spelling);
+                spelling
+            }
+        };
+        let tree_code: u8 = check_rust_producer_tree_component(dep_slice);
+        transition tree_code != 0 {
+            true -> {
+                let prefix_msg: @[u8] = match tree_code {
+                    1 -> "member is inside source-rust/: ",
+                    2 -> "member is inside omega-rust-v2/: ",
+                    _ -> "member is inside omega-rust/: "
+                };
+                record_finding(workspace, "producer-artifact", spelling, prefix_msg, spelling);
+            },
+            false -> {}
+        }
+    }
+
+    machine audit_all_steps(
+        arguments: @[@[u8]],
+        step_indices: @[u64],
+        index: u64,
+        remaining: u64,
+        workspace: @mutable OmissionWorkspace,
+        failure_count: @mutable u64
+    )
+        requires remaining <= step_indices.length && index == step_indices.length - remaining
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                let arg_idx: u64 = step_indices[index];
+                match arg_idx < arguments.length {
+                    false -> {
+                        $failure_count = $failure_count +| 1;
+                    },
+                    true -> blocks? audit_one_steps_step(arguments[arg_idx], workspace, failure_count)
+                };
+                blocks? audit_all_steps(arguments, step_indices, index + 1, remaining - 1, workspace, failure_count)
+            }
+        }
+
+        machine audit_one_steps_step(
+            steps_path: @[u8],
+            workspace: @mutable OmissionWorkspace,
+            failure_count: @mutable u64
+        )
+            blocks?
+            terminates?
+            crashes? Trap
+            crashes? Abort
+            reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+            transition $failure_count == 0 {
+                false -> {},
+                true ->
+                    match blocks? audit_one_steps(steps_path, workspace) {
+                        true -> {},
+                        false -> {
+                            $failure_count = $failure_count +| 1;
+                        }
+                    }
+            }
+        }
+    }
+
+    machine audit_one_steps(
+        steps_path: @[u8],
+        workspace: @mutable OmissionWorkspace
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition |bytes|::buffer_allocate(16384) {
+            |bytes|::BufferCreateOutcome::Failed -> false,
+            |bytes|::BufferCreateOutcome::Ok { buffer as text_buf } ->
+                match blocks? read_regular_text_checked(steps_path, move text_buf) {
+                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
+                        |bytes|::buffer_release(move bytes_buffer);
+                        false
+                    },
+                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
+                        |bytes|::buffer_release(move bytes_buffer);
+                        false
+                    },
+                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
+                        |bytes|::buffer_release(move bytes_buffer);
+                        false
+                    },
+                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
+                        let raw_loaded: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                        let text: @[u8] = @raw_loaded[0..|bytes|::min_u64(loaded.length, raw_loaded.length)];
+                        let res: bool = match |bytes|::buffer_allocate(4096) {
+                            |bytes|::BufferCreateOutcome::Failed -> false,
+                            |bytes|::BufferCreateOutcome::Ok { buffer as canon_buf } ->
+                                match blocks? |fs_helpers|::canonicalize_to_buffer(steps_path, move canon_buf) {
+                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
+                                        |bytes|::buffer_release(move failed_buffer);
+                                        false
+                                    },
+                                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
+                                        let raw_can: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@canonical.run);
+                                        let ok_rec: bool = record_canon_step(workspace, @raw_can[0..|bytes|::min_u64(canonical.length, raw_can.length)]);
+                                        |bytes|::buffer_release(move canonical);
+                                        match ok_rec {
+                                            true -> scan_step_lines(steps_path, text, 0, 0, workspace),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                        };
+                        |bytes|::buffer_release(move loaded);
+                        res
+                    }
+                }
+        }
+    }
+
+    machine scan_step_lines(
+        steps_path: @[u8],
+        text: @[u8],
+        offset: u64,
+        line_index: u64,
+        workspace: @mutable OmissionWorkspace
+    ) -> bool
+        requires offset <= text.length
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory
+        terminates? {
+        transition offset < text.length {
+            false -> true,
+            true -> {
+                let split: LineSplit = next_line(text, offset);
+                let trimmed: @[u8] = |bytes|::trim_ascii_whitespace(@text[split.line_start..split.line_end]);
+                match trimmed.length == 0 || trimmed[0] == 35 {
+                    true -> scan_step_lines(steps_path, text, split.next_offset, line_index +| 1, workspace),
+                    false -> {
+                        workspace.step_count = workspace.step_count +| 1;
+                        split_shell_tokens(trimmed, workspace);
+                        mutable label_buf: [u8; 4096];
+                        let n_path: u64 = |bytes|::copy_bytes(@mutable label_buf[..], steps_path);
+                        let label_len: u64 = match n_path < 4096 {
+                            true -> {
+                                label_buf[n_path] = 58;
+                                mutable digits: [u8; 24];
+                                let dc: u64 = |bytes|::format_u64(line_index +| 1, @mutable digits[..]);
+                                let copied_d: u64 = |bytes|::copy_bytes(@mutable label_buf[(n_path + 1)..4096], @digits[0..dc]);
+                                |bytes|::min_u64((n_path + 1) +| copied_d, 4096)
+                            },
+                            false -> n_path
+                        };
+                        let label: @[u8] = @label_buf[0..label_len];
+                        let tok_count: u64 = |bytes|::min_u64(workspace.token_count, MAX_TOKENS);
+                        match |bytes|::buffer_allocate(4096) {
+                            |bytes|::BufferCreateOutcome::Failed -> false,
+                            |bytes|::BufferCreateOutcome::Ok { buffer as tok_buf } -> {
+                                let finished_tok_buf: |bytes|::DynamicBytes = inspect_tokens(workspace, label, 0, tok_count, move tok_buf);
+                                |bytes|::buffer_release(move finished_tok_buf);
+                                scan_step_lines(steps_path, text, split.next_offset, line_index +| 1, workspace)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine inspect_tokens(
+        workspace: @mutable OmissionWorkspace,
+        label: @[u8],
+        index: u64,
+        remaining: u64,
+        tok_buf: |bytes|::DynamicBytes
+    ) -> |bytes|::DynamicBytes
+        requires remaining <= MAX_TOKENS && index <= MAX_TOKENS - remaining
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory
+        terminates by remaining {
+        transition remaining > 0 && index < MAX_TOKENS {
+            false -> move tok_buf,
+            true -> {
+                let copied: |bytes|::BufferAppendOutcome = copy_token_to_buffer(workspace, index, move tok_buf);
+                match move copied {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> inspect_tokens(workspace, label, index + 1, remaining - 1, move failed),
+                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_tok } -> {
+                        let raw_tok: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_tok.run);
+                        inspect_one_token(workspace, label, @raw_tok[0..|bytes|::min_u64(ready_tok.length, raw_tok.length)]);
+                        inspect_tokens(workspace, label, index + 1, remaining - 1, move ready_tok)
+                    }
+                }
+            }
+        }
+
+        machine inspect_one_token(
+            workspace: @mutable OmissionWorkspace,
+            label: @[u8],
+            token: @[u8]
+        )
+            reaches none {
+            let base_name: @[u8] = match |bytes|::rfind_byte(token, 47) {
+                |bytes|::FindOutcome::Found { index as slash } ->
+                    match slash < token.length {
+                        true -> @token[(slash + 1)..token.length],
+                        false -> token
+                    },
+                |bytes|::FindOutcome::NotFound -> token
+            };
+            match is_rust_tool_name(base_name) || contains_rust_producer_tree(token) {
+                true -> {
+                    record_finding(workspace, "producer-build-step", label, "step references Rust producer: ", token);
+                },
+                false -> {}
+            };
+            match is_checkout_derived_token(token) {
+                true -> {
+                    record_finding(workspace, "checkout-derived-path", label, "step derives a checkout path: ", token);
+                },
+                false -> {}
+            };
+        }
+
+        machine copy_token_to_buffer(
+            workspace: @OmissionWorkspace,
+            index: u64,
+            buffer: |bytes|::DynamicBytes
+        ) -> |bytes|::BufferAppendOutcome
+            requires index < MAX_TOKENS
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory {
+            mutable mut_buf: |bytes|::DynamicBytes = move buffer;
+            |bytes|::buffer_clear(@mutable mut_buf);
+            let span: Span = workspace.token_spans[index];
+            let end: u64 = |bytes|::min_u64(span.offset +| span.length, MAX_TOKEN_ARENA);
+            let start: u64 = |bytes|::min_u64(span.offset, end);
+            |bytes|::buffer_append_bytes(move mut_buf, @workspace.token_arena[start..end])
+        }
+    }
+
+    machine write_record_json(
+        record_path: @[u8],
+        workspace: @OmissionWorkspace
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition |bytes|::buffer_allocate(16384) {
+            |bytes|::BufferCreateOutcome::Failed -> false,
+            |bytes|::BufferCreateOutcome::Ok { buffer as json_buf } ->
+                match format_record_json(move json_buf, workspace) {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed_buffer } -> {
+                        |bytes|::buffer_release(move failed_buffer);
+                        false
+                    },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_json } -> {
+                        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                        let res: bool = match |bytes|::buffer_allocate(4096) {
+                            |bytes|::BufferCreateOutcome::Failed -> false,
+                            |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> {
+                                let raw_json: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
+                                let json_slice: @[u8] = @raw_json[0..|bytes|::min_u64(ready_json.length, raw_json.length)];
+                                match blocks? |fs_helpers|::atomic_write_bytes(record_path, json_slice, is_win, ".record.", move scratch) {
+                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
+                                        |bytes|::buffer_release(move scratch_buffer);
+                                        false
+                                    },
+                                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
+                                        |bytes|::buffer_release(move scratch_buffer);
+                                        true
+                                    }
+                                }
+                            }
+                        };
+                        |bytes|::buffer_release(move ready_json);
+                        res
+                    }
+                }
+        }
+    }
+
+    machine format_record_json(
+        buffer: |bytes|::DynamicBytes,
+        workspace: @OmissionWorkspace
+    ) -> |bytes|::BufferAppendOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory {
+        let checks: [@[u8]; 4] = [
+            "canonical-spelling",
+            "producer-artifact",
+            "producer-build-step",
+            "checkout-derived-path"
+        ];
+        let result_str: @[u8] = match workspace.finding_count == 0 {
+            true -> "omitted",
+            false -> "present"
+        };
+        let root_len: u64 = |bytes|::min_u64(workspace.root_len, 4096);
+        let root_slice: @[u8] = @workspace.root_path[0..root_len];
+        // Keys sorted alphabetically to match `serde_json::to_string_pretty`.
+        transition |bytes|::buffer_append_bytes(move buffer, "{\n") {
+            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+            |bytes|::BufferAppendOutcome::Ok { buffer as b1 } ->
+                match |json|::append_json_string_array_field(move b1, 1, "checks", @checks[..], true) {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as b2 } ->
+                        match append_findings_array(move b2, workspace) {
+                            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                            |bytes|::BufferAppendOutcome::Ok { buffer as b3 } ->
+                                match |json|::append_json_u64_field(move b3, 1, "member_count", workspace.member_count, true) {
+                                    |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                    |bytes|::BufferAppendOutcome::Ok { buffer as b4 } ->
+                                        match |json|::append_json_string_field(move b4, 1, "result", result_str, true) {
+                                            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                            |bytes|::BufferAppendOutcome::Ok { buffer as b5 } ->
+                                                match |json|::append_json_string_field(move b5, 1, "schema", "ReleaseRecordSubstrateV1", true) {
+                                                    |bytes|::BufferAppendOutcome::Failed { buffer as f } ->
+                                                        |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                                    |bytes|::BufferAppendOutcome::Ok { buffer as b6 } ->
+                                                        match |json|::append_json_u64_field(move b6, 1, "step_count", workspace.step_count, true) {
+                                                            |bytes|::BufferAppendOutcome::Failed { buffer as f } ->
+                                                                |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                                            |bytes|::BufferAppendOutcome::Ok { buffer as b7 } ->
+                                                                match append_subject_object(move b7, workspace, root_slice) {
+                                                                    |bytes|::BufferAppendOutcome::Failed { buffer as f } ->
+                                                                        |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                                                    |bytes|::BufferAppendOutcome::Ok { buffer as b8 } ->
+                                                                        |bytes|::buffer_append_bytes(move b8, "}\n")
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_findings_array(
+        buffer: |bytes|::DynamicBytes,
+        workspace: @OmissionWorkspace
+    ) -> |bytes|::BufferAppendOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory {
+        let count: u64 = |bytes|::min_u64(workspace.finding_count, MAX_FINDINGS);
+        transition |json|::append_json_key_prefix(move buffer, 1, "findings") {
+            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+            |bytes|::BufferAppendOutcome::Ok { buffer as b1 } ->
+                match count == 0 {
+                    true -> |bytes|::buffer_append_bytes(move b1, "[],\n"),
+                    false ->
+                        match |bytes|::buffer_append_bytes(move b1, "[\n") {
+                            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                            |bytes|::BufferAppendOutcome::Ok { buffer as b2 } ->
+                                match append_finding_items(move b2, workspace, 0, count) {
+                                    |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                    |bytes|::BufferAppendOutcome::Ok { buffer as b3 } -> |bytes|::buffer_append_bytes(move b3, "  ],\n")
+                                }
+                        }
+                }
+        }
+
+        machine append_finding_items(
+            buffer: |bytes|::DynamicBytes,
+            workspace: @OmissionWorkspace,
+            index: u64,
+            remaining: u64
+        ) -> |bytes|::BufferAppendOutcome
+            requires remaining <= MAX_FINDINGS && index <= MAX_FINDINGS - remaining
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory
+            terminates by remaining {
+            transition remaining > 0 && index < MAX_FINDINGS {
+                false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
+                true -> {
+                    let entry: FindingEntry = workspace.findings[index];
+                    let check_s: @[u8] = arena_slice(workspace, entry.check);
+                    let detail_s: @[u8] = arena_slice(workspace, entry.detail);
+                    let member_s: @[u8] = arena_slice(workspace, entry.member);
+                    let comma: @[u8] = match remaining > 1 {
+                        true -> "    },\n",
+                        false -> "    }\n"
+                    };
+                    match |bytes|::buffer_append_bytes(move buffer, "    {\n") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as b1 } ->
+                            match |json|::append_json_string_field(move b1, 3, "check", check_s, true) {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as b2 } ->
+                                    match |json|::append_json_string_field(move b2, 3, "detail", detail_s, true) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as b3 } ->
+                                            match |json|::append_json_string_field(move b3, 3, "member", member_s, false) {
+                                                |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                                |bytes|::BufferAppendOutcome::Ok { buffer as b4 } ->
+                                                    match |bytes|::buffer_append_bytes(move b4, comma) {
+                                                        |bytes|::BufferAppendOutcome::Failed { buffer as f } ->
+                                                            |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                                        |bytes|::BufferAppendOutcome::Ok { buffer as b5 } ->
+                                                            append_finding_items(move b5, workspace, index + 1, remaining - 1)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine arena_slice<'a>(
+            workspace: @'a OmissionWorkspace,
+            span: Span
+        ) -> @'a [u8]
+            reaches none {
+            let end: u64 = |bytes|::min_u64(span.offset +| span.length, MAX_FINDING_ARENA);
+            let start: u64 = |bytes|::min_u64(span.offset, end);
+            @workspace.finding_arena[start..end]
+        }
+    }
+
+    machine append_subject_object(
+        buffer: |bytes|::DynamicBytes,
+        workspace: @OmissionWorkspace,
+        root_slice: @[u8]
+    ) -> |bytes|::BufferAppendOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory {
+        let m_count: u64 = |bytes|::min_u64(workspace.canon_manifest_count, MAX_PATH_ITEMS);
+        let s_count: u64 = |bytes|::min_u64(workspace.canon_step_count, MAX_PATH_ITEMS);
+        transition |bytes|::buffer_append_bytes(move buffer, "  \"subject\": {\n") {
+            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+            |bytes|::BufferAppendOutcome::Ok { buffer as b1 } ->
+                match append_canon_array(move b1, workspace, "manifests", true, m_count, true) {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as b2 } ->
+                        match |json|::append_json_string_field(move b2, 2, "root", root_slice, true) {
+                            |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                            |bytes|::BufferAppendOutcome::Ok { buffer as b3 } ->
+                                match append_canon_array(move b3, workspace, "steps", false, s_count, false) {
+                                    |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                    |bytes|::BufferAppendOutcome::Ok { buffer as b4 } -> |bytes|::buffer_append_bytes(move b4, "  }\n")
+                                }
+                        }
+                }
+        }
+
+        machine append_canon_array(
+            buffer: |bytes|::DynamicBytes,
+            workspace: @OmissionWorkspace,
+            key: @[u8],
+            use_manifests: bool,
+            count: u64,
+            trailing_comma: bool
+        ) -> |bytes|::BufferAppendOutcome
+            requires count <= MAX_PATH_ITEMS
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory {
+            match |json|::append_json_key_prefix(move buffer, 2, key) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                |bytes|::BufferAppendOutcome::Ok { buffer as b1 } ->
+                    match count == 0 {
+                        true ->
+                            match |bytes|::buffer_append_bytes(move b1, "[]") {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as b2 } -> |json|::append_field_end(move b2, trailing_comma)
+                            },
+                        false ->
+                            match |bytes|::buffer_append_bytes(move b1, "[\n") {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as b2 } ->
+                                    match append_canon_items(move b2, workspace, use_manifests, 0, count) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as b3 } ->
+                                            match |bytes|::buffer_append_bytes(move b3, "    ]") {
+                                                |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                                |bytes|::BufferAppendOutcome::Ok { buffer as b4 } -> |json|::append_field_end(move b4, trailing_comma)
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine append_canon_items(
+            buffer: |bytes|::DynamicBytes,
+            workspace: @OmissionWorkspace,
+            use_manifests: bool,
+            index: u64,
+            remaining: u64
+        ) -> |bytes|::BufferAppendOutcome
+            requires remaining <= MAX_PATH_ITEMS && index <= MAX_PATH_ITEMS - remaining
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory
+            terminates by remaining {
+            transition remaining > 0 && index < MAX_PATH_ITEMS {
+                false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
+                true -> {
+                    let span: Span = match use_manifests {
+                        true -> workspace.canon_manifests[index],
+                        false -> workspace.canon_steps[index]
+                    };
+                    let end: u64 = |bytes|::min_u64(span.offset +| span.length, MAX_CANON_ARENA);
+                    let start: u64 = |bytes|::min_u64(span.offset, end);
+                    let item: @[u8] = @workspace.canon_arena[start..end];
+                    match |bytes|::buffer_append_bytes(move buffer, "      ") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as b1 } ->
+                            match |json|::append_json_string(move b1, item) {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as b2 } ->
+                                    match |json|::append_field_end(move b2, remaining > 1) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as f } -> |bytes|::BufferAppendOutcome::Failed { buffer: move f },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as b3 } ->
+                                            append_canon_items(move b3, workspace, use_manifests, index + 1, remaining - 1)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine print_summary(
+        workspace: @OmissionWorkspace,
+        is_omitted: bool
+    )
+        reaches |proc_auth|::StandardOutput {
+        mutable m_digits: [u8; 24];
+        let mc: u64 = |bytes|::format_u64(workspace.member_count, @mutable m_digits[..]);
+        mutable s_digits: [u8; 24];
+        let sc: u64 = |bytes|::format_u64(workspace.step_count, @mutable s_digits[..]);
+        mutable f_digits: [u8; 24];
+        let fc: u64 = |bytes|::format_u64(workspace.finding_count, @mutable f_digits[..]);
+        let res_str: @[u8] = match is_omitted {
+            true -> "omitted",
+            false -> "present"
+        };
+        |console|::Console::write("rust producer omission: ");
+        |console|::Console::write(res_str);
+        |console|::Console::write(" (");
+        |console|::Console::write(@m_digits[0..mc]);
+        |console|::Console::write(" members, ");
+        |console|::Console::write(@s_digits[0..sc]);
+        |console|::Console::write(" steps, ");
+        |console|::Console::write(@f_digits[0..fc]);
+        |console|::Console::write_line(" findings)");
+    }
+
+    machine print_findings(
+        workspace: @OmissionWorkspace,
+        index: u64,
+        remaining: u64
+    )
+        requires remaining <= MAX_FINDINGS && index <= MAX_FINDINGS - remaining
+        reaches |proc_auth|::StandardError
+        terminates by remaining {
+        transition remaining > 0 && index < MAX_FINDINGS {
+            false -> {},
+            true -> {
+                let entry: FindingEntry = workspace.findings[index];
+                let c_end: u64 = |bytes|::min_u64(entry.check.offset +| entry.check.length, MAX_FINDING_ARENA);
+                let c_start: u64 = |bytes|::min_u64(entry.check.offset, c_end);
+                let d_end: u64 = |bytes|::min_u64(entry.detail.offset +| entry.detail.length, MAX_FINDING_ARENA);
+                let d_start: u64 = |bytes|::min_u64(entry.detail.offset, d_end);
+                |stderr|::ErrorConsole::write("  ");
+                |stderr|::ErrorConsole::write(@workspace.finding_arena[c_start..c_end]);
+                |stderr|::ErrorConsole::write(": ");
+                |stderr|::ErrorConsole::write_line(@workspace.finding_arena[d_start..d_end]);
+                print_findings(workspace, index + 1, remaining - 1)
+            }
+        }
+    }
+}

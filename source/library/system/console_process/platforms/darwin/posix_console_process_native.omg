@@ -774,6 +774,36 @@ public machine darwin_pipe_write_raw<const Io: DarwinPosixConsoleProcessIo>(
     settle_i64(Io::write(fd, bytes))
 }
 
+public machine darwin_pipe_set_nonblocking_raw<const Io: DarwinPosixConsoleProcessIo>(
+    fd: i32
+) -> i32
+    reaches none {
+    let flags: i32 = settle_i32(Io::fcntl(fd, 3, 0i64));
+    transition flags < 0 {
+        true -> flags,
+        false -> {
+            let new_flags: i64 = (flags | 4) as i64;
+            let rc: i32 = settle_i32(Io::fcntl(fd, 4, new_flags));
+            transition rc < 0 {
+                true -> rc,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine darwin_pipe_write_nonblocking_raw<const Io: DarwinPosixConsoleProcessIo>(
+    fd: i32,
+    bytes: @[u8]
+) -> i64
+    reaches none {
+    let rc: i64 = settle_i64(Io::write(fd, bytes));
+    transition rc == -35 {
+        true -> 0,
+        false -> rc
+    }
+}
+
 public machine darwin_pipe_close_raw<const Io: DarwinPosixConsoleProcessIo>(
     fd: i32
 ) -> i32

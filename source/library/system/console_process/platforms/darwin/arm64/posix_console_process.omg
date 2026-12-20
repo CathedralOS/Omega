@@ -69,6 +69,22 @@ public MacosArm64PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost 
         |darwin_cp|::darwin_pipe_write_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(fd, bytes)
     }
 
+    machine pipe_set_nonblocking_raw(
+        fd: i32
+    ) -> i32
+        reaches none {
+        |darwin_cp|::darwin_pipe_set_nonblocking_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(fd)
+    }
+
+    machine pipe_write_nonblocking_raw(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        blocks?
+        reaches none {
+        |darwin_cp|::darwin_pipe_write_nonblocking_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(fd, bytes)
+    }
+
     machine pipe_close_raw(
         fd: i32
     ) -> i32

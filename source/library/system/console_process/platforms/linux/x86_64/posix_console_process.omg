@@ -69,6 +69,22 @@ public LinuxX8664PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost 
         |linux_cp|::posix_pipe_write_raw::<|operations|::LinuxX8664PosixConsoleProcessIo>(fd, bytes)
     }
 
+    machine pipe_set_nonblocking_raw(
+        fd: i32
+    ) -> i32
+        reaches none {
+        |linux_cp|::posix_pipe_set_nonblocking_raw::<|operations|::LinuxX8664PosixConsoleProcessIo>(fd)
+    }
+
+    machine pipe_write_nonblocking_raw(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        blocks?
+        reaches none {
+        |linux_cp|::posix_pipe_write_nonblocking_raw::<|operations|::LinuxX8664PosixConsoleProcessIo>(fd, bytes)
+    }
+
     machine pipe_close_raw(
         fd: i32
     ) -> i32

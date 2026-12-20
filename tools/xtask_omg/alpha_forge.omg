@@ -1,0 +1,1040 @@
+// Two-pass PE listing assembler (`alpha-forge` subcommand).
+// Mirrors `tools/xtask/src/alpha_forge.rs`.
+
+use bytes.omg;
+use filesystem_helpers.omg as fs_helpers;
+use platform.omg as host_platform;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/extent.omg as extent_mod;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const MAX_LISTING_BYTES: u64 = 16777216;
+const MAX_IMAGE_BYTES: u64 = 134217728;
+const MAX_LABELS: u64 = 4096;
+const MAX_FIXUPS: u64 = 4096;
+const MAX_SECTIONS: u64 = 64;
+
+const FIXUP_REL8: u8 = 1;
+const FIXUP_REL32: u8 = 2;
+const FIXUP_RVA: u8 = 3;
+
+domain AlphaForgeWorkspace::AlphaForgeStorage;
+
+data LabelEntry [copy] {
+    name_start: u64;
+    name_length: u64;
+    file_offset: u64;
+}
+
+data FixupEntry [copy] {
+    kind: u8;
+    name_start: u64;
+    name_length: u64;
+    file_offset: u64;
+}
+
+data PeSection [copy] {
+    virtual_address: u32;
+    raw_size: u32;
+    raw_pointer: u32;
+}
+
+data AlphaForgeWorkspace {
+    labels: [LabelEntry; 4096];
+    label_count: u64;
+    fixups: [FixupEntry; 4096];
+    fixup_count: u64;
+    sections: [PeSection; 64];
+    section_count: u64;
+}
+
+public data ForgeOutcome {
+    case Ok(image: |bytes|::DynamicBytes);
+    case Error(image: |bytes|::DynamicBytes);
+}
+
+data HexParseOutcome [copy] {
+    case Ok(value: u64);
+    case Invalid;
+}
+
+data TokenSpan [copy] {
+    found: bool;
+    start: u64;
+    end: u64;
+    next_cursor: u64;
+}
+
+machine parse_hex_u64(
+    token: @[u8]
+) -> HexParseOutcome
+    reaches none {
+    let digits: @[u8] = match token.length >= 2 && (|bytes|::starts_with(token, "0x") || |bytes|::starts_with(token, "0X")) {
+        true -> @token[2..token.length],
+        false -> token
+    };
+    transition digits.length == 0 {
+        true -> HexParseOutcome::Invalid,
+        false -> step(digits, 0, digits.length, 0)
+    }
+
+    machine step(
+        digits: @[u8],
+        index: u64,
+        remaining: u64,
+        accumulator: u64
+    ) -> HexParseOutcome
+        requires remaining <= digits.length && index == digits.length - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> HexParseOutcome::Ok { value: accumulator },
+            true -> {
+                let nibble: i8 = |bytes|::hex_nibble_value(digits[index]);
+                match nibble >= 0 && nibble < 16 {
+                    false -> HexParseOutcome::Invalid,
+                    true ->
+                        match accumulator <= 1152921504606846975u64 {
+                            false -> HexParseOutcome::Invalid,
+                            true -> step(digits, index + 1, remaining - 1, (accumulator << 4) | (nibble as u64))
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine parse_zero_run(
+    token: @[u8]
+) -> |bytes|::U64ParseOutcome
+    reaches none {
+    transition token.length >= 2 && token[0] == 122 {
+        false -> |bytes|::U64ParseOutcome::Invalid,
+        true -> |bytes|::parse_u64_decimal(@token[1..token.length])
+    }
+}
+
+machine parse_two_hex_byte(
+    token: @[u8]
+) -> |bytes|::HexByteOutcome
+    reaches none {
+    transition token.length == 2 {
+        false -> |bytes|::HexByteOutcome::Invalid,
+        true -> |bytes|::parse_hex_byte(token[0], token[1])
+    }
+}
+
+machine next_listing_token(
+    listing: @[u8],
+    cursor: u64
+) -> TokenSpan
+    reaches none {
+    transition cursor <= listing.length {
+        false -> TokenSpan {
+                found: false,
+                start: listing.length,
+                end: listing.length,
+                next_cursor: listing.length
+            },
+        true -> skip_ws_and_comments(listing, cursor)
+    }
+
+    machine skip_ws_and_comments(
+        listing: @[u8],
+        position: u64
+    ) -> TokenSpan
+        requires position <= listing.length
+        reaches none
+        terminates by listing.length - position {
+        transition position < listing.length {
+            false -> TokenSpan {
+                    found: false,
+                    start: listing.length,
+                    end: listing.length,
+                    next_cursor: listing.length
+                },
+            true -> {
+                let byte: u8 = listing[position];
+                match |bytes|::is_ascii_whitespace(byte) {
+                    true -> skip_ws_and_comments(listing, position + 1),
+                    false ->
+                        match byte == 59 {
+                            true -> {
+                                let line_end: u64 = skip_to_newline(listing, position + 1);
+                                skip_ws_and_comments(listing, line_end)
+                            },
+                            false -> {
+                                let tok_end: u64 = scan_token_end(listing, position);
+                                TokenSpan {
+                                    found: true,
+                                    start: position,
+                                    end: tok_end,
+                                    next_cursor: tok_end
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine skip_to_newline(
+        listing: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= listing.length
+        ensures result >= position && result <= listing.length
+        reaches none
+        terminates by listing.length - position {
+        transition position < listing.length {
+            false -> position,
+            true ->
+                match listing[position] == 10 {
+                    true -> position + 1,
+                    false -> skip_to_newline(listing, position + 1)
+                }
+        }
+    }
+
+    machine scan_token_end(
+        listing: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= listing.length
+        ensures result >= position && result <= listing.length
+        reaches none
+        terminates by listing.length - position {
+        transition position < listing.length {
+            false -> position,
+            true -> {
+                let byte: u8 = listing[position];
+                match |bytes|::is_ascii_whitespace(byte) || byte == 59 {
+                    true -> position,
+                    false -> scan_token_end(listing, position + 1)
+                }
+            }
+        }
+    }
+}
+
+machine append_zero_bytes(
+    image: |bytes|::DynamicBytes,
+    count: u64
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    transition count == 0 {
+        true -> |bytes|::BufferAppendOutcome::Ok { buffer: move image },
+        false -> {
+            let current_len: u64 = image.length;
+            match count > MAX_IMAGE_BYTES || current_len >(MAX_IMAGE_BYTES - count) {
+                true -> |bytes|::BufferAppendOutcome::Failed { buffer: move image },
+                false -> |bytes|::buffer_append_zeros(move image, count)
+            }
+        }
+    }
+}
+
+machine read_le_u16(
+    image: @[u8],
+    offset: u64
+) -> u16
+    requires image.length >= 2 && offset <= image.length - 2
+    reaches none {
+    (image[offset] as u16) | ((image[offset + 1] as u16) << 8)
+}
+
+machine read_le_u32(
+    image: @[u8],
+    offset: u64
+) -> u32
+    requires image.length >= 4 && offset <= image.length - 4
+    reaches none {
+    (image[offset] as u32) | ((image[offset + 1] as u32) << 8) | ((image[offset + 2] as u32) << 16) | ((image[offset + 3] as u32) << 24)
+}
+
+machine write_le_u32(
+    image: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires image.length >= 4 && offset <= image.length - 4
+    reaches none {
+    image[offset] = (value & 255) as u8;
+    image[offset + 1] = ((value >> 8) & 255) as u8;
+    image[offset + 2] = ((value >> 16) & 255) as u8;
+    image[offset + 3] = ((value >> 24) & 255) as u8;
+}
+
+machine find_label_offset(
+    workspace: @AlphaForgeWorkspace,
+    listing: @[u8],
+    name: @[u8]
+) -> |bytes|::FindOutcome
+    reaches none {
+    let count: u64 = |bytes|::min_u64(workspace.label_count, MAX_LABELS);
+    scan_reverse(workspace, listing, name, count)
+
+    machine scan_reverse(
+        workspace: @AlphaForgeWorkspace,
+        listing: @[u8],
+        name: @[u8],
+        remaining: u64
+    ) -> |bytes|::FindOutcome
+        requires remaining <= MAX_LABELS
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> |bytes|::FindOutcome::NotFound,
+            true -> {
+                let entry: LabelEntry = workspace.labels[remaining - 1];
+                match entry.name_length <= listing.length && entry.name_start <= listing.length - entry.name_length {
+                    true -> {
+                        let candidate: @[u8] = @listing[entry.name_start..(entry.name_start + entry.name_length)];
+                        match |bytes|::slice_equal(candidate, name) {
+                            true -> |bytes|::FindOutcome::Found { index: entry.file_offset },
+                            false -> scan_reverse(workspace, listing, name, remaining - 1)
+                        }
+                    },
+                    false -> scan_reverse(workspace, listing, name, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine file_offset_to_rva(
+    workspace: @AlphaForgeWorkspace,
+    offset: u64
+) -> HexParseOutcome
+    reaches none {
+    let count: u64 = |bytes|::min_u64(workspace.section_count, MAX_SECTIONS);
+    scan(workspace, offset, 0, count)
+
+    machine scan(
+        workspace: @AlphaForgeWorkspace,
+        offset: u64,
+        index: u64,
+        remaining: u64
+    ) -> HexParseOutcome
+        requires remaining <= MAX_SECTIONS && index <= MAX_SECTIONS - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 && index < MAX_SECTIONS {
+            false -> HexParseOutcome::Invalid,
+            true -> {
+                let section: PeSection = workspace.sections[index];
+                let start: u64 = section.raw_pointer as u64;
+                let size: u64 = section.raw_size as u64;
+                match offset >= start && (offset - start) < size {
+                    true -> {
+                        let rel_off: u64 = offset - start;
+                        let rva_base: u64 = section.virtual_address as u64;
+                        match rel_off <= 4294967295u64 && rva_base <= 4294967295u64 - rel_off {
+                            true -> HexParseOutcome::Ok { value: rva_base + rel_off },
+                            false -> HexParseOutcome::Invalid
+                        }
+                    },
+                    false -> scan(workspace, offset, index + 1, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine forge_listing_bytes(
+    listing: @[u8],
+    image_out: |bytes|::DynamicBytes,
+    emit_diagnostics: bool
+) -> ForgeOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardError + |vm|::OsPageMemory {
+    let size: u64 = size_of::<AlphaForgeWorkspace>();
+    let capacity: u64 = |vm|::page_round_up_4k(size);
+    transition capacity == 0 || capacity < size {
+        true -> ForgeOutcome::Error { image: move image_out },
+        false ->
+            match |vm|::VirtualMemoryHost::try_allocate(capacity) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> ForgeOutcome::Error { image: move image_out },
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run_mod|::Run<AlphaForgeWorkspace in AlphaForgeWorkspace::AlphaForgeStorage, AlphaForgeWorkspace> in |run_mod|::Run::Live<AlphaForgeWorkspace in AlphaForgeWorkspace::AlphaForgeStorage, AlphaForgeWorkspace> = |run_mod|::Run::initialize_zeroed::<AlphaForgeWorkspace in AlphaForgeWorkspace::AlphaForgeStorage, AlphaForgeWorkspace>(move extent);
+                    let slots: @mutable [AlphaForgeWorkspace] = |run_mod|::Run::as_mut_slice::<AlphaForgeWorkspace in AlphaForgeWorkspace::AlphaForgeStorage, AlphaForgeWorkspace>(@mutable storage);
+                    match slots.length > 0 {
+                        true -> {
+                            mutable cleared: |bytes|::DynamicBytes = move image_out;
+                            |bytes|::buffer_clear(@mutable cleared);
+                            let outcome: ForgeOutcome = run_pass1_and_pass2(listing, @mutable slots[0], move cleared, emit_diagnostics);
+                            let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<AlphaForgeWorkspace in AlphaForgeWorkspace::AlphaForgeStorage, AlphaForgeWorkspace>(move storage);
+                            |vm|::VirtualMemoryHost::deallocate(move retired);
+                            outcome
+                        },
+                        false -> {
+                            let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<AlphaForgeWorkspace in AlphaForgeWorkspace::AlphaForgeStorage, AlphaForgeWorkspace>(move storage);
+                            |vm|::VirtualMemoryHost::deallocate(move retired);
+                            ForgeOutcome::Error { image: move image_out }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine run_pass1_and_pass2(
+        listing: @[u8],
+        workspace: @mutable AlphaForgeWorkspace,
+        image: |bytes|::DynamicBytes,
+        emit_diagnostics: bool
+    ) -> ForgeOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |vm|::OsPageMemory {
+        transition parse_tokens(listing, 0, workspace, move image, emit_diagnostics) {
+            ForgeOutcome::Error { image as failed_img } -> ForgeOutcome::Error { image: move failed_img },
+            ForgeOutcome::Ok { image as raw_img } -> {
+                mutable mutable_img: |bytes|::DynamicBytes = move raw_img;
+                let safe_img_len: u64 = |bytes|::min_u64(mutable_img.length, mutable_img.run.count);
+                let full_mut_img: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_img.run);
+                let safe_slice_len: u64 = |bytes|::min_u64(safe_img_len, full_mut_img.length);
+                let ok: bool = apply_pe_fixups(listing, workspace, @mutable full_mut_img[0..safe_slice_len], emit_diagnostics);
+                match ok {
+                    true -> ForgeOutcome::Ok { image: move mutable_img },
+                    false -> ForgeOutcome::Error { image: move mutable_img }
+                }
+            }
+        }
+    }
+
+    machine parse_tokens(
+        listing: @[u8],
+        cursor: u64,
+        workspace: @mutable AlphaForgeWorkspace,
+        image: |bytes|::DynamicBytes,
+        emit_diagnostics: bool
+    ) -> ForgeOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |vm|::OsPageMemory {
+        let span: TokenSpan = next_listing_token(listing, cursor);
+        transition span.found && span.start <= span.end && span.end <= listing.length {
+            false -> ForgeOutcome::Ok { image: move image },
+            true -> {
+                let token: @[u8] = @listing[span.start..span.end];
+                match token.length > 0 && token[token.length - 1] == 58 {
+                    true -> {
+                        let label_idx: u64 = workspace.label_count;
+                        match label_idx >= MAX_LABELS {
+                            true -> report_and_fail("alpha forge: label table full", move image, emit_diagnostics),
+                            false -> {
+                                workspace.labels[label_idx] = LabelEntry {
+                                    name_start: span.start,
+                                    name_length: token.length - 1,
+                                    file_offset: image.length
+                                };
+                                workspace.label_count = label_idx + 1;
+                                parse_tokens(listing, span.next_cursor, workspace, move image, emit_diagnostics)
+                            }
+                        }
+                    },
+                    false ->
+                        match |bytes|::slice_equal(token, ".pad") {
+                            true -> {
+                                let arg_span: TokenSpan = next_listing_token(listing, span.next_cursor);
+                                match arg_span.found && arg_span.start <= arg_span.end && arg_span.end <= listing.length {
+                                    false -> report_and_fail("alpha forge: missing operand for .pad", move image, emit_diagnostics),
+                                    true ->
+                                        match parse_hex_u64(@listing[arg_span.start..arg_span.end]) {
+                                            HexParseOutcome::Invalid ->
+                                                report_and_fail("alpha forge: .pad operand is not hexadecimal", move image, emit_diagnostics),
+                                            HexParseOutcome::Ok { value as target } -> {
+                                                let current_offset: u64 = image.length;
+                                                match target < current_offset {
+                                                    true -> report_and_fail("alpha forge: .pad target precedes current offset", move image, emit_diagnostics),
+                                                    false ->
+                                                        match append_zero_bytes(move image, target -current_offset) {
+                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                                report_and_fail("alpha forge: image exceeds memory budget", move failed, emit_diagnostics),
+                                                            |bytes|::BufferAppendOutcome::Ok { buffer as padded } ->
+                                                                parse_tokens(listing, arg_span.next_cursor, workspace, move padded, emit_diagnostics)
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            },
+                            false -> {
+                                let fixup_kind: u8 = match |bytes|::slice_equal(token, ".rel8") {
+                                    true -> FIXUP_REL8,
+                                    false ->
+                                        match |bytes|::slice_equal(token, ".rel32") {
+                                            true -> FIXUP_REL32,
+                                            false ->
+                                                match |bytes|::slice_equal(token, ".rva") {
+                                                    true -> FIXUP_RVA,
+                                                    false -> 0
+                                                }
+                                        }
+                                };
+                                match fixup_kind != 0 {
+                                    true -> {
+                                        let arg_span: TokenSpan = next_listing_token(listing, span.next_cursor);
+                                        match arg_span.found && arg_span.start <= arg_span.end && arg_span.end <= listing.length {
+                                            false -> report_and_fail("alpha forge: missing operand for relocation directive", move image, emit_diagnostics),
+                                            true -> {
+                                                let fixup_idx: u64 = workspace.fixup_count;
+                                                match fixup_idx >= MAX_FIXUPS {
+                                                    true -> report_and_fail("alpha forge: fixup table full", move image, emit_diagnostics),
+                                                    false -> {
+                                                        workspace.fixups[fixup_idx] = FixupEntry {
+                                                            kind: fixup_kind,
+                                                            name_start: arg_span.start,
+                                                            name_length: arg_span.end - arg_span.start,
+                                                            file_offset: image.length
+                                                        };
+                                                        workspace.fixup_count = fixup_idx + 1;
+                                                        let width: u64 = match fixup_kind == FIXUP_REL8 {
+                                                            true -> 1,
+                                                            false -> 4
+                                                        };
+                                                        match append_zero_bytes(move image, width) {
+                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                                report_and_fail("alpha forge: image exceeds memory budget", move failed, emit_diagnostics),
+                                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_img } ->
+                                                                parse_tokens(listing, arg_span.next_cursor, workspace, move next_img, emit_diagnostics)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match parse_zero_run(token) {
+                                            |bytes|::U64ParseOutcome::Ok { value as zero_count } ->
+                                                match append_zero_bytes(move image, zero_count) {
+                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                        report_and_fail("alpha forge: image exceeds memory budget", move failed, emit_diagnostics),
+                                                    |bytes|::BufferAppendOutcome::Ok { buffer as next_img } ->
+                                                        parse_tokens(listing, span.next_cursor, workspace, move next_img, emit_diagnostics)
+                                                },
+                                            |bytes|::U64ParseOutcome::Invalid ->
+                                                match parse_two_hex_byte(token) {
+                                                    |bytes|::HexByteOutcome::Ok { value as byte_val } ->
+                                                        match |bytes|::buffer_append_byte(move image, byte_val) {
+                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                                report_and_fail("alpha forge: image exceeds memory budget", move failed, emit_diagnostics),
+                                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_img } ->
+                                                                parse_tokens(listing, span.next_cursor, workspace, move next_img, emit_diagnostics)
+                                                        },
+                                                    |bytes|::HexByteOutcome::Invalid ->
+                                                        report_and_fail("alpha forge: unrecognized token", move image, emit_diagnostics)
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine apply_pe_fixups(
+        listing: @[u8],
+        workspace: @mutable AlphaForgeWorkspace,
+        image: @mutable [u8],
+        emit_diagnostics: bool
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        transition image.length < 64 {
+            true -> fail_err("alpha forge: PE header missing", emit_diagnostics),
+            false -> {
+                let pe: u64 = read_le_u32(image, 60) as u64;
+                match pe > image.length - 24 {
+                    true -> fail_err("alpha forge: PE header offset out of bounds", emit_diagnostics),
+                    false -> {
+                        let section_count: u64 = read_le_u16(image, pe + 6) as u64;
+                        let optional_size: u64 = read_le_u16(image, pe + 20) as u64;
+                        match optional_size >(image.length - pe) - 24 {
+                            true -> fail_err("alpha forge: PE optional header out of bounds", emit_diagnostics),
+                            false -> {
+                                let table: u64 = pe + 24 + optional_size;
+                                match section_count > MAX_SECTIONS || (section_count * 40) >(image.length - table) {
+                                    true -> fail_err("alpha forge: PE section table out of bounds", emit_diagnostics),
+                                    false -> {
+                                        load_sections(workspace, image, table, 0, section_count);
+                                        workspace.section_count = section_count;
+                                        apply_loop(listing, workspace, image, 0, |bytes|::min_u64(workspace.fixup_count, MAX_FIXUPS), emit_diagnostics)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_sections(
+        workspace: @mutable AlphaForgeWorkspace,
+        image: @[u8],
+        cursor: u64,
+        index: u64,
+        remaining: u64
+    )
+        requires remaining <= MAX_SECTIONS && index <= MAX_SECTIONS - remaining && cursor <= image.length
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 && index < MAX_SECTIONS && image.length >= 40 {
+            true ->
+                match cursor <= image.length - 40 {
+                    false -> {},
+                    true -> {
+                        workspace.sections[index] = PeSection {
+                            virtual_address: read_le_u32(image, cursor + 12),
+                            raw_size: read_le_u32(image, cursor + 16),
+                            raw_pointer: read_le_u32(image, cursor + 20)
+                        };
+                        load_sections(workspace, image, cursor + 40, index + 1, remaining - 1)
+                    }
+                },
+            false -> {}
+        }
+    }
+
+    machine apply_loop(
+        listing: @[u8],
+        workspace: @AlphaForgeWorkspace,
+        image: @mutable [u8],
+        index: u64,
+        remaining: u64,
+        emit_diagnostics: bool
+    ) -> bool
+        requires remaining <= MAX_FIXUPS && index <= MAX_FIXUPS - remaining
+        reaches |proc_auth|::StandardError
+        terminates by remaining {
+        transition remaining > 0 && index < MAX_FIXUPS {
+            false -> true,
+            true -> {
+                let fixup: FixupEntry = workspace.fixups[index];
+                match fixup.name_length <= listing.length && fixup.name_start <= listing.length - fixup.name_length {
+                    false -> fail_err("alpha forge: invalid fixup label span", emit_diagnostics),
+                    true -> {
+                        let name: @[u8] = @listing[fixup.name_start..(fixup.name_start + fixup.name_length)];
+                        match find_label_offset(workspace, listing, name) {
+                            |bytes|::FindOutcome::NotFound -> fail_err("alpha forge: undefined label", emit_diagnostics),
+                            |bytes|::FindOutcome::Found { index as target_offset } ->
+                                match file_offset_to_rva(workspace, target_offset) {
+                                    HexParseOutcome::Invalid -> fail_err("alpha forge: label offset not inside any section raw data", emit_diagnostics),
+                                    HexParseOutcome::Ok { value as target_rva } ->
+                                        match fixup.kind == FIXUP_RVA {
+                                            true ->
+                                                match image.length >= 4 && fixup.file_offset <= image.length - 4 && target_rva <= 4294967295u64 {
+                                                    false -> fail_err("alpha forge: relocation exceeds image", emit_diagnostics),
+                                                    true -> {
+                                                        write_le_u32(image, fixup.file_offset, target_rva as u32);
+                                                        apply_loop(listing, workspace, image, index + 1, remaining - 1, emit_diagnostics)
+                                                    }
+                                                },
+                                            false ->
+                                                match file_offset_to_rva(workspace, fixup.file_offset) {
+                                                    HexParseOutcome::Invalid ->
+                                                        fail_err("alpha forge: relocation site not inside any section raw data", emit_diagnostics),
+                                                    HexParseOutcome::Ok { value as site_rva } ->
+                                                        match target_rva <= 4294967295u64 && site_rva <= 4294967295u64 {
+                                                            false -> fail_err("alpha forge: RVA out of range", emit_diagnostics),
+                                                            true -> {
+                                                                let width: i64 = match fixup.kind == FIXUP_REL8 {
+                                                                    true -> 1,
+                                                                    false -> 4
+                                                                };
+                                                                let displacement: i64 = (target_rva as i64) - ((site_rva as i64) + width);
+                                                                match fixup.kind == FIXUP_REL8 {
+                                                                    true ->
+                                                                        match displacement >= -128 && displacement <= 127 && image.length >= 1
+                                                                                && fixup.file_offset <= image.length - 1 {
+                                                                            false -> fail_err("alpha forge: rel8 out of range", emit_diagnostics),
+                                                                            true -> {
+                                                                                let encoded8: u8 = match displacement >= 0 {
+                                                                                    true -> displacement as u8,
+                                                                                    false -> (256i64 + displacement) as u8
+                                                                                };
+                                                                                image[fixup.file_offset] = encoded8;
+                                                                                apply_loop(
+                                                                                    listing,
+                                                                                    workspace,
+                                                                                    image,
+                                                                                    index + 1,
+                                                                                    remaining - 1,
+                                                                                    emit_diagnostics
+                                                                                )
+                                                                            }
+                                                                        },
+                                                                    false ->
+                                                                        match displacement >= -2147483648i64 && displacement <= 2147483647i64
+                                                                                && image.length >= 4 && fixup.file_offset <= image.length - 4 {
+                                                                            false -> fail_err("alpha forge: rel32 out of range", emit_diagnostics),
+                                                                            true -> {
+                                                                                let encoded32: u32 = match displacement >= 0 {
+                                                                                    true -> displacement as u32,
+                                                                                    false -> (4294967296i64 + displacement) as u32
+                                                                                };
+                                                                                write_le_u32(image, fixup.file_offset, encoded32);
+                                                                                apply_loop(
+                                                                                    listing,
+                                                                                    workspace,
+                                                                                    image,
+                                                                                    index + 1,
+                                                                                    remaining - 1,
+                                                                                    emit_diagnostics
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine report_and_fail(
+        message: @[u8],
+        image: |bytes|::DynamicBytes,
+        emit_diagnostics: bool
+    ) -> ForgeOutcome
+        reaches |proc_auth|::StandardError {
+        match emit_diagnostics {
+            true -> {
+                |stderr|::ErrorConsole::write_line(message);
+            },
+            false -> {}
+        };
+        ForgeOutcome::Error { image: move image }
+    }
+
+    machine fail_err(
+        message: @[u8],
+        emit_diagnostics: bool
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        match emit_diagnostics {
+            true -> {
+                |stderr|::ErrorConsole::write_line(message);
+            },
+            false -> {}
+        };
+        false
+    }
+}
+
+public machine run_cli(
+    arguments: @[@[u8]]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |vm|::OsPageMemory {
+    transition arguments.length {
+        2 -> blocks? run_write(arguments[0], arguments[1]),
+        3 ->
+            match |bytes|::slice_equal(arguments[1], "--check") {
+                true -> blocks? run_check(arguments[0], arguments[2]),
+                false -> print_usage()
+            },
+        _ -> print_usage()
+    }
+
+    machine print_usage(
+    ) -> i32
+        reaches |proc_auth|::StandardError {
+        |stderr|::ErrorConsole::write_line("usage: mbx xtask alpha-forge LISTING OUTPUT");
+        |stderr|::ErrorConsole::write_line("       mbx xtask alpha-forge LISTING --check COMMITTED");
+        2
+    }
+
+    machine run_write(
+        listing_path: @[u8],
+        output_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition |bytes|::buffer_allocate(65536) {
+            |bytes|::BufferCreateOutcome::Failed -> 1,
+            |bytes|::BufferCreateOutcome::Ok { buffer as listing_buf } ->
+                match blocks? |fs_helpers|::read_entire_file_bounded(listing_path, MAX_LISTING_BYTES, move listing_buf) {
+                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> fail_release("alpha forge: listing too large", move bytes_buffer),
+                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
+                        fail_release("alpha forge: invalid listing path", move bytes_buffer),
+                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
+                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
+                        let raw_listing: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_listing.run);
+                        let listing_slice: @[u8] = @raw_listing[0..|bytes|::min_u64(loaded_listing.length, raw_listing.length)];
+                        let out_res: i32 = match |bytes|::buffer_allocate(65536) {
+                            |bytes|::BufferCreateOutcome::Failed -> 1,
+                            |bytes|::BufferCreateOutcome::Ok { buffer as image_buf } ->
+                                match forge_listing_bytes(listing_slice, move image_buf, true) {
+                                    ForgeOutcome::Error { image as failed_img } -> {
+                                        |bytes|::buffer_release(move failed_img);
+                                        1
+                                    },
+                                    ForgeOutcome::Ok { image as forged } -> {
+                                        let raw_forged: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@forged.run);
+                                        let forged_bytes: @[u8] = @raw_forged[0..|bytes|::min_u64(forged.length, raw_forged.length)];
+                                        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                                        let write_res: i32 = match |bytes|::buffer_allocate(4096) {
+                                            |bytes|::BufferCreateOutcome::Failed -> 1,
+                                            |bytes|::BufferCreateOutcome::Ok { buffer as scratch } ->
+                                                match blocks? |fs_helpers|::atomic_write_bytes(output_path, forged_bytes, is_win, ".forge.", move scratch) {
+                                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
+                                                        |bytes|::buffer_release(move scratch_buffer);
+                                                        |stderr|::ErrorConsole::write_line("alpha forge: failed to write output");
+                                                        1
+                                                    },
+                                                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
+                                                        |bytes|::buffer_release(move scratch_buffer);
+                                                        print_wrote_line(output_path, forged_bytes.length);
+                                                        0
+                                                    }
+                                                }
+                                        };
+                                        |bytes|::buffer_release(move forged);
+                                        write_res
+                                    }
+                                }
+                        };
+                        |bytes|::buffer_release(move loaded_listing);
+                        out_res
+                    }
+                }
+        }
+    }
+
+    machine run_check(
+        listing_path: @[u8],
+        committed_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory {
+        transition |bytes|::buffer_allocate(65536) {
+            |bytes|::BufferCreateOutcome::Failed -> 1,
+            |bytes|::BufferCreateOutcome::Ok { buffer as listing_buf } ->
+                match blocks? |fs_helpers|::read_entire_file_bounded(listing_path, MAX_LISTING_BYTES, move listing_buf) {
+                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> fail_release("alpha forge: listing too large", move bytes_buffer),
+                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
+                        fail_release("alpha forge: invalid listing path", move bytes_buffer),
+                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
+                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
+                        let raw_listing: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_listing.run);
+                        let listing_slice: @[u8] = @raw_listing[0..|bytes|::min_u64(loaded_listing.length, raw_listing.length)];
+                        let check_res: i32 = match |bytes|::buffer_allocate(65536) {
+                            |bytes|::BufferCreateOutcome::Failed -> 1,
+                            |bytes|::BufferCreateOutcome::Ok { buffer as image_buf } ->
+                                match forge_listing_bytes(listing_slice, move image_buf, true) {
+                                    ForgeOutcome::Error { image as failed_img } -> {
+                                        |bytes|::buffer_release(move failed_img);
+                                        1
+                                    },
+                                    ForgeOutcome::Ok { image as forged } -> {
+                                        let res: i32 = match |bytes|::buffer_allocate(65536) {
+                                            |bytes|::BufferCreateOutcome::Failed -> 1,
+                                            |bytes|::BufferCreateOutcome::Ok { buffer as committed_buf } ->
+                                                match blocks? |fs_helpers|::read_entire_file_bounded(committed_path, MAX_IMAGE_BYTES, move committed_buf) {
+                                                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as committed_buffer } ->
+                                                        fail_release("alpha forge: committed binary too large", move committed_buffer),
+                                                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as committed_buffer } ->
+                                                        fail_release("alpha forge: invalid committed binary path", move committed_buffer),
+                                                    |fs_helpers|::BytesReadOutcome::Failed { buffer as committed_buffer } ->
+                                                        fail_release("alpha forge: failed to read committed binary", move committed_buffer),
+                                                    |fs_helpers|::BytesReadOutcome::Ok { buffer as committed } -> {
+                                                        let raw_forged: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@forged.run);
+                                                        let forged_slice: @[u8] = @raw_forged[0..|bytes|::min_u64(forged.length, raw_forged.length)];
+                                                        let raw_committed: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@committed.run);
+                                                        let committed_slice: @[u8] = @raw_committed[0..|bytes|::min_u64(committed.length, raw_committed.length)];
+                                                        let code: i32 = compare_images(committed_slice, forged_slice);
+                                                        |bytes|::buffer_release(move committed);
+                                                        code
+                                                    }
+                                                }
+                                        };
+                                        |bytes|::buffer_release(move forged);
+                                        res
+                                    }
+                                }
+                        };
+                        |bytes|::buffer_release(move loaded_listing);
+                        check_res
+                    }
+                }
+        }
+    }
+
+    machine compare_images(
+        committed: @[u8],
+        forged: @[u8]
+    ) -> i32
+        reaches |proc_auth|::StandardOutput {
+        transition |bytes|::slice_equal(committed, forged) {
+            true -> {
+                let em_dash: [u8; 3] = [226, 128, 148];
+                |console|::Console::write("check OK ");
+                |console|::Console::write(@em_dash[..]);
+                |console|::Console::write_line(" listing reproduces the committed binary byte-for-byte");
+                0
+            },
+            false -> {
+                report_first_diff(committed, forged, 0, |bytes|::min_u64(committed.length, forged.length));
+                report_lengths(committed.length, forged.length);
+                1
+            }
+        }
+    }
+
+    machine report_first_diff(
+        committed: @[u8],
+        forged: @[u8],
+        index: u64,
+        remaining: u64
+    )
+        requires remaining <= committed.length && index <= committed.length - remaining && remaining <= forged.length && index <= forged.length - remaining
+        reaches |proc_auth|::StandardOutput
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> {},
+            true ->
+                match committed[index] != forged[index] {
+                    false -> report_first_diff(committed, forged, index + 1, remaining - 1),
+                    true -> {
+                        |console|::Console::write("first diff at file offset 0x");
+                        print_hex_u64(index);
+                        |console|::Console::write(": committed ");
+                        print_hex_byte(committed[index]);
+                        |console|::Console::write(" forged ");
+                        print_hex_byte(forged[index]);
+                        |console|::Console::write_line("");
+                    }
+                }
+        }
+    }
+
+    machine report_lengths(
+        committed_len: u64,
+        forged_len: u64
+    )
+        reaches |proc_auth|::StandardOutput {
+        mutable buf1: [u8; 24];
+        let c1: u64 = |bytes|::format_u64(committed_len, @mutable buf1[..]);
+        mutable buf2: [u8; 24];
+        let c2: u64 = |bytes|::format_u64(forged_len, @mutable buf2[..]);
+        |console|::Console::write("lengths committed ");
+        |console|::Console::write(@buf1[0..c1]);
+        |console|::Console::write(" forged ");
+        |console|::Console::write_line(@buf2[0..c2]);
+    }
+
+    machine print_wrote_line(
+        output_path: @[u8],
+        byte_count: u64
+    )
+        reaches |proc_auth|::StandardOutput {
+        mutable digits: [u8; 24];
+        let count: u64 = |bytes|::format_u64(byte_count, @mutable digits[..]);
+        |console|::Console::write("wrote ");
+        |console|::Console::write(output_path);
+        |console|::Console::write(" (");
+        |console|::Console::write(@digits[0..count]);
+        |console|::Console::write_line(" bytes)");
+    }
+
+    machine print_hex_byte(
+        byte: u8
+    )
+        reaches |proc_auth|::StandardOutput {
+        let pair: [u8; 2] = [
+            |bytes|::lower_hex_digit((byte >> 4) & 15),
+            |bytes|::lower_hex_digit(byte & 15)
+        ];
+        |console|::Console::write(@pair[..]);
+    }
+
+    machine print_hex_u64(
+        value: u64
+    )
+        reaches |proc_auth|::StandardOutput {
+        transition value == 0 {
+            true -> {
+                |console|::Console::write("0");
+            },
+            false -> {
+                mutable rev: [u8; 16];
+                let count: u64 = extract(value, @mutable rev[..], 0);
+                print_rev(@rev[..], count);
+            }
+        }
+
+        machine extract(
+            current: u64,
+            rev: @mutable [u8],
+            written: u64
+        ) -> u64
+            requires rev.length >= 16 && written <= 16
+            ensures result >= written && result <= 16
+            reaches none
+            terminates by current {
+            transition current > 0 && written < 16 {
+                true -> {
+                    rev[written] = |bytes|::lower_hex_digit((current % 16u64) as u8);
+                    extract(current / 16u64, rev, written + 1)
+                },
+                false -> written
+            }
+        }
+
+        machine print_rev(
+            rev: @[u8],
+            remaining: u64
+        )
+            requires remaining <= rev.length
+            reaches |proc_auth|::StandardOutput
+            terminates by remaining {
+            transition remaining > 0 {
+                true -> {
+                    let ch: [u8; 1] = [rev[remaining - 1]];
+                    |console|::Console::write(@ch[..]);
+                    print_rev(rev, remaining - 1)
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine fail_release(
+        message: @[u8],
+        buffer: |bytes|::DynamicBytes
+    ) -> i32
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardError + |vm|::OsPageMemory {
+        |bytes|::buffer_release(move buffer);
+        |stderr|::ErrorConsole::write_line(message);
+        1
+    }
+}

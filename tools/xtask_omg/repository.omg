@@ -1,0 +1,604 @@
+// Repository root discovery, `git` invocation, and serialized fetch lock.
+// Mirrors `tools/xtask/src/repository.rs`.
+
+use bytes.omg;
+use execution.omg;
+use filesystem_helpers.omg as fs_helpers;
+use platform.omg as host_platform;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as fs_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data RepoDiscoverOutcome {
+    case Found(root_buffer: |bytes|::DynamicBytes);
+    case NotFound(root_buffer: |bytes|::DynamicBytes);
+}
+
+public machine is_regular_file(
+    path: @[u8]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery {
+    transition |byte_obs|::no_nul(path) {
+        false -> false,
+        true ->
+            match blocks? |fs|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
+                |fs|::MetadataResult::Ok { meta } ->
+                    match meta.kind {
+                        |fs|::FileKind::File -> true,
+                        _ -> false
+                    },
+                |fs|::MetadataResult::Error { kind as _ } -> false
+            }
+    }
+}
+
+public machine path_exists_any(
+    path: @[u8]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery {
+    transition |byte_obs|::no_nul(path) {
+        false -> false,
+        true ->
+            match blocks? |fs|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
+                |fs|::MetadataResult::Ok { meta as _ } -> true,
+                |fs|::MetadataResult::Error { kind as _ } -> false
+            }
+    }
+}
+
+machine join_and_check_file(
+    base: @[u8],
+    relative: @[u8],
+    is_windows: bool,
+    scratch: |bytes|::DynamicBytes
+) -> bool
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+    mutable mut_scratch: |bytes|::DynamicBytes = move scratch;
+    |bytes|::buffer_clear(@mutable mut_scratch);
+    transition |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+            |bytes|::buffer_release(move failed);
+            false
+        },
+        |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> {
+            let raw_joined: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@joined.run);
+            let ok: bool = blocks? is_regular_file(@raw_joined[0..|bytes|::min_u64(joined.length, raw_joined.length)]);
+            |bytes|::buffer_release(move joined);
+            ok
+        }
+    }
+}
+
+machine join_and_check_exists(
+    base: @[u8],
+    relative: @[u8],
+    is_windows: bool,
+    scratch: |bytes|::DynamicBytes
+) -> bool
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+    mutable mut_scratch: |bytes|::DynamicBytes = move scratch;
+    |bytes|::buffer_clear(@mutable mut_scratch);
+    transition |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+            |bytes|::buffer_release(move failed);
+            false
+        },
+        |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> {
+            let raw_joined: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@joined.run);
+            let ok: bool = blocks? path_exists_any(@raw_joined[0..|bytes|::min_u64(joined.length, raw_joined.length)]);
+            |bytes|::buffer_release(move joined);
+            ok
+        }
+    }
+}
+
+machine check_workspace_markers(
+    directory: @[u8],
+    is_windows: bool
+) -> bool
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> false,
+        |bytes|::BufferCreateOutcome::Ok { buffer as s1 } ->
+            match blocks? join_and_check_file(directory, "Cargo.toml", is_windows, move s1) {
+                false -> false,
+                true ->
+                    match |bytes|::buffer_allocate(4096) {
+                        |bytes|::BufferCreateOutcome::Failed -> false,
+                        |bytes|::BufferCreateOutcome::Ok { buffer as s2 } -> {
+                            let rel_xtask: @[u8] = match is_windows {
+                                true -> "tools\\xtask\\Cargo.toml",
+                                false -> "tools/xtask/Cargo.toml"
+                            };
+                            match blocks? join_and_check_file(directory, rel_xtask, is_windows, move s2) {
+                                false -> false,
+                                true ->
+                                    match |bytes|::buffer_allocate(4096) {
+                                        |bytes|::BufferCreateOutcome::Failed -> false,
+                                        |bytes|::BufferCreateOutcome::Ok { buffer as s3 } ->
+                                            blocks? join_and_check_file(directory, "build.omg", is_windows, move s3)
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine has_git_marker(
+    directory: @[u8],
+    is_windows: bool
+) -> bool
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> false,
+        |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> blocks? join_and_check_exists(directory, ".git", is_windows, move scratch)
+    }
+}
+
+public machine enclosing_repository(
+    start_directory: @[u8],
+    root_buffer: |bytes|::DynamicBytes
+) -> RepoDiscoverOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    mutable mut_root: |bytes|::DynamicBytes = move root_buffer;
+    |bytes|::buffer_clear(@mutable mut_root);
+    transition |bytes|::buffer_append_bytes(move mut_root, start_directory) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> RepoDiscoverOutcome::NotFound { root_buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as candidate_buf } -> blocks? ascend(move candidate_buf, is_win)
+    }
+
+    machine ascend(
+        candidate_buf: |bytes|::DynamicBytes,
+        is_win: bool
+    ) -> RepoDiscoverOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        let raw_cand: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@candidate_buf.run);
+        let current_slice: @[u8] = @raw_cand[0..|bytes|::min_u64(candidate_buf.length, raw_cand.length)];
+        transition blocks? check_workspace_markers(current_slice, is_win) {
+            true -> RepoDiscoverOutcome::Found { root_buffer: move candidate_buf },
+            false ->
+                match blocks? has_git_marker(current_slice, is_win) {
+                    true -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buf },
+                    false -> {
+                        let next_len: u64 = match |bytes|::last_separator_index(current_slice) {
+                            |bytes|::FindOutcome::NotFound -> 0,
+                            |bytes|::FindOutcome::Found { index } ->
+                                match index == 0 {
+                                    true -> 1,
+                                    false -> index
+                                }
+                        };
+                        match next_len == 0 || next_len == current_slice.length {
+                            true -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buf },
+                            false -> {
+                                mutable next_buf: |bytes|::DynamicBytes = move candidate_buf;
+                                |bytes|::buffer_set_length(@mutable next_buf, next_len);
+                                blocks? ascend(move next_buf, is_win)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine discover_current_repository(
+    root_buffer: |bytes|::DynamicBytes
+) -> RepoDiscoverOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+    transition blocks? |fs_helpers|::canonicalize_to_buffer(".", move root_buffer) {
+        |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> RepoDiscoverOutcome::NotFound { root_buffer: move failed },
+        |fs_helpers|::CanonicalPathOutcome::Ok { buffer as cwd_buf } ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> RepoDiscoverOutcome::NotFound { root_buffer: move cwd_buf },
+                |bytes|::BufferCreateOutcome::Ok { buffer as out_buf } -> {
+                    let result: RepoDiscoverOutcome = blocks? search_from_cwd(@cwd_buf, move out_buf);
+                    |bytes|::buffer_release(move cwd_buf);
+                    result
+                }
+            }
+    }
+
+    machine search_from_cwd(
+        cwd_buf: @|bytes|::DynamicBytes,
+        out_buf: |bytes|::DynamicBytes
+    ) -> RepoDiscoverOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        let raw_cwd: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cwd_buf.run);
+        let cwd_slice: @[u8] = @raw_cwd[0..|bytes|::min_u64(cwd_buf.length, raw_cwd.length)];
+        transition |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> RepoDiscoverOutcome::NotFound { root_buffer: move out_buf },
+            |bytes|::BufferCreateOutcome::Ok { buffer as stripped_buf } ->
+                match |bytes|::buffer_append_stripped_windows_path(move stripped_buf, cwd_slice) {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+                        |bytes|::buffer_release(move failed);
+                        RepoDiscoverOutcome::NotFound { root_buffer: move out_buf }
+                    },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_cwd } -> {
+                        let raw_stripped: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_cwd.run);
+                        let stripped_slice: @[u8] = @raw_stripped[0..|bytes|::min_u64(ready_cwd.length, raw_stripped.length)];
+                        let discover_result: RepoDiscoverOutcome = blocks? enclosing_repository(stripped_slice, move out_buf);
+                        |bytes|::buffer_release(move ready_cwd);
+                        discover_result
+                    }
+                }
+        }
+    }
+}
+
+public machine run_git(
+    repository_root: @[u8],
+    git_args: @[@[u8]],
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> |execution|::CommandOutput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> fail_spawn(move stdout_buffer, move stderr_buffer),
+        |bytes|::BufferCreateOutcome::Ok { buffer as prog_buf } ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> {
+                    |bytes|::buffer_release(move prog_buf);
+                    fail_spawn(move stdout_buffer, move stderr_buffer)
+                },
+                |bytes|::BufferCreateOutcome::Ok { buffer as env_buf } ->
+                    match blocks? |execution|::resolve_program_in_path("git", move prog_buf, move env_buf) {
+                        |execution|::PathResolveOutcome::NotFound { path_buffer as missed } -> {
+                            |bytes|::buffer_release(move missed);
+                            fail_spawn(move stdout_buffer, move stderr_buffer)
+                        },
+                        |execution|::PathResolveOutcome::Found { path_buffer as git_exe } -> {
+                            let raw_exe: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@git_exe.run);
+                            let git_path: @[u8] = @raw_exe[0..|bytes|::min_u64(git_exe.length, raw_exe.length)];
+                            let env_overrides: [@[u8]; 1] = ["GIT_TERMINAL_PROMPT=0"];
+                            let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
+                                git_path,
+                                git_args,
+                                repository_root,
+                                @env_overrides[..],
+                                |execution|::DEFAULT_TIMEOUT_MILLISECONDS,
+                                move stdout_buffer,
+                                move stderr_buffer
+                            );
+                            |bytes|::buffer_release(move git_exe);
+                            result
+                        }
+                    }
+            }
+    }
+
+    machine fail_spawn(
+        stdout_buffer: |bytes|::DynamicBytes,
+        stderr_buffer: |bytes|::DynamicBytes
+    ) -> |execution|::CommandOutput
+        reaches none {
+        |execution|::CommandOutput {
+            succeeded: false,
+            spawn_failed: true,
+            timed_out: false,
+            exit_code: 1,
+            elapsed_milliseconds: 0,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            stdout: move stdout_buffer,
+            stderr: move stderr_buffer
+        }
+    }
+}
+
+public machine common_git_directory(
+    repository_root: @[u8],
+    out_buffer: |bytes|::DynamicBytes
+) -> |fs_helpers|::CanonicalPathOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
+        |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> {
+                    |bytes|::buffer_release(move git_out);
+                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer }
+                },
+                |bytes|::BufferCreateOutcome::Ok { buffer as git_err } -> {
+                    let args: [@[u8]; 2] = ["rev-parse", "--git-common-dir"];
+                    let output: |execution|::CommandOutput = blocks? run_git(repository_root, @args[..], move git_out, move git_err);
+                    let succeeded: bool = output.succeeded;
+                    let |execution|::CommandOutput {
+                        succeeded as _,
+                        spawn_failed as _,
+                        timed_out as _,
+                        exit_code as _,
+                        elapsed_milliseconds as _,
+                        stdout_truncated as _,
+                        stderr_truncated as _,
+                        stdout as captured_out,
+                        stderr as captured_err
+                    } = move output;
+                    |bytes|::buffer_release(move captured_err);
+                    match succeeded {
+                        false -> {
+                            |bytes|::buffer_release(move captured_out);
+                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer }
+                        },
+                        true -> {
+                            let raw_out: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@captured_out.run);
+                            let raw_path: @[u8] = |bytes|::trim_ascii_whitespace(@raw_out[0..|bytes|::min_u64(captured_out.length, raw_out.length)]);
+                            mutable mut_out: |bytes|::DynamicBytes = move out_buffer;
+                            |bytes|::buffer_clear(@mutable mut_out);
+                            let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                            let is_absolute: bool = (raw_path.length > 0 && |bytes|::is_path_separator(raw_path[0])) || (raw_path.length >= 2
+                                && raw_path[1] == 58);
+                            match is_absolute {
+                                true -> {
+                                    let res: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move mut_out, raw_path);
+                                    |bytes|::buffer_release(move captured_out);
+                                    match res {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move ready }
+                                    }
+                                },
+                                false -> {
+                                    let res: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(move mut_out, repository_root, raw_path, is_win);
+                                    |bytes|::buffer_release(move captured_out);
+                                    match res {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move ready }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine with_git_fetch(
+    repository_root: @[u8],
+    fetch_args: @[@[u8]],
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> |execution|::CommandOutput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    transition fetch_args.length > 17 {
+        true -> fail_fetch("git fetch failed: too many fetch arguments", move stdout_buffer, move stderr_buffer),
+        false ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> fail_fetch("cannot allocate Git metadata buffer", move stdout_buffer, move stderr_buffer),
+                |bytes|::BufferCreateOutcome::Ok { buffer as git_dir_buf } ->
+                    match blocks? common_git_directory(repository_root, move git_dir_buf) {
+                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
+                            |bytes|::buffer_release(move failed);
+                            fail_fetch("cannot locate shared Git metadata", move stdout_buffer, move stderr_buffer)
+                        },
+                        |fs_helpers|::CanonicalPathOutcome::Ok { buffer as git_dir } ->
+                            blocks? lock_and_fetch(repository_root, fetch_args, move git_dir, move stdout_buffer, move stderr_buffer)
+                    }
+            }
+    }
+
+    machine fail_fetch(
+        message: @[u8],
+        stdout_buffer: |bytes|::DynamicBytes,
+        stderr_buffer: |bytes|::DynamicBytes
+    ) -> |execution|::CommandOutput
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory {
+        mutable mut_stdout: |bytes|::DynamicBytes = move stdout_buffer;
+        |bytes|::buffer_clear(@mutable mut_stdout);
+        mutable mut_stderr: |bytes|::DynamicBytes = move stderr_buffer;
+        |bytes|::buffer_clear(@mutable mut_stderr);
+        let final_stderr: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move mut_stderr, message) {
+            |bytes|::BufferAppendOutcome::Failed { buffer as failed_buf } -> move failed_buf,
+            |bytes|::BufferAppendOutcome::Ok { buffer as appended_buf } -> move appended_buf
+        };
+        |execution|::CommandOutput {
+            succeeded: false,
+            spawn_failed: false,
+            timed_out: false,
+            exit_code: 1,
+            elapsed_milliseconds: 0,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            stdout: move mut_stdout,
+            stderr: move final_stderr
+        }
+    }
+
+    machine lock_and_fetch(
+        repository_root: @[u8],
+        fetch_args: @[@[u8]],
+        git_dir: |bytes|::DynamicBytes,
+        stdout_buffer: |bytes|::DynamicBytes,
+        stderr_buffer: |bytes|::DynamicBytes
+    ) -> |execution|::CommandOutput
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let raw_dir: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@git_dir.run);
+        let dir_slice: @[u8] = @raw_dir[0..|bytes|::min_u64(git_dir.length, raw_dir.length)];
+        transition |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> {
+                |bytes|::buffer_release(move git_dir);
+                fail_fetch("cannot allocate shared Git fetch lock buffer", move stdout_buffer, move stderr_buffer)
+            },
+            |bytes|::BufferCreateOutcome::Ok { buffer as lock_buf } -> {
+                let built: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(move lock_buf, dir_slice, "omega-git-fetch.lock", is_win);
+                |bytes|::buffer_release(move git_dir);
+                match built {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+                        |bytes|::buffer_release(move failed);
+                        fail_fetch("cannot construct shared Git fetch lock path", move stdout_buffer, move stderr_buffer)
+                    },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as lock_path_buf } -> {
+                        let raw_lock: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@lock_path_buf.run);
+                        let lock_path: @[u8] = @raw_lock[0..|bytes|::min_u64(lock_path_buf.length, raw_lock.length)];
+                        match blocks? try_open_lock_file(lock_path) {
+                            |fs|::OpenResult::Error { kind as _ } -> {
+                                |bytes|::buffer_release(move lock_path_buf);
+                                fail_fetch("cannot open shared Git fetch lock", move stdout_buffer, move stderr_buffer)
+                            },
+                            |fs|::OpenResult::Ok { file as lock_file } -> {
+                                |bytes|::buffer_release(move lock_path_buf);
+                                match blocks? |fs|::Filesystem::lock(lock_file) {
+                                    |fs|::UnitResult::Error { kind as _ } -> {
+                                        _ = blocks? |fs|::Filesystem::close(lock_file);
+                                        fail_fetch("cannot lock shared Git fetch metadata", move stdout_buffer, move stderr_buffer)
+                                    },
+                                    |fs|::UnitResult::Ok -> {
+                                        let output: |execution|::CommandOutput = blocks? run_git_fetch_inner(
+                                            repository_root,
+                                            fetch_args,
+                                            move stdout_buffer,
+                                            move stderr_buffer
+                                        );
+                                        _ = blocks? |fs|::Filesystem::unlock(lock_file);
+                                        _ = blocks? |fs|::Filesystem::close(lock_file);
+                                        output
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_open_lock_file(
+        lock_path: @[u8]
+    ) -> |fs|::OpenResult
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition |byte_obs|::no_nul(lock_path) {
+            false -> |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+            true -> {
+                let options: |fs|::OpenOptions = |fs|::OpenOptions {
+                    read: true,
+                    write: true,
+                    append: false,
+                    truncate: false,
+                    create: true,
+                    create_new: false
+                };
+                blocks? |fs|::Filesystem::open_with(lock_path as + |fs_paths|::Path, options)
+            }
+        }
+    }
+
+    machine run_git_fetch_inner(
+        repository_root: @[u8],
+        fetch_args: @[@[u8]],
+        stdout_buffer: |bytes|::DynamicBytes,
+        stderr_buffer: |bytes|::DynamicBytes
+    ) -> |execution|::CommandOutput
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition fetch_args.length > 17 {
+            true -> fail_fetch("git fetch failed: too many fetch arguments", move stdout_buffer, move stderr_buffer),
+            false -> {
+                let full_args: [@[u8]; 27] = [
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=false",
+                    "-c",
+                    "pack.threads=1",
+                    "-c",
+                    "index.threads=1",
+                    "fetch",
+                    "--no-auto-maintenance",
+                    pick_arg(fetch_args, 0),
+                    pick_arg(fetch_args, 1),
+                    pick_arg(fetch_args, 2),
+                    pick_arg(fetch_args, 3),
+                    pick_arg(fetch_args, 4),
+                    pick_arg(fetch_args, 5),
+                    pick_arg(fetch_args, 6),
+                    pick_arg(fetch_args, 7),
+                    pick_arg(fetch_args, 8),
+                    pick_arg(fetch_args, 9),
+                    pick_arg(fetch_args, 10),
+                    pick_arg(fetch_args, 11),
+                    pick_arg(fetch_args, 12),
+                    pick_arg(fetch_args, 13),
+                    pick_arg(fetch_args, 14),
+                    pick_arg(fetch_args, 15),
+                    pick_arg(fetch_args, 16)
+                ];
+                let total_args: u64 = 10 + fetch_args.length;
+                blocks? run_git(repository_root, @full_args[0..total_args], move stdout_buffer, move stderr_buffer)
+            }
+        }
+    }
+
+    machine pick_arg(
+        source: @[@[u8]],
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        transition index < source.length {
+            true -> source[index],
+            false -> ""
+        }
+    }
+}

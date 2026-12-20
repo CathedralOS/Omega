@@ -99,7 +99,7 @@ machine spawn_checked(
             true ->
                 |cp|::SpawnOutcome::Ok {
                     child: |cp|::SpawnedChild {
-                        process: |cp|::ChildProcess { handle: raw.process_handle },
+                        process: |cp|::ChildProcess { handle: raw.process_handle, job_handle: raw.job_handle },
                         stdin: |cp|::PipeWriter { handle: raw.stdin_handle },
                         stdout: |cp|::PipeReader { handle: raw.stdout_handle },
                         stderr: |cp|::PipeReader { handle: raw.stderr_handle }
@@ -144,24 +144,14 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         child: |cp|::ChildProcess
     ) -> |cp|::WaitPollOutcome
         reaches none {
-        let h: u64 = child.handle;
-        transition h != 0 {
-            true -> poll_handle(child, h),
-            false -> |cp|::WaitPollOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
-        }
+        try_wait_checked(child)
+    }
 
-        machine poll_handle(
-            child: |cp|::ChildProcess,
-            h: u64
-        ) -> |cp|::WaitPollOutcome
-            reaches none {
-            let w: |raw_cp|::WindowsWaitRaw = |raw_cp|::WindowsConsoleProcessHost::wait_nonblocking_raw(h);
-            transition w.state {
-                0 -> |cp|::WaitPollOutcome::Running { child: child },
-                1 -> |cp|::WaitPollOutcome::Exited { status: |cp|::ExitStatus::Exited { code: w.exit_code } },
-                _ -> |cp|::WaitPollOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(w.error_code) }
-            }
-        }
+    machine try_wait_launched(
+        child: |cp|::ChildProcess
+    ) -> |cp|::WaitPollOutcome
+        reaches |authority|::ProgramLaunch {
+        try_wait_checked(child)
     }
 
     machine wait(
@@ -170,9 +160,10 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         blocks?
         reaches none {
         let h: u64 = child.handle;
+        let job: u64 = child.job_handle;
         transition h != 0 {
             true -> {
-                let w: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::wait_blocking_raw(h);
+                let w: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::wait_blocking_raw(h, job);
                 match w.state == 1 {
                     true -> |cp|::WaitOutcome::Ok { status: |cp|::ExitStatus::Exited { code: w.exit_code } },
                     false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(w.error_code) }
@@ -188,9 +179,10 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         blocks?
         reaches none {
         let h: u64 = child.handle;
+        let job: u64 = child.job_handle;
         transition h != 0 {
             true -> {
-                let w: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::terminate_and_wait_raw(h);
+                let w: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::terminate_and_wait_raw(h, job);
                 match w.state == 1 {
                     true -> |cp|::WaitOutcome::Ok { status: |cp|::ExitStatus::Exited { code: w.exit_code } },
                     false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(w.error_code) }
@@ -218,6 +210,53 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
             blocks?
             reaches none {
             let n: i64 = blocks? |raw_cp|::WindowsConsoleProcessHost::pipe_write_raw(h, bytes);
+            transition n >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: err_from_i64(n) }
+            }
+        }
+    }
+
+    machine set_writer_nonblocking(
+        pipe: @|cp|::PipeWriter
+    ) -> |cp|::ProcessUnitOutcome
+        reaches none {
+        transition pipe.handle != 0 {
+            true -> {
+                let rc: i32 = |raw_cp|::WindowsConsoleProcessHost::pipe_set_nonblocking_raw(pipe.handle);
+                match rc == 0 {
+                    true -> |cp|::ProcessUnitOutcome::Ok,
+                    false ->
+                        |cp|::ProcessUnitOutcome::Error {
+                            kind: match rc < 0 && rc > - 2147483648 {
+                                true -> |raw_cp|::windows_process_error_to_kind((0 - rc) as u32),
+                                false -> |cp|::ProcessErrorKind::Other
+                            }
+                        }
+                }
+            },
+            false -> |cp|::ProcessUnitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+    }
+
+    machine write_pipe_nonblocking(
+        pipe: @|cp|::PipeWriter,
+        bytes: @[u8]
+    ) -> |cp|::PipeTransferOutcome
+        blocks?
+        reaches |authority|::ProgramLaunch {
+        transition pipe.handle != 0 {
+            true -> blocks? do_write_nb(pipe.handle, bytes),
+            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine do_write_nb(
+            h: u64,
+            bytes: @[u8]
+        ) -> |cp|::PipeTransferOutcome
+            blocks?
+            reaches none {
+            let n: i64 = blocks? |raw_cp|::WindowsConsoleProcessHost::pipe_write_nonblocking_raw(h, bytes);
             transition n >= 0 {
                 true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
                 false -> |cp|::PipeTransferOutcome::Error { kind: err_from_i64(n) }
@@ -287,5 +326,31 @@ machine close_pipe_handle(
             }
         },
         false -> |cp|::ProcessUnitOutcome::Ok
+    }
+}
+
+machine try_wait_checked(
+    child: |cp|::ChildProcess
+) -> |cp|::WaitPollOutcome
+    reaches none {
+    let h: u64 = child.handle;
+    let job: u64 = child.job_handle;
+    transition h != 0 {
+        true -> poll_handle(child, h, job),
+        false -> |cp|::WaitPollOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+    }
+
+    machine poll_handle(
+        child: |cp|::ChildProcess,
+        h: u64,
+        job: u64
+    ) -> |cp|::WaitPollOutcome
+        reaches none {
+        let w: |raw_cp|::WindowsWaitRaw = |raw_cp|::WindowsConsoleProcessHost::wait_nonblocking_raw(h, job);
+        transition w.state {
+            0 -> |cp|::WaitPollOutcome::Running { child: child },
+            1 -> |cp|::WaitPollOutcome::Exited { status: |cp|::ExitStatus::Exited { code: w.exit_code } },
+            _ -> |cp|::WaitPollOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(w.error_code) }
+        }
     }
 }

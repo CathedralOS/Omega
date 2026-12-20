@@ -451,6 +451,20 @@ ConsoleProcessService.{spawn,spawn_empty} | limit >= 2048 | windows_x86_64,windo
 ConsoleProcessService.{spawn,spawn_empty} | limit >= 4 | macos_arm64,macos_x86_64 | noise | POSIX argument and environment staging
 ConsoleProcessService.{spawn,spawn_empty} | limit >= 65536 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
 ConsoleProcessService.{terminate,try_wait,wait} | limit <= 2147483647 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native descriptor or signed status range
+ConsoleProcessService.set_writer_nonblocking | limit <= 2147483647 | windows_x86_64,windows_arm64 | noise | native descriptor or signed status range
+ConsoleProcessService.set_writer_nonblocking | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native descriptor or signed status range
+ConsoleProcessService.set_writer_nonblocking | refuse Other | windows_x86_64,windows_arm64 | noise | Windows fallback for an unmapped native failure
+ConsoleProcessService.try_wait_launched | limit <= 2147483647 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native descriptor or signed status range
+ConsoleProcessService.write_pipe_nonblocking | const write_adaptive(..4096..) | windows_x86_64,windows_arm64 | noise | Windows adaptive non-blocking pipe write initial chunk
+ConsoleProcessService.write_pipe_nonblocking | limit < entries.length | windows_x86_64,windows_arm64 | noise | Windows adapter table bounds
+ConsoleProcessService.write_pipe_nonblocking | limit <= 16384 | windows_x86_64,windows_arm64 | noise | Windows native transfer scratch capacity
+ConsoleProcessService.write_pipe_nonblocking | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native descriptor or signed status range
+ConsoleProcessService.write_pipe_nonblocking | limit <= 4096 | windows_x86_64,windows_arm64 | noise | Windows adaptive non-blocking pipe write chunk ceiling
+ConsoleProcessService.write_pipe_nonblocking | limit <= src.length | windows_x86_64,windows_arm64 | noise | native buffer copy bounds
+ConsoleProcessService.write_pipe_nonblocking | limit == -11 | linux_x86_64,linux_arm64 | noise | Linux EAGAIN errno value for non-blocking pipe writes
+ConsoleProcessService.write_pipe_nonblocking | limit == -35 | macos_arm64,macos_x86_64 | noise | Darwin EAGAIN errno value for non-blocking pipe writes
+ConsoleProcessService.write_pipe_nonblocking | limit >= -2147483647 | windows_x86_64,windows_arm64 | noise | native descriptor or signed status range
+ConsoleProcessService.write_pipe_nonblocking | refuse Other | windows_x86_64,windows_arm64 | noise | Windows fallback for an unmapped native failure
 Filesystem.create_dir_all | limit == 110 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
 Filesystem.create_dir_all | limit == 117 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
 Filesystem.create_dir_all | limit == 67 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
