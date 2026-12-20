@@ -106,9 +106,18 @@ impl BodyLowerer<'_, '_> {
                     StorageShape::ElementView {
                         element,
                         qualification,
+                        access: None | Some(terminal_psi::StructuralAccess::MutableBorrow),
                         ..
                     } if is_place_expression(&base) => Some((element, qualification)),
-                    StorageShape::ByteSequence(_) if is_place_expression(&base) => {
+                    StorageShape::ByteSequence(carrier)
+                        if is_place_expression(&base)
+                            && !matches!(
+                                carrier,
+                                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                                }
+                            ) =>
+                    {
                         Some((self.byte_element_record(), crate::body::Qualification::NONE))
                     }
                     _ => None,

@@ -1260,6 +1260,15 @@ fn lower_single_machine(
         lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
         // A single written statement can emit several arms and temporaries.
         // Keep its ordinal before partitioning changes the lowered sequence.
+        let is_dispatch = matches!(
+            lowerer
+                .context
+                .syntax
+                .statements
+                .statement(statement_handle),
+            StatementNode::Dispatch(_)
+        );
+        let mut dispatch_arm_index = 0usize;
         for statement in &lowered_statements[first..] {
             if let Statement::Dispatch { arms, default, .. } = statement {
                 // The dispatch occupies the statement slot. Its exit arms follow it.
@@ -1276,11 +1285,19 @@ fn lower_single_machine(
                     }
                 }
             }
-            if let Statement::Arm { source, target, .. } = statement
-                && !matches!(target, Target::Crash(_))
-                && let Some(span) = source.span()
-            {
-                lowerer.names.exits.push((span, index));
+            if let Statement::Arm { source, target, .. } = statement {
+                let statement_index = if is_dispatch {
+                    let position = index + 1 + dispatch_arm_index;
+                    dispatch_arm_index += 1;
+                    position
+                } else {
+                    index
+                };
+                if !matches!(target, Target::Crash(_))
+                    && let Some(span) = source.span()
+                {
+                    lowerer.names.exits.push((span, statement_index));
+                }
             }
         }
     }
