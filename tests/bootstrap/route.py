@@ -16,6 +16,7 @@ import time
 from compiled import (ROOT, add_invocation_budget, delta_request, executable, gamma_backend_source, gamma_request,
                       invoke, pack, pack_delta_compiler, reconstruct)
 from conformance.vectors import epsilon_program_cases, epsilon_request
+from independent.delta.delta_literal_compiler import select_source as packed_delta_source
 from independent.epsilon.composition import CompileRefusal, compiler_source, linked_program
 from independent.epsilon.enum_test import byte_class_case, byte_class_wrong_base_case
 from independent.epsilon.lexer_scan_test import public_scan_case, public_scan_wrong_offset_case, punctuation_case
@@ -213,11 +214,29 @@ class Route:
         self.stage("assemble the direct Delta interpreter", lambda: materialize(self.work, self.args.profile))
         return self.on_gamma("delta-interpreter", source)
 
+    def deployment_delta_compiler(self, support):
+        # The compiler entry embeds complete installed snapshots. Lower their
+        # literals as words so the generated Gamma fits the construction
+        # output budget. Only the subject uses this matched compiler/support pair.
+        selected = self.work / "packed-delta.gamma"
+        trailer = self.work / "packed-support.bin"
+
+        def prepare():
+            compiler, adapter = packed_delta_source((self.work / "delta.gamma").read_bytes(),
+                                                    support.read_bytes(), compact_ropes=True)
+            self.publish(selected, compiler)
+            self.publish(trailer, adapter)
+
+        self.stage("pack construction literals for the deployment subject", prepare)
+        return self.on_gamma("packed-delta-compiler", selected), trailer
+
     def on_delta(self, name, source, mode):
         if mode == "interpret" and self.args.delta_interpreter == "direct":
             return self.direct_delta_interpreter.bind(source)
         compiler = self.delta_compiler
         support = self.support
+        if name == "subject" and self.full_input:
+            compiler, support = self.deployment_delta_compiler(support)
         profile = 1 if self.args.profile == "conformance" else 2
         gamma = self.run(name + ".gamma", f"translate {source.name} to Gamma", compiler,
                          lambda: delta_request(source.read_bytes(), support.read_bytes(), profile))

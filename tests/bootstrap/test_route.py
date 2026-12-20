@@ -76,6 +76,8 @@ class FixedPointTests(unittest.TestCase):
         pins = {"delta.gamma": "delta_compiler.gamma", "support.bin": "support.bin",
                 "epsilon.delta": "epsilon_compiler.delta"}
 
+        packed = {"packed-delta.gamma": b"words", "packed-support.bin": b"decoder"}
+
         def stage(command, payload, limit, label, timed_out):
             self.assertEqual((payload, limit), (b"", 45))
             self.assertIn("--full-input", command)
@@ -86,6 +88,8 @@ class FixedPointTests(unittest.TestCase):
             result.mkdir()
             for name in pins:
                 (result / name).write_bytes(name.encode())
+            for name, data in packed.items():
+                (result / name).write_bytes(data)
             (result / "guest.eeout").write_bytes(observation)
             (result / "result.json").write_text(json.dumps(report))
             return 0, b"", b""
@@ -95,11 +99,18 @@ class FixedPointTests(unittest.TestCase):
                       observation_sha256=sha256(observation).hexdigest())
         with tempfile.TemporaryDirectory() as scratch, patch.object(sys, "platform", "linux"), \
                 patch.object(self.gate.platform, "machine", return_value="x86_64"), \
-                patch.object(self.gate, "run", side_effect=stage) as invoke:
+                patch.object(self.gate, "run", side_effect=stage) as invoke, \
+                patch("independent.delta.delta_literal_compiler.select_source",
+                      return_value=tuple(packed.values())) as select:
             directory = Path(scratch)
             for artifact, pin in pins.items():
                 (directory / pin).write_bytes(artifact.encode())
             self.assertEqual(self.gate.compiled_observation(directory, customer, stdin, 45), observation)
+            select.assert_called_once_with(b"delta.gamma", b"support.bin", compact_ropes=True)
+            for name in packed:
+                with self.subTest(name=name), patch.dict(packed, {name: b"changed"}):
+                    with self.assertRaisesRegex(SystemExit, "deployment selection"):
+                        self.gate.compiled_observation(directory, customer, stdin, 45)
             for field in report:
                 with self.subTest(field=field), patch.dict(report, {field: None}):
                     with self.assertRaisesRegex(SystemExit, "requested deployment"):
@@ -600,6 +611,13 @@ class RouteTests(unittest.TestCase):
             stages = [description for description, _ in route.steps]
             self.assertTrue(any("[gamma-compiler] -> epsilon-compiler.elf" in step for step in stages))
             self.assertTrue(any("[gamma-image-compiler.elf] -> subject.elf" in step for step in stages))
+            self.assertTrue(any("[delta-compiler.elf] -> epsilon-compiler.gamma" in step for step in stages))
+            self.assertTrue(any("[packed-delta-compiler.elf] -> subject.gamma" in step for step in stages))
+            args.full_input = False
+            ordinary = Route(args, work)
+            ordinary.select()
+            self.assertFalse(any("packed-delta" in step for step, _ in ordinary.steps))
+            self.assertTrue(any("[delta-compiler.elf] -> subject.gamma" in step for step, _ in ordinary.steps))
 
     def test_each_plan_executes_the_selected_epsilon_target(self):
         for gamma, delta, epsilon in product(MODES, repeat=3):
