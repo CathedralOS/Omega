@@ -135,6 +135,75 @@ mixed_u8_sum_bad = mixed_u8_sum_ok.replace(
     "transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members {",
     "transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 9u8 && (9u8 - st.flt_idx) >= members {",
 )
+assigned_place_ok = """
+data Table [copy] { next_id: u64; other: u64; }
+machine bump(tbl: @mutable Table) {
+    tbl.next_id = 18446744073709551615u64;
+}
+machine push_twice(tbl: @mutable Table, alloc_page: bool) -> u64 {
+    match tbl.next_id < 18446744073709551610u64 {
+        false -> 0u64,
+        _ -> {
+            let first: u64 = tbl.next_id;
+            tbl.next_id = first + 1u64;
+            tbl.other = 7u64;
+            match alloc_page {
+                true -> {
+                    let second: u64 = tbl.next_id;
+                    tbl.next_id = second + 1u64;
+                    tbl.next_id
+                },
+                _ -> tbl.next_id
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    mutable t: Table = Table { next_id: 40u64, other: 0u64 };
+    match push_twice(@mutable t, true) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+assigned_place_overflow_bad = assigned_place_ok.replace(
+    "match tbl.next_id < 18446744073709551610u64 {",
+    "match tbl.next_id < 18446744073709551615u64 {",
+)
+assigned_place_call_bad = assigned_place_ok.replace(
+    "tbl.other = 7u64;",
+    "bump(@mutable tbl);",
+)
+assigned_place_join_bad = """
+data Table [copy] { next_id: u64; }
+machine push_after_join(tbl: @mutable Table, flag: bool) -> u64 {
+    match flag {
+        true -> { tbl.next_id = 10u64; },
+        _ -> {}
+    };
+    let v: u64 = tbl.next_id;
+    tbl.next_id = v + 1u64;
+    tbl.next_id
+}
+machine main() -> u8 {
+    mutable t: Table = Table { next_id: 0u64 };
+    match push_after_join(@mutable t, true) == 11u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+assigned_place_sibling_bad = """
+data Table [copy] { next_id: u64; }
+machine push_sibling(tbl: @mutable Table, flag: bool) -> u64 {
+    match flag {
+        true -> { tbl.next_id = 10u64; 10u64 },
+        false -> {
+            let v: u64 = tbl.next_id;
+            tbl.next_id = v + 1u64;
+            tbl.next_id
+        }
+    }
+}
+machine main() -> u8 {
+    mutable t: Table = Table { next_id: 0u64 };
+    match push_sibling(@mutable t, false) == 1u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
 
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
@@ -150,6 +219,7 @@ if __name__ == "__main__":
         ("disjunctive-field-exclusion", disjunctive_field_ok, 42),
         ("sum-sub-const-shifted-index", sum_sub_shifted_ok, 42),
         ("mixed-field-u8-sum-ceiling", mixed_u8_sum_ok, 42),
+        ("assigned-place-double-increment", assigned_place_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
@@ -158,4 +228,8 @@ if __name__ == "__main__":
         ("disjunctive-field-exclusion-missing-one", disjunctive_field_bad, 2),
         ("sum-sub-const-no-subtract", sum_sub_shifted_bad, 2),
         ("mixed-field-u8-sum-ceiling-weak-guard", mixed_u8_sum_bad, 2),
+        ("assigned-place-overflow-second-step", assigned_place_overflow_bad, 2),
+        ("assigned-place-intervening-mutating-call", assigned_place_call_bad, 2),
+        ("assigned-place-across-join", assigned_place_join_bad, 2),
+        ("assigned-place-sibling-arm", assigned_place_sibling_bad, 2),
     ])
