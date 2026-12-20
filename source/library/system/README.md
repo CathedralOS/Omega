@@ -8,12 +8,14 @@ Use the platform directory directly when you need a native API.
 | --- | --- | --- |
 | Files and directories | [Filesystem](filesystem/filesystem.omg) and [paths](filesystem/filesystem_host.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
 | Network | [Streams and datagrams](network/network.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
-| Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
+| Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [macOS snapshots](process_list/platforms/darwin/process_list.omg), [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
 | Console | [Standard streams](console/console.omg) and [standard error](console/stderr.omg) | [Darwin bindings](console/platforms/darwin/bindings.omg) |
 | Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
 | Windows and events | Platform APIs | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
 
-Linux process names are command labels from procfs, not paths. An invalid UTF-8 label is reported as U+FFFD. Enumeration grants no access to the listed processes and does not query desktop windows.
+Linux reports process command labels from procfs. macOS reports process names from libSystem, with U+FFFD when a name is unavailable. Both replace invalid UTF-8 labels with U+FFFD. These labels are not paths. Enumeration grants no access to a process and does not query desktop windows.
+
+On macOS the ID list must fit in a single native call. A full 16,384-ID scratch buffer returns an overflow error, not a complete list. Grow the caller buffers only for `InsufficientStorage`.
 
 Within a service, `platforms/<os>/` holds native declarations, adapters and
 Build bindings. Shared Unix code lives under `platforms/posix/`. Follow the

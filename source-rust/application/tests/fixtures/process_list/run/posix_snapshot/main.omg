@@ -63,11 +63,38 @@ machine valid(
             let name: @[u8] = |listing|::name(entry, names);
             let own: bool = entry.process_id == current;
             transition entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
-                    && entry.process_id != 0 && !entry.has_visible_window && |observation|::valid_utf8(name) && (!own || !found) {
+                    && entry.process_id != 0 && !entry.has_visible_window && |observation|::valid_utf8(name) && (!own || (!found && own_label(name))) {
                 true -> valid(rows, names, current, index + 1, entry.name_end, found || own),
                 false -> false
             }
         },
         false -> found && previous == names.length
+    }
+}
+
+// build_target publishes this executable as omega-program. Do not accept a
+// provider that silently returns the fallback label for the current process.
+machine own_label(
+    name: @[u8]
+) -> bool {
+    let expected: @[u8] = "omega-program";
+    match_bytes(name, expected, 0)
+
+    machine match_bytes(
+        name: @[u8],
+        expected: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= expected.length
+        terminates by expected.length - index {
+        transition {
+            name.length != expected.length -> false,
+            index < name.length && index < expected.length ->
+                match name[index] == expected[index] {
+                    true -> match_bytes(name, expected, index + 1),
+                    false -> false
+                },
+            _ -> index == expected.length
+        }
     }
 }

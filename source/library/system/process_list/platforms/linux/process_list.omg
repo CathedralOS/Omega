@@ -1,6 +1,6 @@
 use process_list/process_list.omg as listing;
 use filesystem/platforms/posix/directory_records.omg as records;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
+use process_list/platforms/posix/rows.omg;
 
 trait ProcIo {
     machine open(
@@ -57,11 +57,6 @@ machine failure(
     }
 }
 
-data Prefix [copy] {
-    case More(count: u64, used: u64);
-    case Stop(result: |listing|::ProcessListResult);
-}
-
 // Bound even a changing directory. Every nonempty batch advances the
 // directory cursor. Exhaustion without EOF is an error, not completion.
 machine pages<const File: ProcIo>(
@@ -80,10 +75,11 @@ machine pages<const File: ProcIo>(
         size == 0 -> |listing|::ProcessListResult::Complete { count: count, bytes: used },
         size > 0 && size <= 1024 && remaining > 0 -> {
             let length: u64 = size as u64;
-            let prefix: Prefix = collect::<File>(directory, @buffer[..length], entries, names, count, used, 0, length);
+            let prefix: |rows|::Prefix = collect::<File>(directory, @buffer[..length], entries, names, count, used, 0, length);
             transition prefix {
-                Prefix::More { count as next_count, used as next_used } -> pages::<File>(directory, entries, names, next_count, next_used, remaining - 1),
-                Prefix::Stop { result } -> result
+                |rows|::Prefix::More { count as next_count, used as next_used } ->
+                    pages::<File>(directory, entries, names, next_count, next_used, remaining - 1),
+                |rows|::Prefix::Stop { result } -> result
             }
         },
         _ -> failure(size)
@@ -99,32 +95,32 @@ machine collect<const File: ProcIo>(
     used: u64,
     offset: u64,
     remaining: u64
-) -> Prefix
+) -> |rows|::Prefix
     reaches |listing|::ProcessListHost
     terminates by remaining {
     transition {
-        offset == buffer.length -> Prefix::More { count: count, used: used },
+        offset == buffer.length -> |rows|::Prefix::More { count: count, used: used },
         offset < buffer.length && remaining > 0 -> {
             let row: |records|::DirectoryRecord = |records|::directory_record(buffer, offset, 18, 19);
             transition row {
-                |records|::DirectoryRecord::Malformed -> Prefix::Stop { result: failure(0) },
+                |records|::DirectoryRecord::Malformed -> |rows|::Prefix::Stop { result: failure(0) },
                 |records|::DirectoryRecord::Dot { next } -> collect::<File>(directory, buffer, entries, names, count, used, next, remaining - 1),
                 |records|::DirectoryRecord::Child { next, name_start, name_length,.. } -> {
                     transition name_start <= 1024 && name_length <= 1024 && name_start + name_length <= buffer.length {
                         true -> {
-                            let child: Prefix = inspect::<File>(directory, @buffer[name_start..name_start + name_length], entries, names, count, used);
+                            let child: |rows|::Prefix = inspect::<File>(directory, @buffer[name_start..name_start + name_length], entries, names, count, used);
                             transition child {
-                                Prefix::More { count as rows, used as bytes_used } ->
+                                |rows|::Prefix::More { count as rows, used as bytes_used } ->
                                     collect::<File>(directory, buffer, entries, names, rows, bytes_used, next, remaining - 1),
-                                Prefix::Stop { result } -> Prefix::Stop { result: result }
+                                |rows|::Prefix::Stop { result } -> |rows|::Prefix::Stop { result: result }
                             }
                         },
-                        false -> Prefix::Stop { result: failure(0) }
+                        false -> |rows|::Prefix::Stop { result: failure(0) }
                     }
                 }
             }
         },
-        _ -> Prefix::Stop { result: failure(0) }
+        _ -> |rows|::Prefix::Stop { result: failure(0) }
     }
 }
 
@@ -169,30 +165,21 @@ machine inspect<const File: ProcIo>(
     names: @mutable [u8],
     count: u64,
     used: u64
-) -> Prefix
+) -> |rows|::Prefix
     reaches |listing|::ProcessListHost {
     mutable path: [u8; 16];
     let id: u32 = process_id(child, @mutable path, 0, 0);
     transition {
-        id == 0 -> Prefix::More { count: count, used: used },
-        count >= entries.length -> full(count, used),
+        id == 0 -> |rows|::Prefix::More { count: count, used: used },
+        count >= entries.length -> |rows|::full(count, used),
         _ -> {
             let descriptor: i32 = File::open(directory, @path);
             transition {
-                descriptor == -2 || descriptor == -3 -> Prefix::More { count: count, used: used },
-                descriptor < 0 -> Prefix::Stop { result: failure(descriptor as i64) },
+                descriptor == -2 || descriptor == -3 -> |rows|::Prefix::More { count: count, used: used },
+                descriptor < 0 -> |rows|::Prefix::Stop { result: failure(descriptor as i64) },
                 _ -> read_name::<File>(descriptor, id, entries, names, count, used)
             }
         }
-    }
-}
-
-machine full(
-    count: u64,
-    used: u64
-) -> Prefix {
-    Prefix::Stop {
-        result: |listing|::ProcessListResult::InsufficientStorage { count: count, bytes: used }
     }
 }
 
@@ -203,69 +190,24 @@ machine read_name<const File: ProcIo>(
     names: @mutable [u8],
     count: u64,
     used: u64
-) -> Prefix
+) -> |rows|::Prefix
     reaches |listing|::ProcessListHost {
     mutable raw: [u8; 256];
     let received: i64 = File::read(descriptor, @mutable raw[..]);
     let closed: i32 = File::close(descriptor);
     transition {
-        closed < 0 -> Prefix::Stop { result: failure(closed as i64) },
-        received == -2 || received == -3 -> Prefix::More { count: count, used: used },
+        closed < 0 -> |rows|::Prefix::Stop { result: failure(closed as i64) },
+        received == -2 || received == -3 -> |rows|::Prefix::More { count: count, used: used },
         received > 0 && received < 256 -> {
             let size: u64 = received as u64;
             transition size > 0 && size < raw.length && raw[size - 1] == 10 {
                 true -> {
                     let length: u64 = size - 1;
-                    // comm is a byte string and can end mid-codepoint.
-                    // Keep the ID but label an invalid name with U+FFFD.
-                    transition |bytes|::valid_utf8(@raw[..length]) {
-                        true -> append(id, @raw[..length], entries, names, count, used),
-                        false -> append(id, "�", entries, names, count, used)
-                    }
+                    |rows|::publish(id, @raw[..length], entries, names, count, used)
                 },
-                false -> Prefix::Stop { result: failure(0) }
+                false -> |rows|::Prefix::Stop { result: failure(0) }
             }
         },
-        _ -> Prefix::Stop { result: failure(received) }
-    }
-}
-
-machine append(
-    id: u32,
-    name: @[u8],
-    entries: @mutable [|listing|::ProcessEntry],
-    names: @mutable [u8],
-    count: u64,
-    used: u64
-) -> Prefix {
-    transition count < entries.length && used <= names.length && name.length <= names.length - used {
-        true -> {
-            let end: u64 = used + name.length;
-            copy_name(name, @mutable names[used..end], 0);
-            entries[count] = |listing|::ProcessEntry {
-                process_id: id,
-                name_start: used,
-                name_end: end,
-                has_visible_window: false
-            };
-            Prefix::More { count: count + 1, used: end }
-        },
-        false -> full(count, used)
-    }
-}
-
-machine copy_name(
-    name: @[u8],
-    output: @mutable [u8],
-    index: u64
-)
-    requires index <= name.length
-    terminates by name.length - index {
-    transition index < name.length && index < output.length {
-        true -> {
-            output[index] = name[index];
-            copy_name(name, output, index + 1)
-        },
-        false -> {}
+        _ -> |rows|::Prefix::Stop { result: failure(received) }
     }
 }

@@ -1,0 +1,69 @@
+use process_list/process_list.omg as listing;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+data Prefix [copy] {
+    case More(count: u64, used: u64);
+    case Stop(result: |listing|::ProcessListResult);
+}
+
+machine full(
+    count: u64,
+    used: u64
+) -> Prefix {
+    Prefix::Stop {
+        result: |listing|::ProcessListResult::InsufficientStorage { count: count, bytes: used }
+    }
+}
+
+machine publish(
+    id: u32,
+    name: @[u8],
+    entries: @mutable [|listing|::ProcessEntry],
+    names: @mutable [u8],
+    count: u64,
+    used: u64
+) -> Prefix {
+    transition |bytes|::valid_utf8(name) {
+        true -> append(id, name, entries, names, count, used),
+        false -> append(id, "�", entries, names, count, used)
+    }
+}
+
+machine append(
+    id: u32,
+    name: @[u8],
+    entries: @mutable [|listing|::ProcessEntry],
+    names: @mutable [u8],
+    count: u64,
+    used: u64
+) -> Prefix {
+    transition count < entries.length && used <= names.length && name.length <= names.length - used {
+        true -> {
+            let end: u64 = used + name.length;
+            copy_name(name, @mutable names[used..end], 0);
+            entries[count] = |listing|::ProcessEntry {
+                process_id: id,
+                name_start: used,
+                name_end: end,
+                has_visible_window: false
+            };
+            Prefix::More { count: count + 1, used: end }
+        },
+        false -> full(count, used)
+    }
+}
+
+machine copy_name(
+    name: @[u8],
+    output: @mutable [u8],
+    index: u64
+)
+    requires index <= name.length
+    terminates by name.length - index {
+    transition index < name.length && index < output.length {
+        true -> {
+            output[index] = name[index];
+            copy_name(name, output, index + 1)
+        },
+        false -> {}
+    }
+}
