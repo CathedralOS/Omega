@@ -857,7 +857,10 @@ mod side_table_commitment_tests {
         let errors =
             collect_native_bindings_from_side_tables(&mut services, None, &[pool, duplicate])
                 .unwrap_err();
-        assert!(errors[0].message.contains("selected more than once"));
+        assert_eq!(
+            errors[0].refusal_kind,
+            Some(DriverRefusalKind::NativeBindingConflict.into())
+        );
     }
 
     #[test]

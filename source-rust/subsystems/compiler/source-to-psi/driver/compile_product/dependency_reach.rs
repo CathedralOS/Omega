@@ -1,0 +1,244 @@
+use super::{
+    Arc, Diagnostic, DriverRefusalKind, LoweredExport, LoweredRequirement,
+    SideTableProviderSelection,
+};
+
+// Published service parents already contain the transitive closure. Require
+// an unambiguous application for every member of the deferred ceiling.
+pub(super) fn ceiling_applications(
+    module: &terminal_psi::TerminalModule,
+    declaration: &terminal_psi::ServiceDeclaration,
+) -> Result<Vec<String>, Vec<Diagnostic>> {
+    std::iter::once(declaration.id)
+        .chain(declaration.parents.iter().copied())
+        .map(|id| {
+            let row = module
+                .service(id)
+                .ok_or_else(|| vec![Diagnostic::error("missing boundary service")])?;
+            let name = module.identities.text(row.identity).ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "service declaration lost its application",
+                )]
+            })?;
+            if module
+                .interfaces
+                .services
+                .iter()
+                .any(|other| other.id != id && other.identity == row.identity)
+            {
+                return Err(vec![Diagnostic::error(
+                    "ambiguous dependency service application",
+                )]);
+            }
+            Ok(name.to_owned())
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn close_and_check_target_dependency_reach(
+    module: &terminal_psi::TerminalModule,
+    identity: terminal_psi::TerminalPsiIdentity,
+    target: &str,
+    exports: &[LoweredExport],
+    side_table_explicit_providers: &[SideTableProviderSelection],
+    lowered_requirements: &[LoweredRequirement],
+    numeric_supports: &[language_core::float_operations::NumericTargetCapabilities],
+    reach_policy: &semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
+    unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
+    summary: Option<&checked_program_to_psi::AcceptedTerminalSummary>,
+    audit: bool,
+) -> Result<
+    (
+        psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
+        Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let provider_reach =
+        psi_provider_selections::logical_reach::ProviderReach::with_identity(module, identity);
+    let entry = if !module.interfaces.program_entry_contracts.is_empty() {
+        let contract = module.program_entry_contract(target).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+            ]
+        })?;
+        module.machine(contract.entry).ok_or_else(|| {
+            vec![
+                Diagnostic::error("selected target entry has no exact executable machine")
+                    .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+            ]
+        })?;
+        Some(contract.entry)
+    } else if !exports.is_empty() {
+        // A declaration product has no program entry. Its incidental first
+        // machine may even be exported only on a different target.
+        None
+    } else {
+        match module.entry {
+            Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
+            _ => None,
+        }
+    };
+    let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
+    for export in exports {
+        if export.target.canonical_name() == target && !demand_roots.contains(&export.machine) {
+            demand_roots.push(export.machine);
+        }
+    }
+    let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
+    for selection in side_table_explicit_providers.iter().filter(|choice| {
+        choice
+            .target
+            .is_none_or(|choice_target| choice_target.canonical_name() == target)
+    }) {
+        let is_applied = selection.subject.application.is_some();
+        selected.extend(
+            lowered_requirements
+                .iter()
+                .filter(|row| {
+                    row.requirement.owner == selection.subject.symbol
+                        && (!is_applied
+                            || module
+                                .interfaces
+                                .provider_candidates
+                                .iter()
+                                .any(|candidate| {
+                                    candidate.boundary == row.boundary
+                                        && module.interfaces.provider_selections.iter().any(
+                                            |choice| {
+                                                choice.target == target
+                                                    && (choice.schema_application
+                                                        == candidate.receiving_application
+                                                        || choice.schema_application
+                                                            == candidate.declaration_application)
+                                            },
+                                        )
+                                }))
+                })
+                .map(|row| row.boundary),
+        );
+    }
+    selected.sort_unstable();
+    selected.dedup();
+
+    let numeric_support = numeric_supports
+        .iter()
+        .find(|support| support.target == target);
+    let closed = provider_reach.close_roots_with_numeric_support(
+        target,
+        &demand_roots,
+        &selected,
+        numeric_support,
+    )?;
+    let mut roots = demand_roots;
+    if !selected.is_empty() {
+        roots.extend(
+            closed
+                .bindings()
+                .iter()
+                .filter(|row| selected.binary_search(&row.boundary).is_ok())
+                .map(|row| row.machine),
+        );
+    }
+    if roots.len() > 1 {
+        if !roots.is_sorted() {
+            roots.sort_unstable();
+        }
+        roots.dedup();
+    }
+    let imported_calls = if reach_policy.edges.is_empty() {
+        Default::default()
+    } else {
+        summary
+            .map(|summary| summary.dependency_calls())
+            .unwrap_or_default()
+    };
+    let source_reach = psi_provider_selections::dependency_reach::SourceReach {
+        policy: reach_policy,
+        unsafe_services,
+        imported_calls: &imported_calls,
+    };
+    let mut admitted_paths = Vec::new();
+    for root in roots {
+        admitted_paths.extend(
+            psi_provider_selections::dependency_reach::check_provider_reach(
+                &provider_reach,
+                semantic_vocabulary::TargetMachineCallable::Machine(root),
+                closed.bindings(),
+                Some(target),
+                source_reach,
+                if audit {
+                    psi_provider_selections::dependency_reach::Findings::PackageAudit
+                } else {
+                    psi_provider_selections::dependency_reach::Findings::Admission
+                },
+            )?,
+        );
+    }
+    Ok((closed, admitted_paths))
+}
+
+/// Resolve each ceiling against the declarations made by that edge's requester.
+pub(super) fn resolve_deferred_services(
+    mut policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
+    resolved: &[(String, Vec<String>)],
+    applications: &[([u8; 32], Vec<String>)],
+) -> Result<Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>, Vec<Diagnostic>> {
+    let Some(first_edge) = policy
+        .edges
+        .iter()
+        .position(|edge| edge.max_reach.deferred_service_paths().next().is_some())
+    else {
+        return Ok(policy);
+    };
+
+    // Keep an owned policy in its original allocation and leave a shared
+    // policy untouched when no edge needs a replacement.
+    let root = policy.root;
+    let policy_data = Arc::make_mut(&mut policy);
+    for edge in &mut policy_data.edges[first_edge..] {
+        if edge.max_reach.deferred_service_paths().next().is_none() {
+            continue;
+        }
+        let unresolved = |path: &str| {
+            format!(
+                "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                edge.alias
+            )
+        };
+        edge.max_reach =
+            edge.max_reach
+                .resolve_deferred(|path| {
+                    if edge.requester == root {
+                        return resolved
+                            .iter()
+                            .find(|(authored, _)| authored == path)
+                            .map(|(_, identities)| identities.clone())
+                            .ok_or_else(|| unresolved(path));
+                    }
+                    let mut selections = policy_data.service_descriptions.iter().filter(|entry| {
+                        Some(entry.requester) == edge.requester && entry.path == path
+                    });
+                    let selected = selections.next().ok_or_else(|| unresolved(path))?;
+                    if selections.any(|other| other.declaration != selected.declaration) {
+                        return Err(unresolved(path));
+                    }
+                    // A retained boundary can be unused. Only emitted applications
+                    // of that exact declaration contribute authority in this Product.
+                    Ok(applications
+                        .iter()
+                        .filter(|(declaration, _)| declaration == &selected.declaration)
+                        .flat_map(|(_, identities)| identities.iter().cloned())
+                        .collect())
+                })
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                    ]
+                })?;
+    }
+    Ok(policy)
+}
