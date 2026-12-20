@@ -1162,7 +1162,7 @@ struct SpillCandidateRank {
     zero_relief: bool, // True for single-step def->use temps whose spill cannot reduce register pressure.
     has_outside_views: bool, // True when the candidate has legal physical units outside `failed_unit_mask` (e.g. caller-saved temps vs a call-crossing callee-saved shortage).
     next_use: Option<(u32, u64)>,
-    loop_uses: u64,
+    weighted_uses: u64,
     live_points: u64,
     not_member: bool,
     direct_relief: usize,
@@ -1173,7 +1173,7 @@ impl Ord for SpillCandidateRank {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         // Capping the span denominator at one local pressure window (`64` live
         // points) protects short intra-block temporaries via high use density
-        // (`loop_uses / live_points`) without letting function-wide hot values
+        // (`weighted_uses / live_points`) without letting function-wide hot values
         // (`tbl`, `out`) look artificially cheap just because their total span
         // spans hundreds of blocks.
         const MAX_RELIEF_SPAN: u64 = 64;
@@ -1181,9 +1181,8 @@ impl Ord for SpillCandidateRank {
         // 2. Multi-step live ranges precede zero-relief single-step temps
         //    (adjacent def -> use whose spill cannot break interference and
         //    adds an immediate store-to-load-forwarding stall).
-        // 3. Lower capped loop-use density (`loop_uses / min(live_points, 64)`,
-        //    exact u128 cross-multiplication) spills 0-loop-use cold values or
-        //    low-use long-lived values before hot loop values or short temps.
+        // 3. After any local next-use preference, compare weighted access
+        //    costs per live point using exact u128 cross-multiplication.
         // 4. Tie-break: unplaced domain members, higher direct relief, longer
         //    live range, deterministic VirtualRegisterId.
         let self_span = self.live_points.clamp(1, MAX_RELIEF_SPAN);
@@ -1198,8 +1197,8 @@ impl Ord for SpillCandidateRank {
         relief
             .then_with(|| other.next_use.cmp(&self.next_use))
             .then_with(|| {
-                let lhs = u128::from(self.loop_uses) * u128::from(other_span);
-                let rhs = u128::from(other.loop_uses) * u128::from(self_span);
+                let lhs = u128::from(self.weighted_uses) * u128::from(other_span);
+                let rhs = u128::from(other.weighted_uses) * u128::from(self_span);
                 lhs.cmp(&rhs)
             })
             // Outside loops all use densities can be zero. Repeated
@@ -1222,7 +1221,7 @@ fn retention_preserves_direct_pressure_and_positive_relief_priority() {
         zero_relief: false,
         has_outside_views: false,
         next_use: None,
-        loop_uses: 0,
+        weighted_uses: 0,
         live_points: 16,
         not_member: false,
         direct_relief: 1,
@@ -1297,6 +1296,7 @@ pub(super) fn select_roster_candidate(
     if domain.function() != roster.function {
         return None;
     }
+    let rank_by_density = roster.architecture == target::Architecture::X86_64;
     let site = domain.index.and_then(|index| {
         let topology = &index.topology;
         if topology.depths.is_empty() {
@@ -1327,21 +1327,37 @@ pub(super) fn select_roster_candidate(
         if roster.active_position(reg).is_some() {
             let is_member = domain.members.binary_search(&reg).is_ok();
             let live_points = domain.live_points_of(reg);
+            let occurrences = domain.occurrence_count_of(reg);
+            let loop_uses = domain.loop_uses_of(reg);
+            let weighted_uses = if rank_by_density {
+                // Charge at least one store and reload even outside loops.
+                // Use the same eightfold step as the loop nesting weights.
+                loop_uses
+                    .saturating_mul(8)
+                    .saturating_add(u64::from(occurrences.max(2)))
+            } else {
+                loop_uses
+            };
             let key = SpillCandidateRank {
                 #[cfg(feature = "allocation-research")]
                 retain: roster.retention.protects(reg, live_points),
                 extra_occurrences: if price_reloads {
-                    domain.occurrence_count_of(reg).saturating_sub(2)
+                    occurrences.saturating_sub(2)
                 } else {
                     0
                 },
                 indirect: direct_relief == 0,
                 zero_relief: domain.is_zero_relief(reg),
                 has_outside_views: domain.has_outside_views(reg),
-                next_use: site
-                    .as_ref()
-                    .and_then(|s| s.distance(super::next_use::range_for(domain.ranges, reg)?)),
-                loop_uses: domain.loop_uses_of(reg),
+                // Prefer values only needed after loop exits. Within the
+                // same loop, the x86-64 spill rewrites the entire range:
+                // a distant next use can still mean many reloads per trip.
+                next_use: site.as_ref().and_then(|site| {
+                    let range = super::next_use::range_for(domain.ranges, reg)?;
+                    let (exits, steps) = site.distance(range)?;
+                    Some((exits, if rank_by_density { 0 } else { steps }))
+                }),
+                weighted_uses,
                 live_points,
                 not_member: !is_member,
                 direct_relief,

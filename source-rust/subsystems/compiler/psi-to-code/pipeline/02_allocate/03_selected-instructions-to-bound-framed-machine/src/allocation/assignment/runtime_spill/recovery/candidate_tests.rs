@@ -387,6 +387,145 @@ fn a_repeated_input_survives_an_equally_cold_single_use_peer() {
 }
 
 #[test]
+fn x86_spill_ranking_counts_pressure_relief_between_uses() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{LiveRangeFragment, VirtualLiveRange, VirtualOccurrence};
+
+    let mut ranges = split_ranges(&[], &[], &[(1, 2)]);
+    let temporary = VirtualRegisterId(1);
+    let input = VirtualRegisterId(2);
+    for (register, start, uses) in [(temporary, 12, &[16][..]), (input, 1, &[10, 40][..])] {
+        let occurrence = |point, access| VirtualOccurrence {
+            position: LivenessPosition(point),
+            point: LiveRangePoint(point),
+            instruction: SelectedInstructionId(point),
+            operand: 0,
+            access,
+        };
+        let mut occurrences = vec![occurrence(start, RegisterOperandAccess::Def)];
+        occurrences.extend(
+            uses.iter()
+                .map(|&point| occurrence(point, RegisterOperandAccess::Use)),
+        );
+        ranges.virtual_registers.push(VirtualLiveRange {
+            virtual_register: register,
+            class: RegisterClassId(0),
+            occurrences,
+            fixed_constraints: Vec::new(),
+            fragments: vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(start),
+                end: LiveRangePoint(uses.last().unwrap() + 1),
+            }],
+            edge_connectors: Vec::new(),
+        });
+    }
+    let index = BatchFunctionIndex::new(&ranges);
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, temporary);
+    let roster = FunctionRoster::new(0, vec![(0, temporary), (0, input)])
+        .for_target(target::Architecture::X86_64);
+    assert_eq!(
+        select_roster_candidate(&pressure(0, temporary.0), &roster, Some(&domain)),
+        Some((0, input))
+    );
+}
+
+fn loop_victim(architecture: target::Architecture, pointer_uses: &[u32]) -> VirtualRegisterId {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
+        VirtualOccurrence,
+    };
+    use semantic_vocabulary::BlockId;
+
+    // The temporary is defined inside the loop and read before the pointer.
+    // The incoming pointer survives the back edge, so each use may reload it.
+    let mut ranges = split_ranges(&[], &[], &[(1, 2)]);
+    let header = SelectedBlockId(0);
+    ranges.block_domains.push(BlockPointDomain {
+        block: header,
+        source_block: BlockId::new(1).unwrap(),
+        start: LiveRangePoint(0),
+        end: LiveRangePoint(64),
+    });
+    let occurrence = |point, access| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access,
+    };
+    let temporary = VirtualRegisterId(1);
+    let pointer = VirtualRegisterId(2);
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: temporary,
+        class: RegisterClassId(0),
+        occurrences: vec![
+            occurrence(3, RegisterOperandAccess::Def),
+            occurrence(44, RegisterOperandAccess::Use),
+        ],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: header,
+            start: LiveRangePoint(3),
+            end: LiveRangePoint(45),
+        }],
+        edge_connectors: Vec::new(),
+    });
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: pointer,
+        class: RegisterClassId(0),
+        occurrences: pointer_uses
+            .iter()
+            .map(|&point| occurrence(point, RegisterOperandAccess::Use))
+            .collect(),
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: header,
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(64),
+        }],
+        edge_connectors: vec![LiveRangeEdgeConnector {
+            source: header,
+            terminator: SelectedInstructionId(63),
+            polarity_ordinal: 0,
+            psi_edge: None,
+            target: header,
+        }],
+    });
+    let index = BatchFunctionIndex::new(&ranges);
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, temporary);
+    let roster =
+        FunctionRoster::new(0, vec![(0, temporary), (0, pointer)]).for_target(architecture);
+    select_roster_candidate(&pressure(0, temporary.0), &roster, Some(&domain))
+        .unwrap()
+        .1
+}
+
+#[test]
+fn x86_keeps_a_repeated_loop_input_despite_its_later_next_use() {
+    let uses = &[48, 52, 56, 60];
+    assert_eq!(
+        loop_victim(target::Architecture::X86_64, uses),
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        loop_victim(target::Architecture::Aarch64, uses),
+        VirtualRegisterId(2)
+    );
+}
+
+#[test]
+fn x86_still_spills_a_sparse_loop_input() {
+    assert_eq!(
+        loop_victim(target::Architecture::X86_64, &[48]),
+        VirtualRegisterId(2)
+    );
+}
+
+#[test]
 fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
