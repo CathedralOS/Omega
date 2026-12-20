@@ -2161,8 +2161,8 @@ impl<'input> SideTableTyper<'input> {
                     {
                         let _ = self.apply_at_destination(
                             value,
-                            pattern_ty,
                             expected_subj,
+                            pattern_ty,
                             Destination::Pattern,
                         );
                     }
@@ -2207,8 +2207,8 @@ impl<'input> SideTableTyper<'input> {
                 if peeled_subject != lowered && destructure.head.is_valid() {
                     let _ = self.apply_at_destination(
                         destructure.head,
-                        lowered,
                         peeled_subject,
+                        lowered,
                         Destination::Pattern,
                     );
                 }

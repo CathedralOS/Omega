@@ -1213,6 +1213,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source: SourceOrigin::of(dispatch.source_span),
                         };
                     }
+                    subject_expr = self.project_sum_subject(
+                        subject_expr,
+                        dispatch
+                            .arms
+                            .iter()
+                            .filter_map(|arm| arm.patterns.first().map(|slot| slot.pattern)),
+                    );
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
                         if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
                             let subject_type = subject_expr.result.expect("record result type");
@@ -1715,8 +1722,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // Multi-subject dispatch: evaluate all subjects once, then lower each arm's
                 // per-subject patterns into a conjoined guard + payload bindings.
                 let mut lowered_subjects = Vec::with_capacity(subjects.len());
-                for subject_handle in subjects {
+                for (position, subject_handle) in subjects.into_iter().enumerate() {
                     let mut subject_expr = self.lower_suspension_root(subject_handle)?;
+                    subject_expr = self.project_sum_subject(
+                        subject_expr,
+                        dispatch
+                            .arms
+                            .iter()
+                            .filter_map(|arm| arm.patterns.get(position).map(|slot| slot.pattern)),
+                    );
                     if !matches!(subject_expr.kind, ExpressionKind::Slot(_))
                         && let Some(subject_type) = subject_expr.result
                     {
