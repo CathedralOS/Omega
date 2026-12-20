@@ -40,34 +40,124 @@ fn blocking_io_requires_restoring_the_mask_first() {
         "blocks? Device::write(7u64);",
         &format!("blocks? Device::write(7u64);\n    {restore}"),
     );
-    inspect(&masked, Some("block"));
+    inspect(&masked, Some("blocking or suspension is forbidden"));
 }
 
 #[test]
 fn interrupt_preemption_cannot_reenter_the_interrupted_lock() {
-    use semantic_vocabulary::{MachineId, OperationId};
-    use terminal_semantics::synchronization::{
-        LockOrderSummary, LockSubject, ProgressFailure, check_interrupt_preemption,
+    use terminal_psi::{
+        TargetMachineCallable, TerminalCallbackApplication, TerminalInstalledInterruptRegistration,
     };
-    let shared = LockSubject {
-        parameter: 0,
-        path: vec![],
-    };
-    let mut interrupted = LockOrderSummary::default();
-    interrupted.acquires.push(shared.clone());
-    let mut handler = LockOrderSummary::default();
-    handler.acquires.push(shared.clone());
-    assert_eq!(check_interrupt_preemption(&interrupted, &[&handler]), None);
-    interrupted.held_while_unmasked.push((
-        shared,
-        MachineId::new(1).unwrap(),
-        OperationId::new(1).unwrap(),
+    use terminal_semantics::synchronization::{ProgressFailure, ProgressScope, token_wait_failure};
+
+    let source = r#"use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+
+public boundary trait Registrar {
+    machine install() reaches none;
+}
+public machine work<'storage>(
+    lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+)
+    reaches |wait_wake|::WaitWake + Registrar blocks? terminates? crashes? Trap crashes? Abort {
+    Registrar::install();
+    blocks? enter(lock);
+}
+machine enter<'storage>(
+    lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+)
+    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
+    |synchronization|::release::<u64>(move guard);
+}
+machine main() {}"#;
+    let scratch = program::project::stage("irq-token-wait", &[("main.omg", source)]);
+    let (ok, report) = program::project::status(&program::project::omega(
+        scratch.path(),
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "work",
+            "--output",
+            "work.psi",
+            "main.omg",
+        ],
     ));
-    let failure =
-        check_interrupt_preemption(&interrupted, &[&handler]).expect("unmasked IRQ self-loop");
-    assert_eq!(failure.cause, ProgressFailure::Deadlock);
-    handler.acquires[0].parameter = 1;
-    assert_eq!(check_interrupt_preemption(&interrupted, &[&handler]), None);
+    assert!(ok, "{report}");
+    let bytes = std::fs::read(scratch.path().join("work.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let mut module = artifact.semantic_module().clone();
+    let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
+        panic!("expected work entry")
+    };
+    let outcome = |program: &terminal_psi::TerminalModule| {
+        token_wait_failure(
+            program,
+            Some(entry.into()),
+            ProgressScope::Executable,
+            |_| None,
+        )
+        .map(|failure| failure.cause)
+    };
+    assert_eq!(outcome(&module), None);
+
+    // Model the installation on the inspected module, without needing a
+    // hardware IRQ controller. The callback re-enters the same lock-taking
+    // body. Its context argument may alias the interrupted activation's lock.
+    let work = module.machine(entry).unwrap();
+    let (operation, installer) = work
+        .operations()
+        .find_map(|operation| match operation.declared_invocation()?.callee {
+            TargetMachineCallable::Boundary(boundary) => Some((operation.id, boundary)),
+            TargetMachineCallable::Machine(_) => None,
+        })
+        .expect("registration call");
+    let callback = work
+        .operations()
+        .find_map(|operation| match operation.declared_invocation()?.callee {
+            TargetMachineCallable::Machine(target) => module.machine(target)?.declaration.clone(),
+            TargetMachineCallable::Boundary(_) => None,
+        })
+        .expect("lock-taking body");
+    let boundary = module.boundary_machine(installer).unwrap();
+    let registration = TerminalInstalledInterruptRegistration {
+        machine: entry,
+        operation,
+        installer,
+        service: boundary.owning_service.unwrap(),
+        registrar_boundary: installer,
+        registrar: boundary.owner.clone(),
+        registrar_owner: boundary.owner.clone(),
+        registrar_application: "Registrar".into(),
+        registrar_declaring_application: "Registrar".into(),
+        registrar_arguments: vec![],
+        registrar_lifetimes: vec![],
+        registrar_requirement: "Registrar::install".into(),
+        slot_declaration: callback.machine.clone(),
+        slot_commitment: callback.contract,
+        slot_encoding: vec![],
+        callbacks: vec![TerminalCallbackApplication {
+            application_index: 0,
+            registrar_machine: entry,
+            registrar: operation,
+            static_machine_ordinal: 0,
+            requirement: "enter".into(),
+            calling_owner_application: "Registrar".into(),
+            boundary: Some(installer),
+            published_contract: callback.contract,
+            entry_admitted: true,
+            body: callback,
+        }],
+    };
+    module
+        .interfaces
+        .installed_interrupt_registrations
+        .push(registration);
+    assert!(matches!(
+        outcome(&module),
+        Some(ProgressFailure::TokenAlias | ProgressFailure::LockOrderCycle)
+    ));
 }
 
 const GUARD: &str = r#"
@@ -107,18 +197,22 @@ fn an_unranked_back_edge_cannot_carry_a_guard() {
     inspect(&bounded, None);
     inspect(
         &bounded.replace("terminates by remaining", "terminates?"),
-        Some("terminat"),
+        Some("unranked terminates? back-edge"),
     );
 }
 
 #[test]
 fn a_recoverable_trap_requires_releasing_the_guard_first() {
     let release = "|synchronization|::release::<u64>(move guard);";
-    let risky = "transition remaining == 0u64 { true -> { crash Trap; }, false -> {} }";
-    let after = GUARD.replace(release, &format!("{release}\n    {risky}"));
+    let risky = "Device::maybe_fail(remaining);";
+    let source = GUARD.replace(
+        "machine write(value: u64)",
+        "machine maybe_fail(value: u64) reaches none crashes? Trap;\n    machine write(value: u64)",
+    );
+    let after = source.replace(release, &format!("{release}\n    {risky}"));
     inspect(&after, None);
-    let before = GUARD.replace(release, &format!("{risky}\n    {release}"));
-    inspect(&before, Some("crash"));
+    let before = source.replace(release, &format!("{risky}\n    {release}"));
+    inspect(&before, Some("recoverable crash"));
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -163,10 +257,7 @@ machine exercise"#,
         );
         assert_eq!(ok, allowed, "{report}");
         if !allowed {
-            assert!(
-                report.contains("escape") || report.contains("foreign boundary"),
-                "{report}"
-            );
+            assert!(report.contains("synchronization token escapes"), "{report}");
         }
     }
 }

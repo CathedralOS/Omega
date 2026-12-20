@@ -33,19 +33,24 @@ const CALLER: &str = r#"
 
 #[test]
 fn fused_request_reply_returns_on_both_engines() {
-    super::linear_component::verify_fused("Respond", "Answer", PROVIDER, CALLER);
+    check_protocol("Fused");
 }
 
 #[test]
 fn request_and_reply_require_the_request_before_the_blocking_handoff() {
+    check_protocol("Independent");
+}
+
+fn check_protocol(mode: &str) {
     let caller = CALLER;
-    verify("Respond", "Answer", PROVIDER, caller, None);
+    verify(mode, "Respond", "Answer", PROVIDER, caller, None);
     let publish = "|synchronization|::fulfill::<u64>(move request.obligation, 41u64);";
     let late = caller
         .replace(publish, "")
         .replace("let result:", &format!("{publish}\n    let result:"));
-    verify("Respond", "Answer", PROVIDER, &late, Some("deadlock"));
+    verify(mode, "Respond", "Answer", PROVIDER, &late, Some("deadlock"));
     verify(
+        mode,
         "Respond",
         "Answer",
         PROVIDER,

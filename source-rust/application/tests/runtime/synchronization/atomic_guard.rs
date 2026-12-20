@@ -58,8 +58,13 @@ pub(super) fn check(source: &str, refusal: Option<&str>) {
 
 #[test]
 fn returning_after_release_allows_reacquisition() {
+    let acquire = SOURCE
+        .lines()
+        .find(|line| line.contains("let outer:"))
+        .unwrap();
+    let first_only = exercise(&format!("{acquire}\n    {RELEASE}"));
     check(
-        &SOURCE.replace(ENTER, &format!("{ENTER}\n    {ENTER}")),
+        &first_only.replace(ENTER, &format!("{ENTER}\n    {ENTER}")),
         None,
     );
 }
@@ -167,9 +172,9 @@ fn exercise(body: &str) -> String {
 
 #[test]
 fn receiving_from_an_empty_channel_requires_the_sender_to_close_first() {
-    let open = "mutable stream: |synchronization|::Channel<'storage, u64> = |synchronization|::channel::<u64>(slot);";
+    let open = "mutable stream: |synchronization|::Channel<'storage, u64> = |synchronization|::channel::<u64>(slot);\n    mutable receiver: |synchronization|::ChannelReceiver<'storage, u64> in |synchronization|::ChannelReceiver::Listening<u64> = move stream.receiver;";
     let close = "|synchronization|::close::<u64>(move stream.sender);";
-    let receive = "let last: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);";
+    let receive = "let last: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable receiver);";
     check(&exercise(&format!("{open}\n{close}\n{receive}")), None);
     check(
         &exercise(&format!("{open}\n{receive}\n{close}")),

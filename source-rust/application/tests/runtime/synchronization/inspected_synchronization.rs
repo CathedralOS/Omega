@@ -1,5 +1,5 @@
 // Synchronization admission tests covering `psi inspect` external-wait
-// deferral, raw-entry progress checks, publication refusal on unsupported ops,
+// deferral, raw-entry progress checks, publication refusal on unranked retries,
 // adapter review gates, and checked-assembly target boundaries.
 
 use super::{assert_unranked_retry, program};
@@ -119,10 +119,10 @@ fn inspecting_a_compound_wait_defers_only_the_supplied_part() {
 }
 
 #[test]
-fn authorizing_an_inspected_artifact_still_checks_its_raw_execution_entry() {
+fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
     use std::sync::Arc;
     use terminal_interpreter::{
-        TerminalArtifactInterpretError, TerminalExecution, TerminalStructuralInputs,
+        TerminalExecution, TerminalExecutionStatus, TerminalStructuralInputs,
         TerminalStructuralValue,
     };
 
@@ -178,38 +178,41 @@ fn authorizing_an_inspected_artifact_still_checks_its_raw_execution_entry() {
             ..Default::default()
         })
         .unwrap();
-    match instance.invoke(&mut terminal_work::WorkMeter::with_budget(100)) {
-        Err(terminal_interpreter::TerminalInstanceError::Synchronization(failure)) => {
-            assert_eq!(
-                failure.cause,
-                terminal_semantics::synchronization::ProgressFailure::UnprovedExternal
-            );
+    let result = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(100))
+        .unwrap();
+    assert!(
+        matches!(result, TerminalExecutionStatus::Complete(_)),
+        "{result:?}"
+    );
+
+    struct NoEffects;
+    impl terminal_interpreter::TerminalEffectHandler for NoEffects {
+        fn handle_effect(
+            &mut self,
+            _: &terminal_interpreter::TerminalEffect,
+        ) -> Result<(), terminal_interpreter::TerminalEffectRejection> {
+            panic!("a private atomic load must not request a host effect")
         }
-        other => panic!(
-            "standalone supplied storage reached execution without a progress discharge: {other:?}"
-        ),
     }
-    match TerminalExecution::start_artifact(&authorized, &[], inputs) {
-        Err(TerminalArtifactInterpretError::Synchronization(failure)) => {
-            assert_eq!(
-                failure.cause,
-                terminal_semantics::synchronization::ProgressFailure::UnprovedExternal
-            );
-        }
-        Err(error) => panic!("raw entry lost its synchronization diagnosis: {error}"),
-        Ok(_) => panic!("borrowed wait reached raw execution without a discharge"),
-    }
+    let mut execution = TerminalExecution::start_artifact(&authorized, &[], inputs).unwrap();
+    let result = execution
+        .resume(
+            &mut terminal_work::WorkMeter::with_budget(100),
+            &mut NoEffects,
+        )
+        .unwrap();
+    assert!(
+        matches!(result, TerminalExecutionStatus::Complete(_)),
+        "{result:?}"
+    );
 }
 
 #[test]
-fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
-    let source = r#"
-        use {omega}/language/core/concurrency/atomic.omg;
-        use {omega}/language/core/concurrency/fence_ordering.omg;
-        public machine main() {
-            |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);
-        }
-    "#;
+fn unranked_poll_cannot_publish_or_replace_a_psi_image() {
+    let source = SOURCE
+        .replace(" terminates?", "")
+        .replace("machine main()", "public machine main()");
     let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
         "omega-publication-refusal",
         false,
@@ -222,14 +225,9 @@ fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
         &["psi", "inspect", "--machine", "main", "--output", path][..],
     ] {
         let before = std::fs::read(&output).ok();
-        let (result, report) = program::invoke(source, arguments);
+        let (result, report) = program::invoke(&source, arguments);
         assert!(!result.status.success(), "{report}");
-        // @Volatile: wire tag 76 is the Psi fence opcode; update if `encoding.md` renumbers it.
-        assert!(
-            report.contains("Psi synchronization admission refused machine")
-                && report.contains("tag 76"),
-            "{report}"
-        );
+        assert!(report.contains("termination proof"), "{report}");
         assert_eq!(std::fs::read(&output).ok(), before);
         if before.is_none() {
             let (result, report) = program::invoke("public machine main() {}", arguments);

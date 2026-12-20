@@ -8,33 +8,12 @@ const PACKAGE: &str = include_str!(
 );
 
 pub(super) fn verify(
-    requirement: &str,
-    provider: &str,
-    implementation: &str,
-    body: &str,
-    refusal: Option<&str>,
-) {
-    verify_mode(
-        requirement,
-        provider,
-        implementation,
-        body,
-        refusal,
-        "Independent",
-    );
-}
-
-pub(super) fn verify_fused(requirement: &str, provider: &str, implementation: &str, body: &str) {
-    verify_mode(requirement, provider, implementation, body, None, "Fused");
-}
-
-fn verify_mode(
-    requirement: &str,
-    provider: &str,
-    implementation: &str,
-    body: &str,
-    refusal: Option<&str>,
     mode: &str,
+    requirement: &str,
+    provider: &str,
+    implementation: &str,
+    body: &str,
+    refusal: Option<&str>,
 ) {
     let build = format!("use {{omega}}/build/dependency.omg;\nuse {{omega}}/language/core/concurrency/wait_wake.omg;\nuse {{signals}}/main.omg as signals;\n{BUILD}").replace(
         "    Build::bind(",

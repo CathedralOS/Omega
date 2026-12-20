@@ -22,18 +22,29 @@ const CALLER: &str = "blocks? |signals|::Protect::pair(first, second);";
 
 #[test]
 fn fused_guard_order_returns_on_both_engines() {
-    super::linear_component::verify_fused("Protect", "GuardedPair", PROVIDER, CALLER);
+    check_protocol("Fused");
 }
 
 #[test]
 fn independent_guards_use_the_callers_resource_identity() {
+    check_protocol("Independent");
+}
+
+fn check_protocol(mode: &str) {
     let caller = CALLER;
-    verify("Protect", "GuardedPair", PROVIDER, caller, None);
+    verify(mode, "Protect", "GuardedPair", PROVIDER, caller, None);
     let alias = caller.replace("first, second", "first, first");
-    verify("Protect", "GuardedPair", PROVIDER, &alias, Some("deadlock"));
+    verify(
+        mode,
+        "Protect",
+        "GuardedPair",
+        PROVIDER,
+        &alias,
+        Some("deadlock"),
+    );
     let release = "|synchronization|::release::<u64>(move outer);";
     let early = PROVIDER
         .replace(release, "")
         .replace("let inner:", &format!("{release}\n        let inner:"));
-    verify("Protect", "GuardedPair", &early, &alias, None);
+    verify(mode, "Protect", "GuardedPair", &early, &alias, None);
 }

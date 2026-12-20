@@ -24,18 +24,29 @@ const CALLER: &str = r#"
 
 #[test]
 fn fused_guard_factory_returns_on_both_engines() {
-    super::linear_component::verify_fused("Protect", "Factory", PROVIDER, CALLER);
+    check_protocol("Fused");
 }
 
 #[test]
 fn a_returned_guard_keeps_its_lock_identity_until_release() {
+    check_protocol("Independent");
+}
+
+fn check_protocol(mode: &str) {
     let caller = CALLER;
-    verify("Protect", "Factory", PROVIDER, caller, None);
+    verify(mode, "Protect", "Factory", PROVIDER, caller, None);
     let same = caller.replace("hold(second)", "hold(first)");
-    verify("Protect", "Factory", PROVIDER, &same, Some("deadlock"));
+    verify(
+        mode,
+        "Protect",
+        "Factory",
+        PROVIDER,
+        &same,
+        Some("deadlock"),
+    );
     let release = "|synchronization|::release::<u64>(move kept);";
     let early = same
         .replace(release, "")
         .replace("let inner:", &format!("{release}\n    let inner:"));
-    verify("Protect", "Factory", PROVIDER, &early, None);
+    verify(mode, "Protect", "Factory", PROVIDER, &early, None);
 }

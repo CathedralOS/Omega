@@ -1,5 +1,5 @@
 // Entry point for the core synchronization integration test binary.
-// We wire the five synchronization submodules through `support/program.rs` so
+// We wire the synchronization submodules through `support/program.rs` so
 // every case stages single-file Omega programs and drives the real `omega` CLI
 // across both the Psi interpreter and native builds, checking positive
 // silent-return agreement alongside `--check` and `psi inspect` refusals.
