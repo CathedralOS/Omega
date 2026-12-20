@@ -13,6 +13,9 @@ use capabilities/capability_and_custody.omg as cap;
 use capabilities/windows_capability.omg as wcap;
 use capabilities/host_capability.omg as host_cap;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/filesystem/filesystem.omg as sys_fs;
+use {system}/filesystem/filesystem_host.omg as sys_paths;
 
 public trait FilesystemTests {
     machine run()
@@ -683,6 +686,109 @@ public machine test_host_capability_atomic_publication()
 
     let summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, ".");
     require_true(summary.status == |host_cap|::HOST_OK && summary.entry_count == 1u64 && summary.file_count == 1u64);
+}
+
+machine create_test_symlink(
+    target_path: @[u8],
+    link_path: @[u8]
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemNamespaceMutation
+{
+    match |byte_obs|::no_nul(target_path) && |byte_obs|::no_nul(link_path) {
+        false -> false,
+        true -> blocks? invoke_symlink(target_path, link_path)
+    }
+
+    machine invoke_symlink(
+        checked_target: @[u8],
+        checked_link: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(checked_target)
+        requires |byte_obs|::no_nul(checked_link)
+        blocks?
+        reaches |fsauth|::FilesystemNamespaceMutation
+    {
+        match blocks? |sys_fs|::Filesystem::symlink(checked_target as + |sys_paths|::Path, checked_link as + |sys_paths|::Path) {
+            |sys_fs|::UnitResult::Ok -> true,
+            |sys_fs|::UnitResult::Error { kind as _ } -> false
+        }
+    }
+}
+
+public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escapes()
+    satisfies FilesystemHostTests::run
+    blocks?
+    terminates?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    crashes? Trap
+{
+    let outside: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("outside_dir");
+    require_true(outside.valid);
+    let outside_payload: [u8; 7] = "secret\n";
+    let outside_written: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@outside, "secret.txt", 101u64, @outside_payload[..]);
+    require_true(outside_written.status == |host_cap|::HOST_OK);
+    let outside_sub: |host_cap|::HostUnitOutcome = blocks? |host_cap|::create_directory(@outside, "sub");
+    require_true(outside_sub.status == |host_cap|::HOST_OK);
+
+    let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("confined_root");
+    require_true(root.valid);
+    let inside_dir: |host_cap|::HostUnitOutcome = blocks? |host_cap|::create_directory(@root, "inside_dir");
+    require_true(inside_dir.status == |host_cap|::HOST_OK);
+    mutable create_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    create_opts.write = true;
+    create_opts.create_new = true;
+    create_opts.follow_symlinks = false;
+    let inside_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "inside_dir/ok.txt", @create_opts);
+    require_true(inside_open.status == |host_cap|::HOST_OK);
+    let inside_payload: [u8; 3] = "ok\n";
+    require_true((blocks? |host_cap|::write_all_to_file(inside_open.file, @inside_payload[..])).status == |host_cap|::HOST_OK);
+    require_true((blocks? |host_cap|::close_file(inside_open.file)).status == |host_cap|::HOST_OK);
+
+    // Plant symlinks inside `confined_root` pointing outside to `outside_dir`.
+    require_true(blocks? create_test_symlink("../outside_dir", "confined_root/escape_dir"));
+    require_true(blocks? create_test_symlink("../outside_dir/secret.txt", "confined_root/escape_file"));
+
+    // Negative: every confined host operation refuses intermediate symlink traversal.
+    mutable scratch: [u8; 32];
+    require_true((blocks? |host_cap|::read_regular_file_bytes(@root, "escape_dir/secret.txt", @mutable scratch[..])).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::read_regular_file_bytes(@root, "escape_file", @mutable scratch[..])).status == |host_cap|::HOST_ERR_SYMLINK);
+
+    mutable read_nofollow: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    read_nofollow.read = true;
+    read_nofollow.follow_symlinks = false;
+    require_true((blocks? |host_cap|::open_file_with(@root, "escape_dir/secret.txt", @read_nofollow)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::open_file_with(@root, "escape_file", @read_nofollow)).status == |host_cap|::HOST_ERR_SYMLINK);
+
+    mutable read_follow: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    read_follow.read = true;
+    read_follow.follow_symlinks = true;
+    require_true((blocks? |host_cap|::open_file_with(@root, "escape_dir/secret.txt", @read_follow)).status == |host_cap|::HOST_ERR_SYMLINK);
+
+    require_true((blocks? |host_cap|::stat_path(@root, "escape_dir/secret.txt", false)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::stat_path(@root, "escape_dir/", false)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::create_directory(@root, "escape_dir/pwned")).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::remove_file(@root, "escape_dir/secret.txt")).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::remove_directory(@root, "escape_dir/sub")).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::rename_entry(@root, "inside_dir/ok.txt", "escape_dir/stolen.txt")).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::rename_entry(@root, "escape_dir/secret.txt", "inside_dir/stolen.txt")).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::summarize_directory(@root, "escape_dir")).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::summarize_directory(@root, "escape_dir/sub")).status == |host_cap|::HOST_ERR_SYMLINK);
+
+    // Positive: `stat_path(..., false)` on a direct leaf symlink inspects the link itself.
+    let link_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_path(@root, "escape_dir", false);
+    require_true(link_stat.status == |host_cap|::HOST_OK && link_stat.file_type == |cap|::FILE_TYPE_SYMLINK);
+
+    // Positive: confined regular files still work and outside targets remain untouched.
+    let inside_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "inside_dir/ok.txt", @mutable scratch[..]);
+    require_true(inside_read.status == |host_cap|::HOST_OK && inside_read.byte_count == 3u64);
+    require_true(slices_match(@scratch[0u64..3u64], @inside_payload[..], 0u64));
+
+    // Unlinking the leaf symlink itself removes only the link entry inside `root`.
+    require_true((blocks? |host_cap|::remove_file(@root, "escape_file")).status == |host_cap|::HOST_OK);
+    let outside_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@outside, "secret.txt", @mutable scratch[..]);
+    require_true(outside_read.status == |host_cap|::HOST_OK && outside_read.byte_count == 7u64);
+    require_true(slices_match(@scratch[0u64..7u64], @outside_payload[..], 0u64));
 }
 
 public machine test_filesystem_entrypoints()

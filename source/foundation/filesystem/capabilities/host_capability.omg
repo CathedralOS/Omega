@@ -134,6 +134,134 @@ machine root_is_slash(
     root.valid && root.path_length == 1u64 && root.path_bytes[0u64] == 47u8
 }
 
+machine relative_start_offset(
+    root: @CapabilityRoot
+) -> u64 {
+    match !root.valid || root.path_length == 0u64 || root.path_length > HOST_CAP_MAX_PATH {
+        true -> 0u64,
+        false ->
+            match root_is_dot(root) {
+                true -> 0u64,
+                false ->
+                    match root_is_slash(root) {
+                        true -> 1u64,
+                        false -> root.path_length + 1u64
+                    }
+            }
+    }
+}
+
+// Walk every intermediate relative directory prefix below `root` (and any
+// component followed by a trailing `/`) using `symlink_metadata` so an
+// intermediate symlink cannot escape `root` when the host OS resolves
+// `resolved.bytes[0..resolved.length]`.
+machine verify_parent_components_not_symlinks(
+    root: @CapabilityRoot,
+    resolved: @ResolvedHostPath
+) -> HostUnitOutcome
+    blocks?
+    reaches |fsauth|::FilesystemMetadataQuery
+{
+    match resolved.status != HOST_OK {
+        true -> HostUnitOutcome {
+                status: resolved.status,
+                os_error: |sys_fs|::ErrorKind::InvalidInput
+            },
+        false ->
+            match resolved.is_dot {
+                true -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+                false ->
+                    match resolved.length > HOST_CAP_MAX_PATH {
+                        true -> HostUnitOutcome {
+                                status: HOST_ERR_CAPACITY,
+                                os_error: |sys_fs|::ErrorKind::InvalidInput
+                            },
+                        false -> {
+                            let relative_start: u64 = relative_start_offset(root);
+                            match relative_start > resolved.length {
+                                true -> HostUnitOutcome {
+                                        status: HOST_ERR_INVALID_ROOT,
+                                        os_error: |sys_fs|::ErrorKind::InvalidInput
+                                    },
+                                false -> blocks? scan_prefixes(@resolved.bytes[0u64..resolved.length], relative_start, relative_start)
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine check_prefix_not_symlink(
+        prefix: @[u8]
+    ) -> HostUnitOutcome
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+    {
+        match |byte_obs|::no_nul(prefix) {
+            false -> HostUnitOutcome {
+                    status: HOST_ERR_INVALID_PATH,
+                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                },
+            true -> blocks? query_prefix(prefix)
+        }
+
+        machine query_prefix(
+            checked_prefix: @[u8]
+        ) -> HostUnitOutcome
+            requires |byte_obs|::no_nul(checked_prefix)
+            blocks?
+            reaches |fsauth|::FilesystemMetadataQuery
+        {
+            let sym_meta: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::symlink_metadata(checked_prefix as + |sys_paths|::Path);
+            match sym_meta {
+                |sys_fs|::MetadataResult::Ok { meta } ->
+                    match |sys_fs|::metadata_is_symlink(@meta) {
+                        true -> HostUnitOutcome {
+                                status: HOST_ERR_SYMLINK,
+                                os_error: |sys_fs|::ErrorKind::PermissionDenied
+                            },
+                        false -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other }
+                    },
+                |sys_fs|::MetadataResult::Error { kind } ->
+                    match kind {
+                        |sys_fs|::ErrorKind::NotFound -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::NotFound },
+                        _ -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+                    }
+            }
+        }
+    }
+
+    machine scan_prefixes(
+        host_path: @[u8],
+        relative_start: u64,
+        scan_index: u64
+    ) -> HostUnitOutcome
+        requires relative_start <= host_path.length
+        requires scan_index >= relative_start && scan_index <= host_path.length
+        blocks?
+        terminates by host_path.length - scan_index
+        reaches |fsauth|::FilesystemMetadataQuery
+    {
+        transition scan_index < host_path.length {
+            false -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+            true ->
+                match host_path[scan_index] == 47u8 && scan_index > relative_start && host_path[scan_index - 1u64] != 47u8 {
+                    false -> blocks? scan_prefixes(host_path, relative_start, scan_index + 1u64),
+                    true -> {
+                        let checked: HostUnitOutcome = blocks? check_prefix_not_symlink(@host_path[0u64..scan_index]);
+                        match checked.status != HOST_OK {
+                            true -> checked,
+                            false ->
+                                match checked.os_error {
+                                    |sys_fs|::ErrorKind::NotFound -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+                                    _ -> blocks? scan_prefixes(host_path, relative_start, scan_index + 1u64)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
 machine map_file_kind_to_capability_type(
     kind: |sys_fs|::FileKind
 ) -> u8 {
@@ -443,7 +571,13 @@ public machine open_file_with(
                 false ->
                     match resolved.length <= HOST_CAP_MAX_PATH {
                         false -> failed_open_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
-                        true -> blocks? open_resolved_path(@resolved.bytes[0u64..resolved.length], options)
+                        true -> {
+                            let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
+                            match parent_check.status != HOST_OK {
+                                true -> failed_open_outcome(parent_check.status, parent_check.os_error),
+                                false -> blocks? open_resolved_path(@resolved.bytes[0u64..resolved.length], options)
+                            }
+                        }
                     }
             }
         }
@@ -650,7 +784,13 @@ public machine stat_path(
         false ->
             match resolved.length <= HOST_CAP_MAX_PATH {
                 false -> failed_stat_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
-                true -> blocks? stat_resolved_path(@resolved.bytes[0u64..resolved.length], follow_symlinks)
+                true -> {
+                    let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
+                    match parent_check.status != HOST_OK {
+                        true -> failed_stat_outcome(parent_check.status, parent_check.os_error),
+                        false -> blocks? stat_resolved_path(@resolved.bytes[0u64..resolved.length], follow_symlinks)
+                    }
+                }
             }
     }
 
@@ -715,80 +855,88 @@ public machine read_regular_file_bytes(
                 byte_count: 0u64
             },
         false ->
-            match pre_stat.file_type != |cap|::FILE_TYPE_REGULAR {
+            match pre_stat.file_type == |cap|::FILE_TYPE_SYMLINK {
                 true -> HostIoOutcome {
-                        status: HOST_ERR_NOT_REGULAR,
-                        os_error: |sys_fs|::ErrorKind::InvalidInput,
+                        status: HOST_ERR_SYMLINK,
+                        os_error: |sys_fs|::ErrorKind::PermissionDenied,
                         byte_count: 0u64
                     },
-                false -> {
-                    mutable read_options: |cap|::OpenOptionsSpec = |cap|::default_open_options();
-                    read_options.read = true;
-                    read_options.follow_symlinks = false;
-                    let opened: HostOpenOutcome = blocks? open_file_with(root, relative_path, @read_options);
-                    match opened.status != HOST_OK {
+                false ->
+                    match pre_stat.file_type != |cap|::FILE_TYPE_REGULAR {
                         true -> HostIoOutcome {
-                                status: opened.status,
-                                os_error: opened.os_error,
+                                status: HOST_ERR_NOT_REGULAR,
+                                os_error: |sys_fs|::ErrorKind::InvalidInput,
                                 byte_count: 0u64
                             },
                         false -> {
-                            let handle_stat: HostStatOutcome = blocks? stat_open_file(opened.file);
-                            match handle_stat.status != HOST_OK {
-                                true -> {
-                                    let _closed: HostUnitOutcome = blocks? close_file(opened.file);
-                                    HostIoOutcome {
-                                        status: handle_stat.status,
-                                        os_error: handle_stat.os_error,
+                            mutable read_options: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+                            read_options.read = true;
+                            read_options.follow_symlinks = false;
+                            let opened: HostOpenOutcome = blocks? open_file_with(root, relative_path, @read_options);
+                            match opened.status != HOST_OK {
+                                true -> HostIoOutcome {
+                                        status: opened.status,
+                                        os_error: opened.os_error,
                                         byte_count: 0u64
-                                    }
-                                },
-                                false ->
-                                    match handle_stat.file_type != |cap|::FILE_TYPE_REGULAR {
+                                    },
+                                false -> {
+                                    let handle_stat: HostStatOutcome = blocks? stat_open_file(opened.file);
+                                    match handle_stat.status != HOST_OK {
                                         true -> {
                                             let _closed: HostUnitOutcome = blocks? close_file(opened.file);
                                             HostIoOutcome {
-                                                status: HOST_ERR_NOT_REGULAR,
-                                                os_error: |sys_fs|::ErrorKind::InvalidInput,
+                                                status: handle_stat.status,
+                                                os_error: handle_stat.os_error,
                                                 byte_count: 0u64
                                             }
                                         },
                                         false ->
-                                            match pre_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
-                                                    @pre_stat.identity,
-                                                    @handle_stat.identity
-                                                ) {
+                                            match handle_stat.file_type != |cap|::FILE_TYPE_REGULAR {
                                                 true -> {
                                                     let _closed: HostUnitOutcome = blocks? close_file(opened.file);
                                                     HostIoOutcome {
-                                                        status: HOST_ERR_SYMLINK,
+                                                        status: HOST_ERR_NOT_REGULAR,
                                                         os_error: |sys_fs|::ErrorKind::InvalidInput,
                                                         byte_count: 0u64
                                                     }
                                                 },
-                                                false -> {
-                                                    let read_result: HostIoOutcome = blocks? drain_file_into_buffer(opened.file, buffer, 0u64);
-                                                    let close_result: HostUnitOutcome = blocks? close_file(opened.file);
-                                                    match read_result.status != HOST_OK {
-                                                        true -> read_result,
-                                                        false ->
-                                                            match close_result.status != HOST_OK {
-                                                                true ->
-                                                                    HostIoOutcome {
-                                                                        status: close_result.status,
-                                                                        os_error: close_result.os_error,
-                                                                        byte_count: read_result.byte_count
-                                                                    },
-                                                                false -> read_result
+                                                false ->
+                                                    match pre_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
+                                                            @pre_stat.identity,
+                                                            @handle_stat.identity
+                                                        ) {
+                                                        true -> {
+                                                            let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                                            HostIoOutcome {
+                                                                status: HOST_ERR_SYMLINK,
+                                                                os_error: |sys_fs|::ErrorKind::InvalidInput,
+                                                                byte_count: 0u64
                                                             }
+                                                        },
+                                                        false -> {
+                                                            let read_result: HostIoOutcome = blocks? drain_file_into_buffer(opened.file, buffer, 0u64);
+                                                            let close_result: HostUnitOutcome = blocks? close_file(opened.file);
+                                                            match read_result.status != HOST_OK {
+                                                                true -> read_result,
+                                                                false ->
+                                                                    match close_result.status != HOST_OK {
+                                                                        true ->
+                                                                            HostIoOutcome {
+                                                                                status: close_result.status,
+                                                                                os_error: close_result.os_error,
+                                                                                byte_count: read_result.byte_count
+                                                                            },
+                                                                        false -> read_result
+                                                                    }
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
                                     }
+                                }
                             }
                         }
                     }
-                }
             }
     }
 
@@ -820,7 +968,11 @@ public machine read_regular_file_bytes(
                                     byte_count: offset
                                 }
                         },
-                    |sys_fs|::IoResult::Error { kind } -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: offset }
+                    |sys_fs|::IoResult::Error { kind } ->
+                        match kind {
+                            |sys_fs|::ErrorKind::Interrupted -> blocks? drain_file_into_buffer(open_file, destination, offset),
+                            _ -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: offset }
+                        }
                 }
             },
             true -> {
@@ -844,7 +996,11 @@ public machine read_regular_file_bytes(
                                         }
                                 }
                         },
-                    |sys_fs|::IoResult::Error { kind } -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: offset }
+                    |sys_fs|::IoResult::Error { kind } ->
+                        match kind {
+                            |sys_fs|::ErrorKind::Interrupted -> blocks? drain_file_into_buffer(open_file, destination, offset),
+                            _ -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: offset }
+                        }
                 }
             }
         }
@@ -856,7 +1012,7 @@ public machine create_directory(
     relative_path: @[u8]
 ) -> HostUnitOutcome
     blocks?
-    reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
 {
     let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
     match resolved.status != HOST_OK {
@@ -876,7 +1032,13 @@ public machine create_directory(
                                 status: HOST_ERR_CAPACITY,
                                 os_error: |sys_fs|::ErrorKind::InvalidInput
                             },
-                        true -> blocks? create_resolved_dir(@resolved.bytes[0u64..resolved.length])
+                        true -> {
+                            let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
+                            match parent_check.status != HOST_OK {
+                                true -> parent_check,
+                                false -> blocks? create_resolved_dir(@resolved.bytes[0u64..resolved.length])
+                            }
+                        }
                     }
             }
     }
@@ -916,7 +1078,7 @@ public machine remove_file(
     relative_path: @[u8]
 ) -> HostUnitOutcome
     blocks?
-    reaches |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
 {
     let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
     match resolved.status != HOST_OK {
@@ -936,7 +1098,13 @@ public machine remove_file(
                                 status: HOST_ERR_CAPACITY,
                                 os_error: |sys_fs|::ErrorKind::InvalidInput
                             },
-                        true -> blocks? remove_resolved_file(@resolved.bytes[0u64..resolved.length])
+                        true -> {
+                            let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
+                            match parent_check.status != HOST_OK {
+                                true -> parent_check,
+                                false -> blocks? remove_resolved_file(@resolved.bytes[0u64..resolved.length])
+                            }
+                        }
                     }
             }
     }
@@ -976,7 +1144,7 @@ public machine remove_directory(
     relative_path: @[u8]
 ) -> HostUnitOutcome
     blocks?
-    reaches |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
 {
     let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
     match resolved.status != HOST_OK {
@@ -996,7 +1164,13 @@ public machine remove_directory(
                                 status: HOST_ERR_CAPACITY,
                                 os_error: |sys_fs|::ErrorKind::InvalidInput
                             },
-                        true -> blocks? remove_resolved_dir(@resolved.bytes[0u64..resolved.length])
+                        true -> {
+                            let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
+                            match parent_check.status != HOST_OK {
+                                true -> parent_check,
+                                false -> blocks? remove_resolved_dir(@resolved.bytes[0u64..resolved.length])
+                            }
+                        }
                     }
             }
     }
@@ -1037,7 +1211,7 @@ public machine rename_entry(
     target_relative: @[u8]
 ) -> HostUnitOutcome
     blocks?
-    reaches |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
 {
     let source_resolved: ResolvedHostPath = resolve_confined_path(root, source_relative);
     let target_resolved: ResolvedHostPath = resolve_confined_path(root, target_relative);
@@ -1064,11 +1238,23 @@ public machine rename_entry(
                                         status: HOST_ERR_CAPACITY,
                                         os_error: |sys_fs|::ErrorKind::InvalidInput
                                     },
-                                true ->
-                                    blocks? rename_resolved_pair(
-                                        @source_resolved.bytes[0u64..source_resolved.length],
-                                        @target_resolved.bytes[0u64..target_resolved.length]
-                                    )
+                                true -> {
+                                    let source_parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @source_resolved);
+                                    match source_parent_check.status != HOST_OK {
+                                        true -> source_parent_check,
+                                        false -> {
+                                            let target_parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @target_resolved);
+                                            match target_parent_check.status != HOST_OK {
+                                                true -> target_parent_check,
+                                                false ->
+                                                    blocks? rename_resolved_pair(
+                                                        @source_resolved.bytes[0u64..source_resolved.length],
+                                                        @target_resolved.bytes[0u64..target_resolved.length]
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                     }
             }
@@ -1137,12 +1323,26 @@ public machine summarize_directory(
                         file_count: 0u64,
                         directory_count: 0u64
                     },
-                true -> blocks? enumerate_resolved_dir(@resolved.bytes[0u64..resolved.length])
+                true -> {
+                    let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
+                    match parent_check.status != HOST_OK {
+                        true ->
+                            HostDirSummary {
+                                status: parent_check.status,
+                                os_error: parent_check.os_error,
+                                entry_count: 0u64,
+                                file_count: 0u64,
+                                directory_count: 0u64
+                            },
+                        false -> blocks? enumerate_resolved_dir(@resolved.bytes[0u64..resolved.length], resolved.is_dot)
+                    }
+                }
             }
     }
 
     machine enumerate_resolved_dir(
-        host_path: @[u8]
+        host_path: @[u8],
+        is_root_dot: bool
     ) -> HostDirSummary
         blocks?
         terminates?
@@ -1157,7 +1357,46 @@ public machine summarize_directory(
                     file_count: 0u64,
                     directory_count: 0u64
                 },
-            true -> blocks? open_and_drain(host_path)
+            true -> blocks? check_leaf_then_open(host_path, is_root_dot)
+        }
+    }
+
+    machine check_leaf_then_open(
+        host_path: @[u8],
+        is_root_dot: bool
+    ) -> HostDirSummary
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        terminates?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |fsauth|::FilesystemMetadataQuery
+    {
+        match is_root_dot {
+            true -> blocks? open_and_drain(host_path),
+            false -> {
+                let leaf_meta: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path);
+                match leaf_meta {
+                    |sys_fs|::MetadataResult::Ok { meta } ->
+                        match |sys_fs|::metadata_is_symlink(@meta) {
+                            true ->
+                                HostDirSummary {
+                                    status: HOST_ERR_SYMLINK,
+                                    os_error: |sys_fs|::ErrorKind::PermissionDenied,
+                                    entry_count: 0u64,
+                                    file_count: 0u64,
+                                    directory_count: 0u64
+                                },
+                            false -> blocks? open_and_drain(host_path)
+                        },
+                    |sys_fs|::MetadataResult::Error { kind } ->
+                        HostDirSummary {
+                            status: HOST_ERR_OS_IO,
+                            os_error: kind,
+                            entry_count: 0u64,
+                            file_count: 0u64,
+                            directory_count: 0u64
+                        }
+                }
+            }
         }
     }
 
