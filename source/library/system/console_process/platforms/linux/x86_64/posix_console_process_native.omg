@@ -221,6 +221,17 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
 }
 
 boundary trait LinuxX86PipeIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine ppoll(
+        descriptors: @mutable [|posix|::PollDescriptor; 3],
+        count: u64,
+        timeout: @mutable |posix|::PollTimeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires count == 3 && mask == 0 && mask_size == 0
+        blocks?
+        reaches none;
+
     machine ioctl(
         fd: i32,
         request: u32,
@@ -230,6 +241,19 @@ boundary trait LinuxX86PipeIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCall
 }
 
 public LinuxX86PipeProbe satisfies |posix|::PosixPipeProbe {
+    machine wait_activity(
+        descriptors: @mutable [|posix|::PollDescriptor; 3],
+        timeout_ms: u32
+    ) -> i64
+        blocks?
+        reaches none {
+        mutable duration: |posix|::PollTimeout = |posix|::PollTimeout {
+            seconds: (timeout_ms / 1000) as i64,
+            nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
+        };
+        blocks? LinuxX86PipeIo::ppoll(descriptors, 3, @mutable duration, 0, 0)
+    }
+
     machine available(
         fd: i32
     ) -> i64

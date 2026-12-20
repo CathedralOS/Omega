@@ -244,6 +244,19 @@ public machine has_no_nul(
 // means no bytes are ready. It does not by itself establish EOF. Use the
 // child's exit status and a final probe before finishing a capture.
 public boundary trait PipeProbe {
+    // Wait for a reason to retry nonblocking probes. This is a bounded hint,
+    // not evidence of data, completion or EOF. An absent handle opts out.
+    // Always check the clock, process and pipes again after returning.
+    machine wait_activity(
+        child: @ChildProcess,
+        first: @PipeReader,
+        second: @PipeReader,
+        writer: @PipeWriter,
+        timeout_ms: u32
+    )
+        blocks?
+        reaches none;
+
     machine available(
         pipe: @PipeReader
     ) -> PipeTransferOutcome

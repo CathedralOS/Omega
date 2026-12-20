@@ -12,6 +12,15 @@ boundary trait PosixConsoleProcessDarwinX86: |abi|::Calling<|byte_views|::System
     ) -> i32
         reaches none;
 
+    machine poll(
+        descriptors: @mutable [|posix|::PollDescriptor; 3],
+        count: u32,
+        timeout_ms: i32
+    ) -> i32
+        requires count == 3
+        blocks?
+        reaches none;
+
     machine ioctl(
         fd: i32,
         request: u64,
@@ -224,6 +233,20 @@ public MacosX8664PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
 }
 
 public MacosX8664PipeProbe satisfies |posix|::PosixPipeProbe {
+    machine wait_activity(
+        descriptors: @mutable [|posix|::PollDescriptor; 3],
+        timeout_ms: u32
+    ) -> i64
+        blocks?
+        reaches none {
+        let bounded: i32 = match timeout_ms <= 2147483647 {
+            true -> timeout_ms as i32,
+            false -> 2147483647
+        };
+        let status: i32 = blocks? PosixConsoleProcessDarwinX86::poll(descriptors, 3, bounded);
+        status as i64
+    }
+
     machine available(
         fd: i32
     ) -> i64

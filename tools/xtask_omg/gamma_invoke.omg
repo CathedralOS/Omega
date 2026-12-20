@@ -21,7 +21,6 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 const MAX_SOURCE_BYTES: u64 = 67108864;
 const MAX_OUTPUT_BYTES: u64 = 268435456;
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
-const POLL_SLEEP_MILLISECONDS: u32 = 2;
 
 public data TimeoutDuration [copy] {
     seconds: u64;
@@ -778,7 +777,14 @@ machine run_evaluator(
                         EvaluatorRunOutcome::TimedOut { output: move out_buf }
                     },
                     false -> {
-                        blocks? |time_host|::TimeHost::sleep(POLL_SLEEP_MILLISECONDS);
+                        let absent: |cp|::PipeReader = |cp|::PipeReader { handle: 0 };
+                        blocks? |cp|::PipeProbe::wait_activity(
+                            @still_running,
+                            @stdout_pipe,
+                            @absent,
+                            @active_stdin,
+                            |execution|::capture_wait_ms(now_ticks, deadline_ticks, |time_host|::TimeHost::monotonic_ticks_per_second(), true)
+                        );
                         blocks? drive_loop(
                             move still_running,
                             move active_stdin,

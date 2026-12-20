@@ -8,12 +8,19 @@ Use the platform directory directly when you need a native API.
 | --- | --- | --- |
 | Files and directories | [Filesystem](filesystem/filesystem.omg) and [paths](filesystem/filesystem_host.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
 | Network | [Streams and datagrams](network/network.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
+| Child processes | [Spawn, pipes and wait](console_process/console_process.omg) | [POSIX](console_process/platforms/posix/console_process_adapter.omg), [Windows](console_process/platforms/windows/console_process_native.omg) |
 | Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [macOS snapshots](process_list/platforms/darwin/process_list.omg), [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
 | Console | [Standard streams](console/console.omg) and [standard error](console/stderr.omg) | [Darwin bindings](console/platforms/darwin/bindings.omg) |
 | Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
 | Windows and events | [Portable window package](../window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
 
 Native input calls live under [input/platforms](input/platforms). The portable [window package](../window/README.md) owns desktop protocols. This package exposes native OS services.
+
+Use `PipeProbe::wait_activity` between nonblocking attempts to drain two
+readers and feed a writer. Pass zero handles for unused pipes. Check the child,
+pipes and deadline again on every return; a wake does not prove EOF or success.
+Linux and macOS wait on the descriptors. Windows waits for process exit for
+at most 2 ms between probes because the pipes are synchronous.
 
 Linux reports process command labels from procfs. macOS reports process names from libSystem, with U+FFFD when a name is unavailable. Both replace invalid UTF-8 labels with U+FFFD. These labels are not paths. Enumeration grants no access to a process and does not query desktop windows.
 

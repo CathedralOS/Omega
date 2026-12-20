@@ -402,6 +402,61 @@ machine close_pipe_handle(
 }
 
 public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
+    machine wait_activity(
+        child: @|cp|::ChildProcess,
+        first: @|cp|::PipeReader,
+        second: @|cp|::PipeReader,
+        writer: @|cp|::PipeWriter,
+        timeout_ms: u32
+    )
+        blocks?
+        reaches none {
+        mutable descriptors: [|raw_cp|::PollDescriptor; 3] = [
+            |raw_cp|::PollDescriptor {
+                descriptor: decode_pipe_fd(first.handle),
+                events: 1,
+                returned: 0
+            },
+            |raw_cp|::PollDescriptor {
+                descriptor: decode_pipe_fd(second.handle),
+                events: 1,
+                returned: 0
+            },
+            |raw_cp|::PollDescriptor {
+                descriptor: decode_pipe_fd(writer.handle),
+                events: 4,
+                returned: 0
+            }
+        ];
+        // A hangup persists after all bytes have been drained. Exclude
+        // already closed readers, but never suppress POLLIN with POLLHUP.
+        let ready: i64 = blocks? |raw_cp|::PosixPipeProbe::wait_activity(@mutable descriptors, 0);
+        match ready >= 0 {
+            true -> {
+                match descriptors[0].returned == 16 {
+                    true -> {
+                        descriptors[0].descriptor = -1;
+                    },
+                    false -> {}
+                };
+                match descriptors[1].returned == 16 {
+                    true -> {
+                        descriptors[1].descriptor = -1;
+                    },
+                    false -> {}
+                };
+                // A child that already closed every pipe can only be
+                // observed via try_wait. Keep that fallback short.
+                let interval: u32 = match descriptors[0].descriptor < 0 && descriptors[1].descriptor < 0 && descriptors[2].descriptor < 0 && timeout_ms > 2 {
+                    true -> 2,
+                    false -> timeout_ms
+                };
+                _ = blocks? |raw_cp|::PosixPipeProbe::wait_activity(@mutable descriptors, interval);
+            },
+            false -> {}
+        };
+    }
+
     machine available(
         pipe: @|cp|::PipeReader
     ) -> |cp|::PipeTransferOutcome

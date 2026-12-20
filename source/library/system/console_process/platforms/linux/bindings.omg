@@ -11,6 +11,16 @@ use console_process/platforms/linux/x86_64/posix_console_process.omg as linux_x8
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::bind_native::<|linux_arm64_posix_console_process_impl|::LinuxArm64PipeIo::ppoll>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 73 }
+    );
+    Build::bind_native::<|linux_x86_64_posix_console_process_impl|::LinuxX86PipeIo::ppoll>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 271 }
+    );
     Build::select_provider::<|console_process|::ConsoleProcessService, |console_process_adapter|::ConsoleProcessPosixProvider>(builder, linux_x86_64);
     Build::select_provider::<|console_process|::ConsoleProcessService, |console_process_adapter|::ConsoleProcessPosixProvider>(builder, linux_arm64);
     Build::select_provider::<|console_process_host|::PosixConsoleProcessHost, |linux_x86_64_posix_console_process|::LinuxX8664PosixConsoleProcess>(

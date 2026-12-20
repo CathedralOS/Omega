@@ -373,3 +373,14 @@ public machine test_json_cargo_artifact_extraction()
         }
     }
 }
+
+public machine test_capture_wait_budget()
+    satisfies Suite::run
+    terminates?
+    crashes? Trap {
+    require_true(|execution|::capture_wait_ms(20, 20, 1000, true) == 0);
+    require_true(|execution|::capture_wait_ms(20, 45, 1000, true) == 25);
+    require_true(|execution|::capture_wait_ms(20, 21, 1000000, true) == 1);
+    require_true(|execution|::capture_wait_ms(0, 9000, 1000, true) == 100);
+    require_true(|execution|::capture_wait_ms(50, 0, 1000, false) == 100);
+}

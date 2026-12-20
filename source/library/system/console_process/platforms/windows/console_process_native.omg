@@ -1756,6 +1756,24 @@ machine finish_exited(
 // Query the total buffered byte count without consuming the child's output.
 // A closed writer can still have data in the pipe until the reader drains it.
 public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
+    machine wait_activity(
+        child: @|cp|::ChildProcess,
+        first: @|cp|::PipeReader,
+        second: @|cp|::PipeReader,
+        writer: @|cp|::PipeWriter,
+        timeout_ms: u32
+    )
+        blocks?
+        reaches none {
+        // Synchronous CreatePipe handles cannot signal overlapped reads.
+        // Bound the delay before probing them again; process exit wakes early.
+        let interval: u32 = match timeout_ms < 2 {
+            true -> timeout_ms,
+            false -> 2
+        };
+        _ = blocks? WindowsConsoleProcessIo::wait_for_single_object(child.handle, interval);
+    }
+
     machine available(
         pipe: @|cp|::PipeReader
     ) -> |cp|::PipeTransferOutcome
