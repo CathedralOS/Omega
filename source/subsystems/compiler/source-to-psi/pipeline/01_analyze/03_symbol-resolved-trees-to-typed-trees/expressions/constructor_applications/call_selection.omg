@@ -1,5 +1,5 @@
 // Stage 03 call selection: unreceived call carrier classification, call overload
-// selection with anonymous numeric landing and explicit generic arity, duplicate
+// selection with contextual truth, anonymous numbers and explicit generic arity, duplicate
 // result-domain overload rejection, and iterative visible-trait closure.
 // Mirrors `declarations/constructor_applications/call_selection.rs`.
 
@@ -47,12 +47,14 @@ public data FormalParamRow [copy] {
     type_identity: u32;
     fixed_nominal_head: u32;
     is_numeric_scalar_destination: bool;
+    is_boolean_destination: bool;
 }
 
 public data CallArgumentRow [copy] {
     inferred_type_identity: u32;
     fixed_nominal_head: u32;
     has_anonymous_numeric_results: bool;
+    is_contextual_truth: bool;
 }
 
 public data OverloadSelectionResult [copy] {
@@ -203,16 +205,13 @@ machine scan_candidate_compatibility(
                     let formal: FormalParamRow = formals[formal_idx];
                     let arg: CallArgumentRow = arguments[cursor];
                     let anon_lands: bool = arg.has_anonymous_numeric_results && formal.is_numeric_scalar_destination;
-                    transition anon_lands {
-                        true -> scan_candidate_compatibility(formals, arguments, formal_start, cursor + 1u64, true),
-                        false -> {
-                            let same_closed: bool = (arg.inferred_type_identity != CALL_SEL_ABSENT) && (formal.type_identity != CALL_SEL_ABSENT)
-                                && (arg.inferred_type_identity == formal.type_identity);
-                            transition same_closed {
-                                true -> scan_candidate_compatibility(formals, arguments, formal_start, cursor + 1u64, used_anonymous),
-                                false -> CompatibilityCheck { compatible: false, used_anonymous: used_anonymous }
-                            }
-                        }
+                    let compatible: bool = match arg.is_contextual_truth {
+                        true -> formal.is_boolean_destination,
+                        false -> anon_lands || (arg.inferred_type_identity != CALL_SEL_ABSENT && arg.inferred_type_identity == formal.type_identity)
+                    };
+                    transition compatible {
+                        true -> scan_candidate_compatibility(formals, arguments, formal_start, cursor + 1u64, used_anonymous || anon_lands),
+                        false -> CompatibilityCheck { compatible: false, used_anonymous: used_anonymous }
                     }
                 }
             }
