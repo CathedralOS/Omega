@@ -1,0 +1,8 @@
+machine inc_any(value: i64) -> i64 {
+    value + 1i64
+}
+
+public machine main() -> u8 {
+    let value: i64 = inc_any(1i64);
+    transition value == 2i64 { true -> 42u8, _ -> 1u8 }
+}

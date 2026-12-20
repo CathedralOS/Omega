@@ -1,0 +1,11 @@
+const LIMIT: i64 = 1073741824i64;
+
+machine clamp_symmetric(bytes: i64) -> i64
+    requires bytes >= 0i64 - LIMIT && bytes <= LIMIT {
+    bytes
+}
+
+public machine main() -> u8 {
+    let value: i64 = clamp_symmetric(-1073741825i64);
+    transition value == 0i64 { true -> 1u8, _ -> 42u8 }
+}
