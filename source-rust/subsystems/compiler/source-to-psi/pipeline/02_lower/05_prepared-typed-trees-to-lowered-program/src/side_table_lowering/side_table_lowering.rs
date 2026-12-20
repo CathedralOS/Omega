@@ -11329,12 +11329,19 @@ pub fn lower_side_table_declaration_forms_for_sources(
                 if !params_ok {
                     continue;
                 }
+                let base_param_count = parameters.len();
                 let mut extra_formals = Vec::with_capacity(callback_formals.len());
                 for (sym, name, val_ty) in callback_formals {
                     parameters.push(val_ty);
                     formal_names.push(name.clone());
                     extra_formals.push((sym, name));
                 }
+                let callback_invocations: Vec<terminal_psi::TerminalCallableInvocation> =
+                    (base_param_count..parameters.len())
+                        .map(|param_index| {
+                            terminal_psi::TerminalCallableInvocation::Parameter(param_index as u32)
+                        })
+                        .collect();
                 let result_type = if entry_state.return_type.is_valid() {
                     let Ok(ret) = context
                         .type_reference_type(entry_state.return_type)
@@ -11363,6 +11370,36 @@ pub fn lower_side_table_declaration_forms_for_sources(
                 signature.reaches = crate::body::Ceiling::Authored(Vec::new());
                 signature.invokes = crate::body::Ceiling::Inferred;
                 signature.termination = crate::body::Termination::Promised;
+                let mut contract_spec_args = Vec::with_capacity(
+                    input
+                        .syntax
+                        .items
+                        .type_parameters(conformance.type_parameters)
+                        .len()
+                        + spec_args.len(),
+                );
+                for conf_tp in input
+                    .syntax
+                    .items
+                    .type_parameters(conformance.type_parameters)
+                {
+                    let _ = conf_tp;
+                    contract_spec_args.push(typed_trees::TypeId::U32.raw());
+                }
+                contract_spec_args.extend_from_slice(&spec_args);
+                if contracts::lower_machine_contracts(
+                    &mut context,
+                    entry_id,
+                    Some(conf_handle),
+                    &contract_spec_args,
+                    member_machine,
+                    Some(&entry_state),
+                    &mut signature,
+                )
+                .is_err()
+                {
+                    continue;
+                }
                 let mut signatures = IdTable::default();
                 signatures.push(signature);
                 let Ok(body) = bodies::lower_open_generic_layout_body_with_formals(
@@ -11415,6 +11452,18 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     member_name,
                     "entry",
                 );
+                // The synthetic open-check form materializes static callback
+                // binders as trailing parameters, so allow invoking only those
+                // callback parameters in this synthetic envelope.
+                if let Some(Some(machine_envelope)) = elaboration
+                    .module
+                    .execution
+                    .callables
+                    .machine_envelopes
+                    .first_mut()
+                {
+                    machine_envelope.envelope.invocations = callback_invocations;
+                }
                 let mut names = terminal_check_tables::CheckingRows::default();
                 names.push(terminal_check_tables::names::MachineNames {
                     machine: member_name.to_owned(),
