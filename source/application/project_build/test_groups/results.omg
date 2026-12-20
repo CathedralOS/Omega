@@ -101,6 +101,6 @@ public machine message(
         Pass::NativeDisabled -> "passed on Psi interpreter, native explicitly disabled",
         Pass::NativeUnsupported -> "passed on Psi interpreter, native unavailable (unsupported test services or termination)",
         Pass::NativeSpawnFailed -> "passed on Psi interpreter, native unavailable (could not start executable)",
-        Pass::NativeUnavailable -> "passed on Psi interpreter, native unavailable (cross target)"
+        Pass::NativeUnavailable -> "passed on Psi interpreter; not run on native: its target does not execute on this host"
     }
 }

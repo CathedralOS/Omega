@@ -129,3 +129,33 @@ public machine required_and_disabled_engines_stay_distinct()
     check(outcome(psi, false, returned(), |results|::Native::Disabled) in |diagnostic|::Failure::None);
     check(outcome(psi, false, returned(), observed(0i32)) in |diagnostic|::Failure::NativeUnavailable);
 }
+
+public machine missing_required_native_preserves_the_psi_result()
+    satisfies EngineResultTests::run
+    crashes? Trap {
+    let required: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_required: true, .. };
+    let optional: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, .. };
+    let unavailable: |results|::Native = |results|::Native::Unavailable;
+    check(outcome(optional, false, returned(), unavailable) in |diagnostic|::Failure::None);
+    check(outcome(required, false, returned(), observed(0i32)) in |diagnostic|::Failure::NativeUnavailable);
+    check(outcome(required, false, returned(), |results|::Native::Disabled) in |diagnostic|::Failure::NativeUnavailable);
+    |messages|::verify(
+        outcome(required, false, returned(), unavailable),
+        "has an incomplete result on the native engine: required by the Build group but unavailable: its target does not execute on this host; passed on Psi interpreter"
+    );
+    let trap: |results|::Psi = |results|::Psi::Ran {
+        capture: |engine|::CapturedExecution { event: |engine|::RunEvent::Crashed { cause: 1u8 }, .. }
+    };
+    |messages|::verify(
+        outcome(required, true, trap, unavailable),
+        "failed on the Psi interpreter engine: crashed with Trap; has an incomplete result on the native engine: required by the Build group but unavailable: its target does not execute on this host; native/Psi comparison unavailable because both observations are required"
+    );
+    |messages|::verify(
+        outcome(optional, true, trap, unavailable),
+        "failed on the Psi interpreter engine: crashed with Trap; not run on native: its target does not execute on this host; native/Psi comparison unavailable because both observations are required"
+    );
+    |messages|::verify(
+        outcome(optional, false, trap, unavailable),
+        "failed on the Psi interpreter engine: crashed with Trap; not run on native: its target does not execute on this host"
+    );
+}
