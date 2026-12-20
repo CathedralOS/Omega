@@ -5,7 +5,6 @@ use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
-use publication/contract_checks.omg;
 use publication/domain_identities.omg;
 use publication/identity_table.omg;
 use publication/machine_checks.omg;
@@ -163,11 +162,8 @@ machine walk_machines(
                     scratch.result_type_idx[machine_index] = res_idx;
                     scratch.crash_count[machine_index] = |machine_graph|::count_crashes_in_machine(input, spec, 0, 0);
                     // A machine can also own obligations for results, operations or argument transfers.
-                    scratch.obligation_owners[machine_index] = match spec.contract_ensure_count != 0 || |contract_checks|::has_result_bound(
-                            input,
-                            machine_index,
-                            spec.result.id
-                        ) || scratch.crash_count[machine_index] != 0 || |machine_graph|::has_block_obligations(input, spec, spec.block_count) {
+                    scratch.obligation_owners[machine_index] = match spec.contract_ensure_count != 0 || scratch.crash_count[machine_index] != 0
+                            || |machine_graph|::has_block_obligations(input, spec, spec.block_count) {
                         true -> 1,
                         false -> 0
                     };

@@ -1,4 +1,3 @@
-use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
@@ -117,7 +116,7 @@ machine write_machine_signature(
                 _ -> w8
             };
             match w9.ok {
-                true -> write_contract_tail(input, @mutable scratch.semantic_bytes[..], w9.next_pos, spec, input.guarantees[machine_index]),
+                true -> write_contract_tail(input, @mutable scratch.semantic_bytes[..], w9.next_pos, spec),
                 _ -> w9
             }
         }
@@ -551,8 +550,7 @@ machine write_contract_tail(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
     offset: u64,
-    spec: |canon|::PublishedMachineSpec,
-    normal: |bounds|::UnsignedBound
+    spec: |canon|::PublishedMachineSpec
 ) -> |codec_bytes|::WriteResult {
     let promises: |canon|::ScalarPromises = spec.promises;
     let fsr: u64 = spec.first_service_reach;
@@ -638,7 +636,7 @@ machine write_contract_tail(
                     let rc: u64 = spec.contract_require_count as u64;
                     let ef: u64 = spec.first_contract_ensure as u64;
                     let ec: u64 = spec.contract_ensure_count as u64;
-                    match normal.value_id == 0u64 && rc == 0u64 && ec == 0u64 {
+                    match rc == 0u64 && ec == 0u64 {
                         true -> |publication_lists|::write_zero_u32s(out, pub_crashes.next_pos, 9),
                         false -> {
                             // Fields 27..31: erased_scalar_formals, erased_proof_formals,
@@ -669,16 +667,6 @@ machine write_contract_tail(
                                 false -> after_src_req,
                                 true ->
                                     match {
-                                        normal.value_id != 0u64 ->
-                                            |evidence|::write_guarantee(
-                                                out,
-                                                after_src_req.next_pos,
-                                                spec.result,
-                                                normal.literal,
-                                                !normal.literal_first,
-                                                normal.strict,
-                                                normal.equal
-                                            ),
                                         ec > 0u64 ->
                                             match e_end >= ef && e_end <= |canon|::CANONICAL_MAX_CONTRACT_ENSURES && e_end <= input.contract_ensure_count {
                                                 true -> {

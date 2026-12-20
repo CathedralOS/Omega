@@ -1,4 +1,3 @@
-use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as sfields;
@@ -362,41 +361,6 @@ machine element_type(
             }
         },
         _ -> preceding_type(input, value, first_op, ops)
-    }
-}
-
-// IntegerCarrierBound proves the inclusive endpoints without a premise.
-// Resolve the returned formal in this signature, independently of the
-// recorded interval. A narrower bound needs a different witness.
-machine valid_formal_guarantee(
-    input: @|canon|::CanonicalPublishInput,
-    spec: |canon|::PublishedMachineSpec,
-    bound: |bounds|::UnsignedBound
-) -> bool {
-    let result: |scalar|::ScalarType = spec.result.scalar_type;
-    transition {
-        bound.value_id == 0 || bound.strict || bound.equal || bound.width == 0 || bound.width > 64 -> false,
-        spec.block_count != 1 || spec.block_ext_count != 0 || spec.first_block >= input.blocks.rows.length -> false,
-        spec.structural_param_count != 0 || bound.value_id != spec.param_count +| 1 || spec.result.id != bound.value_id -> false,
-        result.tag != |places|::SCALAR_INTEGER || result.signed || result.width != bound.width -> false,
-        _ -> {
-            let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block];
-            let id: u64 = match row.exit {
-                |scalar|::ScalarExit::Return { value,.. } -> value,
-                _ -> 0
-            };
-            transition {
-                row.id != spec.entry_block || row.op_count != 0 || row.param_count != 0 || id == 0 || id > spec.param_count -> false,
-                _ -> {
-                    let formal: |scalar|::ScalarType = element_type(input, id, spec.first_param, spec.param_count, 0, 0);
-                    let endpoint: u64 = match bound.literal_first {
-                        true -> 0,
-                        false -> 18446744073709551615u64 >>((64u64 -| (bound.width as u64)) & 63u64)
-                    };
-                    formal.tag == |places|::SCALAR_INTEGER && !formal.signed && formal.width == bound.width && bound.literal == endpoint
-                }
-            }
-        }
     }
 }
 

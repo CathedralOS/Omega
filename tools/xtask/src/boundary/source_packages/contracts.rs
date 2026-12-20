@@ -214,16 +214,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
                     "commitment.omg",
                 )
         }
-        (CODEC, "psi/types/portable-propositions") => [
-            "/publication/canonical_publish.omg",
-            "/publication/contract_checks.omg",
+        (CODEC, "psi/types/portable-propositions") => reads_from(
             "/publication/contract_digest.omg",
-            "/publication/machine_signatures.omg",
-            "/publication/operation_checks.omg",
-            "/publication/structural_checks.omg",
-        ]
-        .iter()
-        .any(|consumer| reads_from(consumer, "unsigned_bounds.omg")),
+            "integer_comparisons.omg",
+        ),
         (CODEC, "psi/semantics/structural/projections") => {
             reads(&["primitive_place.omg"]) || fixture(&["static_path.omg"])
         }
@@ -615,14 +609,8 @@ mod tests {
             (
                 CODEC,
                 "psi/types/portable-propositions",
-                "publication/contract_checks.omg",
-                "unsigned_bounds.omg",
-            ),
-            (
-                CODEC,
-                "psi/types/portable-propositions",
-                "publication/canonical_publish.omg",
-                "unsigned_bounds.omg",
+                "publication/contract_digest.omg",
+                "integer_comparisons.omg",
             ),
             (
                 PUBLISH,

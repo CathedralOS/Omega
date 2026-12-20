@@ -1,4 +1,4 @@
-use unsigned_bounds.omg as bounds;
+use integer_comparisons.omg as comparison;
 use {wire}/hashes/digest_encoder.omg as digest;
 use portable_propositions.omg as pp;
 use quotients.omg as qt;
@@ -531,64 +531,69 @@ public machine type_queries_and_find_by_identity_test()
     expect(|q|::module_operation_count(@overflow_counts[..], 2u64) == 18446744073709551615u64);
 }
 
-public machine unsigned_contract_propositions()
+public machine integer_contract_propositions()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap {
-    mutable bound: |bounds|::UnsignedBound = |bounds|::UnsignedBound {
-        value_id: 1,
+    mutable bound: |comparison|::Comparison = |comparison|::Comparison {
         width: 8,
-        literal: 5,
-        strict: true,
-        literal_first: false,
-        equal: false
+        signed: false,
+        relation: |comparison|::Relation::LessThan,
+        left: |comparison|::IntegerTerm::Value { id: 1 },
+        right: |comparison|::IntegerTerm::Literal { value: 5 }
     };
     // Rust declarations for requires x < 5u8 and ensures result <= 4u8.
     compare(bound, "4aa8e653d3cd28bd302f3cec0f589ce9cb63fc9b031af4e3ea855370d7c8b198");
     mutable outer: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable outer, "");
-    expect(|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
+    expect(|comparison|::hash_proposition_for_commitment(@mutable outer, bound));
     let committed: [u8; 32] = |digest|::dde_finish(@outer);
     check_hash(@committed, "f0de17d33ab74fb269aa9a1b392a216cf40d80275e90c9dfb47dcdef678e7e49");
-    bound.literal_first = true;
+    bound.left = |comparison|::IntegerTerm::Literal { value: 5 };
+    bound.right = |comparison|::IntegerTerm::Value { id: 1 };
     compare(bound, "f57f4f68b9378ea7f9321d725222b58ff1c26f934ae8e514fcb8e2d0cf0b0fe4");
-    bound.literal_first = false;
-    bound.value_id = 2;
+    bound.left = |comparison|::IntegerTerm::Value { id: 2 };
+    bound.right = |comparison|::IntegerTerm::Literal { value: 5 };
     compare(bound, "2078653f383a6360e81a2f2a8100935cb9fe02a686925bbc8838182ab1918c5e");
-    bound.strict = false;
-    bound.literal = 4;
+    bound.relation = |comparison|::Relation::LessOrEqual;
+    bound.right = |comparison|::IntegerTerm::Literal { value: 4 };
     compare(bound, "b836e3dc9ac90ba0531eb783a7c8b418f8eadcc4c9ff4e60461091ed0c9a6f95");
-    bound.equal = true;
+    bound.relation = |comparison|::Relation::Equal;
     compare(bound, "9decf899c0432b79f2e172c71fae9ed541ed0315782fdde9b3c8ec347311ad22");
-    bound.value_id = 1;
+    bound.left = |comparison|::IntegerTerm::Value { id: 1 };
     compare(bound, "922956cfd3db977d52860fa4e516cd9b0fef2291e757652c1d4308555c0de86b");
-    bound.strict = true;
-    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
-    bound.strict = false;
-    bound.literal_first = true;
-    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
-    bound.literal_first = false;
-    bound.equal = false;
-    bound.literal = 256;
-    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
+    bound.left = |comparison|::IntegerTerm::Value { id: 0 };
+    expect(!|comparison|::hash_proposition_for_commitment(@mutable outer, bound));
+    bound.left = |comparison|::IntegerTerm::Value { id: 1 };
+    bound.relation = |comparison|::Relation::LessThan;
+    bound.signed = true;
+    bound.right = |comparison|::IntegerTerm::Literal { value: -128 };
+    expect(|comparison|::portable_proposition_digest(bound).ok);
+    bound.right = |comparison|::IntegerTerm::Literal { value: -129 };
+    expect(!|comparison|::hash_proposition_for_commitment(@mutable outer, bound));
+    bound.right = |comparison|::IntegerTerm::Value { id: 2 };
+    expect(|comparison|::portable_proposition_digest(bound).ok);
+    bound.signed = false;
+    bound.right = |comparison|::IntegerTerm::Literal { value: 256 };
+    expect(!|comparison|::hash_proposition_for_commitment(@mutable outer, bound));
     bound.width = 0;
-    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
+    expect(!|comparison|::hash_proposition_for_commitment(@mutable outer, bound));
     bound.width = 65;
-    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
+    expect(!|comparison|::hash_proposition_for_commitment(@mutable outer, bound));
     bound.width = 64;
-    bound.literal = 18446744073709551615;
-    let full: |bounds|::PropositionDigest = |bounds|::portable_proposition_digest(bound);
+    bound.right = |comparison|::IntegerTerm::Literal { value: 18446744073709551615 };
+    let full: |comparison|::PropositionDigest = |comparison|::portable_proposition_digest(bound);
     expect(full.ok);
-    bound.value_id = 0;
-    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
+    bound.left = |comparison|::IntegerTerm::Value { id: 0 };
+    expect(!|comparison|::hash_proposition_for_commitment(@mutable outer, bound));
     let after: [u8; 32] = |digest|::dde_finish(@outer);
     check_hash(@after, "f0de17d33ab74fb269aa9a1b392a216cf40d80275e90c9dfb47dcdef678e7e49");
 
     machine compare(
-        bound: |bounds|::UnsignedBound,
+        bound: |comparison|::Comparison,
         expected: @[u8]
     )
         crashes? Trap {
-        let result: |bounds|::PropositionDigest = |bounds|::portable_proposition_digest(bound);
+        let result: |comparison|::PropositionDigest = |comparison|::portable_proposition_digest(bound);
         expect(result.ok);
         check_hash(@result.bytes, expected);
     }
@@ -652,14 +657,13 @@ public machine test_wired_all_portable_propositions_entrypoints()
     let no_reps: [|qt|::TerminalQuotientRepresentation; 0] = [];
     expect(|qt|::find_quotient_representation(@no_reps[..], 0u64, 1u64) == 0u64);
 
-    let ub: |bounds|::UnsignedBound = |bounds|::UnsignedBound {
-        value_id: 1u64,
-        literal: 10u64,
-        width: 64u16,
-        strict: true,
-        literal_first: false,
-        equal: false
+    let ub: |comparison|::Comparison = |comparison|::Comparison {
+        width: 64,
+        signed: false,
+        relation: |comparison|::Relation::LessThan,
+        left: |comparison|::IntegerTerm::Value { id: 1 },
+        right: |comparison|::IntegerTerm::Literal { value: 10 }
     };
-    let ubd: |bounds|::PropositionDigest = |bounds|::portable_proposition_digest(ub);
+    let ubd: |comparison|::PropositionDigest = |comparison|::portable_proposition_digest(ub);
     expect(ubd.ok);
 }

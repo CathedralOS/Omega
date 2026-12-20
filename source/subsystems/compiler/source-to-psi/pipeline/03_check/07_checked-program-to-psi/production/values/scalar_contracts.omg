@@ -14,7 +14,6 @@ public data EmittedContract [copy] {
     require_count: u32;
     first_ensure: u32;
     ensure_count: u32;
-    use_legacy_guarantee: bool;
 }
 
 machine is_integer_carrier(
@@ -423,8 +422,7 @@ machine make_emitted(
     first_req: u64,
     req_count: u64,
     first_ens: u64,
-    ens_count: u64,
-    use_legacy: bool
+    ens_count: u64
 ) -> EmittedContract {
     transition first_req <= 4294967295u64 && req_count <= 4294967295u64 && first_ens <= 4294967295u64 && ens_count <= 4294967295u64 {
         false -> EmittedContract { .. },
@@ -434,8 +432,7 @@ machine make_emitted(
                 first_require: first_req as u32,
                 require_count: req_count as u32,
                 first_ensure: first_ens as u32,
-                ensure_count: ens_count as u32,
-                use_legacy_guarantee: use_legacy
+                ensure_count: ens_count as u32
             }
     }
 }
@@ -455,7 +452,7 @@ machine emit_bounded_ensures(
             let ok: bool = emit_result_bounds(declared_result_id, return_scalar_type, minimum, maximum, input) && input.contract_ensure_count > first_ens;
             transition ok {
                 false -> invalid,
-                true -> make_emitted(first_req, req_count, first_ens, input.contract_ensure_count -| first_ens, false)
+                true -> make_emitted(first_req, req_count, first_ens, input.contract_ensure_count -| first_ens)
             }
         },
         _ -> invalid
@@ -748,6 +745,59 @@ machine emit_parameter_identity(
     }
 }
 
+// Check the exact source relation against its solved interval. In particular,
+// keep the authored strictness even when adjacent integer bounds are equivalent.
+machine emit_unsigned_relation(
+    result: u64,
+    carrier: |scalar|::ScalarType,
+    interval: |ir|::EntryRange,
+    upper: bool,
+    strict: bool,
+    equal: bool,
+    literal: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
+    let value: i128 = literal as i128;
+    let step: i128 = match strict {
+        true -> 1,
+        false -> 0
+    };
+    let consistent: bool = match interval {
+        |ir|::EntryRange::Bounded { minimum, maximum } ->
+            minimum <= maximum && range.valid && value <= range.maximum && match {
+                equal -> upper && !strict && minimum == value && maximum == value,
+                upper -> minimum == 0 && maximum == value -% step,
+                _ -> maximum == range.maximum && minimum == value +% step
+            },
+        _ -> false
+    };
+    let tag: u8 = match {
+        equal -> |facts|::SCALAR_PROP_EQUAL,
+        strict -> |facts|::SCALAR_PROP_LESS_THAN,
+        _ -> |facts|::SCALAR_PROP_LESS_OR_EQUAL
+    };
+    consistent && |codec|::push_contract_ensure(
+        input,
+        match upper {
+            true -> |facts|::ScalarContractProp {
+                    relation_tag: tag,
+                    left_value_id: result,
+                    right_literal: value,
+                    carrier: carrier,
+                    ..
+                },
+            false -> |facts|::ScalarContractProp {
+                    relation_tag: tag,
+                    left_literal: value,
+                    right_value_id: result,
+                    carrier: carrier,
+                    ..
+                }
+        }
+    )
+}
+
 public machine emit(
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
@@ -828,15 +878,18 @@ public machine emit(
                         |ir|::ScalarGuarantee::Pending ->
                             match stage06_proved && program.impossible_return[machine_slot] && guaranteed_crash && declared_mask != 0 && block_ext_count == 0
                                     && interval in |ir|::EntryRange::Unrestricted {
-                                true -> make_emitted(first_req, req_count, first_ens, 0, false),
+                                true -> make_emitted(first_req, req_count, first_ens, 0),
                                 false -> invalid
                             },
-                        |ir|::ScalarGuarantee::Relation { .. } -> {
+                        |ir|::ScalarGuarantee::Relation { upper, strict, equal, literal } -> {
                             transition {
                                 !stage06_proved || !integer_result || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
-                                !return_scalar_type.signed && sources.returned && sources.literals -> make_emitted(first_req, req_count, first_ens, 0u64, true),
-                                !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
-                                !return_scalar_type.signed -> make_emitted(first_req, req_count, first_ens, 0u64, true),
+                                !return_scalar_type.signed && (codec_verifiable || (sources.returned && sources.literals)) ->
+                                    match emit_unsigned_relation(declared_result_id, return_scalar_type, interval, upper, strict, equal, literal, input) {
+                                        true -> make_emitted(first_req, req_count, first_ens, 1),
+                                        false -> invalid
+                                    },
+                                !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
                             }
                         },
@@ -844,17 +897,17 @@ public machine emit(
                             transition {
                                 !stage06_proved -> invalid,
                                 |scalar|::is_boolean(return_scalar_type) && declared_result_id != 0 && block_count == 1 && block_ext_count == 0 && boolean_result(program, machine_slot, input, first_block, interval) ->
-                                    make_emitted(first_req, req_count, first_ens, 0, false),
+                                    make_emitted(first_req, req_count, first_ens, 0),
                                 !integer_result ->
                                     match interval in |ir|::EntryRange::Unrestricted {
-                                        true -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                        true -> make_emitted(first_req, req_count, first_ens, 0u64),
                                         false -> invalid
                                     },
-                                declared_mask != 0u8 && interval in |ir|::EntryRange::Unrestricted -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                declared_mask != 0u8 && interval in |ir|::EntryRange::Unrestricted -> make_emitted(first_req, req_count, first_ens, 0u64),
                                 // The scalar wire cannot express a binary result equation.
                                 // Publish no identity for the proved computation.
                                 interval in |ir|::EntryRange::Unrestricted && program.result_binary[machine_slot].left != 0 ->
-                                    make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                    make_emitted(first_req, req_count, first_ens, 0u64),
                                 interval in |ir|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
                                     match emit_parameter_identity(
                                             program,
@@ -868,18 +921,18 @@ public machine emit(
                                             first_block,
                                             input
                                         ) {
-                                        true -> make_emitted(first_req, req_count, first_ens, 1, false),
+                                        true -> make_emitted(first_req, req_count, first_ens, 1),
                                         false -> invalid
                                     },
                                 !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
-                                !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
                             }
                         },
                         _ -> {
                             transition interval in |ir|::EntryRange::Unrestricted {
                                 false -> invalid,
-                                true -> make_emitted(first_req, req_count, first_ens, 0u64, false)
+                                true -> make_emitted(first_req, req_count, first_ens, 0u64)
                             }
                         }
                     }

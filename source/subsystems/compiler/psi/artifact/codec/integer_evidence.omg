@@ -2005,40 +2005,6 @@ public machine encode_cast(
     }
 }
 
-// MachineContract::ensures followed by the empty outcome-specific list.
-public machine write_guarantee(
-    output_writer: @mutable [u8],
-    offset: u64,
-    result: |scalar|::ScalarValue,
-    literal: u64,
-    upper: bool,
-    strict: bool,
-    equal: bool
-) -> |bytes|::WriteResult {
-    mutable writer: Payload;
-    writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-    writer.carrier = result.scalar_type;
-    writer.left = result.id;
-    count(@mutable writer, 1);
-    word(@mutable writer, 1);
-    count(@mutable writer, 1);
-    match equal {
-        true -> {
-            // canonical::equal orders Value before IntegerLiteral by wire key.
-            tag(@mutable writer, 4);
-            term(@mutable writer, result.id, 0);
-            term(@mutable writer, 0, literal as i128);
-        },
-        false -> relation(@mutable writer, |goal|::ScalarBound { left: true, upper: upper, strict: strict, limit: literal as i128 }, false, 0)
-    };
-    count(@mutable writer, 0);
-    let size: u64 = writer.cursor.next_pos;
-    transition (!equal || (upper && !strict)) && writer.cursor.ok && size <= writer.bytes.length && result.id > 0 && result.scalar_type.tag == |places|::SCALAR_INTEGER {
-        true -> |bytes|::write_bytes(output_writer, offset, @writer.bytes[..size]),
-        false -> |bytes|::WriteResult { ok: false, next_pos: offset }
-    }
-}
-
 public const SCALAR_PROP_EQUAL: u8 = 4u8;
 public const SCALAR_PROP_LESS_THAN: u8 = 5u8;
 public const SCALAR_PROP_LESS_OR_EQUAL: u8 = 6u8;
@@ -2098,6 +2064,27 @@ machine u64_le_less_at(
     }
 }
 
+machine canonical_contract_prop(
+    prop: ScalarContractProp
+) -> ScalarContractProp {
+    // Canonical Equality puts the lexicographically smaller encoded ScalarTerm first:
+    // Value (tag 1) precedes Integer (tag 3), and two Values order by little-endian u64 ID.
+    let swap_eq: bool = prop.relation_tag == SCALAR_PROP_EQUAL && ((prop.left_value_id == 0u64 && prop.right_value_id != 0u64) || (prop.left_value_id != 0u64
+        && prop.right_value_id != 0u64 && u64_le_less_at(prop.right_value_id, prop.left_value_id, 0u64)));
+    match swap_eq {
+        false -> prop,
+        true ->
+            ScalarContractProp {
+                relation_tag: prop.relation_tag,
+                left_value_id: prop.right_value_id,
+                right_value_id: prop.left_value_id,
+                left_literal: prop.right_literal,
+                right_literal: prop.left_literal,
+                carrier: prop.carrier
+            }
+    }
+}
+
 public machine encode_scalar_contract_prop(
     writer: @mutable Payload,
     prop: ScalarContractProp
@@ -2111,31 +2098,12 @@ public machine encode_scalar_contract_prop(
         prop.left_value_id == 0u64 && prop.right_value_id == 0u64 -> false,
         !left_ok || !right_ok -> false,
         _ -> {
-            // Canonical Equality puts the lexicographically smaller encoded ScalarTerm first:
-            // Value (tag 1) precedes Integer (tag 3), and two Values order by little-endian u64 ID.
-            let swap_eq: bool = prop.relation_tag == SCALAR_PROP_EQUAL && ((prop.left_value_id == 0u64 && prop.right_value_id != 0u64) || (prop.left_value_id != 0u64
-                && prop.right_value_id != 0u64 && u64_le_less_at(prop.right_value_id, prop.left_value_id, 0u64)));
-            let left_value_id: u64 = match swap_eq {
-                true -> prop.right_value_id,
-                false -> prop.left_value_id
-            };
-            let right_value_id: u64 = match swap_eq {
-                true -> prop.left_value_id,
-                false -> prop.right_value_id
-            };
-            let left_literal: i128 = match swap_eq {
-                true -> prop.right_literal,
-                false -> prop.left_literal
-            };
-            let right_literal: i128 = match swap_eq {
-                true -> prop.left_literal,
-                false -> prop.right_literal
-            };
+            let ordered: ScalarContractProp = canonical_contract_prop(prop);
             writer.carrier = prop.carrier;
             count(writer, 1);
             tag(writer, prop.relation_tag);
-            term(writer, left_value_id, left_literal);
-            term(writer, right_value_id, right_literal);
+            term(writer, ordered.left_value_id, ordered.left_literal);
+            term(writer, ordered.right_value_id, ordered.right_literal);
             writer.cursor.ok
         }
     }

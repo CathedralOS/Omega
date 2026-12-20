@@ -5,7 +5,7 @@
 // - `portable_propositions.omg` (this file) — package entry point and proposition digests
 // - `queries.omg` — module operation count queries
 // - `quotients.omg` — quotient representation lookups
-// - `unsigned_bounds.omg` — unsigned bound proposition digests
+// - `integer_comparisons.omg` — integer comparison proposition digests
 // - `portable_propositions_test.omg` — package tests
 
 public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
@@ -28,7 +28,9 @@ public const TERM_APPLICATION: u8 = 1u8;
 public const PROP_TRUTH: u8 = 0u8;
 public const PROP_FALSEHOOD: u8 = 1u8;
 public const PROP_ATOM: u8 = 2u8;
+public const PROP_EQUAL: u8 = 3u8;
 public const PROP_LESS_THAN: u8 = 4u8;
+public const PROP_LESS_OR_EQUAL: u8 = 5u8;
 public const PROP_CASE_MEMBERSHIP: u8 = 11u8;
 public const PROP_UNIVERSAL: u8 = 23u8;
 
