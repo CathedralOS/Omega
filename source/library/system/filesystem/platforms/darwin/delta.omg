@@ -1,0 +1,210 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use filesystem/watch.omg;
+
+// Darwin dirent64: inode, seek offset, record length, name length, type,
+// name. Index one bounded scan by inode and compare full names too: hard
+// links can share an inode, and an existing name can be replaced in place.
+data Record {
+    size: u64;
+    length: u64;
+    inode: u64;
+}
+
+machine decode(
+    records: @[u8]
+) -> Record {
+    transition records.length >= 22 {
+        true -> {
+            let sizes: u32 = |bytes|::load_u32_le(records, 16);
+            let size: u64 = (sizes & 65535) as u64;
+            let length: u64 = (sizes >> 16) as u64;
+            match size <= records.length && length > 0 && length <= 1023 && size >= length + 22 {
+                true -> Record {
+                        size: size,
+                        length: length,
+                        inode: |bytes|::load_u64_le(records, 0)
+                    },
+                false -> Record { size: 0, length: 0, inode: 0 }
+            }
+        },
+        false -> Record { size: 0, length: 0, inode: 0 }
+    }
+}
+
+machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    terminates by left -> Slice::Length {
+    transition {
+        left.length != right.length -> false,
+        left.length > 0 && right.length > 0 && left[0] == right[0] -> equal(@left[1..left.length], @right[1..right.length]),
+        _ -> left.length == 0
+    }
+}
+
+machine locate(
+    index: @[u32; 512],
+    records: @[u8],
+    name: @[u8],
+    inode: u64,
+    probe: u64
+) -> u64
+    requires probe <= 512
+    terminates by 512 - probe {
+    let slot: u64 = ((inode & 511) + probe) & 511;
+    transition probe < 512 && slot < 512 {
+        true -> {
+            let code: u64 = index[slot] as u64;
+            transition {
+                code == 0 -> slot,
+                code > 0 && code - 1 < records.length -> {
+                    let start: u64 = code - 1;
+                    let item: Record = decode(@records[start..records.length]);
+                    transition item.inode == inode && item.length <= 1023 && start <= 8192 && start + 21 <= start + 21 + item.length && start + 21 + item.length <= records.length
+                            && equal(name, @records[start + 21..start + 21 + item.length]) {
+                        true -> slot,
+                        false -> locate(index, records, name, inode, probe + 1)
+                    }
+                },
+                _ -> 512
+            }
+        },
+        false -> 512
+    }
+}
+
+// At most 8192 / 23 records, so a 512-slot table cannot fill up.
+machine build_index(
+    index: @mutable [u32; 512],
+    records: @[u8],
+    offset: u64
+) -> bool
+    requires records.length <= 8192 && offset <= records.length
+    terminates by records.length - offset {
+    transition offset < records.length {
+        true -> {
+            let item: Record = decode(@records[offset..records.length]);
+            transition item.size > 0 && item.size <= records.length - offset && offset <= 8192 && item.length <= 1023 && offset + 21 <= offset + 21 + item.length
+                    && offset + 21 + item.length <= records.length {
+                true -> {
+                    let slot: u64 = locate(index, records, @records[offset + 21..offset + 21 + item.length], item.inode, 0);
+                    transition slot < 512 && index[slot] == 0 {
+                        true -> {
+                            index[slot] = (offset + 1) as u32;
+                            build_index(index, records, offset + item.size)
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine copy_name(
+    destination: @mutable [u8],
+    name: @[u8],
+    offset: u64
+)
+    terminates by name -> Slice::Length {
+    transition {
+        name.length > 0 && offset < destination.length -> {
+            destination[offset] = name[0];
+            copy_name(destination, @name[1..name.length], offset + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine append(
+    destination: @mutable [u8],
+    name: @[u8],
+    mask: u32
+) -> u64 {
+    transition {
+        name.length == 1 && name[0] == 46 -> 0,
+        name.length == 2 && name[0] == 46 && name[1] == 46 -> 0,
+        name.length <= 1023 && destination.length >= 16 + name.length -> {
+            |bytes|::store_u32_le(destination, 0, 0);
+            |bytes|::store_u32_le(destination, 4, mask);
+            |bytes|::store_u32_le(destination, 8, 0);
+            |bytes|::store_u32_le(destination, 12, name.length as u32);
+            copy_name(destination, name, 16);
+            16 + name.length
+        },
+        _ -> 65536
+    }
+}
+
+machine difference(
+    records: @[u8],
+    other: @[u8],
+    destination: @mutable [u8],
+    mask: u32
+) -> u64
+    requires other.length <= 8192 {
+    mutable index: [u32; 512];
+    transition build_index(@mutable index, other, 0) {
+        true -> scan(@index, records, other, destination, mask, 0),
+        false -> 65536
+    }
+
+    machine scan(
+        index: @[u32; 512],
+        records: @[u8],
+        other: @[u8],
+        destination: @mutable [u8],
+        mask: u32,
+        written: u64
+    ) -> u64
+        terminates by records -> Slice::Length {
+        let capacity: u64 = destination.length;
+        let item: Record = decode(records);
+        transition {
+            records.length == 0 -> written,
+            item.size > 0 && item.size <= records.length && item.length <= 1023 && 21 <= 21 + item.length && 21 + item.length <= records.length && written <= 16384 && written <= capacity -> {
+                let name: @[u8] = @records[21..21 + item.length];
+                let slot: u64 = locate(index, other, name, item.inode, 0);
+                let added: u64 = match {
+                    slot >= 512 -> 65536,
+                    slot < 512 && index[slot] == 0 -> append(@mutable destination[written..capacity], name, mask),
+                    _ -> 0
+                };
+                transition added <= 1039 {
+                    true -> scan(index, @records[item.size..records.length], other, destination, mask, written + added),
+                    false -> 65536
+                }
+            },
+            _ -> 65536
+        }
+    }
+}
+
+// Return a net difference only for two complete scans. This is deliberately
+// distinct from an event stream: both sides of a transient change can vanish.
+public machine compare(
+    before: @[u8],
+    after: @[u8],
+    destination: @mutable [u8]
+) -> |watch|::Batch {
+    let capacity: u64 = destination.length;
+    transition before.length <= 8192 && after.length <= 8192 {
+        true -> {
+            let removed: u64 = difference(before, after, destination, 512);
+            transition removed <= capacity && removed <= 16384 {
+                true -> {
+                    let added: u64 = difference(after, before, @mutable destination[removed..capacity], 256);
+                    match added <= 16384 && (added > 0 || removed > 0) {
+                        true -> |watch|::Batch::Delta { count: removed + added },
+                        false -> |watch|::Batch::Rescan
+                    }
+                },
+                false -> |watch|::Batch::Rescan
+            }
+        },
+        false -> |watch|::Batch::Rescan
+    }
+}

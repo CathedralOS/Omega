@@ -59,6 +59,8 @@ public data Batch {
     case Error;
     case Rescan;
     case Entries(count: u64);
+    // Observed namespace difference, not a list of intermediate events.
+    case Delta(count: u64);
 }
 
 public data EventKind [copy] {
