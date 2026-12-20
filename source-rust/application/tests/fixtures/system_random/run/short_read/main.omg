@@ -1,0 +1,35 @@
+use {system}/random/random.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+
+// Force one byte of progress per call, then fail on a marked byte.
+public ShortSource satisfies |random|::Random {
+    machine read(
+        destination: @mutable [u8]
+    ) -> u64
+        blocks?
+        reaches |random|::Random {
+        transition destination.length > 0 {
+            false -> 0,
+            true ->
+                match destination[0] == 255 {
+                    true -> 0,
+                    false -> {
+                        destination[0] = 42;
+                        1
+                    }
+                }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |random|::Random + |proc_exit|::ProcessExit {
+    mutable bytes: [u8; 5] = [0, 0, 0, 255, 0];
+    let ok: bool = blocks? |random|::fill(@mutable bytes[0..2]);
+    let failed: bool = blocks? |random|::fill(@mutable bytes[2..5]);
+    transition ok && !failed && bytes[0] == 42 && bytes[1] == 42 && bytes[2] == 42 && bytes[3] == 255 && bytes[4] == 0 {
+        true -> |proc_exit|::ProcessExit::exit_process(0),
+        false -> |proc_exit|::ProcessExit::exit_process(1)
+    }
+}

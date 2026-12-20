@@ -1,3 +1,4 @@
+use calling/platforms/posix/byte_view_calling.omg as views;
 use calling/calling.omg as abi;
 
 // Fixed, nonvariadic Microsoft x64 C calls: scalars, floats, and aggregates
@@ -853,4 +854,23 @@ machine windows_x64_register_place(
     place.location_count = 1;
     place.locations[0] = |abi|::ValueLocation::Register { register: register, value_byte_offset: 0, byte_size: bytes };
     place
+}
+
+// Register-only C imports that take the pointer and length of one borrow
+// in consecutive word slots. Reject a fifth word, which needs stack placement.
+public WindowsX64ByteViewCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        mutable plan: |abi|::BoundaryEntryPlan = windows_x64_call_entry();
+        transition |views|::byte_view_parameters(@signature, true, @mutable plan) {
+            true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
+            false ->
+                |abi|::BoundaryPlanResult::Rejected {
+                    reason: |abi|::CallingPolicyRejection {
+                        reason: "expected up to four native words of byte views, sized references or integers" as + |abi|::Utf8
+                    }
+                }
+        }
+    }
 }

@@ -1,0 +1,17 @@
+use {system}/random/random.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+
+// Include a nonzero offset, two complete getentropy chunks and a short tail.
+public machine main()
+    blocks?
+    reaches |random|::Random + |proc_exit|::ProcessExit {
+    mutable bytes: [u8; 515];
+    bytes[0] = 47;
+    bytes[514] = 89;
+    let empty: bool = blocks? |random|::fill(@mutable bytes[1..1]);
+    let filled: bool = blocks? |random|::fill(@mutable bytes[1..514]);
+    transition empty && filled && bytes[0] == 47 && bytes[514] == 89 {
+        true -> |proc_exit|::ProcessExit::exit_process(0),
+        false -> |proc_exit|::ProcessExit::exit_process(1)
+    }
+}
