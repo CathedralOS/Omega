@@ -71,7 +71,9 @@ public machine accessor_arguments_admitted(
 machine receipts_match_projected_loop(
     projected_claims: @[ProjectedClaimEntry],
     sorted_receipts: @[CompletionReceiptEntry],
-    entry_index: u64
+    entry_index: u64,
+    has_previous_claim: bool,
+    previous_claim_identity: u64
 ) -> bool
     requires entry_index <= projected_claims.length
     requires projected_claims.length == sorted_receipts.length
@@ -81,15 +83,17 @@ machine receipts_match_projected_loop(
         true -> {
             let projected: ProjectedClaimEntry = projected_claims[entry_index];
             let receipt: CompletionReceiptEntry = sorted_receipts[entry_index];
-            match receipt.argument_index == 1u64 && receipt.claim_identity == projected.claim_identity && receipt.path_tag == projected.path_tag {
+            let order_ok: bool = !has_previous_claim || projected.claim_identity > previous_claim_identity;
+            match order_ok && receipt.argument_index == 1u64 && receipt.claim_identity == projected.claim_identity && receipt.path_tag == projected.path_tag {
                 false -> false,
-                true -> receipts_match_projected_loop(projected_claims, sorted_receipts, entry_index + 1u64)
+                true -> receipts_match_projected_loop(projected_claims, sorted_receipts, entry_index + 1u64, true, projected.claim_identity)
             }
         }
     }
 }
 
-// Mirrors `validate_replacement_receipts` with fast length check and empty-slice short-circuit.
+// Mirrors `validate_replacement_receipts` with fast length check, strict
+// ascending claim-identity order, and empty-slice short-circuit.
 public machine validate_replacement_receipts_sorted(
     projected_claims: @[ProjectedClaimEntry],
     sorted_receipts: @[CompletionReceiptEntry]
@@ -99,7 +103,7 @@ public machine validate_replacement_receipts_sorted(
         true ->
             match sorted_receipts.length == 0u64 {
                 true -> true,
-                false -> receipts_match_projected_loop(projected_claims, sorted_receipts, 0u64)
+                false -> receipts_match_projected_loop(projected_claims, sorted_receipts, 0u64, false, 0u64)
             }
     }
 }
@@ -124,8 +128,13 @@ public machine validate_resident_custody_transfer(
                                 && !transfer_input.store_value_discardable;
                             match read_claim_conflict || write_claim_conflict {
                                 true -> RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH,
-                                false ->
-                                    match validate_replacement_receipts_sorted(projected_claims, sorted_receipts) {
+                                false -> {
+                                    let has_incoming_replacement: bool = transfer_input.accessor_kind == ACCESSOR_KIND_WRITE || transfer_input.accessor_kind == ACCESSOR_KIND_SWAP;
+                                    let receipts_ok: bool = match has_incoming_replacement {
+                                        true -> validate_replacement_receipts_sorted(projected_claims, sorted_receipts),
+                                        false -> projected_claims.length == 0u64 && sorted_receipts.length == 0u64
+                                    };
+                                    match receipts_ok {
                                         false -> RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH,
                                         true ->
                                             match transfer_input.accessor_kind == ACCESSOR_KIND_WRITE {
@@ -146,6 +155,7 @@ public machine validate_resident_custody_transfer(
                                                 }
                                             }
                                     }
+                                }
                             }
                         }
                     }

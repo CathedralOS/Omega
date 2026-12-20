@@ -341,6 +341,79 @@ public machine test_resident_custody_transfer_and_receipts()
     assert_true(|rc|::validate_resident_custody_transfer(write_occupied_nondiscardable, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH);
     assert_true(|rc|::validate_resident_custody_transfer(swap_ok, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_OK);
     assert_true(|rc|::validate_resident_custody_transfer(swap_ok, @projected_one[..], @receipt_wrong_arg[..]) == |rc|::RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH);
+
+    // Strictly ascending multi-claim receipt lists succeed; duplicate or unsorted claim identities fail closed.
+    let projected_two: [|rc|::ProjectedClaimEntry; 2] = [
+        |rc|::ProjectedClaimEntry { claim_identity: 7u64, path_tag: 3u64 },
+        |rc|::ProjectedClaimEntry { claim_identity: 9u64, path_tag: 5u64 }
+    ];
+    let receipts_two_ok: [|rc|::CompletionReceiptEntry; 2] = [
+        |rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 7u64, path_tag: 3u64 },
+        |rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 9u64, path_tag: 5u64 }
+    ];
+    let projected_dup: [|rc|::ProjectedClaimEntry; 2] = [
+        |rc|::ProjectedClaimEntry { claim_identity: 7u64, path_tag: 3u64 },
+        |rc|::ProjectedClaimEntry { claim_identity: 7u64, path_tag: 5u64 }
+    ];
+    let receipts_dup: [|rc|::CompletionReceiptEntry; 2] = [
+        |rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 7u64, path_tag: 3u64 },
+        |rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 7u64, path_tag: 5u64 }
+    ];
+    let projected_unsorted: [|rc|::ProjectedClaimEntry; 2] = [
+        |rc|::ProjectedClaimEntry { claim_identity: 9u64, path_tag: 5u64 },
+        |rc|::ProjectedClaimEntry { claim_identity: 7u64, path_tag: 3u64 }
+    ];
+    let receipts_unsorted: [|rc|::CompletionReceiptEntry; 2] = [
+        |rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 9u64, path_tag: 5u64 },
+        |rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 7u64, path_tag: 3u64 }
+    ];
+    assert_true(|rc|::validate_replacement_receipts_sorted(@projected_two[..], @receipts_two_ok[..]));
+    assert_true(!|rc|::validate_replacement_receipts_sorted(@projected_dup[..], @receipts_dup[..]));
+    assert_true(!|rc|::validate_replacement_receipts_sorted(@projected_unsorted[..], @receipts_unsorted[..]));
+
+    // Read and Take carry no incoming replacement argument, so any projected claims or receipts must fail closed.
+    let read_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
+        accessor_kind: |rc|::ACCESSOR_KIND_READ,
+        argument_count: 1u64,
+        second_argument_access: |rc|::CUSTODY_ACCESS_SHARED_BORROW,
+        projection_is_active: true,
+        selected_type_matches_value_type: true,
+        declaration_is_copyable: true,
+        expected_claim_count: 0u64,
+        field_is_vacant: false,
+        store_value_discardable: false,
+        operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
+        has_decoded_value: true,
+        result_place_in_use: false,
+        result_type_matches: true,
+        decoded_type_matches: true,
+        result_multiplicity_matches: true,
+        result_establishments_empty: true,
+        result_qualifications_covered: true
+    };
+    let take_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
+        accessor_kind: |rc|::ACCESSOR_KIND_TAKE,
+        argument_count: 1u64,
+        second_argument_access: |rc|::CUSTODY_ACCESS_SHARED_BORROW,
+        projection_is_active: true,
+        selected_type_matches_value_type: true,
+        declaration_is_copyable: false,
+        expected_claim_count: 1u64,
+        field_is_vacant: false,
+        store_value_discardable: false,
+        operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
+        has_decoded_value: true,
+        result_place_in_use: false,
+        result_type_matches: true,
+        decoded_type_matches: true,
+        result_multiplicity_matches: true,
+        result_establishments_empty: true,
+        result_qualifications_covered: true
+    };
+    assert_true(|rc|::validate_resident_custody_transfer(read_ok, @empty_projected[..], @empty_receipts[..]) == |rc|::RESIDENT_CUSTODY_OK);
+    assert_true(|rc|::validate_resident_custody_transfer(take_ok, @empty_projected[..], @empty_receipts[..]) == |rc|::RESIDENT_CUSTODY_OK);
+    assert_true(|rc|::validate_resident_custody_transfer(read_ok, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH);
+    assert_true(|rc|::validate_resident_custody_transfer(take_ok, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH);
 }
 
 public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
