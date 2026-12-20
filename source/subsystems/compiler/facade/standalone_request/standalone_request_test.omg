@@ -603,3 +603,78 @@ public machine run_lineage_snapshot_edge_vectors()
     let res_bad_adm: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_adm]);
     require_true(!res_bad_adm.complete && res_bad_adm.outcome_code == 1u32);
 }
+
+public machine run_subject_commitment()
+    satisfies StandaloneRequestTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 320];
+    let size: u64 = build_minimal_gitlab_request(@mutable bytes[..]);
+    let rows: |request|::RequestStructureResult = |request|::check_ocreq_structure(@bytes[..size]);
+    require_true(rows.complete && rows.subject_end == 113 && rows.target_start < size && rows.commitment_start == size - 32);
+    // Independent tests/bootstrap/conformance/vectors.py digest of this
+    // fixture's exact subject, including its empty resolution fields.
+    let expected: [u8; 32] = [
+        26u8,
+        0u8,
+        54u8,
+        192u8,
+        58u8,
+        250u8,
+        166u8,
+        238u8,
+        97u8,
+        24u8,
+        106u8,
+        68u8,
+        143u8,
+        96u8,
+        155u8,
+        81u8,
+        148u8,
+        248u8,
+        116u8,
+        111u8,
+        21u8,
+        78u8,
+        19u8,
+        32u8,
+        227u8,
+        199u8,
+        54u8,
+        168u8,
+        18u8,
+        164u8,
+        181u8,
+        208u8
+    ];
+    install_digest(@mutable bytes[size - 32..size], @expected[..], 0);
+    require_true(|request|::check_commitment(@bytes[..size], rows) in |request|::Binding::Bound);
+    bytes[rows.target_start] = 99u8;
+    require_true(|request|::check_commitment(@bytes[..size], rows) in |request|::Binding::Bound);
+    bytes[64] = 98u8;
+    require_true(|request|::check_commitment(@bytes[..size], rows) in |request|::Binding::Mismatch);
+    bytes[64] = 97u8;
+    bytes[size - 1] = bytes[size - 1] ^ 1u8;
+    require_true(
+        match |request|::check_commitment(@bytes[..size], rows) {
+            |request|::Binding::Mismatch { offset } -> offset == size - 1,
+            |request|::Binding::Bound -> false
+        }
+    );
+}
+
+machine install_digest(
+    bytes: @mutable [u8],
+    digest: @[u8],
+    index: u64
+)
+    requires index <= digest.length && digest.length == bytes.length
+    terminates by digest.length - index {
+    transition index < digest.length && index < bytes.length {
+        true -> {
+            bytes[index] = digest[index];
+            install_digest(bytes, digest, index + 1);
+        },
+        false -> {}
+    }
+}
