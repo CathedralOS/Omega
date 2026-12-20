@@ -66,7 +66,7 @@ public machine execute_structural_byte_sequence_field_length(
             match !field_buffer.present {
                 true -> FieldLengthOutcome { status: FIELD_INDEX_PLACE_MISSING, length: 0u64 },
                 false ->
-                    match field_buffer.has_capacity && field_buffer.byte_length > field_buffer.capacity_bytes {
+                    match field_buffer.byte_length > MAX_FIELD_SEQUENCE_BYTES || (field_buffer.has_capacity && field_buffer.byte_length > field_buffer.capacity_bytes) {
                         true -> FieldLengthOutcome { status: FIELD_INDEX_MALFORMED, length: 0u64 },
                         false -> FieldLengthOutcome { status: FIELD_INDEX_OK, length: field_buffer.byte_length }
                     }
@@ -93,8 +93,8 @@ public machine execute_structural_byte_sequence_field_byte_store(
                     match !field_buffer.is_writable {
                         true -> FIELD_INDEX_READ_ONLY,
                         false ->
-                            match byte_value > 255u64 || (field_buffer.has_capacity && live_length > field_buffer.capacity_bytes) || byte_index >= live_length
-                                    || byte_index >= MAX_FIELD_SEQUENCE_BYTES {
+                            match byte_value > 255u64 || live_length > MAX_FIELD_SEQUENCE_BYTES || (field_buffer.has_capacity && live_length > field_buffer.capacity_bytes)
+                                    || byte_index >= live_length || byte_index >= MAX_FIELD_SEQUENCE_BYTES {
                                 true -> FIELD_INDEX_OUT_OF_BOUNDS,
                                 false ->
                                     match field_buffer.byte_length != live_length {
@@ -125,7 +125,8 @@ public machine execute_structural_byte_sequence_field_read(
             match !field_buffer.present {
                 true -> FieldByteReadOutcome { status: FIELD_INDEX_PLACE_MISSING, byte_value: 0u8 },
                 false ->
-                    match (field_buffer.has_capacity && live_length > field_buffer.capacity_bytes) || byte_index >= live_length || byte_index >= MAX_FIELD_SEQUENCE_BYTES {
+                    match live_length > MAX_FIELD_SEQUENCE_BYTES || (field_buffer.has_capacity && live_length > field_buffer.capacity_bytes) || byte_index >= live_length
+                            || byte_index >= MAX_FIELD_SEQUENCE_BYTES {
                         true -> FieldByteReadOutcome { status: FIELD_INDEX_OUT_OF_BOUNDS, byte_value: 0u8 },
                         false ->
                             match field_buffer.byte_length != live_length {
@@ -211,8 +212,8 @@ public machine execute_structural_byte_sequence_field_byte_store_slice(
                     match !field_header.is_writable {
                         true -> FIELD_INDEX_READ_ONLY,
                         false ->
-                            match byte_value > 255u64 || (field_header.has_capacity && live_length > field_header.capacity_bytes) || byte_index >= live_length
-                                    || byte_index >= field_bytes.length {
+                            match byte_value > 255u64 || live_length > field_bytes.length || (field_header.has_capacity && live_length > field_header.capacity_bytes)
+                                    || byte_index >= live_length || byte_index >= field_bytes.length {
                                 true -> FIELD_INDEX_OUT_OF_BOUNDS,
                                 false ->
                                     match field_header.byte_length != live_length {
@@ -242,7 +243,8 @@ public machine execute_structural_byte_sequence_field_read_slice(
             match !field_header.present {
                 true -> FieldByteReadOutcome { status: FIELD_INDEX_PLACE_MISSING, byte_value: 0u8 },
                 false ->
-                    match (field_header.has_capacity && live_length > field_header.capacity_bytes) || byte_index >= live_length || byte_index >= field_bytes.length {
+                    match live_length > field_bytes.length || (field_header.has_capacity && live_length > field_header.capacity_bytes) || byte_index >= live_length
+                            || byte_index >= field_bytes.length {
                         true -> FieldByteReadOutcome { status: FIELD_INDEX_OUT_OF_BOUNDS, byte_value: 0u8 },
                         false ->
                             match field_header.byte_length != live_length {

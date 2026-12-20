@@ -453,3 +453,57 @@ public machine test_byte_write_unbounded_slice_128()
     assert_true(!|bs|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 0u64, 1u64));
     assert_true(!|bs|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 9u64, 1u64));
 }
+
+public machine test_byte_sequences_hardened_atomicity_bounds_and_tags()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap {
+    // 1. copy_cells_to is atomic when a late cell is out of u8 range.
+    let late_bad_cells: [|rd|::ScalarByteCell; 2] = [
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 42u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 300u64 }
+    ];
+    mutable dst: [u8; 2] = [77u8, 88u8];
+    assert_true(|rd|::copy_cells_to(@late_bad_cells[..], 0u64, 2u64, @mutable dst[..]) == |st|::BS_ERR_MALFORMED);
+    assert_true(dst[0u64] == 77u8 && dst[1u64] == 88u8);
+
+    // 2. Unique in-place view_replace_byte rejects backing_buf shorter than view.window_end.
+    mutable short_backing: [u8; 2] = [10u8, 20u8];
+    mutable cow_buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let ledger: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 16u64 };
+    let wide_view: |bs|::ByteSequenceViewMeta = |bs|::ByteSequenceViewMeta {
+        backing_id: 1u64,
+        has_namespace: false,
+        exposure_namespace: 0u64,
+        backing_len: 4u64,
+        window_start: 0u64,
+        window_end: 4u64,
+        ref_count: 1u64,
+        has_descriptor_home: false,
+        home_identity: 0u64,
+        home_type: 0u64,
+        has_original_array: false,
+        array_offset: 0u64,
+        array_len: 0u64
+    };
+    let short_rep: |bs|::ReplaceByteResult = |bs|::view_replace_byte(ledger, wide_view, @mutable short_backing[..], @mutable cow_buf[..], 2u64, 0u64, 99u8);
+    assert_true(short_rep.status == |st|::BS_ERR_BOUNDS && short_backing[0u64] == 10u8);
+
+    // 3. Structural byte field length/read/store reject live_length exceeding backing buffer length.
+    mutable fbuf: |fis|::StructuralByteFieldBuffer = |fis|::structural_byte_field_buffer_new(1u64, 2u64, false, 0u64, true);
+    fbuf.byte_length = 65u64;
+    assert_true(|fis|::execute_structural_byte_sequence_field_length(|fis|::RESULT_KIND_SCALAR_U64, @fbuf).status == |fis|::FIELD_INDEX_MALFORMED);
+    assert_true(|fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @fbuf, 0u64, 65u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable fbuf, 0u64, 65u64, 1u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+
+    mutable slice_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    mutable slice_hdr: |fis|::StructuralByteFieldHeader = |bs|::bs_field_header_new(1u64, 2u64, 8u64, false, 0u64, true);
+    assert_true(|bs|::bs_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @slice_hdr, @slice_bytes[..], 0u64, 8u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|bs|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable slice_hdr, @mutable slice_bytes[..], 0u64, 8u64, 9u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(slice_bytes[0u64] == 1u8);
+
+    // 4. CARRIER_BOUNDED_OWNED rejects write-only and unknown access tags; predicate implication rejects unknown bits.
+    assert_true(!|fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_WRITE_ONLY, 16u64).ok);
+    assert_true(!|fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, 99u64, 16u64).ok);
+    assert_true(!|pred|::byte_sequence_predicate_implies(0x80u8, 0x80u8));
+    assert_true(!|pred|::byte_sequence_predicate_implies(|pred|::MASK_ASCII_ONLY, 0x10u8));
+}

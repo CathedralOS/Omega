@@ -188,11 +188,16 @@ public machine byte_sequence_predicate_implies(
     assumed_mask: u8,
     required_mask: u8
 ) -> bool {
-    let closed_mask: u8 = match (assumed_mask & MASK_ASCII_ONLY) != 0u8 {
-        true -> assumed_mask | MASK_VALID_UTF8,
-        false -> assumed_mask
-    };
-    (required_mask & (255u8 ^ closed_mask)) == 0u8
+    match (assumed_mask & 240u8) != 0u8 || (required_mask & 240u8) != 0u8 {
+        true -> false,
+        false -> {
+            let closed_mask: u8 = match (assumed_mask & MASK_ASCII_ONLY) != 0u8 {
+                true -> assumed_mask | MASK_VALID_UTF8,
+                false -> assumed_mask
+            };
+            (required_mask & (255u8 ^ closed_mask)) == 0u8
+        }
+    }
 }
 
 public machine byte_sequence_predicate_subslice_mask(

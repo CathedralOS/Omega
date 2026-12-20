@@ -37,8 +37,14 @@ public machine readable_byte_field_capacity(
     carrier_access: u64,
     capacity: u64
 ) -> ReadableFieldResult {
+    let bounded_readable: bool = carrier_access == ACCESS_NONE || carrier_access == ACCESS_OWNED || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
     transition (carrier_kind == CARRIER_BOUNDED_OWNED) {
-        true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
+        true -> {
+            transition (bounded_readable) {
+                true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
+                false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
+            }
+        },
         false -> {
             transition (carrier_kind == CARRIER_BORROWED_VIEW) {
                 true -> {
@@ -49,8 +55,6 @@ public machine readable_byte_field_capacity(
                     }
                 },
                 false -> {
-                    let bounded_readable: bool = carrier_access == ACCESS_NONE || carrier_access == ACCESS_OWNED || carrier_access == ACCESS_SHARED
-                        || carrier_access == ACCESS_MUTABLE;
                     transition (carrier_kind == CARRIER_BOUNDED_VIEW && bounded_readable) {
                         true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
                         false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
