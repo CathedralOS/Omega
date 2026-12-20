@@ -26,7 +26,12 @@ pub(super) fn index_selected_provider_methods(
                 continue;
             };
             let requirement = context
-                .boundary_requirement(item, requirement.as_str(context.syntax))
+                .boundary_requirement_for_member(
+                    item,
+                    symbol,
+                    ordinal,
+                    requirement.as_str(context.syntax),
+                )
                 .ok_or_else(invalid)?;
             let target = context
                 .resolved
@@ -143,10 +148,21 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             ..
                         } if item == conformance_item
                     ) && context.machine_decl(candidate).is_some_and(|decl| {
-                        context.boundary_requirement(
-                            conformance_item,
-                            decl.name.as_str(context.syntax),
-                        ) == Some(boundary_spec.requirement)
+                        let resolved_req = match candidate {
+                            MachineSource::ConformanceMember { member_index, .. } => context
+                                .boundary_requirement_for_member(
+                                    conformance_item,
+                                    conformance_symbol,
+                                    member_index,
+                                    decl.name.as_str(context.syntax),
+                                ),
+                            MachineSource::Item(_) | MachineSource::TraitDefault { .. } => context
+                                .boundary_requirement(
+                                    conformance_item,
+                                    decl.name.as_str(context.syntax),
+                                ),
+                        };
+                        resolved_req == Some(boundary_spec.requirement)
                             && (!decl.type_parameters.is_empty()
                                 || !conformance_type_params.is_empty())
                     })

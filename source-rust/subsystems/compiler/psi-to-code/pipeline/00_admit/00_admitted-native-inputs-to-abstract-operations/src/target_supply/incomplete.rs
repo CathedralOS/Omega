@@ -106,7 +106,20 @@ impl From<MissingTargetSupplies> for Vec<Diagnostic> {
                     })
                     .map_or(identity, |(name, _)| name)
             });
+            let partial_service_selected = module
+                .boundary_machine(boundary)
+                .and_then(|row| row.owning_service)
+                .and_then(|service_id| module.interfaces.services.iter().find(|service| service.id == service_id))
+                .and_then(|service| module.identities.text(service.identity))
+                .is_some_and(|service_name| {
+                    missing.rows.provider_declarations().iter().any(|decl| {
+                        decl.schema.declaration.identity_text(decl.schema.declaration.trait_name) == service_name
+                    })
+                });
             let message = match label {
+                Some(label) if partial_service_selected => format!(
+                    "boundary requirement `{label}` has no provider on target `{target}`: no provider is selected for boundary requirement `{label}` and the target package declares no default"
+                ),
                 Some(label) => format!("boundary requirement `{label}` has no provider on target `{target}`: the Build selects none and the target package declares no default"),
                 None => match module
                     .boundary_machine(boundary)

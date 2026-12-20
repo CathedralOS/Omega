@@ -222,12 +222,28 @@ pub(crate) fn form_provider_selection_from_side_tables(
             .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
         }
     };
-    let Item::Conformance(conformance) = syntax.root_item(conformance_handle) else {
-        return Err(Diagnostic::error(format!(
-            "provider selection `{}` is not a static operation record from a named implementation; a data type is not a provider value",
-            provider.path
-        ))
-        .with_refusal_kind(DriverRefusalKind::ProviderNotNamedImplementation));
+    let conformance = match syntax.root_item(conformance_handle) {
+        Item::Conformance(conformance) => conformance,
+        Item::Const(_) => {
+            return Ok(SideTableFormedProviderSelection {
+                selection: SideTableProviderSelection {
+                    subject: slot,
+                    provider,
+                    target,
+                    composition_mode,
+                    source_span,
+                },
+                subject_kind,
+                composition_mode,
+            });
+        }
+        _ => {
+            return Err(Diagnostic::error(format!(
+                "provider selection `{}` is not a static operation record from a named implementation; a data type is not a provider value",
+                provider.path
+            ))
+            .with_refusal_kind(DriverRefusalKind::ProviderNotNamedImplementation));
+        }
     };
     if provider_application_identity.is_none() && !conformance.type_parameters.is_empty() {
         return Err(Diagnostic::error(format!(
@@ -260,6 +276,14 @@ pub(crate) fn form_provider_selection_from_side_tables(
             .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch));
         }
     }
+    crate::compile_product::package_selections::validate_native_access_provider_arguments(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        conformance,
+        provider.application_graph.as_deref(),
+    )?;
     if conformance.type_parameters.is_empty() && !conformance.trait_lifetime_arguments.is_empty() {
         let own_lifetimes: Vec<&str> = conformance
             .lifetime_parameters

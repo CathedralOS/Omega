@@ -1602,6 +1602,195 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    fn types_match_modulo_method_generics(
+        &self,
+        expected: TypeId,
+        actual: TypeId,
+        expected_owner: u32,
+        actual_owner: u32,
+        depth: usize,
+    ) -> bool {
+        if depth > 24 {
+            return false;
+        }
+        let Some(e_row) = self.typed.type_pool.row(expected) else {
+            return false;
+        };
+        let Some(a_row) = self.typed.type_pool.row(actual) else {
+            return false;
+        };
+        if e_row.kind == TypeKind::GenericParam && a_row.kind == TypeKind::GenericParam {
+            let is_owned_gp = |sym_raw: u32, owner: u32| -> bool {
+                sym_raw == owner
+                    || self.generic_params.iter().any(|gp| {
+                        gp.owner_symbol == owner
+                            && gp.param_symbol.map(SymbolId::raw) == Some(sym_raw)
+                    })
+            };
+            if is_owned_gp(e_row.data_first, expected_owner)
+                && is_owned_gp(a_row.data_first, actual_owner)
+            {
+                return e_row.data_second == a_row.data_second;
+            }
+            return e_row.data_first == a_row.data_first && e_row.data_second == a_row.data_second;
+        }
+        if expected == actual {
+            return true;
+        }
+        if e_row.kind != a_row.kind {
+            return false;
+        }
+        match e_row.kind {
+            TypeKind::Machine => {
+                if e_row.data_second != a_row.data_second {
+                    return false;
+                }
+                let Some(e_ret) = TypeId::new(e_row.data_third) else {
+                    return false;
+                };
+                let Some(a_ret) = TypeId::new(a_row.data_third) else {
+                    return false;
+                };
+                if !self.types_match_modulo_method_generics(
+                    e_ret,
+                    a_ret,
+                    expected_owner,
+                    actual_owner,
+                    depth + 1,
+                ) {
+                    return false;
+                }
+                let e_params = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(e_row.data_first, e_row.data_second);
+                let a_params = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(a_row.data_first, a_row.data_second);
+                e_params.iter().zip(a_params.iter()).all(|(&ep, &ap)| {
+                    TypeId::new(ep)
+                        .zip(TypeId::new(ap))
+                        .is_some_and(|(et, at)| {
+                            self.types_match_modulo_method_generics(
+                                et,
+                                at,
+                                expected_owner,
+                                actual_owner,
+                                depth + 1,
+                            )
+                        })
+                })
+            }
+            TypeKind::Reference => {
+                e_row.data_second == a_row.data_second
+                    && TypeId::new(e_row.data_first)
+                        .zip(TypeId::new(a_row.data_first))
+                        .is_some_and(|(et, at)| {
+                            self.types_match_modulo_method_generics(
+                                et,
+                                at,
+                                expected_owner,
+                                actual_owner,
+                                depth + 1,
+                            )
+                        })
+            }
+            TypeKind::Slice => TypeId::new(e_row.data_first)
+                .zip(TypeId::new(a_row.data_first))
+                .is_some_and(|(et, at)| {
+                    self.types_match_modulo_method_generics(
+                        et,
+                        at,
+                        expected_owner,
+                        actual_owner,
+                        depth + 1,
+                    )
+                }),
+            TypeKind::Array => {
+                self.typed.type_pool.array_extent(expected)
+                    == self.typed.type_pool.array_extent(actual)
+                    && TypeId::new(e_row.data_first)
+                        .zip(TypeId::new(a_row.data_first))
+                        .is_some_and(|(et, at)| {
+                            self.types_match_modulo_method_generics(
+                                et,
+                                at,
+                                expected_owner,
+                                actual_owner,
+                                depth + 1,
+                            )
+                        })
+            }
+            TypeKind::GenericInstance => {
+                if e_row.data_first != a_row.data_first || e_row.data_third != a_row.data_third {
+                    return false;
+                }
+                let e_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(e_row.data_second, e_row.data_third);
+                let a_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(a_row.data_second, a_row.data_third);
+                e_args.iter().zip(a_args.iter()).all(|(&ea, &aa)| {
+                    TypeId::new(ea)
+                        .zip(TypeId::new(aa))
+                        .is_some_and(|(et, at)| {
+                            self.types_match_modulo_method_generics(
+                                et,
+                                at,
+                                expected_owner,
+                                actual_owner,
+                                depth + 1,
+                            )
+                        })
+                })
+            }
+            TypeKind::Tuple => {
+                if e_row.data_second != a_row.data_second {
+                    return false;
+                }
+                let e_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(e_row.data_first, e_row.data_second);
+                let a_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(a_row.data_first, a_row.data_second);
+                e_args.iter().zip(a_args.iter()).all(|(&ea, &aa)| {
+                    TypeId::new(ea)
+                        .zip(TypeId::new(aa))
+                        .is_some_and(|(et, at)| {
+                            self.types_match_modulo_method_generics(
+                                et,
+                                at,
+                                expected_owner,
+                                actual_owner,
+                                depth + 1,
+                            )
+                        })
+                })
+            }
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => expected == actual,
+        }
+    }
+
     fn record_requirement(
         &mut self,
         provided: &mut Vec<typed_trees::side_table::TraitMethodId>,
@@ -1974,12 +2163,106 @@ impl<'input> SideTableTyper<'input> {
                 }
                 ConformanceMember::Selection { requirement, .. } => {
                     let name = requirement.as_str(self.ast);
-                    if let Some(member) = self.resolved.conformance_member_symbol(conf_sym, ordinal)
-                        && let Some(method) = self.lookup_trait_method_by_symbol(trait_symbol, name)
+                    let candidates: Vec<(
+                        typed_trees::side_table::TraitMethodId,
+                        TypeId,
+                        syntax_trees::item::StateSignatureHandle,
+                        u32,
+                    )> = self
+                        .find_trait_schema(trait_symbol)
+                        .map(|schema| {
+                            schema
+                                .methods
+                                .iter()
+                                .filter(|method| method.name == name)
+                                .map(|method| {
+                                    (
+                                        method.id,
+                                        method.signature_type,
+                                        method.signature_handle,
+                                        method.method_generic_owner,
+                                    )
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let resolved_selection = if let Some(member) =
+                        self.resolved.conformance_member_symbol(conf_sym, ordinal)
                     {
-                        let method_id = method.id;
-                        let original_signature = method.signature_type;
-                        let signature_handle = method.signature_handle;
+                        if candidates.len() == 1 {
+                            Some((member, candidates[0]))
+                        } else if candidates.len() > 1 {
+                            let target_info =
+                                self.resolved.selected_machine(member).and_then(|target| {
+                                    let target_item =
+                                        self.ast.root_item_handles().iter().copied().find(
+                                            |&item| {
+                                                self.resolved.item_symbol(self.dense_index, item)
+                                                    == Some(target)
+                                            },
+                                        )?;
+                                    let Item::Machine(machine) = self.ast.items.item(target_item)
+                                    else {
+                                        return None;
+                                    };
+                                    let sig_ty = self.symbol_type(target).unwrap_or_else(|| {
+                                        self.lower_machine_signature(machine, target.raw())
+                                    });
+                                    Some((target.raw(), machine.type_parameters.len(), sig_ty))
+                                });
+                            let matched: Vec<_> =
+                                if let Some((target_raw, target_tp_len, target_sig_ty)) =
+                                    target_info
+                                {
+                                    candidates
+                                        .iter()
+                                        .copied()
+                                        .filter(|&(_, cand_sig, cand_handle, cand_gen_owner)| {
+                                            let sig_def =
+                                                self.ast.items.state_signature(cand_handle);
+                                            if sig_def.type_parameters.len() != target_tp_len {
+                                                return false;
+                                            }
+                                            let expected_sig = substitute_type(
+                                                &mut self.typed.type_pool,
+                                                cand_sig,
+                                                &trait_bindings,
+                                            );
+                                            self.types_match_modulo_method_generics(
+                                                expected_sig,
+                                                target_sig_ty,
+                                                cand_gen_owner,
+                                                target_raw,
+                                                0,
+                                            )
+                                        })
+                                        .collect()
+                                } else {
+                                    Vec::new()
+                                };
+                            if matched.len() == 1 {
+                                Some((member, matched[0]))
+                            } else {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::ContractMismatch,
+                                    requirement.source_span(),
+                                    None,
+                                    None,
+                                    format!(
+                                        "selection `{name}` does not match a unique inherited overload"
+                                    ),
+                                );
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some((member, (method_id, original_signature, signature_handle, _))) =
+                        resolved_selection
+                    {
                         self.record_requirement(
                             &mut provided_methods,
                             method_id,
@@ -2031,7 +2314,7 @@ impl<'input> SideTableTyper<'input> {
                         }
                         self.typed.bind_projected_method(member.raw(), method_id);
                         self.bind_symbol_type(member, signature);
-                    } else {
+                    } else if candidates.len() <= 1 {
                         self.record_refusal(
                             TypeRefusalKind::ContractMismatch,
                             requirement.source_span(),

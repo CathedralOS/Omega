@@ -1900,6 +1900,7 @@ pub struct PreparedProviderSelection {
     pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
     pub exported: bool,           // True when the supplier publishes this closed provider record.
     pub methods: Vec<DeclaredBoundaryMethod>, // Declared trait methods paired against lowered conformance members.
+    pub member_overrides: Vec<(String, u32)>, // Computed provider-constant `(method_name, target_machine_symbol)` bindings.
 }
 
 /// One boundary trait method realized by a side-table provider conformance.
@@ -6926,7 +6927,18 @@ fn lower_from_side_tables_internal(
                 .machine_decl(plan.source)?
                 .name
                 .as_str(context.syntax);
-            let requirement = context.boundary_requirement(conformance_item, method_name);
+            let requirement = match plan.source {
+                context::MachineSource::ConformanceMember { member_index, .. } => context
+                    .boundary_requirement_for_member(
+                        conformance_item,
+                        conformance_symbol.raw(),
+                        member_index,
+                        method_name,
+                    ),
+                context::MachineSource::Item(_) | context::MachineSource::TraitDefault { .. } => {
+                    context.boundary_requirement(conformance_item, method_name)
+                }
+            };
             if plan.synthetic_spec.is_some_and(|idx| {
                 context
                     .synthetic_conformance_specs
@@ -6979,6 +6991,32 @@ fn lower_from_side_tables_internal(
                 machine_id,
                 boundary_id: None,
             });
+        }
+    }
+
+    for sel in context.prepared_provider_selections {
+        if sel.member_overrides.is_empty() {
+            continue;
+        }
+        for (method_name, target_sym) in &sel.member_overrides {
+            let Some(source) = context.machine_source_for_symbol(*target_sym) else {
+                continue;
+            };
+            let Some(machine_id) = context.machine_plans.iter().find_map(|plan| {
+                (plan.state_index == 0 && plan.source == source).then_some(plan.machine_id)
+            }) else {
+                continue;
+            };
+            for method in &sel.methods {
+                if method.method_name == *method_name {
+                    conformance_members.push(SideTableLoweredConformanceMember {
+                        conformance_symbol_id: sel.conformance_symbol_id,
+                        requirement: Some(method.requirement),
+                        machine_id,
+                        boundary_id: None,
+                    });
+                }
+            }
         }
     }
 

@@ -1476,6 +1476,119 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
+    fn lookup_trait_method_for_call(
+        &mut self,
+        trait_sym: u32,
+        callee_name: &str,
+        argument_handles: &[ExpressionHandle],
+        receiver_type_args: &[TypeId],
+    ) -> Option<(
+        typed_trees::side_table::TraitMethodId,
+        TypeId,
+        syntax_trees::item::StateSignatureHandle,
+        u32,
+    )> {
+        let candidates: Vec<(
+            typed_trees::side_table::TraitMethodId,
+            TypeId,
+            syntax_trees::item::StateSignatureHandle,
+            u32,
+        )> = self
+            .find_trait_schema(trait_sym)?
+            .methods
+            .iter()
+            .filter(|method| method.name == callee_name)
+            .map(|method| {
+                (
+                    method.id,
+                    method.signature_type,
+                    method.signature_handle,
+                    method.method_generic_owner,
+                )
+            })
+            .collect();
+        if candidates.len() <= 1 {
+            return candidates.into_iter().next();
+        }
+        let same_arity: Vec<_> = candidates
+            .into_iter()
+            .filter(|&(_, sig, _, _)| {
+                self.typed.type_pool.row(sig).is_some_and(|row| {
+                    row.kind == TypeKind::Machine
+                        && row.data_second as usize == argument_handles.len()
+                })
+            })
+            .collect();
+        if same_arity.len() <= 1 {
+            return same_arity.into_iter().next();
+        }
+        let arg_types: Vec<Option<TypeId>> = argument_handles
+            .iter()
+            .map(|&arg| self.type_expression(arg, None))
+            .collect();
+        let bindings = if !receiver_type_args.is_empty() {
+            let raw_args: Vec<u32> = receiver_type_args.iter().map(|ty| ty.raw()).collect();
+            generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args)
+        } else {
+            Vec::new()
+        };
+        let mut compatible = Vec::new();
+        for cand in same_arity {
+            let sig = if bindings.is_empty() {
+                cand.1
+            } else {
+                substitute_type(&mut self.typed.type_pool, cand.1, &bindings)
+            };
+            let Some(row) = self.typed.type_pool.row(sig) else {
+                continue;
+            };
+            let params = self
+                .typed
+                .type_pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
+            let matches = params.iter().zip(arg_types.iter()).all(|(&p_raw, &a_opt)| {
+                let Some(formal) = TypeId::new(p_raw) else {
+                    return false;
+                };
+                let Some(actual) = a_opt else {
+                    return false;
+                };
+                if self.typed.type_pool.row(formal).is_some_and(|r| {
+                    r.kind == TypeKind::GenericParam
+                        && (r.data_first == cand.3
+                            || self.generic_params.iter().any(|gp| {
+                                gp.owner_symbol == cand.3
+                                    && gp.param_symbol.map(SymbolId::raw) == Some(r.data_first)
+                            }))
+                }) {
+                    return true;
+                }
+                self.overload_argument_compatible(formal, actual, 0)
+            });
+            if matches {
+                compatible.push(cand);
+            }
+        }
+        if compatible.len() > 1 {
+            let concrete: Vec<_> = compatible
+                .iter()
+                .copied()
+                .filter(|&(_, _, sig_handle, _)| {
+                    self.ast
+                        .items
+                        .state_signature(sig_handle)
+                        .type_parameters
+                        .is_empty()
+                })
+                .collect();
+            if concrete.len() == 1 {
+                return Some(concrete[0]);
+            }
+        }
+        compatible.into_iter().next()
+    }
+
     pub(super) fn overload_argument_compatible(
         &self,
         formal: TypeId,
@@ -2378,7 +2491,46 @@ impl<'input> SideTableTyper<'input> {
         let mut inherited_method = None;
         let mut trait_method_generic_owner: Option<u32> = None;
         let mut selected_trait_method = None;
-        let callee_type = if let Some(symbol) = target_symbol {
+        let overloaded_trait_choice = if qualified
+            && let Some(owner) = owner_symbol
+            && self.find_trait_schema(owner.raw()).is_some_and(|schema| {
+                schema
+                    .methods
+                    .iter()
+                    .filter(|method| method.name == callee_name)
+                    .count()
+                    > 1
+            }) {
+            self.lookup_trait_method_for_call(
+                owner.raw(),
+                callee_name,
+                argument_handles,
+                &receiver_type_args,
+            )
+        } else {
+            None
+        };
+        let callee_type = if let Some((method_id, sig, sig_handle, method_gen_owner)) =
+            overloaded_trait_choice
+        {
+            selected_trait_method = Some(method_id);
+            trait_method_generic_owner = Some(method_gen_owner);
+            if let Some(member_sym) = self.resolved.boundary_member(sig_handle) {
+                target_symbol = Some(member_sym);
+                if let Some(slot) = self.dense_index.expression_slot(handle) {
+                    self.typed.record_call_target(slot, member_sym.raw());
+                }
+            }
+            if !receiver_type_args.is_empty() {
+                let raw_args: Vec<u32> = receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                trait_call_bindings = generic_bindings_for_owner(
+                    &self.generic_params,
+                    method_id.trait_symbol,
+                    &raw_args,
+                );
+            }
+            Some(sig)
+        } else if let Some(symbol) = target_symbol {
             // A qualified call cannot select a local merely because the leaf matches.
             let local_name = if qualified { "" } else { callee_name };
             self.lookup_local(Some(symbol), local_name)

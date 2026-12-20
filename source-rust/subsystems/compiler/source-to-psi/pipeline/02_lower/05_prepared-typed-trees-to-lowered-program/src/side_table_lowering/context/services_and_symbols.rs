@@ -1168,6 +1168,32 @@ impl<'a> SideTableContext<'a> {
             .is_some_and(|owner| self.trait_satisfies(owner, required))
     }
 
+    pub(in super::super) fn boundary_requirement_for_member(
+        &self,
+        conformance_item: ItemHandle,
+        conformance_symbol: u32,
+        member_ordinal: usize,
+        method: &str,
+    ) -> Option<super::super::BoundaryRequirement> {
+        if let Some(member_sym) = self
+            .resolved
+            .conformance_member_symbol(conformance_symbol, member_ordinal)
+            && let Some(projected) = self.typed.projected_method(member_sym.raw())
+            && let Some(owner) = SymbolId::new(projected.trait_symbol)
+            && let Some(trait_item) = self.item_for_symbol(owner.raw())
+            && let Item::Trait(definition) = self.syntax.items.item(trait_item)
+            && definition.is_boundary
+            && let Some(&signature) = self
+                .syntax
+                .items
+                .state_signatures(definition.machines)
+                .get(projected.signature_index as usize)
+        {
+            return Some(super::super::BoundaryRequirement { owner, signature });
+        }
+        self.boundary_requirement(conformance_item, method)
+    }
+
     pub(in super::super) fn boundary_requirement(
         &self,
         conformance: ItemHandle,

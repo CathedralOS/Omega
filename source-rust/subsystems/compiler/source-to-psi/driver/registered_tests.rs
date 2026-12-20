@@ -884,6 +884,7 @@ pub fn compile_adapted_cohort(
                     custody,
                     trait_is_toolchain: false,
                     methods: methods.clone(),
+                    member_overrides: Vec::new(),
                 });
             }
         }

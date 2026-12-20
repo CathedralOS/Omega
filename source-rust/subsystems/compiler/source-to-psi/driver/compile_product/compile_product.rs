@@ -2173,63 +2173,257 @@ fn compile_product_for_extent_target(
         }) else {
             continue;
         };
-        let Some(conformance) = typed.ast.root_item_handles().iter().find_map(|&handle| {
-            if typed.resolved.item_symbol(&typed.dense_index, handle)
-                != Some(selection.provider.symbol)
-            {
-                return None;
-            }
-            let syntax_trees::item::Item::Conformance(conformance) = typed.ast.root_item(handle)
-            else {
-                return None;
-            };
-            Some(conformance)
-        }) else {
+        let selected_operator_member: Option<&str> = selection
+            .subject
+            .path
+            .rsplit_once("::")
+            .and_then(|(owner, member)| {
+                let owner_leaf = owner.rsplit("::").next().unwrap_or(owner);
+                (owner_leaf == trait_def.name.as_str(&typed.ast)).then_some(member)
+            });
+        let Some(provider_item_handle) =
+            typed
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find(|&handle| {
+                    typed.resolved.item_symbol(&typed.dense_index, handle)
+                        == Some(selection.provider.symbol)
+                })
+        else {
             continue;
         };
-        let Some(provider_trait) = typed.resolved.conformance_trait(selection.provider.symbol)
-        else {
-            return Err(vec![Diagnostic::error(
-                "selected provider does not implement the resolved boundary service",
-            )]);
+        let mut member_overrides: Vec<(String, u32)> = Vec::new();
+        let (conf_sym, provider_name, provider_source_id, is_conformance_provider) = match typed
+            .ast
+            .root_item(provider_item_handle)
+        {
+            syntax_trees::item::Item::Conformance(conformance) => {
+                let Some(provider_trait) =
+                    typed.resolved.conformance_trait(selection.provider.symbol)
+                else {
+                    let msg = if selected_operator_member.is_some() {
+                        format!(
+                            "provider `{}` cannot cover boundary-operator family `{}`",
+                            selection.provider.path, selection.subject.path
+                        )
+                    } else {
+                        "selected provider does not implement the resolved boundary service"
+                            .to_owned()
+                    };
+                    return Err(vec![Diagnostic::error(msg)]);
+                };
+                if !typed
+                    .typed
+                    .qualifications
+                    .provides_service(provider_trait.raw(), selection.subject.symbol.raw())
+                {
+                    let msg = if selected_operator_member.is_some() {
+                        format!(
+                            "provider `{}` cannot cover boundary-operator family `{}`",
+                            selection.provider.path, selection.subject.path
+                        )
+                    } else {
+                        "selected provider does not implement the resolved boundary service"
+                            .to_owned()
+                    };
+                    return Err(vec![Diagnostic::error(msg)]);
+                }
+                let name = conformance
+                    .alias
+                    .as_ref()
+                    .map(|alias| alias.as_str(&typed.ast))
+                    .unwrap_or(&selection.provider.path)
+                    .to_owned();
+                (
+                    selection.provider.symbol.raw(),
+                    name,
+                    conformance.trait_name.source_span().source_id,
+                    true,
+                )
+            }
+            syntax_trees::item::Item::Const(constant) => {
+                let check_const_schema = |const_item: &syntax_trees::item::ConstDefinition| -> Result<(), Vec<Diagnostic>> {
+                        let Some(const_trait) = typed
+                            .resolved
+                            .type_symbol(&typed.dense_index, const_item.declaration.type_reference)
+                        else {
+                            return Err(vec![Diagnostic::error(format!(
+                                "provider constant `{}` has a different schema than `{}`",
+                                const_item.declaration.name.as_str(&typed.ast),
+                                trait_def.name.as_str(&typed.ast),
+                            ))]);
+                        };
+                        if !typed
+                            .typed
+                            .qualifications
+                            .provides_service(const_trait.raw(), selection.subject.symbol.raw())
+                        {
+                            return Err(vec![Diagnostic::error(format!(
+                                "provider constant `{}` has a different schema than `{}`",
+                                const_item.declaration.name.as_str(&typed.ast),
+                                trait_def.name.as_str(&typed.ast),
+                            ))]);
+                        }
+                        Ok(())
+                    };
+                check_const_schema(constant)?;
+                // Follow direct forwarding chains (`const Pick: Service = Native; const Forward: Service = Pick;`).
+                let mut forwarded_conformance: Option<(
+                    symbol_resolved_trees::side_table::SymbolId,
+                    &syntax_trees::item::ConformanceItem,
+                )> = None;
+                let mut cur_const_handle = provider_item_handle;
+                let mut cur_const = constant;
+                for _ in 0..32 {
+                    let Some(init_sym) = typed
+                        .resolved
+                        .expression_symbol(&typed.dense_index, cur_const.initializer)
+                    else {
+                        break;
+                    };
+                    let Some(target_handle) =
+                        typed.ast.root_item_handles().iter().copied().find(|&h| {
+                            typed.resolved.item_symbol(&typed.dense_index, h) == Some(init_sym)
+                        })
+                    else {
+                        break;
+                    };
+                    match typed.ast.root_item(target_handle) {
+                        syntax_trees::item::Item::Conformance(conf) => {
+                            forwarded_conformance = Some((init_sym, conf));
+                            break;
+                        }
+                        syntax_trees::item::Item::Const(next_const) => {
+                            check_const_schema(next_const)?;
+                            cur_const_handle = target_handle;
+                            cur_const = next_const;
+                        }
+                        _ => break,
+                    }
+                }
+                if let Some((target_sym, conformance)) = forwarded_conformance {
+                    let Some(provider_trait) = typed.resolved.conformance_trait(target_sym) else {
+                        return Err(vec![Diagnostic::error(
+                            "provider belongs to a different schema than declared",
+                        )]);
+                    };
+                    if !typed
+                        .typed
+                        .qualifications
+                        .provides_service(provider_trait.raw(), selection.subject.symbol.raw())
+                    {
+                        return Err(vec![Diagnostic::error(
+                            "provider belongs to a different schema than declared",
+                        )]);
+                    }
+                    let name = conformance
+                        .alias
+                        .as_ref()
+                        .map(|alias| alias.as_str(&typed.ast))
+                        .unwrap_or(&selection.provider.path)
+                        .to_owned();
+                    (
+                        target_sym.raw(),
+                        name,
+                        conformance.trait_name.source_span().source_id,
+                        true,
+                    )
+                } else {
+                    let side_table_ctx =
+                        crate::compile_time_invocations::side_table::SideTableContext {
+                            syntax: &typed.ast,
+                            dense_index: &typed.dense_index,
+                            resolved: &typed.resolved,
+                            typed: &typed.typed,
+                            prepared: &prepared_side_table,
+                        };
+                    let evaluated_fields =
+                        crate::compile_time_invocations::evaluate_provider_constant_fields(
+                            &side_table_ctx,
+                            cur_const_handle,
+                        )?;
+                    for (field_name, decl_span) in evaluated_fields {
+                        let target_sym = typed.ast.root_item_handles().iter().find_map(|&h| {
+                            match typed.ast.root_item(h) {
+                                syntax_trees::item::Item::Machine(machine)
+                                    if machine.name.source_span() == decl_span =>
+                                {
+                                    typed.resolved.item_symbol(&typed.dense_index, h)
+                                }
+                                syntax_trees::item::Item::Conformance(conf) => {
+                                    let csym = typed.resolved.item_symbol(&typed.dense_index, h)?;
+                                    typed
+                                        .ast
+                                        .items
+                                        .conformance_members(conf.members)
+                                        .iter()
+                                        .enumerate()
+                                        .find_map(|(ordinal, member)| match member {
+                                            syntax_trees::item::ConformanceMember::Machine(m)
+                                                if m.name.source_span() == decl_span =>
+                                            {
+                                                typed
+                                                    .resolved
+                                                    .conformance_member_symbol(csym.raw(), ordinal)
+                                            }
+                                            _ => None,
+                                        })
+                                }
+                                _ => None,
+                            }
+                        });
+                        let Some(sym) = target_sym else {
+                            return Err(vec![Diagnostic::error(format!(
+                                "provider constant `{}` field `{field_name}` did not resolve to a declared machine",
+                                selection.provider.path
+                            ))]);
+                        };
+                        member_overrides.push((field_name, sym.raw()));
+                    }
+                    (
+                        selection.provider.symbol.raw(),
+                        constant.declaration.name.as_str(&typed.ast).to_owned(),
+                        constant.declaration.name.source_span().source_id,
+                        false,
+                    )
+                }
+            }
+            syntax_trees::item::Item::Data(_)
+            | syntax_trees::item::Item::Trait(_)
+            | syntax_trees::item::Item::Machine(_)
+            | syntax_trees::item::Item::TypeAlias(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Package(_)
+            | syntax_trees::item::Item::Use(_) => continue,
         };
-        if !typed
-            .typed
-            .qualifications
-            .provides_service(provider_trait.raw(), selection.subject.symbol.raw())
-        {
-            return Err(vec![Diagnostic::error(
-                "selected provider does not implement the resolved boundary service",
-            )]);
-        }
-        let conf_sym = selection.provider.symbol.raw();
-        let rooted = prepared_product.providers.contains(selection) || exported;
-        if let Some((_, prior_rooted)) = provider_conformance_symbols
-            .iter_mut()
-            .find(|(symbol, _)| *symbol == conf_sym)
-        {
-            *prior_rooted |= rooted;
-        } else {
-            provider_conformance_symbols.push((conf_sym, rooted));
+        if is_conformance_provider {
+            let rooted = prepared_product.providers.contains(selection) || exported;
+            if let Some((_, prior_rooted)) = provider_conformance_symbols
+                .iter_mut()
+                .find(|(symbol, _)| *symbol == conf_sym)
+            {
+                *prior_rooted |= rooted;
+            } else {
+                provider_conformance_symbols.push((conf_sym, rooted));
+            }
         }
         let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
-        let provider_name = conformance
-            .alias
-            .as_ref()
-            .map(|alias| alias.as_str(&typed.ast))
-            .unwrap_or(&selection.provider.path)
-            .to_owned();
         let package = source
             .parsed
             .files
-            .get(conformance.trait_name.source_span().source_id)
+            .get(provider_source_id)
             .and_then(|file| file.package_identity)
             .or(source.product.subject);
         let custody = match package {
             Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
             None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
         };
-        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+        let mut methods = DeclaredBoundaryMethod::for_trait_with_parents(
             &typed.ast,
             &typed.dense_index,
             &typed.resolved,
@@ -2237,6 +2431,17 @@ fn compile_product_for_extent_target(
             trait_def,
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        if let Some(member_name) = selected_operator_member {
+            methods.retain(|method| {
+                method.method_name == member_name
+                    && typed
+                        .ast
+                        .items
+                        .state_signature(method.requirement.signature)
+                        .spelling
+                        .is_some()
+            });
+        }
         if methods.is_empty() {
             continue;
         }
@@ -2333,7 +2538,42 @@ fn compile_product_for_extent_target(
                 trait_is_toolchain,
                 exported,
                 methods: methods.clone(),
+                member_overrides: member_overrides.clone(),
             });
+        }
+    }
+
+    // Reject distinct selected providers on the same target that share an inherited boundary receiver.
+    for (first_idx, first) in prepared_provider_selections.iter().enumerate() {
+        if !first.selected {
+            continue;
+        }
+        for second in &prepared_provider_selections[first_idx + 1..] {
+            if !second.selected
+                || first.target_name != second.target_name
+                || first.conformance_symbol_id == second.conformance_symbol_id
+                || first.trait_symbol_id == second.trait_symbol_id
+            {
+                continue;
+            }
+            for method_a in &first.methods {
+                let inherited = method_a.requirement.owner.raw() != first.trait_symbol_id
+                    || method_a.requirement.owner.raw() != second.trait_symbol_id;
+                if inherited
+                    && second
+                        .methods
+                        .iter()
+                        .any(|method_b| method_b.requirement == method_a.requirement)
+                {
+                    return Err(vec![Diagnostic::error(format!(
+                        "selected providers `{}` and `{}` on target `{}` share an inherited boundary receiver `{}`",
+                        first.provider_name,
+                        second.provider_name,
+                        first.target_name,
+                        method_a.requirement_name,
+                    ))]);
+                }
+            }
         }
     }
 
@@ -3781,6 +4021,7 @@ pub(super) fn collect_user_providers(
             trait_is_toolchain: false,
             exported: false,
             methods,
+            member_overrides: Vec::new(),
         });
     }
     Ok(())

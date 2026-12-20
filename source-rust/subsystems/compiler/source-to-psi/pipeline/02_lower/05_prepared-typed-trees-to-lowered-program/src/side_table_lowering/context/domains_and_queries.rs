@@ -1288,9 +1288,7 @@ impl<'a> SideTableContext<'a> {
                 self.expanding_aliases.pop();
                 result
             }
-            Item::Trait(trait_def)
-                if !trait_def.is_boundary && trait_def.type_parameters.is_empty() =>
-            {
+            Item::Trait(trait_def) if trait_def.type_parameters.is_empty() => {
                 let record_id = self.materialize_trait_record(
                     machine_id,
                     symbol_raw,

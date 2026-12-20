@@ -585,3 +585,155 @@ fn execute_produced(
         ))),
     }
 }
+
+/// Lowers, proof-checks, publishes, and executes a provider constant initializer
+/// (`const P: Service = ...`), returning each non-erased operation field name paired
+/// with the declared `SourceSpan` of the resolved callable machine.
+pub(crate) fn evaluate_provider_constant_fields(
+    context: &SideTableContext<'_>,
+    item: syntax_trees::item::ItemHandle,
+) -> Result<Vec<(String, source_text::SourceSpan)>, Vec<Diagnostic>> {
+    use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, MachineId};
+    use terminal_interpreter::{
+        TerminalObservationRoot, TerminalStorageContents, TerminalStorageObservationValue,
+    };
+    use terminal_psi::StructuralTypeShape;
+
+    let elaboration = lower_invocation(context, None, Some(item))?;
+    let machine_spans: Vec<(MachineId, source_text::SourceSpan)> = elaboration
+        .module
+        .machines
+        .iter()
+        .filter_map(|machine| {
+            let span = elaboration.names.get(machine.id)?.declared?;
+            Some((machine.id, span))
+        })
+        .collect();
+    let compiled = CompiledSideTableInvocation::from_elaboration(elaboration)?;
+    compiled.require_crash_free()?;
+
+    let invocation_err = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+        ]
+    };
+    let view = compiled.produced.view();
+    let program =
+        TerminalProgram::borrow(view).map_err(|error| invocation_err(error.to_string()))?;
+    let supplies = program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            entry: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+            target_machines: None,
+            target_layouts: None,
+        })
+        .map_err(|error| {
+            invocation_err(format!("provider constant runtime supplies: {error:?}"))
+        })?;
+    let entry = program
+        .entry_installed(&supplies)
+        .map_err(|error| invocation_err(format!("provider constant entry: {error:?}")))?;
+    let result_structural_type = entry
+        .result
+        .structural()
+        .map(|result| result.structural_type)
+        .ok_or_else(|| {
+            invocation_err(
+                "provider constant initializer did not return an operation record".into(),
+            )
+        })?;
+    let sponsor = pure_terminal_invocation_account().map_err(invocation_err)?;
+    let mut meter = build_model::work::sponsored_meter(sponsor, None)
+        .map_err(|error| invocation_err(format!("provider constant meter: {error:?}")))?;
+    let account = meter.payment().invocation().cloned();
+    let request = TerminalInstantiation {
+        account: account.as_ref(),
+        installation: Some(&supplies),
+        scalar_arguments: &[],
+        structural_inputs: TerminalStructuralInputs::default(),
+        ..Default::default()
+    };
+    let mut instance = program
+        .instantiate(request)
+        .map_err(|error| invocation_err(format!("provider constant instantiation: {error:?}")))?;
+    let status = instance
+        .invoke(&mut meter)
+        .map_err(|error| invocation_err(format!("provider constant execution: {error:?}")))?;
+    if !matches!(
+        status,
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Structural(_))
+    ) {
+        return Err(invocation_err(format!(
+            "provider constant did not complete with an operation record: {status:?}"
+        )));
+    }
+    let module = program.module();
+    let decl = module
+        .structural_type(result_structural_type)
+        .ok_or_else(|| {
+            invocation_err("provider constant result lost its structural type".into())
+        })?;
+    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+        return Err(invocation_err(
+            "provider constant result is not a record of operations".into(),
+        ));
+    };
+    let cursor = instance
+        .observation_cursor(TerminalObservationRoot::Result)
+        .map_err(|error| invocation_err(format!("provider constant result cursor: {error:?}")))?;
+    let mut resolved = Vec::with_capacity(fields.len());
+    for field in fields {
+        if field.relevance.is_erased() {
+            continue;
+        }
+        let field_name = module
+            .identities
+            .text(field.identity)
+            .ok_or_else(|| invocation_err("provider constant field lost its name".into()))?
+            .to_owned();
+        let observed = cursor.observe(&[Path::Field(field.id)]).map_err(|error| {
+            invocation_err(format!(
+                "provider constant field `{field_name}` observation failed: {error:?}"
+            ))
+        })?;
+        let TerminalStorageObservationValue::Storage(TerminalStorageContents::Scalar {
+            value:
+                TerminalScalarValue::Callable {
+                    contract,
+                    descriptor,
+                },
+            ..
+        }) = observed
+        else {
+            return Err(invocation_err(format!(
+                "provider constant field `{field_name}` did not evaluate to a callable"
+            )));
+        };
+        let desc = module
+            .execution
+            .callables
+            .descriptor(descriptor)
+            .filter(|row| row.contract == contract)
+            .ok_or_else(|| {
+                invocation_err(format!(
+                    "provider constant field `{field_name}` lost its callable descriptor"
+                ))
+            })?;
+        let span = machine_spans
+            .iter()
+            .find_map(|&(machine_id, span)| (machine_id == desc.machine).then_some(span))
+            .ok_or_else(|| {
+                invocation_err(format!(
+                    "provider constant field `{field_name}` lost its source declaration"
+                ))
+            })?;
+        resolved.push((field_name, span));
+    }
+    Ok(resolved)
+}

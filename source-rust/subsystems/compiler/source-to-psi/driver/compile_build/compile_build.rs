@@ -584,6 +584,7 @@ impl SideTableBuildInterval {
                         trait_is_toolchain: false,
                         exported: false,
                         methods,
+                        member_overrides: Vec::new(),
                     });
                 }
             }
