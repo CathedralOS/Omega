@@ -5414,11 +5414,15 @@ fn binary_operators_require_one_exact_declaration() {
             if domain == "Other" {
                 assert!(program.is_ok(), "{source}: {:?}", program.refusals());
             } else {
-                assert!(
-                    program
-                        .refusals()
-                        .iter()
-                        .any(|refusal| refusal.kind == TypeRefusalKind::DomainAmbiguous),
+                assert_eq!(
+                    program.refusals().len(),
+                    1,
+                    "{source}: {:?}",
+                    program.typing_diagnostics()
+                );
+                assert_eq!(
+                    program.refusals()[0].kind,
+                    TypeRefusalKind::DomainAmbiguous,
                     "{source}: {:?}",
                     program.typing_diagnostics()
                 );
