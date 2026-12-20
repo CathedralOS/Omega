@@ -63,9 +63,16 @@ fn automatic_cleanup_observes_its_provider_permission_and_retains_its_input_loan
     let bad = SOURCE
         .replace("first: @Cell", "first: @mutable Cell")
         .replace("let inner: View = Loan::lend(second);", "first.word = 7;");
+    // Named locals with nominal cleanup (`dropped by end`) stay live until scope
+    // exit (#23845), so mutating `first` is refused until `outer` is explicitly moved/ended.
+    let explicitly_ended = bad.replace(
+        "first.word = 7;\n    let kept: View = move outer;",
+        "end(move outer);\n    first.word = 7;",
+    );
     for (program, expected) in [
         (bad.clone(), false),
-        (bad.replace("let kept: View = move outer;", ""), true),
+        (bad.replace("let kept: View = move outer;", ""), false),
+        (explicitly_ended, true),
     ] {
         let (ok, report) = project::check(
             "provider-cleanup-input-debt",
