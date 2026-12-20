@@ -2291,6 +2291,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | AtomicCellMember::FetchAnd
             | AtomicCellMember::FetchOr
             | AtomicCellMember::FetchXor => {
+                if !matches!(cell.scalar_type(), ScalarType::Integer(_)) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "atomic read-modify-write requires an integer resident",
+                    ));
+                }
                 if arg_handles.len() != 2 {
                     return Ok(None);
                 }
