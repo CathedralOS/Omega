@@ -4847,7 +4847,9 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine guard_diff_len_chain(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
         transition ((hi >= 0) && (self.slice_length_operand(hi, slot) == 1)) ||
-            (self.prove_sum_under_slice_via_guard_diff(state_index, before, row.left, row.right, slot, guard, truth, strict) == 1) {
+            (self.prove_sum_under_slice_via_guard_diff(state_index, before, row.left, row.right, slot, guard, truth, strict) == 1) ||
+            (self.prove_add_under_enclosing_cap_for_slice(state_index, before, row.left, row.right, slot, guard, truth, strict) == 1) ||
+            (self.prove_add_under_enclosing_cap_for_slice(state_index, before, row.right, row.left, slot, guard, truth, strict) == 1) {
             true -> 1
             _ -> sub_offset_len_add(expr, row)
         }
@@ -8968,5 +8970,211 @@ machine OmegaScalarCompiler::nonempty_slice_tail(
             sub.start, backing, self.local_guard_conditions[local_slot] - 1, self.local_guard_truths[local_slot], 1);
         self.derived_order_depth = self.derived_order_depth - 1;
         return proved;
+    }
+}
+
+// Prove base + idx <= slice.length (or < when need_strict == 1) when an unchanged
+// enclosing match edge proves idx <= cap_expr (or < when need_strict == 1) and an
+// active or unchanged enclosing match edge proves cap_expr <= slice.length - ubase.
+machine OmegaScalarCompiler::prove_add_under_enclosing_cap_for_slice(
+    @mutable self, state: i32, before: i32, base: i32, idx: i32, slice_slot: i32,
+    guard: i32, truth: i32, need_strict: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    let ubase: i32 = self.unwrap_unchanged_local_place(state, before, base);
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> outer_next(ubase, body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+        _ -> 0
+    }
+    machine outer_next(ub: i32, fstmt: i32, edge: i32) {
+        transition edge > 0 {
+            true -> outer_test(ub, fstmt, edge - 1, 1)
+            _ -> outer_neg(ub, fstmt, edge)
+        }
+    }
+    machine outer_neg(ub: i32, fstmt: i32, edge: i32) {
+        transition edge < 0 {
+            true -> outer_test(ub, fstmt, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine outer_test(ub: i32, fstmt: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state, test - fstmt, before, cond) == 1) &&
+            (self.guard_idx_cap_for_slice_add(state, before, ub, idx, slice_slot, need_strict, guard, truth, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> outer_next(ub, fstmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_idx_cap_for_slice_add(
+    @mutable self, state: i32, before: i32, ubase: i32, idx: i32, slice_slot: i32, need_strict: i32,
+    active_guard: i32, active_truth: i32, g: i32, t: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot ->
+                self.guard_idx_cap_for_slice_add(state, before, ubase, idx, slice_slot, need_strict, active_guard, active_truth,
+                    self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (t == 1) &&
+                ((self.guard_idx_cap_for_slice_add(state, before, ubase, idx, slice_slot, need_strict, active_guard, active_truth, row.left, 1, depth - 1) == 1) ||
+                 (self.guard_idx_cap_for_slice_add(state, before, ubase, idx, slice_slot, need_strict, active_guard, active_truth, row.right, 1, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (t == 0) &&
+                ((self.guard_idx_cap_for_slice_add(state, before, ubase, idx, slice_slot, need_strict, active_guard, active_truth, row.left, 0, depth - 1) == 1) ||
+                 (self.guard_idx_cap_for_slice_add(state, before, ubase, idx, slice_slot, need_strict, active_guard, active_truth, row.right, 0, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Less -> gcmp(row.left, row.right, t == 1, 1, row.right, row.left, t == 0, 0)
+            OmegaBinaryOperatorKind::LessEqual -> gcmp(row.left, row.right, t == 1, 0, row.right, row.left, t == 0, 1)
+            OmegaBinaryOperatorKind::Greater -> gcmp(row.right, row.left, t == 1, 1, row.left, row.right, t == 0, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> gcmp(row.right, row.left, t == 1, 0, row.left, row.right, t == 0, 1)
+            _ -> 0
+        }
+    }
+    machine gcmp(lo1: i32, hi1: i32, ok1: i32, s1: i32, lo2: i32, hi2: i32, ok2: i32, s2: i32) {
+        transition ok1 == 1 {
+            true -> check_cap(lo1, hi1, s1)
+            _ -> check_cap2(ok2, lo2, hi2, s2)
+        }
+    }
+    machine check_cap2(ok: i32, lo: i32, hi: i32, s: i32) {
+        transition ok == 1 {
+            true -> check_cap(lo, hi, s)
+            _ -> 0
+        }
+    }
+    machine check_cap(lo: i32, hi: i32, have_strict: i32) {
+        transition (have_strict >= need_strict) && (self.same_unsigned_or_place(lo, idx) == 1) {
+            true -> check_cap_place(hi)
+            _ -> 0
+        }
+    }
+    machine check_cap_place(cap_expr: i32) {
+        transition self.value_kinds[cap_expr] {
+            OmegaCheckedValueKind::Place -> try_active_cap(cap_expr, self.place_roots[cap_expr], self.place_offsets[cap_expr], self.place_fields[cap_expr])
+            _ -> 0
+        }
+    }
+    machine try_active_cap(cap_expr: i32, c_root: i32, c_off: i32, c_fld: i32) {
+        transition (active_guard >= 0) &&
+            (self.guard_diff_for_slice_cap(ubase, c_root, c_off, c_fld, slice_slot, active_guard, active_truth, 8) == 1) {
+            true -> 1
+            _ -> try_inner_enc(c_root, c_off, c_fld)
+        }
+    }
+    machine try_inner_enc(c_root: i32, c_off: i32, c_fld: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> inner_next(c_root, c_off, c_fld, body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine inner_next(c_root: i32, c_off: i32, c_fld: i32, fstmt: i32, edge: i32) {
+        transition edge > 0 {
+            true -> inner_test(c_root, c_off, c_fld, fstmt, edge - 1, 1)
+            _ -> inner_neg(c_root, c_off, c_fld, fstmt, edge)
+        }
+    }
+    machine inner_neg(c_root: i32, c_off: i32, c_fld: i32, fstmt: i32, edge: i32) {
+        transition edge < 0 {
+            true -> inner_test(c_root, c_off, c_fld, fstmt, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine inner_test(c_root: i32, c_off: i32, c_fld: i32, fstmt: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state, test - fstmt, before, cond) == 1) &&
+            (self.guard_diff_for_slice_cap(ubase, c_root, c_off, c_fld, slice_slot, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> inner_next(c_root, c_off, c_fld, fstmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_diff_for_slice_cap(
+    @mutable self, ubase: i32, c_root: i32, c_off: i32, c_fld: i32, slice_slot: i32,
+    g: i32, t: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot ->
+                self.guard_diff_for_slice_cap(ubase, c_root, c_off, c_fld, slice_slot,
+                    self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (t == 1) &&
+                ((self.guard_diff_for_slice_cap(ubase, c_root, c_off, c_fld, slice_slot, row.left, 1, depth - 1) == 1) ||
+                 (self.guard_diff_for_slice_cap(ubase, c_root, c_off, c_fld, slice_slot, row.right, 1, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (t == 0) &&
+                ((self.guard_diff_for_slice_cap(ubase, c_root, c_off, c_fld, slice_slot, row.left, 0, depth - 1) == 1) ||
+                 (self.guard_diff_for_slice_cap(ubase, c_root, c_off, c_fld, slice_slot, row.right, 0, depth - 1) == 1))
+            OmegaBinaryOperatorKind::LessEqual -> gcmp(row.left, row.right, t == 1, row.right, row.left, t == 0)
+            OmegaBinaryOperatorKind::Less -> gcmp(row.left, row.right, t == 1, row.right, row.left, t == 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> gcmp(row.right, row.left, t == 1, row.left, row.right, t == 0)
+            OmegaBinaryOperatorKind::Greater -> gcmp(row.right, row.left, t == 1, row.left, row.right, t == 0)
+            _ -> 0
+        }
+    }
+    machine gcmp(lo1: i32, hi1: i32, ok1: i32, lo2: i32, hi2: i32, ok2: i32) {
+        transition ok1 == 1 {
+            true -> check_cap(lo1, hi1)
+            _ -> check_cap2(ok2, lo2, hi2)
+        }
+    }
+    machine check_cap2(ok: i32, lo: i32, hi: i32) {
+        transition ok == 1 {
+            true -> check_cap(lo, hi)
+            _ -> 0
+        }
+    }
+    machine check_cap(lo: i32, hi: i32) {
+        transition self.value_kinds[lo] {
+            OmegaCheckedValueKind::Place -> check_cap_place(lo, hi)
+            _ -> 0
+        }
+    }
+    machine check_cap_place(lo: i32, hi: i32) {
+        transition (self.place_roots[lo] == c_root) && (self.place_offsets[lo] == c_off) &&
+            (self.place_fields[lo] == c_fld) {
+            true -> check_diff(self.immutable_value_source(hi))
+            _ -> 0
+        }
+    }
+    machine check_diff(d: i32) {
+        transition self.value_kinds[d] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(self.parser.binary_expressions[self.value_payloads[d]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[d].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[d].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word(srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(srow)
+            _ -> 0
+        }
+    }
+    machine check_sub(srow: OmegaBinaryExpressionSyntax) {
+        return (self.slice_length_operand(srow.left, slice_slot) == 1) &&
+            (self.same_unsigned_or_place(srow.right, ubase) == 1);
     }
 }

@@ -13304,6 +13304,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine exclude_unsigned_step(k: i32) {
         transition (self.place_excludes_literal(state_index, before, root, offset, field, kind, k, guard, truth) == 1) ||
             (self.guard_bound(root, offset, k + 1, -1, guard, truth) == 1) ||
+            (self.operand_facts_exclude_literal(state_index, before, root, offset, field, kind, k) == 1) ||
             (self.statement_arm_goal(state_index, before, root, offset, field, kind,
                 OmegaGuardGoal::Interval(root, offset, k + 1, -1)) == 1) ||
             ((k == 0) && (self.place_unsigned_gt_via_arms(state_index, before, root, offset, guard, truth) == 1)) {
@@ -17489,5 +17490,30 @@ machine OmegaScalarCompiler::clear_unit_checking_tables(@mutable self) {
     machine stmt_one(idx: i32) {
         self.enclosing_match_edges[idx] = 0;
         transition true { true -> stmts(idx + 1) }
+    }
+}
+
+// Check whether any active enclosing branch fact in operand_facts excludes literal k
+// for (root, offset, field) (or implies it is >= k + 1).
+machine OmegaScalarCompiler::operand_facts_exclude_literal(
+    @mutable self, state_index: i32, before: i32, root: i32, offset: i32, field: i32, kind: i32, k: i32
+) -> i32 {
+    transition (self.operand_fact_count > self.first_operand_fact) {
+        true -> scan(self.operand_fact_count)
+        _ -> 0
+    }
+    machine scan(cnt: i32) {
+        transition cnt > self.first_operand_fact {
+            true -> check_row(cnt - 1, self.operand_facts[cnt - 1])
+            _ -> 0
+        }
+    }
+    machine check_row(idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) &&
+            ((self.place_excludes_literal(state_index, before, root, offset, field, kind, k, row.condition, row.truth) == 1) ||
+             (self.guard_bound(root, offset, k + 1, -1, row.condition, row.truth) == 1)) {
+            true -> 1
+            _ -> scan(idx)
+        }
     }
 }
