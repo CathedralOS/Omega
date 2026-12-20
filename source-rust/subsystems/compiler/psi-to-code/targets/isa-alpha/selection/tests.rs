@@ -1,6 +1,6 @@
 use super::*;
 use crate::isa_alpha::{bind, encoding::Tape};
-use allocation::{ScalarFrame, ScalarHome};
+use allocation::ScalarHome;
 use calling_conventions::{IndirectPointerLocation, ValueLocation};
 use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::IntegerSign;
@@ -61,13 +61,7 @@ fn eval_selected_with_locals_and_output(
     local_words: usize,
 ) -> Result<(u64, Vec<u8>), ()> {
     let model = validated_alpha_physical_register_model().model();
-    let frame_size = (local_words as u64 * 8).div_ceil(16) * 16;
-    let frame = ScalarFrame {
-        size_bytes: frame_size,
-        local_offsets: (0..local_words).map(|i| i as u64 * 8).collect(),
-        spill_offsets: vec![],
-        saved_registers: vec![],
-    };
+    let frame = allocation::plan_scalar_frame(local_words, 0, &[]).unwrap();
     let mut homes: Vec<(ValueId, ScalarHome)> = inputs
         .iter()
         .enumerate()
@@ -83,7 +77,7 @@ fn eval_selected_with_locals_and_output(
     homes.sort_by_key(|(id, _)| *id);
 
     let mut full = Vec::with_capacity(code.len() + inputs.len() + 3);
-    if frame_size != 0 {
+    if frame.size_bytes != 0 {
         full.push(Instruction::EnterFrame);
     }
     for &(id, value) in inputs {

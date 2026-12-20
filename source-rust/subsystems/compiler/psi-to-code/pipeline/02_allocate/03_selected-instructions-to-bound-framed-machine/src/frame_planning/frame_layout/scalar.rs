@@ -28,14 +28,44 @@ const fn build_saved_register_mask(saved: &[u8], allowed_mask: u32) -> Result<u3
     Ok(mask)
 }
 
+/// A dense run of word slots. Frame planning checks the entire byte
+/// extent before constructing the run, so even the last slot fits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WordSlots {
+    base: u64,
+    count: usize,
+}
+
+impl WordSlots {
+    fn offset(&self, index: usize) -> Option<u64> {
+        (index < self.count).then(|| self.base + index as u64 * WORD_BYTES)
+    }
+}
+
 /// Byte offsets start at the frame bottom. This is the new sp on RISC-V
 /// and the new stack pointer minus `size_bytes` on upward-growing Alpha.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScalarFrame {
-    pub size_bytes: u64, // Aligned total frame size; bounded by `MAX_FRAME_BYTES`.
-    pub local_offsets: Vec<u64>, // Byte offsets from frame bottom for each word-sized local.
-    pub spill_offsets: Vec<u64>, // Byte offsets from frame bottom for each distinct spill slot.
-    pub saved_registers: Vec<(u8, u64)>, // `(register_number, frame_offset_bytes)` pairs; ends with `(fp, ra)` on RISC-V.
+    pub size_bytes: u64,
+    locals: WordSlots,
+    spills: WordSlots,
+    pub saved_registers: Vec<(u8, u64)>, // Ends with (fp, ra) on RISC-V.
+}
+
+impl ScalarFrame {
+    // AlphaBootstrapV5 starts the upward-growing data stack immediately
+    // above the descending return stack. Reserve the upper half
+    // of memory for the heap, as in Omega's Alpha tape writer.
+    pub const ALPHA_STACK_ORIGIN: u64 = 0x1000_0000;
+    const ALPHA_FRAME_LIMIT: u64 = (1u64 << 36) - Self::ALPHA_STACK_ORIGIN;
+
+    pub fn local_offset(&self, index: usize) -> Option<u64> {
+        self.locals.offset(index)
+    }
+
+    pub fn spill_offset(&self, index: usize) -> Option<u64> {
+        self.spills.offset(index)
+    }
 }
 
 /// `spills` counts distinct slots after allocation. Several live ranges can
@@ -57,6 +87,7 @@ pub fn plan_scalar_frame(
         ALPHA_CALLEE_SAVED_REGISTERS.filter(|register| (saved_mask & (1u32 << *register)) != 0),
         saved_mask.count_ones() as usize,
         convention.stack_alignment,
+        ScalarFrame::ALPHA_FRAME_LIMIT,
         None,
     )
     .map_err(|error| format!("invalid Alpha frame: {error:?}"))
@@ -199,6 +230,7 @@ pub fn plan_riscv64_frame(
         registers,
         saved_mask.count_ones() as usize,
         convention.stack_alignment,
+        MAX_FRAME_BYTES,
         Some([8, 1]),
     )
     .map_err(|error| format!("invalid LP64D frame: {error:?}"))
@@ -210,6 +242,7 @@ fn layout(
     saved: impl Iterator<Item = u8>,
     saved_count: usize,
     stack_alignment: u16,
+    limit: u64,
     frame_record: Option<[u8; 2]>,
 ) -> Result<ScalarFrame, TargetFrameLayoutError> {
     let mut saves = FrameArea::empty();
@@ -219,7 +252,6 @@ fn layout(
         saved_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
     }
 
-    // Validate the complete extent before allocating either offset vector.
     let words = |count: usize| {
         u64::try_from(count)
             .ok()
@@ -238,7 +270,7 @@ fn layout(
         },
     )?;
     let size_bytes = align_up_frame(storage.used_bytes, u64::from(stack_alignment))?;
-    if size_bytes > MAX_FRAME_BYTES {
+    if size_bytes > limit {
         return Err(TargetFrameLayoutError::GeometryOverflow);
     }
     for (_, offset) in &mut saved_registers {
@@ -251,15 +283,16 @@ fn layout(
         saved_registers.push((previous_frame, offset));
         saved_registers.push((return_address, offset + WORD_BYTES));
     }
-    let offsets = |base: u64, count: usize| {
-        (0..count)
-            .map(|index| base + index as u64 * WORD_BYTES)
-            .collect()
-    };
     Ok(ScalarFrame {
         size_bytes,
-        local_offsets: offsets(local_base, locals),
-        spill_offsets: offsets(spill_base, spills),
+        locals: WordSlots {
+            base: local_base,
+            count: locals,
+        },
+        spills: WordSlots {
+            base: spill_base,
+            count: spills,
+        },
         saved_registers,
     })
 }

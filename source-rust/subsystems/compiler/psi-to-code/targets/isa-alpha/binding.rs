@@ -62,9 +62,8 @@ pub(crate) fn bind(
                 Location::Physical(number)
             }
             ScalarHome::Spill(slot) => {
-                let &offset = frame
-                    .spill_offsets
-                    .get(*slot)
+                let offset = frame
+                    .spill_offset(*slot)
                     .ok_or_else(|| format!("missing Alpha spill slot {slot}"))?;
                 check_offset(frame, offset)?;
                 Location::Slot(offset)
@@ -210,10 +209,9 @@ impl Binding<'_> {
             EnterFrame => self.enter_frame(),
             LeaveFrame => self.leave_frame(),
             LocalAddress(index) => {
-                let &offset = self
+                let offset = self
                     .frame
-                    .local_offsets
-                    .get(index)
+                    .local_offset(index)
                     .ok_or_else(|| format!("missing Alpha local slot {index}"))?;
                 check_offset(self.frame, offset)?;
                 self.address(SCRATCH, offset);
