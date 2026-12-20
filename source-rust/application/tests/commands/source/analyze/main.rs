@@ -25,7 +25,11 @@ use std::process::{Command, Output, Stdio};
 const RECORD: &str = "layout/run/nested/main.omg";
 
 fn invoke(arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_omega"))
+    invoke_with(Path::new(env!("CARGO_BIN_EXE_omega")), arguments)
+}
+
+fn invoke_with(binary: &Path, arguments: &[&str]) -> Output {
+    Command::new(binary)
         .args(arguments)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analyze"))
         .stdin(Stdio::null())
@@ -119,20 +123,71 @@ fn standalone_report_uses_semantic_ids_and_respects_input_limits() {
 
 #[test]
 fn malformed_options_fail_before_compilation() {
-    for flags in [
-        &["--max-access-percent", "101"][..],
-        &["--min-padding", "-1"],
-        &["--summary", "--details"],
-        &["--finding", "0"],
-        &["--all", "--allocations"],
-        &["--padding", "--padding"],
-        &["--timings", "--timings"],
-        &["--artifact", "test.psi"],
-        &["--top", "5"],
+    let hosted = std::env::var_os("OMEGA_HOSTED_CLI")
+        .map(|path| fs::canonicalize(path).expect("resolve OMEGA_HOSTED_CLI"));
+    for (flags, diagnostic) in [
+        (
+            &["--max-access-percent", "101"][..],
+            "analysis percentages must be between 0 and 100",
+        ),
+        (
+            &["--min-padding-percent", "256"],
+            "analysis percentages must be between 0 and 100",
+        ),
+        (
+            &["--min-padding", "-1"],
+            "--min-padding requires a nonempty value, not an option",
+        ),
+        (
+            &["--target", "--verbose"],
+            "--target requires a nonempty value, not an option",
+        ),
+        (
+            &["--min-element-size", "4294967296"],
+            "--min-element-size expects a nonnegative integer in range",
+        ),
+        (
+            &["--min-allocation", "18446744073709551616"],
+            "--min-allocation expects a nonnegative integer in range",
+        ),
+        (
+            &["--max-psi-input-bytes", "bad"],
+            "--max-psi-input-bytes requires a nonnegative integer byte count",
+        ),
+        (&["--summary", "--details"], "duplicate report view"),
+        (&["--details", "--finding"], "duplicate report view"),
+        (&["--summary", "--summary"], "duplicate --summary"),
+        (&["--finding", "1", "--finding"], "duplicate --finding"),
+        (&["--finding", "0"], "finding numbers start at 1"),
+        (
+            &["--all", "--allocations"],
+            "choose --all or individual rules",
+        ),
+        (&["--padding", "--padding"], "duplicate --padding"),
+        (&["--timings", "--timings"], "duplicate --timings"),
+        (
+            &["--min-padding", "0", "--min-padding"],
+            "duplicate --min-padding",
+        ),
+        (&["--wire"], "--wire requires a value"),
+        (
+            &["--artifact", "test.psi"],
+            "provide exactly one <root.omg> or --artifact <file>",
+        ),
+        (&["second.omg"], "unexpected extra argument `second.omg`"),
+        (&["--top", "5"], "unrecognized option `--top`"),
     ] {
-        let mut args = vec!["source", "analyze", RECORD];
-        args.extend_from_slice(flags);
-        assert_eq!(invoke(&args).status.code(), Some(64), "{flags:?}");
+        let arguments = [&["source", "analyze", RECORD][..], flags].concat();
+        let reference = invoke(&arguments);
+        assert_eq!(reference.status.code(), Some(64), "{flags:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&reference.stderr).lines().next(),
+            Some(diagnostic),
+            "{flags:?}"
+        );
+        if let Some(binary) = &hosted {
+            assert_eq!(invoke_with(binary, &arguments), reference, "{flags:?}");
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 // Support submodule for `arguments`: parses `omega source analyze` options without involving ordinary compilation requests.
-use super::{Arguments, parse_byte_limit, positional, set_once, take_text, take_value};
+use super::{Arguments, parse_byte_limit, positional, set_flag, set_once, take_text, take_value};
 use omega_source::analysis::Config;
 use std::path::PathBuf;
 
@@ -48,6 +48,32 @@ fn number<Value: std::str::FromStr>(
         .map_err(|_| format!("{flag} expects a nonnegative integer in range"))
 }
 
+fn threshold<Value: std::str::FromStr>(
+    arguments: &mut Arguments,
+    flag: &str,
+    slot: &mut Option<Value>,
+) -> Result<(), String> {
+    set_once(slot, flag, || number(arguments, flag))
+}
+
+fn take_view(arguments: &mut Arguments, flag: &str, current: &View) -> Result<View, String> {
+    match (current, flag) {
+        (View::Brief, _) => {}
+        (View::Summary, "--summary")
+        | (View::Details, "--details")
+        | (View::Finding(_), "--finding") => return Err(format!("duplicate {flag}")),
+        _ => return Err("duplicate report view".into()),
+    }
+    match flag {
+        "--summary" => Ok(View::Summary),
+        "--details" => Ok(View::Details),
+        _ => match number(arguments, flag)? {
+            0 => Err("finding numbers start at 1".into()),
+            index => Ok(View::Finding(index)),
+        },
+    }
+}
+
 pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String> {
     let mut config = Config {
         padding: false,
@@ -57,50 +83,40 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
     };
     let mut all = false;
     let mut target = None;
-    let mut view = None;
+    let mut view = View::Brief;
     let mut wire = None;
     let mut timings = false;
     let mut root = None;
     let mut artifact = None;
     let mut limit = None;
-    let mut seen = Vec::new();
+    let mut min_padding = None;
+    let mut min_padding_percent = None;
+    let mut min_element_size = None;
+    let mut max_access_percent = None;
+    let mut min_allocation = None;
     while let Some(argument) = arguments.next_argument() {
         let flag = argument.to_str().unwrap_or_default();
-        if flag.starts_with("--") {
-            if seen.iter().any(|prior| prior == flag) {
-                return Err(format!("duplicate {flag}"));
-            }
-            seen.push(flag.to_owned());
-        }
         match flag {
             "--help" => return Ok(None),
-            "--artifact" => artifact = Some(PathBuf::from(take_value(arguments, flag)?)),
-            "--max-psi-input-bytes" => parse_byte_limit(arguments, flag, &mut limit)?,
-            "--wire" => wire = Some(PathBuf::from(take_value(arguments, flag)?)),
-            "--timings" => timings = true,
-            "--target" => target = Some(take_text(arguments, flag)?),
-            "--all" => all = true,
-            "--padding" => config.padding = true,
-            "--sparse-access" => config.sparse = true,
-            "--allocations" => config.allocations = true,
-            "--min-padding" => config.min_padding = number(arguments, flag)?,
-            "--min-padding-percent" => config.min_padding_percent = number(arguments, flag)?,
-            "--min-element-size" => config.min_element_size = number(arguments, flag)?,
-            "--max-access-percent" => config.max_access_percent = number(arguments, flag)?,
-            "--min-allocation" => config.min_allocation = number(arguments, flag)?,
-            "--summary" | "--details" | "--finding" => set_once(&mut view, "report view", || {
-                Ok(match flag {
-                    "--summary" => View::Summary,
-                    "--details" => View::Details,
-                    _ => {
-                        let index: usize = number(arguments, flag)?;
-                        if index == 0 {
-                            return Err("finding numbers start at 1".into());
-                        }
-                        View::Finding(index)
-                    }
-                })
+            "--artifact" => set_once(&mut artifact, flag, || {
+                take_value(arguments, flag).map(PathBuf::from)
             })?,
+            "--max-psi-input-bytes" => parse_byte_limit(arguments, flag, &mut limit)?,
+            "--wire" => set_once(&mut wire, flag, || {
+                take_value(arguments, flag).map(PathBuf::from)
+            })?,
+            "--timings" => set_flag(&mut timings, flag)?,
+            "--target" => set_once(&mut target, flag, || take_text(arguments, flag))?,
+            "--all" => set_flag(&mut all, flag)?,
+            "--padding" => set_flag(&mut config.padding, flag)?,
+            "--sparse-access" => set_flag(&mut config.sparse, flag)?,
+            "--allocations" => set_flag(&mut config.allocations, flag)?,
+            "--min-padding" => threshold(arguments, flag, &mut min_padding)?,
+            "--min-padding-percent" => threshold(arguments, flag, &mut min_padding_percent)?,
+            "--min-element-size" => threshold(arguments, flag, &mut min_element_size)?,
+            "--max-access-percent" => threshold(arguments, flag, &mut max_access_percent)?,
+            "--min-allocation" => threshold(arguments, flag, &mut min_allocation)?,
+            "--summary" | "--details" | "--finding" => view = take_view(arguments, flag, &view)?,
             _ => positional(argument, &mut root, |path| Ok(PathBuf::from(path)))?,
         }
     }
@@ -114,6 +130,11 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
     } else if all {
         return Err("choose --all or individual rules".into());
     }
+    config.min_padding = min_padding.unwrap_or(config.min_padding);
+    config.min_padding_percent = min_padding_percent.unwrap_or(config.min_padding_percent);
+    config.min_element_size = min_element_size.unwrap_or(config.min_element_size);
+    config.max_access_percent = max_access_percent.unwrap_or(config.max_access_percent);
+    config.min_allocation = min_allocation.unwrap_or(config.min_allocation);
     config.validate()?;
     let input = match (root, artifact) {
         (Some(path), None) if limit.is_none() => Input::Source(path),
@@ -125,7 +146,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
         input,
         target,
         config,
-        view: view.unwrap_or(View::Brief),
+        view,
         wire,
         timings,
     }))

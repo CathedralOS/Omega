@@ -69,6 +69,54 @@ public machine format(
     write_usage(text, error)
 }
 
+machine option_error(
+    issue: |request|::OptionIssue,
+    token: @[u8]
+)
+    reaches |process|::StandardError {
+    match issue {
+        |request|::OptionIssue::DuplicateFlag -> {
+            |err|::ErrorConsole::write("duplicate ");
+            |err|::ErrorConsole::write_line(token);
+        },
+        |request|::OptionIssue::UnexpectedPositional -> {
+            |err|::ErrorConsole::write("unexpected extra argument `");
+            |err|::ErrorConsole::write(token);
+            |err|::ErrorConsole::write_line("`");
+        },
+        |request|::OptionIssue::MissingValue -> value_error(token, " requires a value"),
+        |request|::OptionIssue::InvalidValue -> value_error(token, " requires a nonempty value, not an option"),
+        |request|::OptionIssue::InvalidEncoding -> value_error(token, " requires a UTF-8 value")
+    };
+}
+
+public machine analyze_error(
+    reason: |request|::AnalyzeUsageReason,
+    argument: @[u8],
+    length: u64
+)
+    reaches |process|::StandardOutput + |process|::StandardError {
+    match length <= argument.length {
+        false -> |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument"),
+        true -> {
+            let token: @[u8] = @argument[..length];
+            match reason {
+                |request|::AnalyzeUsageReason::Option { issue } -> option_error(issue, token),
+                |request|::AnalyzeUsageReason::InvalidNumber -> value_error(token, " expects a nonnegative integer in range"),
+                |request|::AnalyzeUsageReason::InvalidMaxBytes ->
+                    |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonnegative integer byte count"),
+                |request|::AnalyzeUsageReason::DuplicateView -> |err|::ErrorConsole::write_line("duplicate report view"),
+                |request|::AnalyzeUsageReason::FindingStartsAtOne -> |err|::ErrorConsole::write_line("finding numbers start at 1"),
+                |request|::AnalyzeUsageReason::AllWithIndividualRules -> |err|::ErrorConsole::write_line("choose --all or individual rules"),
+                |request|::AnalyzeUsageReason::PercentageOutOfRange -> |err|::ErrorConsole::write_line("analysis percentages must be between 0 and 100"),
+                |request|::AnalyzeUsageReason::MaxBytesRequiresArtifact -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires --artifact"),
+                |request|::AnalyzeUsageReason::NeedSingleInput -> |err|::ErrorConsole::write_line("provide exactly one <root.omg> or --artifact <file>")
+            };
+        }
+    };
+    analyze(true);
+}
+
 public machine analyze(
     error: bool
 )
@@ -88,18 +136,7 @@ public machine complexity_error(
         true -> {
             let token: @[u8] = @argument[..length];
             match reason {
-                |request|::ComplexityUsageReason::DuplicateFlag -> {
-                    |err|::ErrorConsole::write("duplicate ");
-                    |err|::ErrorConsole::write_line(token);
-                },
-                |request|::ComplexityUsageReason::UnexpectedPositional -> {
-                    |err|::ErrorConsole::write("unexpected extra argument `");
-                    |err|::ErrorConsole::write(token);
-                    |err|::ErrorConsole::write_line("`");
-                },
-                |request|::ComplexityUsageReason::MissingValue -> value_error(token, " requires a value"),
-                |request|::ComplexityUsageReason::InvalidValue -> value_error(token, " requires a nonempty value, not an option"),
-                |request|::ComplexityUsageReason::InvalidEncoding -> value_error(token, " requires a UTF-8 value"),
+                |request|::ComplexityUsageReason::Option { issue } -> option_error(issue, token),
                 |request|::ComplexityUsageReason::InvalidNumber -> value_error(token, " expects a nonnegative integer"),
                 |request|::ComplexityUsageReason::BinariesMustPair ->
                     |err|::ErrorConsole::write_line("--baseline-binary and --candidate-binary must be supplied together"),

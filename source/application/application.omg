@@ -27,24 +27,6 @@ use {system}/console/stderr.omg as err;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-machine analyze_usage_message(
-    reason: |args|::AnalyzeUsageReason
-) -> @[u8] {
-    match reason {
-        |args|::AnalyzeUsageReason::DuplicateFlag -> "duplicate option",
-        |args|::AnalyzeUsageReason::MissingValue -> "missing option value",
-        |args|::AnalyzeUsageReason::InvalidNumber -> "option expects a nonnegative integer in range",
-        |args|::AnalyzeUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
-        |args|::AnalyzeUsageReason::DuplicateView -> "duplicate report view",
-        |args|::AnalyzeUsageReason::FindingStartsAtOne -> "finding numbers start at 1",
-        |args|::AnalyzeUsageReason::AllWithIndividualRules -> "choose --all or individual rules",
-        |args|::AnalyzeUsageReason::PercentageOutOfRange -> "analysis percentages must be between 0 and 100",
-        |args|::AnalyzeUsageReason::MaxBytesRequiresArtifact -> "--max-psi-input-bytes requires --artifact",
-        |args|::AnalyzeUsageReason::NeedSingleInput -> "provide exactly one <root.omg> or --artifact <file>",
-        |args|::AnalyzeUsageReason::UnexpectedPositional -> "unexpected extra argument"
-    }
-}
-
 machine inspect_usage_message(
     reason: |args|::InspectUsageReason
 ) -> @[u8] {
@@ -290,9 +272,8 @@ machine execute(
         |args|::Invocation::AnalyzeHelp -> {
             |usage|::analyze(false);
         },
-        |args|::Invocation::AnalyzeUsage { reason } -> {
-            |err|::ErrorConsole::write_line(analyze_usage_message(reason));
-            |usage|::analyze(true);
+        |args|::Invocation::AnalyzeUsage { reason, length } -> {
+            |usage|::analyze_error(reason, @work.argument[..], length);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::AnalyzeArtifact { request } -> {
