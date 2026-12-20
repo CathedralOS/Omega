@@ -1127,3 +1127,194 @@ public machine qualified_provider_slot_domains_match(
     requires count_b <= sorted_domains_b.length {
     carrier_id_a == carrier_id_b && count_a == count_b && sorted_slot_domains_equal_loop(sorted_domains_a, sorted_domains_b, count_a, 0u64)
 }
+
+// --- #24199 Provider constants, resident NativeAccess checks, inherited receivers, and overloaded families ---
+
+public const PROVIDER_ITEM_CONFORMANCE: u8 = 0u8;
+public const PROVIDER_ITEM_CONST: u8 = 1u8;
+public const PROVIDER_ITEM_OTHER: u8 = 2u8;
+
+public const CONST_PROVIDER_OK: u8 = 0u8;
+public const CONST_PROVIDER_REJECT_NOT_PROVIDER_ITEM: u8 = 1u8;
+public const CONST_PROVIDER_REJECT_STATIC_ARGS: u8 = 2u8;
+public const CONST_PROVIDER_REJECT_SCHEMA_MISMATCH: u8 = 3u8;
+public const CONST_PROVIDER_REJECT_UNRESOLVED_MEMBER: u8 = 4u8;
+
+public const NATIVE_ACCESS_OK: u8 = 0u8;
+public const NATIVE_ACCESS_ORDINARY_VALUE_STORAGE: u8 = 1u8;
+public const NATIVE_ACCESS_STORAGE_TYPE_MISMATCH: u8 = 2u8;
+public const NATIVE_ACCESS_MISSING_ACCESS_POLICY: u8 = 3u8;
+public const NATIVE_ACCESS_PLACEMENT_CARRIER_MISMATCH: u8 = 4u8;
+
+public const OPERATOR_MEMBER_OK: u8 = 0u8;
+public const OPERATOR_MEMBER_NO_SPELLING: u8 = 1u8;
+public const OPERATOR_MEMBER_NAME_MISMATCH: u8 = 2u8;
+public const OPERATOR_MEMBER_AMBIGUOUS_OVERLOAD: u8 = 3u8;
+
+public const PARTIAL_SELECTION_COMPLETE: u8 = 0u8;
+public const PARTIAL_SELECTION_OMITTED_SIBLINGS: u8 = 1u8;
+
+public data ProviderConstantCheck [copy] {
+    provider_item_kind: u8;
+    has_static_arguments: bool;
+    expected_trait_schema_id: u64;
+    const_schema_id: u64;
+    forwards_to_conformance: bool;
+    forwarded_schema_id: u64;
+    all_fields_resolve_to_machines: bool;
+}
+
+public data NativeAccessArgumentCheck [copy] {
+    storage_is_layout_or_clayout: bool;
+    storage_semantic_type_id: u64;
+    expected_semantic_type_id: u64;
+    placement_has_access_policy: bool;
+    placement_carrier_type_id: u64;
+}
+
+public data InheritedReceiverPair [copy] {
+    both_selected: bool;
+    first_target_id: u64;
+    second_target_id: u64;
+    first_conformance_id: u64;
+    second_conformance_id: u64;
+    first_trait_id: u64;
+    second_trait_id: u64;
+    receiver_owner_trait_id: u64;
+    shares_receiver_member: bool;
+}
+
+public data BoundaryOperatorCandidate [copy] {
+    member_name_matches: bool;
+    has_operator_spelling: bool;
+    signature_matches_modulo_generics: bool;
+}
+
+// Mirrors `#24199` `provider_declarations.rs` and `compile_product.rs`:
+// accepts non-applied `Item::Const` provider selections when their schema and
+// forwarding chain match the target boundary trait and every field resolves to
+// a declared machine; fails closed on unknown item kinds or static args.
+public machine validate_provider_constant_selection(
+    check: ProviderConstantCheck
+) -> u8
+    reaches none {
+    match check.provider_item_kind {
+        0u8 -> CONST_PROVIDER_OK,
+        1u8 ->
+            match {
+                check.has_static_arguments -> CONST_PROVIDER_REJECT_STATIC_ARGS,
+                check.const_schema_id != check.expected_trait_schema_id -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
+                check.forwards_to_conformance && check.forwarded_schema_id != check.expected_trait_schema_id -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
+                !check.all_fields_resolve_to_machines -> CONST_PROVIDER_REJECT_UNRESOLVED_MEMBER,
+                _ -> CONST_PROVIDER_OK
+            },
+        _ -> CONST_PROVIDER_REJECT_NOT_PROVIDER_ITEM
+    }
+}
+
+// Mirrors `#24199` `prepare_constants_from_side_tables_with_providers`:
+// boundary-trait provider constants evaluate to operation records during
+// provider selection rather than scalar/data `PreparedConstValue`s.
+public machine should_skip_scalar_const_settlement(
+    const_type_is_boundary_trait: bool
+) -> bool
+    reaches none {
+    const_type_is_boundary_trait
+}
+
+// Mirrors `#24199` `package_selections.rs::validate_native_access_provider_arguments`:
+// requires `LayoutStorage<T, L>` or `CLayout<T>` storage representing `T`, and
+// a placement index `P` carrying an evaluated observation-backed access policy
+// qualifying carrier `T`.
+public machine validate_native_access_provider_arguments(
+    check: NativeAccessArgumentCheck
+) -> u8
+    reaches none {
+    match {
+        !check.storage_is_layout_or_clayout -> NATIVE_ACCESS_ORDINARY_VALUE_STORAGE,
+        check.storage_semantic_type_id != check.expected_semantic_type_id -> NATIVE_ACCESS_STORAGE_TYPE_MISMATCH,
+        !check.placement_has_access_policy -> NATIVE_ACCESS_MISSING_ACCESS_POLICY,
+        check.placement_carrier_type_id != check.expected_semantic_type_id -> NATIVE_ACCESS_PLACEMENT_CARRIER_MISMATCH,
+        _ -> NATIVE_ACCESS_OK
+    }
+}
+
+// Mirrors `#24199` `compile_product.rs`:
+// rejects distinct selected providers on the same target sharing an inherited
+// boundary receiver (where the receiver owner differs from at least one of the
+// two selected traits).
+public machine has_competing_inherited_boundary_receiver(
+    pair: InheritedReceiverPair
+) -> bool
+    reaches none {
+    let distinct_providers: bool = pair.both_selected && pair.first_target_id == pair.second_target_id && pair.first_conformance_id != pair.second_conformance_id
+        && pair.first_trait_id != pair.second_trait_id;
+    let is_inherited: bool = pair.receiver_owner_trait_id != pair.first_trait_id || pair.receiver_owner_trait_id != pair.second_trait_id;
+    distinct_providers && is_inherited && pair.shares_receiver_member
+}
+
+// Mirrors `#24199` `native_services.rs::requirement_identity_for_signature`:
+// overloaded boundary trait requirements disambiguate identity by parameter types.
+public machine boundary_requirement_uses_parameter_identity(
+    overload_count: u64
+) -> bool
+    reaches none {
+    overload_count > 1u64
+}
+
+machine count_matching_operator_overloads_loop(
+    candidates: @[BoundaryOperatorCandidate],
+    candidate_index: u64,
+    match_count: u64,
+    saw_name_without_spelling: bool
+) -> u8
+    reaches none
+    requires candidate_index <= candidates.length
+    terminates by candidates.length - candidate_index {
+    match candidate_index == candidates.length {
+        true ->
+            match {
+                match_count == 1u64 -> OPERATOR_MEMBER_OK,
+                match_count > 1u64 -> OPERATOR_MEMBER_AMBIGUOUS_OVERLOAD,
+                saw_name_without_spelling -> OPERATOR_MEMBER_NO_SPELLING,
+                _ -> OPERATOR_MEMBER_NAME_MISMATCH
+            },
+        false -> {
+            let candidate: BoundaryOperatorCandidate = candidates[candidate_index];
+            let next_saw_unspelled: bool = saw_name_without_spelling || (candidate.member_name_matches && !candidate.has_operator_spelling);
+            let is_match: bool = candidate.member_name_matches && candidate.has_operator_spelling && candidate.signature_matches_modulo_generics;
+            let next_count: u64 = match is_match {
+                true ->
+                    match match_count < 2u64 {
+                        true -> match_count + 1u64,
+                        false -> match_count
+                    },
+                false -> match_count
+            };
+            count_matching_operator_overloads_loop(candidates, candidate_index + 1u64, next_count, next_saw_unspelled)
+        }
+    }
+}
+
+// Mirrors `#24199` `compile_product.rs` and `calls.rs`/`declarations.rs`:
+// filters boundary-operator family selections to operator (`spelling.is_some()`)
+// overloads matching modulo method generic binders, failing closed on missing
+// spelling, name mismatch, or ambiguous matches.
+public machine select_boundary_operator_family_member(
+    candidates: @[BoundaryOperatorCandidate]
+) -> u8
+    reaches none {
+    count_matching_operator_overloads_loop(candidates, 0u64, 0u64, false)
+}
+
+// Mirrors `#24199` partial selected service sibling omission classification.
+public machine classify_partial_service_selection(
+    selected_sibling_count: u64,
+    total_sibling_count: u64
+) -> u8
+    reaches none {
+    match selected_sibling_count > 0u64 && selected_sibling_count < total_sibling_count {
+        true -> PARTIAL_SELECTION_OMITTED_SIBLINGS,
+        false -> PARTIAL_SELECTION_COMPLETE
+    }
+}
