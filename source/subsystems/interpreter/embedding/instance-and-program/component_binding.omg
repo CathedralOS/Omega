@@ -329,9 +329,15 @@ public machine classify_component_invoke(
                         retain_instance_on_error: true
                     }
             },
-        _ -> ComponentInvokeOutcome {
+        spec.execution_status_kind == CBIND_EXEC_SUSPENDED ->
+            ComponentInvokeOutcome {
                 outcome_kind: CBIND_INVOKE_SUSPENDED,
                 status: CBIND_OK,
+                retain_instance_on_error: false
+            },
+        _ -> ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_REJECTED,
+                status: CBIND_ERR_LOST_EXECUTION,
                 retain_instance_on_error: false
             }
     }

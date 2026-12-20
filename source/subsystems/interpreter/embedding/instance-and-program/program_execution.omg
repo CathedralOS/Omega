@@ -122,7 +122,7 @@ public machine admit_runtime_supply_request(
 public machine validate_external_supply_selection(
     check: ExternalSupplySelectionCheck
 ) -> u32 {
-    match !check.declaration_exists || !check.role_is_callable {
+    match !check.declaration_exists || !check.role_is_callable || check.boundary_execution_kind > BOUNDARY_EXEC_NUMERIC_PRIMITIVE || check.requested_supply_kind > SUPPLY_KIND_COMPONENT_PROVIDER {
         true -> EXEC_ERR_SUPPLY_REJECTED,
         false -> {
             let blocked_compiler_owned: bool = check.boundary_execution_kind == BOUNDARY_EXEC_COMPILER_OWNED || (check.boundary_execution_kind == BOUNDARY_EXEC_NUMERIC_PRIMITIVE
