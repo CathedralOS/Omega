@@ -298,6 +298,15 @@ machine OmegaScalarCompiler::ground_build_product(@mutable self, source: @[u8], 
     }
 }
 
+// A request's anonymous root may name its Application. This name
+// belongs to the Product and never becomes the owner's package key.
+machine ConstructionBuildResult::anonymous_application(@mutable self, owner: i32, root: i32) -> i32 {
+    transition self.scope {
+        OmegaBuildScope::RequestOwner{package} -> (self.is_application == 1) && (owner == package) && (package == root)
+        _ -> 0
+    }
+}
+
 machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     package: i32, assignment: OmegaAssignmentStatementSyntax, execute: i32) -> i32 {
     let index: i32 = self.ground_build_product(source, handle, assignment);
@@ -353,7 +362,8 @@ machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], 
     machine named(start: i32, end: i32) {
         let name: OmegaRelativeSpan = self.parser.sources.packages[package].name;
         transition (self.parser.sources.identifier_range(source, start, end) == 1) &&
-            (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
+            (((name.end == 0) && (self.build.anonymous_application(package, self.parser.sources.request_root) == 1)) ||
+             (self.span_equals(source, start, end, source[name.start..name.end]) == 1)) {
             true -> retain_name(start, end)
             _ -> 0
         }
