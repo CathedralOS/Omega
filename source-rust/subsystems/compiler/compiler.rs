@@ -241,7 +241,7 @@ impl SideTableCheckedPackageSource {
     }
 }
 
-/// Review an eligible package's source end-to-end through the zero-`TypedTrees`
+/// Review a package's source end-to-end through the zero-`TypedTrees`
 /// additive side-table pipeline (`SideTablePipelineRequest::compile_stage_product`),
 /// returning a [`SideTableCheckedPackageSource`] whose [`AcceptedTerminalSummary`]
 /// plugs directly into `review_package_from_accepted_summary`.
@@ -253,12 +253,6 @@ pub fn review_package_source_via_side_tables(
     if source.product.subject != Some(inputs.root()) {
         return Err(vec![
             Diagnostic::error("package review and its deployment have different source subjects")
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]);
-    }
-    if !SideTablePipelineRequest::is_product_stage_source_eligible(source) {
-        return Err(vec![
-            Diagnostic::error("package source is not eligible for side-table package review")
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]);
     }
@@ -354,7 +348,7 @@ pub struct SideTableReviewedPackage {
     pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
 }
 
-/// Review an eligible package's source declarations, target providers, and
+/// Review a package's source declarations, target providers, and
 /// component assumptions end-to-end without constructing legacy `TypedTrees`.
 pub fn review_package_via_side_tables(
     source: &StageSource<'_>,
@@ -966,7 +960,7 @@ impl Program<'_> {
                 runtime_consent,
                 suppliers,
             } => {
-                if SideTablePipelineRequest::is_product_stage_source_eligible(&source) {
+                {
                     let mut observed_usage = declaration_usage
                         .as_ref()
                         .map(|_| DeclarationUsageAdvisories::default());
@@ -1510,10 +1504,6 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
         };
 
         let stage = build_stage();
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &stage
-        ));
-
         let mut timings = CompileTimings::default();
         let mut usage = DeclarationUsageAdvisories::default();
         let compiled =
@@ -1679,10 +1669,6 @@ public machine main() -> u64 { 42u64 }
                 automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
             },
         };
-
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &stage
-        ));
 
         let pkg_inputs = package_compilation::PackageCompilationInputs::new(
             package,
@@ -1923,10 +1909,6 @@ machine main() -> u64 { exported_add(41u64) }
         policy.insert_enabled_unsafe(policy.root, atoms);
         stage.product.reach_policy = Arc::new(policy);
 
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &stage
-        ));
-
         let mut timings = CompileTimings::default();
         let compiled = compile_product_via_side_tables(&stage, None, None, &mut timings)
             .expect("stage with enabled unsafe atom compiles via side tables");
@@ -1958,10 +1940,6 @@ machine main() -> u64 { exported_add(41u64) }
             ..Default::default()
         };
         multi_pkg_stage.product.reach_policy = Arc::new(multi_policy);
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &multi_pkg_stage
-        ));
-
         let pkg_inputs = package_compilation::PackageCompilationInputs::new(
             root_pkg,
             package_compilation::BuildDeclarationKind::Package,

@@ -119,9 +119,6 @@ fn try_portable_product(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Option<compile_product::SideTableCompiledProduct> {
-    if !SideTablePipelineRequest::is_product_stage_source_eligible(source) {
-        return None;
-    }
     // Stage timings and usage advisories into local accumulators so a declined portable
     // attempt leaves caller-visible metrics and advisories untouched.
     let mut observed = declaration_usage
