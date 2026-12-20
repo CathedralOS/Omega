@@ -60,6 +60,7 @@ pub fn validate(
             ));
         }
     }
+    let sorted_machines = sorted_machine_closure(machines);
     let mut sorted_calls = Vec::new();
     for function in selected.functions.iter() {
         let body = if let Some(bodies) = &sorted_bodies {
@@ -148,7 +149,7 @@ pub fn validate(
                 ));
             };
             if !matches!(call.call.target, NativeCallTarget::Machine(machine)
-                if machines.binary_search(&machine).is_ok())
+                if contains_machine(machines, sorted_machines.as_deref(), machine))
             {
                 return Err(fail(
                     "boundary may introduce backing outside the installed body closure",
@@ -184,3 +185,67 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+fn sorted_machine_closure(machines: &[MachineId]) -> Option<Vec<MachineId>> {
+    if machines.len() > 1 && !machines.is_sorted() {
+        let mut sorted = machines.to_vec();
+        sorted.sort_unstable();
+        Some(sorted)
+    } else {
+        None
+    }
+}
+
+fn contains_machine(
+    machines: &[MachineId],
+    sorted_machines: Option<&[MachineId]>,
+    machine: MachineId,
+) -> bool {
+    sorted_machines
+        .unwrap_or(machines)
+        .binary_search(&machine)
+        .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{contains_machine, sorted_machine_closure};
+    use semantic_vocabulary::MachineId;
+
+    fn machine(raw: u64) -> MachineId {
+        MachineId::new(raw).unwrap()
+    }
+
+    #[test]
+    fn machine_closure_lookup_handles_sorted_and_unsorted_slices() {
+        let sorted = [machine(1), machine(4), machine(9)];
+        let sorted_copy = sorted_machine_closure(&sorted);
+        assert!(sorted_copy.is_none());
+        assert!(contains_machine(
+            &sorted,
+            sorted_copy.as_deref(),
+            machine(4)
+        ));
+        assert!(!contains_machine(
+            &sorted,
+            sorted_copy.as_deref(),
+            machine(5)
+        ));
+
+        let unsorted = [machine(9), machine(1), machine(4)];
+        let unsorted_copy = sorted_machine_closure(&unsorted);
+        assert!(unsorted_copy.is_some());
+        for present in [machine(1), machine(4), machine(9)] {
+            assert!(contains_machine(
+                &unsorted,
+                unsorted_copy.as_deref(),
+                present
+            ));
+        }
+        assert!(!contains_machine(
+            &unsorted,
+            unsorted_copy.as_deref(),
+            machine(2)
+        ));
+    }
+}

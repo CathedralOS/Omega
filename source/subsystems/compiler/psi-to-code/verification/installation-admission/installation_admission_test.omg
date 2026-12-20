@@ -1040,3 +1040,51 @@ public machine test_simultaneous_placements_csr_above_256_entries(
     let st_ord: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
     require_true(st_ord == |arr|::ARRIVAL_ERR_LOST_ROSTER);
 }
+
+public machine test_with_generated_effects_composes_and_preserves_opaque_control(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap {
+    let _touch_entries: u64 = bufs.entries.length;
+    let base: |cp|::BodyCpuEffects = |cp|::BodyCpuEffects {
+        effects: |cp|::empty_state_effects(),
+        generated_effects: |cp|::empty_state_effects(),
+        floating_control: false,
+        opaque_control: false
+    };
+    let first_generated: |cp|::StateEffectsSummary = |cp|::StateEffectsSummary {
+        read_regs_mask: 1u64,
+        written_regs_mask: 2u64,
+        used_states: |cp|::STATE_GENERAL_REGS,
+        clobbered_states: |cp|::STATE_GENERAL_REGS
+    };
+    let second_generated: |cp|::StateEffectsSummary = |cp|::StateEffectsSummary {
+        read_regs_mask: 4u64,
+        written_regs_mask: 8u64,
+        used_states: |cp|::STATE_FLAGS,
+        clobbered_states: |cp|::STATE_FLAGS
+    };
+
+    // Chaining a non-opaque generated batch after an opaque batch must compose generated_effects and preserve opaque_control.
+    let after_first: |cp|::BodyCpuEffects = |cp|::with_generated_effects(base, first_generated, false, true);
+    let chained: |cp|::BodyCpuEffects = |cp|::with_generated_effects(after_first, second_generated, false, false);
+    require_true(chained.generated_effects.read_regs_mask == 5u64);
+    require_true(chained.generated_effects.written_regs_mask == 10u64);
+    require_true(chained.generated_effects.used_states == (|cp|::STATE_GENERAL_REGS | |cp|::STATE_FLAGS));
+    require_true(chained.generated_effects.clobbered_states == (|cp|::STATE_GENERAL_REGS | |cp|::STATE_FLAGS));
+    require_true(chained.effects.read_regs_mask == 5u64);
+    require_true(chained.effects.written_regs_mask == 10u64);
+    require_true(chained.opaque_control);
+    require_true(|cp|::require_without_floating_state(chained) == |cp|::CPU_ERR_OPAQUE_CONTROL);
+
+    // Positive control: chaining two clean non-opaque, non-vector batches succeeds without floating state.
+    let clean: |cp|::BodyCpuEffects = |cp|::with_generated_effects(
+        |cp|::with_generated_effects(base, first_generated, false, false),
+        second_generated,
+        false,
+        false
+    );
+    require_true(!clean.opaque_control);
+    require_true(|cp|::require_without_floating_state(clean) == |cp|::CPU_OK);
+}
