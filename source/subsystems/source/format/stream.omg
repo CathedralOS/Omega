@@ -668,7 +668,7 @@ public machine build_token_model(
                     true -> {
                         transition next_pos <= source_bytes.length && source_bytes.length - next_pos < source_bytes.length - model_state.pos {
                             true -> loop_scan(source_bytes, tokens, comments, next_state),
-                            _ -> finish_token_model(next_state)
+                            _ -> metadata_error_result(STREAM_ERR_LEX, model_state.pos)
                         }
                     },
                     _ -> metadata_error_result(next_state.err_code, next_state.err_pos)
@@ -742,11 +742,16 @@ public machine build_token_model(
             },
             |identifiers|::is_digit(first_byte) || (first_byte == 46 && |identifiers|::is_digit(second_byte)) -> {
                 let number: |numbers|::NumericSpan = |numbers|::scan_number(source_bytes, byte_position);
-                let kind: u8 = match number.is_float {
-                    true -> FK_FLOAT,
-                    false -> FK_INT
-                };
-                on_code_token(tokens, byte_position, number.end_offset, kind, model_state)
+                transition number.empty_digits || number.empty_exponent {
+                    true -> mark_scan_error(STREAM_ERR_LEX, byte_position),
+                    false -> {
+                        let kind: u8 = match number.is_float {
+                            true -> FK_FLOAT,
+                            false -> FK_INT
+                        };
+                        on_code_token(tokens, byte_position, number.end_offset, kind, model_state)
+                    }
+                }
             },
             _ -> {
                 let scan_step: ScanStep = scan_punctuation(source_bytes, byte_position, first_byte);

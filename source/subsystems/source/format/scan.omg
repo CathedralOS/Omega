@@ -300,7 +300,7 @@ public machine compute_delim_match(
                     _ -> scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top)
                 }
             },
-            false -> true
+            false -> token_index == token_count
         }
     }
 }

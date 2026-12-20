@@ -94,14 +94,24 @@ public machine push_newline(
     out_buffer: @mutable OutBuf
 ) {
     let initial_length: u64 = out_buffer.len;
-    let clamped_len: u64 = match initial_length <= output_bytes.length {
-        true -> initial_length,
-        _ -> output_bytes.length
-    };
-    let trimmed_len: u64 = trim_spaces(output_bytes, clamped_len);
-    out_buffer.len = trimmed_len;
-    push_byte(output_bytes, out_buffer, 10);
-    out_buffer.line_start = out_buffer.len;
+    transition !out_buffer.overflow && initial_length <= output_bytes.length {
+        true -> {
+            let trimmed_len: u64 = trim_spaces(output_bytes, initial_length);
+            transition trimmed_len < output_bytes.length {
+                true -> {
+                    output_bytes[trimmed_len] = 10;
+                    out_buffer.len = trimmed_len + 1;
+                    out_buffer.line_start = trimmed_len + 1;
+                },
+                _ -> {
+                    out_buffer.overflow = true;
+                }
+            }
+        },
+        _ -> {
+            out_buffer.overflow = true;
+        }
+    }
 
     machine trim_spaces(
         output_bytes: @[u8],
@@ -155,11 +165,16 @@ public machine start_line(
     out_buffer: @mutable OutBuf,
     indent: u64
 ) {
-    match out_buffer.len > 0 && last_byte(output_bytes, out_buffer) != 10 {
-        true -> push_newline(output_bytes, out_buffer),
+    transition !out_buffer.overflow {
+        true -> {
+            match out_buffer.len > 0 && last_byte(output_bytes, out_buffer) != 10 {
+                true -> push_newline(output_bytes, out_buffer),
+                _ -> {}
+            };
+            push_indent(output_bytes, out_buffer, indent);
+        },
         _ -> {}
-    };
-    push_indent(output_bytes, out_buffer, indent);
+    }
 }
 
 public machine ensure_blank_line(
@@ -167,20 +182,32 @@ public machine ensure_blank_line(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition out_buffer.len == 0 || rules.max_blank_lines == 0 {
+    transition out_buffer.overflow || out_buffer.len == 0 || rules.max_blank_lines == 0 {
         true -> {},
         _ -> {
-            match last_byte(output_bytes, out_buffer) != 10 {
-                true -> push_newline(output_bytes, out_buffer),
-                _ -> {}
-            };
-            match !ends_with_double_nl(output_bytes, out_buffer) {
+            transition out_buffer.len > output_bytes.length {
                 true -> {
-                    push_byte(output_bytes, out_buffer, 10);
-                    out_buffer.line_start = out_buffer.len;
+                    out_buffer.overflow = true;
                 },
-                _ -> {}
-            };
+                _ -> {
+                    match last_byte(output_bytes, out_buffer) != 10 {
+                        true -> push_newline(output_bytes, out_buffer),
+                        _ -> {}
+                    };
+                    match !out_buffer.overflow && !ends_with_double_nl(output_bytes, out_buffer) {
+                        true -> {
+                            push_byte(output_bytes, out_buffer, 10);
+                            match !out_buffer.overflow {
+                                true -> {
+                                    out_buffer.line_start = out_buffer.len;
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            }
         }
     }
 }
@@ -263,7 +290,7 @@ public machine emit_leading_comments_and_blank(
     )
         requires comment_index <= item_count
         terminates by item_count - comment_index {
-        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base {
+        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
             true -> {
                 let comment_record: |stream|::Comment = comments[base + comment_index];
                 match (comment_index > 0 || allow_leading_blank) && comment_record.blank_line_before != 0 {
@@ -318,7 +345,7 @@ public machine emit_inline_comments_before(
     )
         requires comment_index <= item_count
         terminates by item_count - comment_index {
-        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base {
+        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
             true -> {
                 let lb: u8 = last_byte(output_bytes, out_buffer);
                 let need_sp: bool = out_buffer.len > 0 && lb != 32 && lb != 10 && lb != 40 && lb != 91;
@@ -383,7 +410,7 @@ public machine emit_eof_comments(
     )
         requires comment_index <= item_count
         terminates by item_count - comment_index {
-        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base {
+        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
             true -> {
                 let comment_record: |stream|::Comment = comments[base + comment_index];
                 match {
