@@ -1002,6 +1002,51 @@ machine OmegaScalarCompiler::decode_entry_predicate(
                ((self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096))) &&
               (omega_slice_element(self.parameter_types[root]) == 0))) {
             true -> retain_order_field(root, self.place_offsets[left], self.place_fields[left], slice, 8, -1, kind)
+            _ -> slice_widened_field_pair(left, slice, kind)
+        }
+    }
+    machine slice_widened_field_pair(left: i32, slice: i32, kind: OmegaEntryBoundKind) {
+        transition self.parser.expressions[left].kind {
+            OmegaExpressionKind::Cast -> slice_widened_field_cast(self.parser.cast_expressions[self.parser.expressions[left].payload0], slice, kind)
+            _ -> unsupported()
+        }
+    }
+    machine slice_widened_field_cast(cast: OmegaCastExpressionSyntax, slice: i32, kind: OmegaEntryBoundKind) {
+        transition cast.kind {
+            OmegaCastKind::Carrier -> slice_widened_field_target(cast, slice, kind)
+            _ -> unsupported()
+        }
+    }
+    machine slice_widened_field_target(cast: OmegaCastExpressionSyntax, slice: i32, kind: OmegaEntryBoundKind) {
+        transition self.scalar_type(source, cast.target_type) == 64 {
+            true -> slice_widened_field_expr(cast.value, slice, kind)
+            _ -> unsupported()
+        }
+    }
+    machine slice_widened_field_expr(inner: i32, slice: i32, kind: OmegaEntryBoundKind) {
+        transition self.parser.expressions[inner].kind {
+            OmegaExpressionKind::Path -> slice_widened_field_place(inner, slice, kind)
+            _ -> unsupported()
+        }
+    }
+    machine slice_widened_field_place(inner: i32, slice: i32, kind: OmegaEntryBoundKind) {
+        transition self.check_place(source, state_index, 0, inner, 0) {
+            1 -> slice_widened_field_ok(inner, slice, kind, self.place_roots[inner])
+            _ -> unsupported()
+        }
+    }
+    machine slice_widened_field_ok(inner: i32, slice: i32, kind: OmegaEntryBoundKind, root: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (self.place_fields[inner] >= 0) && (omega_unsigned_width(self.place_types[inner]) > 0) &&
+            (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (((self.place_indirect[inner] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+             ((self.place_indirect[inner] == 1) &&
+              (((self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096)) ||
+               ((self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096))) &&
+              (omega_slice_element(self.parameter_types[root]) == 0))) {
+            true -> retain_order_field(root, self.place_offsets[inner], self.place_fields[inner], slice, 8, -1, kind)
             _ -> unsupported()
         }
     }
@@ -1548,13 +1593,13 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine whole_term(index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
-            OmegaEntryBoundKind::TermCeiling{term} -> term_ceiling(index, term, bound.maximum)
+            OmegaEntryBoundKind::TermCeiling{term} -> term_ceiling(index, term, bound.maximum, bound.ceiling_high)
             _ -> unsupported()
         }
     }
-    machine term_ceiling(index: i32, term: i32, maximum: i32) {
+    machine term_ceiling(index: i32, term: i32, maximum: i32, cap_high: i32) {
         transition stable_only {
-            0 -> proved_order(index, self.prove_term_ceiling(state_index, before, term, maximum, first_argument, count, target, guard, truth))
+            0 -> proved_order(index, self.prove_term_ceiling_wide(state_index, before, term, maximum, cap_high, first_argument, count, target, guard, truth))
             _ -> unsupported()
         }
     }
@@ -1622,7 +1667,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         flag_slot: i32, flag_want: i32, bound_strict: i32) {
         let first: i32 = self.state_first_parameter(target);
         let flag_off: i32 = flag_slot - first;
-        transition ((bound_strict == 3) || (bound_strict == 4)) && (flag_off >= 0) && (flag_off < count) {
+        transition ((bound_strict == 3) || (bound_strict == 4) || (bound_strict == 5)) && (flag_off >= 0) && (flag_off < count) {
             true -> conditional_order_unary_args(index, bound, argument,
                 self.parser.call_arguments[first_argument + flag_off], flag_want, bound_strict)
             _ -> conditional_order_pair(index, bound, argument, flag_off, bound.right - first, flag_want, bound_strict)
@@ -1738,6 +1783,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition bound_strict {
             3 -> conditional_order_direct_nonzero(index, bound, x_arg)
             4 -> conditional_order_direct_const_upper(index, bound, x_arg, flag_arg, flag_want)
+            5 -> conditional_order_direct_floor(index, bound, x_arg, flag_arg, flag_want)
             _ -> conditional_order_direct_by_field(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
         }
     }
@@ -1770,6 +1816,39 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 is_bool, flag_want, gval, x_arg, bound.offset, bound.field, -1, cap, 4) == 1) {
             true -> requirement(index + 1)
             _ -> conditional_order_assumed(index, bound, x_arg, flag_arg, -1, flag_want, 4)
+        }
+    }
+    machine conditional_order_direct_floor(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32) {
+        let need: i32 = bound.right;
+        transition ((bound.field < 0) && (bound.offset == 0) && (need >= 0) &&
+                (self.prove_bound(source, state_index, before, x_arg, need, -1, guard, truth) == 1)) ||
+            ((bound.field < 0) && (bound.offset == 8) && (need >= 0) &&
+                (self.known_slice_length(source, x_arg) >= need)) {
+            true -> requirement(index + 1)
+            _ -> conditional_order_direct_floor_slice(index, bound, x_arg, flag_arg, flag_want, need)
+        }
+    }
+    machine conditional_order_direct_floor_slice(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32, need: i32) {
+        transition (bound.field < 0) && (bound.offset == 8) && (need >= 0) {
+            true -> conditional_order_direct_floor_fwd(index, bound, x_arg, flag_arg, flag_want, need)
+            _ -> conditional_order_inherited_slot(index, bound, x_arg, flag_arg, -1, flag_want, 5, need)
+        }
+    }
+    machine conditional_order_direct_floor_fwd(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32, need: i32) {
+        transition self.value_kinds[x_arg] {
+            OmegaCheckedValueKind::ForwardedReference ->
+                conditional_order_direct_floor_slot(index, bound, x_arg, flag_arg, flag_want, self.value_payloads[x_arg], need)
+            _ -> conditional_order_inherited_slot(index, bound, x_arg, flag_arg, -1, flag_want, 5, need)
+        }
+    }
+    machine conditional_order_direct_floor_slot(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32, sslot: i32, need: i32) {
+        transition self.prove_place_bound(source, state_index, before, sslot, 8, -1, 64, need, -1, guard, truth) {
+            1 -> requirement(index + 1)
+            _ -> conditional_order_inherited_slot(index, bound, x_arg, flag_arg, -1, flag_want, 5, need)
         }
     }
     machine conditional_order_direct_nonzero(index: i32, bound: OmegaEntryBound, x_arg: i32) {
@@ -4216,15 +4295,24 @@ machine OmegaScalarCompiler::decode_conditional_target(
         lhs: i32, slice: i32, strict: i32, lslice: i32) {
         transition lslice >= 0 {
             true -> retain(flag_slot, gfield, goff, flag_want, guard_val, strict, lslice, 8, -1, slice, 8)
-            _ -> slice_lhs_field(flag_slot, gfield, goff, flag_want, guard_val, slice, strict,
+            _ -> slice_lhs_field(flag_slot, gfield, goff, flag_want, guard_val, lhs, slice, strict,
                 self.resolve_entry_param_field(source, state_index, lhs))
         }
     }
     machine slice_lhs_field(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
-        slice: i32, strict: i32, pf: OmegaEntryParamField) {
+        lhs: i32, slice: i32, strict: i32, pf: OmegaEntryParamField) {
         transition pf {
             OmegaEntryParamField::Match{slot, field, offset, kind} ->
                 slice_lhs_field_ok(flag_slot, gfield, goff, flag_want, guard_val, slice, strict, slot, field, offset, kind)
+            _ -> slice_lhs_const(flag_slot, gfield, goff, flag_want, guard_val, lhs, slice, strict)
+        }
+    }
+    machine slice_lhs_const(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        lhs: i32, slice: i32, strict: i32) {
+        transition (strict < 2) && (self.resolve_exit_const_word(source, state_index, lhs, 64) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) &&
+            (self.literal_value <= 2147483647 - strict) {
+            true -> retain(flag_slot, gfield, goff, flag_want, guard_val, 5, slice, 8, -1, self.literal_value + strict, 0)
             _ -> 0
         }
     }
@@ -4768,9 +4856,11 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
                     (row.right_field < 0) &&
                     (((strict == 4) && (bound_strict == 4) &&
                       (row.right < 0) && (row.right_offset >= 0) && (row.right_offset <= target_offset)) ||
+                     ((strict == 5) && (bound_strict == 5) && (row.right >= target_slot)) ||
                      ((strict == 2) && (bound_strict == 2) &&
                       (row.right == target_slot) && (row.right_offset == target_offset)) ||
-                     ((strict != 2) && (strict != 4) && (bound_strict != 3) && (bound_strict != 4) &&
+                     ((strict != 2) && (strict != 4) && (strict != 5) &&
+                      (bound_strict != 3) && (bound_strict != 4) && (bound_strict != 5) &&
                       (self.entry_order_with_step(state_index, row.right, row.right_offset,
                         target_slot, target_offset, bound_strict == 1, strict) == 1))))
             _ -> scan(fslot, xslot, idx + 1)

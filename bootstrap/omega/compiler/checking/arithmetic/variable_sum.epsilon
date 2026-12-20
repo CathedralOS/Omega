@@ -29,7 +29,16 @@ machine omega_sum_entails(fact: OmegaSumRelation, request: OmegaSumRelation) -> 
 machine OmegaScalarCompiler::sum_operand(@mutable self, state: i32, value: i32) -> i32 {
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::Place -> place(self.place_roots[value], self.place_types[value])
+        OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[value])
         _ -> -1
+    }
+    machine cast(inner: i32) {
+        let ow: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
+        let iw: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        transition (ow > 0) && (iw > 0) && (iw <= ow) {
+            true -> self.sum_operand(state, inner)
+            _ -> -1
+        }
     }
     machine place(root: i32, kind: i32) {
         transition (omega_unsigned_width(kind) > 0) && (self.place_fields[value] < 0) &&
