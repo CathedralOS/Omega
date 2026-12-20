@@ -503,7 +503,7 @@ pub fn selected_checked_provider_body(
 /// An access check can judge each installed implementation independently.
 /// Memory summaries that require a single callee still go through
 /// `selected_checked_provider_body`.
-pub(crate) fn selected_checked_provider_bodies(
+pub fn selected_checked_provider_bodies(
     module: &TerminalModule,
     declaration: &BoundaryMachineDeclaration,
 ) -> Option<Vec<semantic_vocabulary::MachineId>> {

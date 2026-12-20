@@ -274,12 +274,13 @@ impl Projection {
                             })
                             && (key.1
                                 || fact != 2
-                                || terminal_codec::checked_synchronous_provider(
+                                || !terminal_codec::checked_synchronous_providers(
                                     module,
                                     boundary_id,
                                 )
-                                .map(|machine| machine.get())
-                                    != Some(target))
+                                .is_some_and(|bodies| {
+                                    bodies.iter().any(|machine| machine.get() == target)
+                                }))
                         {
                             complete = false;
                         }

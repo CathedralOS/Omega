@@ -397,3 +397,83 @@ fn activation_local_claims_return_to_the_caller_on_both_engines() {
         "../../fixtures/analyze/allocation/loop/main.omg"
     ));
 }
+
+#[test]
+fn multi_target_local_synchronous_providers_execute_on_both_engines() {
+    let build = r#"
+        use main.omg as app;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Application { name: "multi_target_sync_local" };
+            Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
+            Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry);
+            Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry);
+            Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry);
+            Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry);
+            Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry);
+            Build::select_provider::<|app|::LeafCheck, |app|::X86Leaf>(builder, linux_x86_64);
+            Build::select_provider::<|app|::LeafCheck, |app|::X86Leaf>(builder, macos_x86_64);
+            Build::select_provider::<|app|::LeafCheck, |app|::X86Leaf>(builder, windows_x86_64);
+            Build::select_provider::<|app|::LeafCheck, |app|::ArmLeaf>(builder, linux_arm64);
+            Build::select_provider::<|app|::LeafCheck, |app|::ArmLeaf>(builder, macos_arm64);
+            Build::select_provider::<|app|::LeafCheck, |app|::ArmLeaf>(builder, windows_arm64);
+            Build::select_provider::<|app|::OuterSync, |app|::X86Outer>(builder, linux_x86_64);
+            Build::select_provider::<|app|::OuterSync, |app|::X86Outer>(builder, macos_x86_64);
+            Build::select_provider::<|app|::OuterSync, |app|::X86Outer>(builder, windows_x86_64);
+            Build::select_provider::<|app|::OuterSync, |app|::ArmOuter>(builder, linux_arm64);
+            Build::select_provider::<|app|::OuterSync, |app|::ArmOuter>(builder, macos_arm64);
+            Build::select_provider::<|app|::OuterSync, |app|::ArmOuter>(builder, windows_arm64);
+        }
+    "#;
+    let main = r#"
+        boundary trait LeafCheck {
+            machine tag() -> u64 reaches none;
+        }
+        X86Leaf satisfies LeafCheck {
+            machine tag() -> u64 { 17u64 }
+        }
+        ArmLeaf satisfies LeafCheck {
+            machine tag() -> u64 { 29u64 }
+        }
+        boundary trait OuterSync {
+            machine run() -> u64 reaches LeafCheck invokes LeafCheck;
+        }
+        X86Outer satisfies OuterSync {
+            machine run() -> u64 reaches LeafCheck invokes LeafCheck {
+                LeafCheck::tag()
+            }
+        }
+        ArmOuter satisfies OuterSync {
+            machine run() -> u64 reaches LeafCheck invokes LeafCheck {
+                LeafCheck::tag()
+            }
+        }
+        public machine entry() crashes? Trap {
+            let value: u64 = OuterSync::run();
+            transition value == 17u64 || value == 29u64 {
+                true -> ok(),
+                false -> bad()
+            }
+            machine ok() {}
+            machine bad() crashes Trap { crash Trap; }
+        }
+    "#;
+    let host = target::TargetProfile::host().target_name();
+    let dir = program::project::stage(
+        "omega-multi-target-sync-local",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+    let native = program::project::omega(dir.path(), &["build", "--target", host, "build.omg"]);
+    assert!(
+        native.status.success(),
+        "multi-target local synchronous providers must build natively:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&native.stdout),
+        String::from_utf8_lossy(&native.stderr),
+    );
+    let psi = program::project::omega(dir.path(), &["run", "--target", host, "build.omg"]);
+    assert!(
+        psi.status.success(),
+        "multi-target local synchronous providers must run in Psi:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&psi.stdout),
+        String::from_utf8_lossy(&psi.stderr),
+    );
+}

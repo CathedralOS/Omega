@@ -56,7 +56,7 @@ plans remain outside this profile.
 Other clock operations, process
 launching, and GUI/network adapters remain
 unsupported by the serial check (fact `252`). Admitted in-memory command-line
-readers, read-only CPU topology/QoS probes, pure local C integer/affine/network-address
+readers, read-only CPU topology/QoS probes, pure local C integer/division/parsing/string-length/affine/network-address
 adapters, and explicitly delegated no-reentry native sponsors earn fact `11`. The host contract requires descriptor waits to be external and
 forbids reentry. A numeric slot must be bound to the checked arithmetic
 adapter that returns a result, traps or rejects the operation. The gate

@@ -3,7 +3,7 @@
 // publication admission, native-lowering admission, interpreter screening,
 // package-policy review, and Build-wait review. The scan always runs directly
 // over the immutable module (including at decode) using compiler Psi tag
-// numbers — never serialized flags, producer verdicts, or saved PSITERM opcode
+// numbers ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â never serialized flags, producer verdicts, or saved PSITERM opcode
 // numbers.
 //
 // Scope boundary: a clean synchronization scan never grants execution
@@ -412,15 +412,18 @@ fn open_service_contract(module: &TerminalModule, id: BoundaryMachineId) -> bool
 }
 
 /// Portable publication scans all local candidates. Native lowering also
-/// requires a single checked selection across the module's targets. Neither
-/// screen grants permission to execute a provider in the interpreter.
+/// requires every target in the module to resolve uniquely to a checked local
+/// selection with no competing external provider. Neither screen grants
+/// permission to execute a provider in the interpreter.
 fn local_provider_choice(
     module: &TerminalModule,
     id: BoundaryMachineId,
     admission: Admission,
     interrupts: bool,
 ) -> bool {
-    use terminal_semantics::descriptor_results::selected_checked_provider_body;
+    use terminal_semantics::descriptor_results::{
+        selected_checked_provider_bodies, selected_checked_provider_body,
+    };
     let Some(boundary) = module.boundary_machine(id) else {
         return false;
     };
@@ -450,7 +453,8 @@ fn local_provider_choice(
     }
     let local = |requirement: &terminal_psi::BoundaryMachineDeclaration| {
         if admission == Admission::Native {
-            return selected_checked_provider_body(module, requirement).is_some();
+            return selected_checked_provider_bodies(module, requirement)
+                .is_some_and(|bodies| !bodies.is_empty());
         }
         let mut found = false;
         for candidate in &module.interfaces.provider_candidates {
@@ -595,19 +599,33 @@ fn first_unreviewed_with(
 }
 
 /// A reentrant service may execute in Psi only when the entire synchronous
-/// surface closes over selected local bodies. The installation must still
-/// match the returned machine before it can issue a provider fact.
-pub fn checked_synchronous_provider(
+/// surface closes over selected local bodies across every target in the module.
+/// The installation must still match one of the returned target-selected
+/// machines before it can issue a provider fact.
+pub fn checked_synchronous_providers(
     module: &TerminalModule,
     boundary: BoundaryMachineId,
-) -> Option<semantic_vocabulary::MachineId> {
+) -> Option<Vec<semantic_vocabulary::MachineId>> {
     let declaration = module.boundary_machine(boundary)?;
     if declaration.published_synchronous_entries.is_empty()
         || !local_provider_choice(module, boundary, Admission::Native, false)
     {
         return None;
     }
-    terminal_semantics::descriptor_results::selected_checked_provider_body(module, declaration)
+    let bodies = terminal_semantics::descriptor_results::selected_checked_provider_bodies(
+        module,
+        declaration,
+    )?;
+    (!bodies.is_empty()).then_some(bodies)
+}
+
+/// Single-target convenience wrapper around [`checked_synchronous_providers`].
+pub fn checked_synchronous_provider(
+    module: &TerminalModule,
+    boundary: BoundaryMachineId,
+) -> Option<semantic_vocabulary::MachineId> {
+    let bodies = checked_synchronous_providers(module, boundary)?;
+    (bodies.len() == 1).then(|| bodies[0])
 }
 
 /// Check every body before Psi execution. The caller selects the actual root.
@@ -623,7 +641,7 @@ pub fn first_unreviewed_row(
         module,
         root,
         |row| reviewed(row) || row == SynchronizationRow::AddressBorrow,
-        |boundary| checked_synchronous_provider(module, boundary).is_some(),
+        |boundary| checked_synchronous_providers(module, boundary).is_some(),
         false,
         false,
         true,
