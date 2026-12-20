@@ -1705,3 +1705,125 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     ));
     require_true(supplied_fail_second[0u64].stored_scalar_type_tag == |ap|::SCALAR_TAG_I64);
 }
+
+public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardening()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap {
+    // 1. Unknown/zero scalar tags must fail closed in scalar_value_fits_storage.
+    require_true(!|ap|::scalar_value_fits_storage(0u32, false, 0u64, 0i64));
+    require_true(!|ap|::scalar_value_fits_storage(99u32, false, 0u64, 0i64));
+    require_true(!|ap|::scalar_value_fits_storage(99u32, true, 0u64, 0i64));
+    require_true(|ap|::scalar_value_fits_storage(|ap|::SCALAR_TAG_U8, false, 255u64, 0i64));
+    require_true(!|ap|::scalar_value_fits_storage(|ap|::SCALAR_TAG_U8, false, 256u64, 0i64));
+
+    // 2. PrimitiveScalar plans with unknown/zero scalar_type_tag must fail closed (both root fast-path and nested node).
+    let empty_fields: [|ap|::AggregateFieldDecl; 0] = [];
+    let empty_cases: [|ap|::AggregateCaseDecl; 0] = [];
+    mutable bad_root_prim: [|ap|::AggregateTypeDecl; 1] = [make_decl(1u64, |ap|::AGGREGATE_SHAPE_PRIMITIVE_SCALAR)];
+    bad_root_prim[0u64].scalar_type_tag = 0u32;
+    mutable plan_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
+    mutable plan_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    require_true(!|ap|::build_aggregate_plan(
+        @bad_root_prim[..],
+        1u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        0u64,
+        false,
+        @mutable plan_nodes[..],
+        @mutable plan_table
+    ).is_valid);
+
+    mutable nested_bad_prim: [|ap|::AggregateTypeDecl; 2] = [
+        make_decl(1u64, |ap|::AGGREGATE_SHAPE_FIXED_ARRAY),
+        make_decl(2u64, |ap|::AGGREGATE_SHAPE_PRIMITIVE_SCALAR)
+    ];
+    nested_bad_prim[0u64].element_type_id = 2u64;
+    nested_bad_prim[0u64].array_extent_is_literal = true;
+    nested_bad_prim[0u64].array_length = 2u64;
+    nested_bad_prim[1u64].scalar_type_tag = 99u32;
+    require_true(!|ap|::build_aggregate_plan(
+        @nested_bad_prim[..],
+        2u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        0u64,
+        false,
+        @mutable plan_nodes[..],
+        @mutable plan_table
+    ).is_valid);
+
+    // 3. Record and sum-case validation must enforce BOTH logical scalar range and stored carrier range.
+    // Logical u8 field stored in a wider u16 carrier: 200 succeeds, 300 overflows logical u8 and must fail.
+    mutable decls: [|ap|::AggregateTypeDecl; 2] = [
+        make_decl(1u64, |ap|::AGGREGATE_SHAPE_RECORD),
+        make_decl(2u64, |ap|::AGGREGATE_SHAPE_SUM)
+    ];
+    decls[0u64].field_start = 0u64;
+    decls[0u64].field_count = 1u64;
+    decls[1u64].case_start = 0u64;
+    decls[1u64].case_count = 1u64;
+
+    mutable wide_stored_fields: [|ap|::AggregateFieldDecl; 1] = [make_scalar_field(1u64, |ap|::SCALAR_TAG_U8)];
+    wide_stored_fields[0u64].has_stored_scalar = true;
+    wide_stored_fields[0u64].stored_scalar_type_tag = |ap|::SCALAR_TAG_U16;
+    let one_case: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 1u64 }];
+    let one_seg: [|ap|::CanonicalPathSegment; 1] = [|ap|::CanonicalPathSegment { kind: |ap|::AGGREGATE_PATH_FIELD, value: 1u64 }];
+
+    mutable good_supplied: [|ap|::SuppliedScalarField; 1] = [|ap|::SuppliedScalarField { path_start: 0u64, path_len: 1u64, is_scalar_contents: true, logical_scalar_type_tag: |ap|::SCALAR_TAG_U8, stored_scalar_type_tag: |ap|::SCALAR_TAG_U16, is_signed: false, unsigned_value: 200u64, signed_value: 0i64 }];
+    require_true(|ap|::validate_aggregate_scalar_fields(
+        @decls[..],
+        2u64,
+        @wide_stored_fields[..],
+        @one_case[..],
+        0u64,
+        1u64,
+        false,
+        0u64,
+        @mutable good_supplied[..],
+        1u64,
+        @one_seg[..]
+    ));
+    require_true(|ap|::validate_aggregate_scalar_fields(
+        @decls[..],
+        2u64,
+        @wide_stored_fields[..],
+        @one_case[..],
+        1u64,
+        2u64,
+        true,
+        1u64,
+        @mutable good_supplied[..],
+        1u64,
+        @one_seg[..]
+    ));
+
+    // Value 300 fits u16 stored carrier, but exceeds logical u8 -> must reject in both record and sum case.
+    good_supplied[0u64].unsigned_value = 300u64;
+    require_true(!|ap|::validate_aggregate_scalar_fields(
+        @decls[..],
+        2u64,
+        @wide_stored_fields[..],
+        @one_case[..],
+        0u64,
+        1u64,
+        false,
+        0u64,
+        @mutable good_supplied[..],
+        1u64,
+        @one_seg[..]
+    ));
+    require_true(!|ap|::validate_aggregate_scalar_fields(
+        @decls[..],
+        2u64,
+        @wide_stored_fields[..],
+        @one_case[..],
+        1u64,
+        2u64,
+        true,
+        1u64,
+        @mutable good_supplied[..],
+        1u64,
+        @one_seg[..]
+    ));
+}
