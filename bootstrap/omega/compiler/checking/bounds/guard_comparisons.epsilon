@@ -805,7 +805,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                      (self.ordered_right_read_plus_one(other, slice, 8) == 1))) &&
                     ((self.same_unsigned_value(subject, index) == 1) ||
                      (self.same_scalar_place(subject, index) == 1) ||
-                     (self.same_index_read(subject, index) == 1))) ||
+                     (self.same_index_read(subject, index) == 1) ||
+                     (self.nonzero_match_scalar(subject, index) == 1))) ||
                     (self.guard_sum_at_length(index, slice, subject, other, strength, strict, scope, scope_truth, depth, use_active, stable_only) == 1) ||
                     ((self.slice_length_operand(other, slice) == 1) &&
                         (self.guard_offset_order(index, subject, strict - strength) == 1)) ||
@@ -814,7 +815,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     ((depth > 0) &&
                         ((self.same_unsigned_value(subject, index) == 1) ||
                          (self.same_scalar_place(subject, index) == 1) ||
-                         (self.same_index_read(subject, index) == 1)) &&
+                         (self.same_index_read(subject, index) == 1) ||
+                         (self.nonzero_match_scalar(subject, index) == 1)) &&
                         ((self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1) ||
                          ((strength == 1) && (strict == 0) &&
                           (self.guard_pair_not_equal(subject, other, scope, scope_truth, stable_only) == 1) &&
@@ -2923,6 +2925,58 @@ machine OmegaScalarCompiler::nonzero_match_slice_length(
         return (arm.next_arm < 0) &&
             (((self.interval_literal(arm.value) == 0) && (self.slice_length_operand(fallback, slot) == 1)) ||
              ((self.interval_literal(fallback) == 0) && (self.slice_length_operand(arm.value, slot) == 1)));
+    }
+}
+
+// When `expr` is an immutable unsigned place initialized by a 2-arm MatchExpr
+// whose arms are `0` and `target` (in either order), and the active scope
+// proves `expr >= 1`, `expr` is equal to `target`.
+machine OmegaScalarCompiler::nonzero_match_scalar(
+    @mutable self, expr: i32, target: i32
+) -> i32 {
+    transition (expr >= 0) && (target >= 0) {
+        true -> check_place()
+        _ -> 0
+    }
+    machine check_place() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> check_floor()
+            _ -> 0
+        }
+    }
+    machine check_floor() {
+        transition (self.place_indirect[expr] == 0) && (self.place_fields[expr] < 0) &&
+            (omega_unsigned_width(self.place_types[expr]) > 0) &&
+            (self.active_scope_goal(expr,
+                OmegaGuardGoal::WordFloor(self.place_roots[expr], self.place_offsets[expr], 1, 0), 1) == 1) {
+            true -> check_origin(self.immutable_value_source(expr))
+            _ -> 0
+        }
+    }
+    machine check_origin(orig: i32) {
+        transition (orig >= 0) && (orig != expr) {
+            true -> origin_kind(orig)
+            _ -> 0
+        }
+    }
+    machine origin_kind(orig: i32) {
+        transition self.value_kinds[orig] {
+            OmegaCheckedValueKind::MatchExpr -> match_row(self.parser.expressions[orig])
+            _ -> 0
+        }
+    }
+    machine match_row(mrow: OmegaExpressionSyntax) {
+        transition (mrow.payload0 >= 0) && (mrow.payload1 >= 0) {
+            true -> match_arm(mrow.payload1, self.parser.match_arms[mrow.payload0])
+            _ -> 0
+        }
+    }
+    machine match_arm(fallback: i32, arm: OmegaValueMatchArm) {
+        return (arm.next_arm < 0) &&
+            (((self.interval_literal(arm.value) == 0) &&
+              ((self.same_unsigned_value(fallback, target) == 1) || (self.same_scalar_place(fallback, target) == 1))) ||
+             ((self.interval_literal(fallback) == 0) &&
+              ((self.same_unsigned_value(arm.value, target) == 1) || (self.same_scalar_place(arm.value, target) == 1))));
     }
 }
 

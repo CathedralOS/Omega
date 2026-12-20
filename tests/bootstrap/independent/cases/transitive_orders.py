@@ -46911,6 +46911,412 @@ public machine main() -> u8 {
     return encoded_programs, encoded_refusals
 
 
+
+def cond_nonzero_field_lit_nonzero_match_and_call_entry_slice_pr201_cases():
+    programs = []
+    refusals = []
+
+    # 1. ConditionalOrder bound_strict==3 inherited across recursive calls
+    pos_cond_inh = b"""
+machine fill_arms(
+    rc: @[u64],
+    first_sym: u32,
+    arms: @mutable [u64],
+    pos: u64
+) -> u64
+    requires rc.length == 0u64 || first_sym > 0u32
+    requires rc.length <= arms.length
+    requires pos <= rc.length
+    terminates by rc.length - pos {
+    transition pos < rc.length {
+        false -> pos,
+        true -> {
+            arms[pos] = rc[pos];
+            fill_arms(rc, first_sym, arms, pos + 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let rc: [u64; 2] = [20u64, 22u64];
+    mutable arms: [u64; 2];
+    let done: u64 = fill_arms(@rc[..], 7u32, @mutable arms[..], 0u64);
+    transition done == 2u64 && arms[0] == 20u64 && arms[1] == 22u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr201_cond_nonzero_inherit", pos_cond_inh, 42))
+
+    neg_cond_inh_missing = b"""
+machine fill_arms(
+    rc: @[u64],
+    first_sym: u32,
+    pos: u64
+) -> u64
+    requires rc.length == 0u64 || first_sym > 0u32
+    requires pos <= rc.length
+    terminates by rc.length - pos {
+    pos
+}
+
+machine caller_bad(rc: @[u64], sym: u32) -> u64 {
+    fill_arms(rc, sym, 0u64)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr201_cond_nonzero_missing_refused",
+        neg_cond_inh_missing,
+        neg_cond_inh_missing.rindex(b"fill_arms(rc, sym, 0u64)"),
+    ))
+
+    # 2. ConditionalOrder bound_strict==3 discharged from negated conjunction `!(l_len > 0 && slots.length == 0)`
+    pos_cond_guard = b"""
+machine copy_and_index(
+    locals: @[u64],
+    out: @mutable [u64],
+    slots: @mutable [u64],
+    idx: u64
+) -> u64
+    requires locals.length <= out.length && idx <= locals.length
+    requires locals.length == 0u64 || slots.length > 0u64
+    terminates by locals.length - idx {
+    transition idx < locals.length {
+        false -> idx,
+        true -> {
+            out[idx] = locals[idx];
+            copy_and_index(locals, out, slots, idx + 1u64)
+        }
+    }
+}
+
+machine merge_scopes(
+    locals: @[u64],
+    out: @mutable [u64],
+    slots: @mutable [u64]
+) -> u64 {
+    let l_len: u64 = locals.length;
+    transition out.length < l_len || (l_len > 0u64 && slots.length == 0u64) {
+        true -> 0u64,
+        false -> copy_and_index(locals, out, slots, 0u64)
+    }
+}
+
+public machine main() -> u8 {
+    let locals: [u64; 2] = [10u64, 42u64];
+    mutable out: [u64; 2];
+    mutable slots: [u64; 1];
+    let n: u64 = merge_scopes(@locals[..], @mutable out[..], @mutable slots[..]);
+    transition n == 2u64 && out[1] == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr201_cond_nonzero_neg_conj_guard", pos_cond_guard, 42))
+
+    neg_cond_guard_wrong_slice = b"""
+machine copy_and_index(
+    locals: @[u64],
+    slots: @mutable [u64]
+) -> u64
+    requires locals.length == 0u64 || slots.length > 0u64 {
+    0u64
+}
+
+machine merge_bad(
+    locals: @[u64],
+    other: @[u64],
+    slots: @mutable [u64]
+) -> u64 {
+    let o_len: u64 = other.length;
+    transition o_len > 0u64 && slots.length == 0u64 {
+        true -> 0u64,
+        false -> copy_and_index(locals, slots)
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr201_cond_nonzero_wrong_slice_refused",
+        neg_cond_guard_wrong_slice,
+        neg_cond_guard_wrong_slice.rindex(b"copy_and_index(locals, slots)"),
+    ))
+
+    # 3. Record field vs literal order/equality via prove_place_bound (`state.count = 0; lp(..., 0, state)`)
+    pos_field_lit = b"""
+data CursorState [copy] {
+    count: u64;
+}
+
+machine need_eq(state: @mutable CursorState, expected: u64) -> u64
+    requires state.count == expected {
+    state.count
+}
+
+machine run_cursor(state: @mutable CursorState) -> u8 {
+    state.count = 0u64;
+    let a: u64 = need_eq(state, 0u64);
+    state.count = 3u64;
+    let b: u64 = need_eq(state, 3u64);
+    transition a == 0u64 && b == 3u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable st: CursorState = CursorState { count: 9u64 };
+    run_cursor(@mutable st)
+}
+"""
+    programs.append(("pr201_field_equal_literal_store", pos_field_lit, 42))
+
+    neg_field_lit_hi = b"""
+data CursorState [copy] {
+    count: u64;
+}
+
+machine need_eq(state: @mutable CursorState, expected: u64) -> u64
+    requires state.count == expected {
+    state.count
+}
+
+machine bad_hi(state: @mutable CursorState) -> u64 {
+    state.count = 1u64;
+    need_eq(state, 0u64)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr201_field_equal_literal_too_high_refused",
+        neg_field_lit_hi,
+        neg_field_lit_hi.rindex(b"need_eq(state, 0u64)"),
+    ))
+
+    neg_field_lit_lo = b"""
+data CursorState [copy] {
+    count: u64;
+}
+
+machine need_eq(state: @mutable CursorState, expected: u64) -> u64
+    requires state.count == expected {
+    state.count
+}
+
+machine bad_lo(state: @mutable CursorState) -> u64 {
+    state.count = 2u64;
+    need_eq(state, 3u64)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr201_field_equal_literal_too_low_refused",
+        neg_field_lit_lo,
+        neg_field_lit_lo.rindex(b"need_eq(state, 3u64)"),
+    ))
+
+    # 4. Nonzero 2-arm MatchExpr scalar bridging `pair_count <= ord.length` to `active.length <= ord.length`
+    pos_nonzero_match = b"""
+machine is_dense(a: @[u64]) -> bool {
+    a.length == 0u64
+}
+
+machine build_sparse(a: @[u64], ord: @mutable [u64]) -> u64
+    requires a.length <= ord.length {
+    a.length
+}
+
+machine plan(machines: @[u64], machine_count: u64, ord: @mutable [u64]) -> u64
+    requires machine_count <= machines.length {
+    let active: @[u64] = @machines[0u64..machine_count];
+    let pair_count: u64 = match is_dense(active) {
+        true -> 0u64,
+        false -> machine_count
+    };
+    transition pair_count <= ord.length {
+        false -> 0u64,
+        true ->
+            match pair_count == 0u64 {
+                true -> 0u64,
+                false -> build_sparse(active, ord)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let ms: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable ord: [u64; 3];
+    let n: u64 = plan(@ms[..], 3u64, @mutable ord[..]);
+    transition n == 3u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr201_nonzero_match_scalar_slice_len", pos_nonzero_match, 42))
+
+    neg_nonzero_match_unguarded = b"""
+machine is_dense(a: @[u64]) -> bool { false }
+
+machine build_sparse(a: @[u64], ord: @mutable [u64]) -> u64
+    requires a.length <= ord.length {
+    a.length
+}
+
+machine plan_bad(machines: @[u64], machine_count: u64, ord: @mutable [u64]) -> u64
+    requires machine_count <= machines.length {
+    let active: @[u64] = @machines[0u64..machine_count];
+    let pair_count: u64 = match is_dense(active) {
+        true -> 0u64,
+        false -> machine_count
+    };
+    transition pair_count <= ord.length {
+        false -> 0u64,
+        true -> build_sparse(active, ord)
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr201_nonzero_match_unguarded_refused",
+        neg_nonzero_match_unguarded,
+        neg_nonzero_match_unguarded.rindex(b"build_sparse(active, ord)"),
+    ))
+
+    # 5. Mutable local assigned from checked call with `requires len <= arr.length` & `ensures result <= len`
+    pos_call_transit = b"""
+machine fill_cnt(out_cnt: @mutable u64) -> u8 {
+    $out_cnt = 2u64;
+    0u8
+}
+
+machine sort_dedup(buf: @mutable [u64], n: u64) -> u64
+    requires n <= buf.length
+    ensures result <= n {
+    n
+}
+
+machine use_buf(buf: @[u64], n: u64) -> u8
+    requires n <= buf.length {
+    transition n == 2u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+
+machine caller(buf: @mutable [u64]) -> u8 {
+    mutable cnt: u64 = 0u64;
+    let st: u8 = fill_cnt(@mutable cnt);
+    transition st != 0u8 || cnt > buf.length {
+        true -> 0u8,
+        _ -> {
+            cnt = sort_dedup(buf, cnt);
+            mutable scratch: u64 = 0u64;
+            use_buf(@buf[..], cnt)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 3];
+    caller(@mutable buf[..])
+}
+"""
+    programs.append(("pr201_mut_local_call_entry_slice_transit", pos_call_transit, 42))
+
+    neg_call_transit_strict = b"""
+machine fill_cnt(out_cnt: @mutable u64) -> u8 {
+    $out_cnt = 2u64;
+    0u8
+}
+
+machine sort_dedup(buf: @mutable [u64], n: u64) -> u64
+    requires n <= buf.length
+    ensures result <= n {
+    n
+}
+
+machine use_buf_strict(buf: @[u64], n: u64) -> u8
+    requires n < buf.length {
+    0u8
+}
+
+machine caller_bad_strict(buf: @mutable [u64]) -> u8 {
+    mutable cnt: u64 = 0u64;
+    let st: u8 = fill_cnt(@mutable cnt);
+    transition st != 0u8 || cnt > buf.length {
+        true -> 0u8,
+        _ -> {
+            cnt = sort_dedup(buf, cnt);
+            use_buf_strict(@buf[..], cnt)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr201_mut_local_call_entry_slice_strict_refused",
+        neg_call_transit_strict,
+        neg_call_transit_strict.rindex(b"use_buf_strict(@buf[..], cnt)"),
+    ))
+
+    neg_call_transit_wrong_buf = b"""
+machine fill_cnt(out_cnt: @mutable u64) -> u8 {
+    $out_cnt = 2u64;
+    0u8
+}
+
+machine sort_dedup(buf: @mutable [u64], n: u64) -> u64
+    requires n <= buf.length
+    ensures result <= n {
+    n
+}
+
+machine use_buf(buf: @[u64], n: u64) -> u8
+    requires n <= buf.length {
+    0u8
+}
+
+machine caller_bad_buf(buf: @mutable [u64], other: @mutable [u64]) -> u8 {
+    mutable cnt: u64 = 0u64;
+    let st: u8 = fill_cnt(@mutable cnt);
+    transition st != 0u8 || cnt > other.length {
+        true -> 0u8,
+        _ -> {
+            cnt = sort_dedup(other, cnt);
+            use_buf(@buf[..], cnt)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr201_mut_local_call_entry_slice_wrong_buf_refused",
+        neg_call_transit_wrong_buf,
+        neg_call_transit_wrong_buf.rindex(b"use_buf(@buf[..], cnt)"),
+    ))
+
+    encoded_programs = []
+    for name, src, code in programs:
+        pkt, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        encoded_programs.append((name, pkt, code))
+    encoded_refusals = []
+    for name, src, rel_off in refusals:
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        encoded_refusals.append((name, pkt, (2, rows[0][1] + rel_off)))
+    return encoded_programs, encoded_refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -47523,6 +47929,9 @@ if __name__ == "__main__":
     b7_pr200_pos, b7_pr200_neg = slice_extent_slack_subrange_diff_result_cancel_reset_join_and_diff_term_pr200_cases()
     programs.extend(b7_pr200_pos)
     refusals.extend(b7_pr200_neg)
+    b8_pr201_pos, b8_pr201_neg = cond_nonzero_field_lit_nonzero_match_and_call_entry_slice_pr201_cases()
+    programs.extend(b8_pr201_pos)
+    refusals.extend(b8_pr201_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -1801,7 +1801,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine conditional_order_direct(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
         transition bound_strict {
-            3 -> conditional_order_direct_nonzero(index, bound, x_arg)
+            3 -> conditional_order_direct_nonzero(index, bound, x_arg, flag_arg, flag_want)
             4 -> conditional_order_direct_const_upper(index, bound, x_arg, flag_arg, flag_want)
             5 -> conditional_order_direct_floor(index, bound, x_arg, flag_arg, flag_want)
             _ -> conditional_order_direct_by_field(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
@@ -1871,7 +1871,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
             _ -> conditional_order_inherited_slot(index, bound, x_arg, flag_arg, -1, flag_want, 5, need)
         }
     }
-    machine conditional_order_direct_nonzero(index: i32, bound: OmegaEntryBound, x_arg: i32) {
+    machine conditional_order_direct_nonzero(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32) {
         transition ((bound.field < 0) && (bound.offset == 0) &&
                 ((self.prove_bound(source, state_index, before, x_arg, 1, -1, guard, truth) == 1) ||
                  (self.prove_expr_not_equal_const(source, state_index, before, x_arg, 0, 4) == 1) ||
@@ -1881,26 +1882,48 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 (self.record_arg_satisfies_cond(source, state_index, before, x_arg,
                     bound.field, bound.offset, 0, 1, 0, guard, truth, 4) == 1)) {
             true -> requirement(index + 1)
-            _ -> conditional_order_direct_nonzero_slice(index, bound, x_arg)
+            _ -> conditional_order_direct_nonzero_slice(index, bound, x_arg, flag_arg, flag_want)
         }
     }
-    machine conditional_order_direct_nonzero_slice(index: i32, bound: OmegaEntryBound, x_arg: i32) {
+    machine conditional_order_direct_nonzero_slice(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32) {
         transition (bound.field < 0) && (bound.offset == 8) {
-            true -> conditional_order_direct_nonzero_fwd(index, x_arg)
-            _ -> unsupported()
+            true -> conditional_order_direct_nonzero_fwd(index, bound, x_arg, flag_arg, flag_want)
+            _ -> conditional_order_direct_nonzero_inh(index, bound, x_arg, flag_arg, flag_want)
         }
     }
-    machine conditional_order_direct_nonzero_fwd(index: i32, x_arg: i32) {
+    machine conditional_order_direct_nonzero_fwd(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32) {
         transition self.value_kinds[x_arg] {
             OmegaCheckedValueKind::ForwardedReference ->
-                conditional_order_direct_nonzero_slot(index, self.value_payloads[x_arg])
-            _ -> unsupported()
+                conditional_order_direct_nonzero_slot(index, bound, x_arg, flag_arg, flag_want, self.value_payloads[x_arg])
+            _ -> conditional_order_direct_nonzero_inh(index, bound, x_arg, flag_arg, flag_want)
         }
     }
-    machine conditional_order_direct_nonzero_slot(index: i32, sslot: i32) {
+    machine conditional_order_direct_nonzero_slot(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32, sslot: i32) {
         transition self.prove_place_bound(source, state_index, before, sslot, 8, -1, 64, 1, -1, guard, truth) {
             1 -> requirement(index + 1)
-            _ -> unsupported()
+            _ -> conditional_order_direct_nonzero_inh(index, bound, x_arg, flag_arg, flag_want)
+        }
+    }
+    machine conditional_order_direct_nonzero_inh(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32) {
+        let is_bool: i32 = bound.minimum < 0;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
+        transition self.entry_implies_conditional_order_target(state_index, before, flag_arg, bound.maximum,
+            is_bool, flag_want, gval, x_arg, bound.offset, bound.field, -1, 0, 3) {
+            1 -> requirement(index + 1)
+            _ -> conditional_order_direct_nonzero_guard(index, bound, x_arg, flag_arg, flag_want)
+        }
+    }
+    machine conditional_order_direct_nonzero_guard(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32) {
+        transition (bound.maximum < 0) && (bound.field < 0) && (bound.ceiling_high == 8) &&
+            (flag_want == 0) && (bound.minimum == 0) &&
+            (self.guard_proves_slice_cond_nonzero(state_index, before, flag_arg, x_arg, bound.offset, guard, truth) == 1) {
+            true -> requirement(index + 1)
+            _ -> conditional_order_assumed(index, bound, x_arg, flag_arg, -1, flag_want, 3)
         }
     }
     machine conditional_order_direct_by_field(index: i32, bound: OmegaEntryBound, x_arg: i32,
@@ -1984,6 +2007,16 @@ machine OmegaScalarCompiler::prove_call_bounds(
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
         transition (bound.maximum < 0) && (bound.field < 0) && (bound.minimum < 0) && (self.pure_value(flag_arg) == 1) {
             true -> conditional_order_branch(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+            _ -> conditional_order_assumed_slice_nonzero(index, bound, x_arg, flag_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_assumed_slice_nonzero(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32, bound_strict: i32) {
+        transition ((bound_strict == 3) || ((bound_strict == 5) && (bound.right == 1))) &&
+            (bound.maximum < 0) && (bound.field < 0) && (bound.ceiling_high == 8) &&
+            (flag_want == 0) && (bound.minimum == 0) &&
+            (self.guard_proves_slice_cond_nonzero(state_index, before, flag_arg, x_arg, bound.offset, guard, truth) == 1) {
+            true -> requirement(index + 1)
             _ -> unsupported()
         }
     }
@@ -4942,7 +4975,8 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
             (xslot >= first) && (xslot < end) &&
             (self.preserve_entry_place(state_index, before, fslot, fo) == 1) &&
             (self.preserve_entry_place(state_index, before, xslot, xo) == 1) &&
-            ((strict == 4) || (self.preserve_entry_place(state_index, before, target_slot, target_offset) == 1)) {
+            ((strict == 3) || (strict == 4) || (strict == 5) ||
+             (self.preserve_entry_place(state_index, before, target_slot, target_offset) == 1)) {
             true -> scan(fslot, xslot, 0)
             _ -> 0
         }
@@ -4963,12 +4997,13 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
                      ((is_bool == 0) && (row.minimum >= 0) && (flag_want == guard_is_ne) && (row.minimum == guard_val))) &&
                     (row.root == xslot) && (row.offset == (((xfield >= 0) * self.cond_field_offset(xfield)) + ((xfield < 0) * x_off))) && (row.field == xfield) &&
                     (row.right_field < 0) &&
-                    (((strict == 4) && (bound_strict == 4) &&
+                    (((strict == 3) && (bound_strict == 3)) ||
+                     ((strict == 4) && (bound_strict == 4) &&
                       (row.right < 0) && (row.right_offset >= 0) && (row.right_offset <= target_offset)) ||
                      ((strict == 5) && (bound_strict == 5) && (row.right >= target_slot)) ||
                      ((strict == 2) && (bound_strict == 2) &&
                       (row.right == target_slot) && (row.right_offset == target_offset)) ||
-                     ((strict != 2) && (strict != 4) && (strict != 5) &&
+                     ((strict != 2) && (strict != 3) && (strict != 4) && (strict != 5) &&
                       (bound_strict != 3) && (bound_strict != 4) && (bound_strict != 5) &&
                       (self.entry_order_with_step(state_index, row.right, row.right_offset,
                         target_slot, target_offset, bound_strict == 1, strict) == 1))))
@@ -8077,8 +8112,260 @@ machine OmegaScalarCompiler::prove_local_slice_index(
         let p_off: i32 = self.result_param_upper[callee];
         let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
         transition (p_off >= 0) && (p_off < crow.argument_count) {
-            true -> self.prove_call_slice_index(source, state_index, cursor,
-                self.parser.call_arguments[crow.first_argument + p_off], right, guard, truth, need_strict, depth - 1)
+            true -> ra_call_upper_try(cursor, callee, crow, p_off, need_strict)
+            _ -> 0
+        }
+    }
+    machine ra_call_upper_try(cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax, p_off: i32, need_strict: i32) {
+        transition self.prove_call_slice_index(source, state_index, cursor,
+            self.parser.call_arguments[crow.first_argument + p_off], right, guard, truth, need_strict, depth - 1) {
+            1 -> 1
+            _ -> ra_call_entry_slice(callee, crow, self.state_first_parameter(callee), p_off,
+                self.slice_descriptor_slot(right), need_strict, 0)
+        }
+    }
+    machine ra_call_entry_slice(callee: i32, crow: OmegaCallExpressionSyntax, first: i32,
+        p_off: i32, rslot: i32, need_strict: i32, idx: i32) {
+        transition (rslot >= 0) && (idx < self.bound_count[callee]) {
+            true -> ra_call_entry_row(callee, crow, first, p_off, rslot, need_strict, idx,
+                self.entry_bounds[self.bound_first[callee] + idx])
+            _ -> 0
+        }
+    }
+    machine ra_call_entry_row(callee: i32, crow: OmegaCallExpressionSyntax, first: i32,
+        p_off: i32, rslot: i32, need_strict: i32, idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::StrictOrder -> ra_call_entry_match(callee, crow, first, p_off, rslot, need_strict, idx, row, 1)
+            OmegaEntryBoundKind::InclusiveOrder -> ra_call_entry_match(callee, crow, first, p_off, rslot, need_strict, idx, row, 0)
+            OmegaEntryBoundKind::EqualOrder -> ra_call_entry_match(callee, crow, first, p_off, rslot, need_strict, idx, row, 0)
+            _ -> ra_call_entry_slice(callee, crow, first, p_off, rslot, need_strict, idx + 1)
+        }
+    }
+    machine ra_call_entry_match(callee: i32, crow: OmegaCallExpressionSyntax, first: i32,
+        p_off: i32, rslot: i32, need_strict: i32, idx: i32, row: OmegaEntryBound, is_strict: i32) {
+        let s_off: i32 = row.right - first;
+        transition (is_strict >= need_strict) && (row.root == first + p_off) &&
+            (row.offset == 0) && (row.field < 0) && (row.right_offset == 8) && (row.right_field < 0) &&
+            (s_off >= 0) && (s_off < crow.argument_count) &&
+            (self.slice_descriptor_slot(self.parser.call_arguments[crow.first_argument + s_off]) == rslot) {
+            true -> 1
+            _ -> ra_call_entry_slice(callee, crow, first, p_off, rslot, need_strict, idx + 1)
+        }
+    }
+}
+
+// Prove `flag_arg.length == 0 || target != 0` from an active/enclosing pure guard
+// such as `!(flag.length > 0 && target == 0)` or `flag.length == 0 || target > 0`.
+machine OmegaScalarCompiler::guard_proves_slice_cond_nonzero(
+    @mutable self, state_index: i32, before: i32,
+    flag_arg: i32, target_arg: i32, target_off: i32, guard: i32, truth: i32
+) -> i32 {
+    let fslot: i32 = self.slice_descriptor_slot(flag_arg);
+    let tslot: i32 = ((target_off == 8) * self.slice_descriptor_slot(target_arg)) + ((target_off != 8) * -1);
+    transition (fslot >= 0) && (((target_off == 8) && (tslot >= 0)) || ((target_off == 0) && (self.pure_value(target_arg) == 1))) {
+        true -> check_guard(fslot, tslot)
+        _ -> 0
+    }
+    machine check_guard(fslot: i32, tslot: i32) {
+        transition (guard >= 0) && (self.cond_implies_slice_cond_nonzero(fslot, target_arg, target_off, tslot, guard, truth, 12) == 1) {
+            true -> 1
+            _ -> check_facts(fslot, tslot)
+        }
+    }
+    machine check_facts(fslot: i32, tslot: i32) {
+        transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> fact_step(fslot, tslot, self.operand_fact_count)
+            _ -> enc_start(fslot, tslot)
+        }
+    }
+    machine fact_step(fslot: i32, tslot: i32, idx: i32) {
+        transition idx > self.first_operand_fact {
+            true -> fact_check(fslot, tslot, idx - 1, self.operand_facts[idx - 1])
+            _ -> enc_start(fslot, tslot)
+        }
+    }
+    machine fact_check(fslot: i32, tslot: i32, idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) &&
+            (self.cond_implies_slice_cond_nonzero(fslot, target_arg, target_off, tslot, row.condition, row.truth, 12) == 1) {
+            true -> 1
+            _ -> fact_step(fslot, tslot, idx)
+        }
+    }
+    machine enc_start(fslot: i32, tslot: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_walk(fslot, tslot, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_walk(fslot: i32, tslot: i32, edge: i32) {
+        transition edge > 0 {
+            true -> enc_check(fslot, tslot, edge - 1, 1)
+            _ -> enc_neg(fslot, tslot, edge)
+        }
+    }
+    machine enc_neg(fslot: i32, tslot: i32, edge: i32) {
+        transition edge < 0 {
+            true -> enc_check(fslot, tslot, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine enc_check(fslot: i32, tslot: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) && (self.stable_predicate(state_index, cond) == 1) &&
+            (self.cond_implies_slice_cond_nonzero(fslot, target_arg, target_off, tslot, cond, ctruth, 12) == 1) {
+            true -> 1
+            _ -> enc_walk(fslot, tslot, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::cond_implies_slice_cond_nonzero(
+    @mutable self, fslot: i32, target_arg: i32, target_off: i32, tslot: i32,
+    cond: i32, want: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth > 0) {
+        true -> inspect(self.parser.expressions[cond])
+        _ -> 0
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Unary -> un(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine un(urow: OmegaUnaryExpressionSyntax) {
+        transition urow.operator {
+            OmegaUnaryOperatorKind::LogicalNot -> self.cond_implies_slice_cond_nonzero(
+                fslot, target_arg, target_off, tslot, urow.operand, 1 - want, depth - 1)
+            _ -> 0
+        }
+    }
+    machine bin(brow: OmegaBinaryExpressionSyntax) {
+        transition want {
+            1 -> bin_pos(brow)
+            _ -> bin_neg(brow)
+        }
+    }
+    machine bin_pos(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And ->
+                (self.cond_implies_slice_cond_nonzero(fslot, target_arg, target_off, tslot, brow.left, 1, depth - 1) == 1) ||
+                (self.cond_implies_slice_cond_nonzero(fslot, target_arg, target_off, tslot, brow.right, 1, depth - 1) == 1)
+            OmegaBinaryOperatorKind::Or ->
+                ((self.expr_is_slice_zero_cmp(fslot, brow.left, 1) == 1) &&
+                 (self.expr_is_target_zero_cmp(target_arg, target_off, tslot, brow.right, 0) == 1)) ||
+                ((self.expr_is_slice_zero_cmp(fslot, brow.right, 1) == 1) &&
+                 (self.expr_is_target_zero_cmp(target_arg, target_off, tslot, brow.left, 0) == 1))
+            _ -> 0
+        }
+    }
+    machine bin_neg(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Or ->
+                (self.cond_implies_slice_cond_nonzero(fslot, target_arg, target_off, tslot, brow.left, 0, depth - 1) == 1) ||
+                (self.cond_implies_slice_cond_nonzero(fslot, target_arg, target_off, tslot, brow.right, 0, depth - 1) == 1)
+            OmegaBinaryOperatorKind::And ->
+                ((self.expr_is_slice_zero_cmp(fslot, brow.left, 0) == 1) &&
+                 (self.expr_is_target_zero_cmp(target_arg, target_off, tslot, brow.right, 1) == 1)) ||
+                ((self.expr_is_slice_zero_cmp(fslot, brow.right, 0) == 1) &&
+                 (self.expr_is_target_zero_cmp(target_arg, target_off, tslot, brow.left, 1) == 1))
+            _ -> 0
+        }
+    }
+}
+
+// Match unsigned comparison saying `slot.length == 0` (`want_zero == 1`) or `slot.length != 0` (`want_zero == 0`).
+machine OmegaScalarCompiler::expr_is_slice_zero_cmp(@mutable self, slot: i32, expr: i32, want_zero: i32) -> i32 {
+    transition expr >= 0 {
+        true -> inspect(self.parser.expressions[expr])
+        _ -> 0
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine bin(brow: OmegaBinaryExpressionSyntax) {
+        let ll: i32 = self.slice_length_operand(brow.left, slot);
+        let rl: i32 = self.slice_length_operand(brow.right, slot);
+        let lv: i32 = self.interval_literal(brow.left);
+        let rv: i32 = self.interval_literal(brow.right);
+        transition want_zero {
+            1 -> match_zero(brow.operator, ll, rl, lv, rv)
+            _ -> match_nonzero(brow.operator, ll, rl, lv, rv)
+        }
+    }
+    machine match_zero(op: OmegaBinaryOperatorKind, ll: i32, rl: i32, lv: i32, rv: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::Equal -> ((ll == 1) && (rv == 0)) || ((rl == 1) && (lv == 0))
+            OmegaBinaryOperatorKind::LessEqual -> (ll == 1) && (rv == 0)
+            OmegaBinaryOperatorKind::Less -> (ll == 1) && (rv == 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> (rl == 1) && (lv == 0)
+            OmegaBinaryOperatorKind::Greater -> (rl == 1) && (lv == 1)
+            _ -> 0
+        }
+    }
+    machine match_nonzero(op: OmegaBinaryOperatorKind, ll: i32, rl: i32, lv: i32, rv: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::NotEqual -> ((ll == 1) && (rv == 0)) || ((rl == 1) && (lv == 0))
+            OmegaBinaryOperatorKind::Greater -> (ll == 1) && (rv == 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> (ll == 1) && (rv == 1)
+            OmegaBinaryOperatorKind::Less -> (rl == 1) && (lv == 0)
+            OmegaBinaryOperatorKind::LessEqual -> (rl == 1) && (lv == 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::expr_is_target_zero_cmp(
+    @mutable self, target_arg: i32, target_off: i32, tslot: i32, expr: i32, want_zero: i32
+) -> i32 {
+    transition target_off == 8 {
+        true -> self.expr_is_slice_zero_cmp(tslot, expr, want_zero)
+        _ -> check_scalar()
+    }
+    machine check_scalar() {
+        transition expr >= 0 {
+            true -> inspect(self.parser.expressions[expr])
+            _ -> 0
+        }
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine bin(brow: OmegaBinaryExpressionSyntax) {
+        let ll: i32 = (self.same_unsigned_value(brow.left, target_arg) == 1) || (self.same_scalar_place(brow.left, target_arg) == 1);
+        let rl: i32 = (self.same_unsigned_value(brow.right, target_arg) == 1) || (self.same_scalar_place(brow.right, target_arg) == 1);
+        let lv: i32 = self.interval_literal(brow.left);
+        let rv: i32 = self.interval_literal(brow.right);
+        transition want_zero {
+            1 -> match_zero(brow.operator, ll, rl, lv, rv)
+            _ -> match_nonzero(brow.operator, ll, rl, lv, rv)
+        }
+    }
+    machine match_zero(op: OmegaBinaryOperatorKind, ll: i32, rl: i32, lv: i32, rv: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::Equal -> ((ll == 1) && (rv == 0)) || ((rl == 1) && (lv == 0))
+            OmegaBinaryOperatorKind::LessEqual -> (ll == 1) && (rv == 0)
+            OmegaBinaryOperatorKind::Less -> (ll == 1) && (rv == 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> (rl == 1) && (lv == 0)
+            OmegaBinaryOperatorKind::Greater -> (rl == 1) && (lv == 1)
+            _ -> 0
+        }
+    }
+    machine match_nonzero(op: OmegaBinaryOperatorKind, ll: i32, rl: i32, lv: i32, rv: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::NotEqual -> ((ll == 1) && (rv == 0)) || ((rl == 1) && (lv == 0))
+            OmegaBinaryOperatorKind::Greater -> (ll == 1) && (rv == 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> (ll == 1) && (rv == 1)
+            OmegaBinaryOperatorKind::Less -> (rl == 1) && (lv == 0)
+            OmegaBinaryOperatorKind::LessEqual -> (rl == 1) && (lv == 1)
             _ -> 0
         }
     }
