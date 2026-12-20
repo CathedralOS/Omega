@@ -304,6 +304,10 @@ public data ResolvedSyntaxSideTable {
     active_module: u32;
     file_aliases: [FileAlias; MAX_FILE_ALIASES];
     file_alias_count: u64;
+    // One-based row links. Zero ends the importer's chain.
+    first_file_alias: [u16; MAX_IMPORTED_FILES];
+    next_file_alias: [u16; MAX_FILE_ALIASES];
+    indexed_file_alias_count: u64;
     has_file_selection: bool;
     // Owner of the selected Product entry and its same-instance paths.
     // Anonymous and Build batches have no Product package.
@@ -1269,9 +1273,39 @@ public machine rebuild_symbol_index(
     }
 }
 
+// Registration appends the whole batch before declaration indexing. Link
+// rows backwards so a lookup still finds the first matching import, even
+// when importers are interleaved. Sparse source IDs can share a bucket.
+machine index_file_aliases(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    remaining: u64
+)
+    requires remaining <= MAX_FILE_ALIASES
+    terminates by remaining {
+    transition remaining > 0 {
+        true -> {
+            let slot: u64 = remaining - 1;
+            let bucket: u64 = resolved.file_aliases[slot].importer % MAX_IMPORTED_FILES;
+            resolved.next_file_alias[slot] = resolved.first_file_alias[bucket];
+            resolved.first_file_alias[bucket] = remaining as u16;
+            index_file_aliases(resolved, slot)
+        },
+        false -> {}
+    }
+}
+
 public machine sync_symbol_index(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    let count: u64 = resolved.file_alias_count;
+    match count != resolved.indexed_file_alias_count && count <= MAX_FILE_ALIASES {
+        true -> {
+            resolved.first_file_alias = zero_value::<[u16; MAX_IMPORTED_FILES]>();
+            index_file_aliases(resolved, count);
+            resolved.indexed_file_alias_count = count;
+        },
+        false -> {}
+    };
     match symbol_index_fresh(resolved) {
         true -> {},
         false -> rebuild_symbol_index(resolved)
@@ -2053,6 +2087,7 @@ public machine init_side_table(
     resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
+    resolved.indexed_file_alias_count = 0;
     resolved.non_inheritable_data_value_param_count = 0u64;
     resolved.deferred_bodies = |sources|::DeferredBodies::None;
     resolved.outstanding_bodies = 0;

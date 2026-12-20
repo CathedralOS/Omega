@@ -17,15 +17,39 @@ public machine imported_scope(
     alias: u32,
     index: u64
 ) -> |rside|::FileAlias
-    requires index <= resolved.file_aliases.length
-    terminates by resolved.file_aliases.length - index {
-    transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
-        false -> |rside|::FileAlias { .. },
-        true -> {
-            let row: |rside|::FileAlias = resolved.file_aliases[index];
-            transition row.importer == source_id && row.name == alias {
-                true -> row,
-                false -> imported_scope(resolved, source_id, alias, index + 1)
+    requires index <= resolved.file_aliases.length {
+    // The symbol pass indexes a complete batch. Synthetic bindings and
+    // edits to the registered count can still require the original scan.
+    let indexed: bool = index == 0 && resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length;
+    let first: u64 = match indexed && resolved.file_alias_count != 0 {
+        true -> resolved.first_file_alias[source_id % |rside|::MAX_IMPORTED_FILES] as u64,
+        false -> index + 1
+    };
+    walk(resolved, source_id, alias, first, indexed, resolved.file_aliases.length)
+
+    machine walk(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        source_id: u64,
+        alias: u32,
+        cursor: u64,
+        indexed: bool,
+        remaining: u64
+    ) -> |rside|::FileAlias
+        terminates by remaining {
+        transition {
+            cursor == 0 || cursor > resolved.file_alias_count || cursor > resolved.file_aliases.length || remaining == 0 -> |rside|::FileAlias { .. },
+            _ -> {
+                let slot: u64 = cursor - 1;
+                transition resolved.file_aliases[slot].importer == source_id && resolved.file_aliases[slot].name == alias {
+                    true -> resolved.file_aliases[slot],
+                    false -> {
+                        let next: u64 = match indexed {
+                            true -> resolved.next_file_alias[slot] as u64,
+                            false -> cursor + 1
+                        };
+                        walk(resolved, source_id, alias, next, indexed, remaining - 1)
+                    }
+                }
             }
         }
     }
