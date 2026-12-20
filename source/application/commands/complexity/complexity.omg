@@ -36,6 +36,7 @@ use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
 use {omega_source}/source.omg as src;
+use {source_complexity}/helper_selection.omg as helpers;
 use {source_complexity}/inputs_and_estimate.omg as complexity_ie;
 use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
@@ -826,40 +827,39 @@ machine analyze_checked_workspace(
 
             match request.has_helper {
                 true -> {
-                    mutable helper_buf: [u8; 4096];
-                    match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_buf[..]) {
-                        |argv|::ArgumentRead::Ok { length as hlen } -> {
-                            match hlen <= helper_buf.length && extracted.machine_count <= ws.extraction.machine_ids.length && extracted.machine_count <= ws.extraction.name_starts.length
+                    mutable helper_bytes: [u8; 4096];
+                    match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_bytes[..]) {
+                        |argv|::ArgumentRead::Ok { length as helper_length } -> {
+                            match helper_length <= helper_bytes.length && extracted.machine_count <= ws.extraction.machine_ids.length && extracted.machine_count <= ws.extraction.name_starts.length
                                     && extracted.machine_count <= ws.extraction.name_lengths.length {
                                 false -> {
                                     |err|::ErrorConsole::write_line("cannot select complexity helper: invalid helper argument");
                                     helper_failed = true;
                                 },
                                 true -> {
-                                    let sel: |complexity_rep|::HelperSelection = |src|::select_complexity_helper(
+                                    let selected: |helpers|::Selection = |src|::select_complexity_helper(
                                         @ws.extraction.name_bytes[..],
                                         @ws.extraction.machine_ids[..],
                                         @ws.extraction.name_starts[..],
                                         @ws.extraction.name_lengths[..],
                                         extracted.machine_count,
-                                        @helper_buf[..hlen]
+                                        @helper_bytes[..helper_length]
                                     );
-                                    match sel.status {
-                                        |complexity_rep|::HELPER_SELECT_OK -> {
+                                    match selected {
+                                        |helpers|::Selection::Found { machine_index, machine_id } -> {
                                             has_entry = true;
-                                            entry_index = sel.machine_index;
-                                            entry_id = sel.machine_id;
+                                            entry_index = machine_index;
+                                            entry_id = machine_id;
                                         },
-                                        |complexity_rep|::HELPER_SELECT_AMBIGUOUS -> {
-                                            |err|::ErrorConsole::write("helper `");
-                                            |err|::ErrorConsole::write(@helper_buf[..hlen]);
-                                            |err|::ErrorConsole::write_line("` is ambiguous");
+                                        |helpers|::Selection::Ambiguous -> {
+                                            |err|::ErrorConsole::write("ambiguous published helper ");
+                                            |err|::ErrorConsole::write(@helper_bytes[..helper_length]);
+                                            |err|::ErrorConsole::write_line(", specify its qualified path");
                                             helper_failed = true;
                                         },
-                                        _ -> {
-                                            |err|::ErrorConsole::write("no helper named `");
-                                            |err|::ErrorConsole::write(@helper_buf[..hlen]);
-                                            |err|::ErrorConsole::write_line("`");
+                                        |helpers|::Selection::NotFound -> {
+                                            |err|::ErrorConsole::write("no published helper named ");
+                                            |err|::ErrorConsole::write_line(@helper_bytes[..helper_length]);
                                             helper_failed = true;
                                         }
                                     };

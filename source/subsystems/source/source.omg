@@ -25,6 +25,7 @@ use {source_rewrite}/transaction.omg as rewrite_transaction;
 use {source_complexity}/inputs_and_estimate.omg as complexity_estimate;
 use {source_complexity}/lengths_and_summaries.omg as complexity_summaries;
 use {source_complexity}/paths.omg as complexity_paths;
+use {source_complexity}/helper_selection.omg as helpers;
 use {source_complexity}/report.omg as complexity_report;
 use {source_complexity}/work_algebra.omg as complexity_work;
 use {source_analysis}/access/access.omg as analysis_access;
@@ -622,11 +623,11 @@ public machine select_complexity_helper(
     name_lengths: @[u64],
     machine_count: u64,
     target_name: @[u8]
-) -> |complexity_report|::HelperSelection
+) -> |helpers|::Selection
     requires machine_count <= machine_ids.length
     requires machine_count <= name_starts.length
     requires machine_count <= name_lengths.length {
-    |complexity_report|::select_helper_machine(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
+    |helpers|::select(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
 }
 
 public machine detect_complexity_control_cycle(

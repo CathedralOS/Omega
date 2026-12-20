@@ -1,5 +1,5 @@
 // 1:1 Omega port of `source-rust/subsystems/source/complexity/complexity.rs`:
-// helper selection, single-control-cycle SCC detection, entry + partial-helper
+// single-control-cycle SCC detection, entry + partial-helper
 // fuel-metered complexity analysis, structured evidence comparison, and
 // Rust-parity text rendering over `{source_complexity}` path tables.
 
@@ -12,10 +12,6 @@ public const CURRENT_SCHEDULE_MARKER: u64 = 1u64;
 public const MAX_PARTIAL_HELPERS: u64 = 64u64;
 public const MAX_CYCLE_BLOCKS: u64 = 16u64;
 
-public const HELPER_SELECT_OK: u8 = 0u8;
-public const HELPER_SELECT_NOT_FOUND: u8 = 1u8;
-public const HELPER_SELECT_AMBIGUOUS: u8 = 2u8;
-
 public const CYCLE_OK: u8 = 0u8;
 public const CYCLE_MULTIPLE_CYCLES: u8 = 1u8;
 public const CYCLE_CAPACITY: u8 = 2u8;
@@ -23,12 +19,6 @@ public const CYCLE_CAPACITY: u8 = 2u8;
 public const PARTIAL_OUTCOME_NUMERIC: u8 = 0u8;
 public const PARTIAL_OUTCOME_SYMBOLIC: u8 = 1u8;
 public const PARTIAL_OUTCOME_FAILED: u8 = 2u8;
-
-public data HelperSelection [copy] {
-    status: u8;
-    machine_index: u64;
-    machine_id: u64;
-}
 
 public data CycleDetectOutcome [copy] {
     status: u8;
@@ -63,192 +53,6 @@ public data ComplexityReport [copy] {
 public data RenderOutcome [copy] {
     ok: bool;
     written_length: u64;
-}
-
-machine bytes_slice_equal(
-    left: @[u8],
-    right: @[u8]
-) -> bool {
-    transition left.length != right.length {
-        true -> false,
-        false -> bytes_slice_equal_loop(left, right, 0u64)
-    }
-}
-
-machine bytes_slice_equal_loop(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool
-    requires left.length == right.length
-    requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index == left.length {
-        true -> true,
-        false -> {
-            transition left[byte_index] != right[byte_index] {
-                true -> false,
-                false -> bytes_slice_equal_loop(left, right, byte_index + 1u64)
-            }
-        }
-    }
-}
-
-// Finds the byte offset immediately after the last `::` separator, or returns
-// `0` if no `::` separator is present.
-machine last_path_segment_start(
-    qualified_path: @[u8]
-) -> u64
-    ensures result <= qualified_path.length {
-    last_path_segment_loop(qualified_path, 0u64, 0u64)
-}
-
-machine last_path_segment_loop(
-    qualified_path: @[u8],
-    cursor: u64,
-    segment_start: u64
-) -> u64
-    requires cursor <= qualified_path.length
-    requires segment_start <= qualified_path.length
-    ensures result <= qualified_path.length
-    terminates by qualified_path.length - cursor {
-    let next_cursor: u64 = cursor +| 1u64;
-    transition cursor < qualified_path.length && next_cursor < qualified_path.length {
-        false -> segment_start,
-        true -> {
-            let is_separator: bool = qualified_path[cursor] == 58u8 && qualified_path[next_cursor] == 58u8;
-            let after_sep: u64 = next_cursor +| 1u64;
-            transition is_separator && after_sep <= qualified_path.length {
-                true -> last_path_segment_loop(qualified_path, cursor + 1u64, after_sep),
-                false -> last_path_segment_loop(qualified_path, cursor + 1u64, segment_start)
-            }
-        }
-    }
-}
-
-machine path_matches_helper_name(
-    qualified_path: @[u8],
-    target_name: @[u8]
-) -> bool {
-    transition qualified_path.length == 0u64 || target_name.length == 0u64 {
-        true -> false,
-        false -> {
-            transition bytes_slice_equal(qualified_path, target_name) {
-                true -> true,
-                false -> {
-                    let short_start: u64 = last_path_segment_start(qualified_path);
-                    transition short_start > 0u64 && short_start <= qualified_path.length {
-                        true -> bytes_slice_equal(@qualified_path[short_start..qualified_path.length], target_name),
-                        false -> false
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `complexity.rs::analyze_helper` selection: matches either the full
-// qualified callable path or the short trailing segment after `::`, refusing
-// missing or ambiguous matches fail-closed.
-public machine select_helper_machine(
-    name_bytes: @[u8],
-    machine_ids: @[u64],
-    name_starts: @[u64],
-    name_lengths: @[u64],
-    machine_count: u64,
-    target_name: @[u8]
-) -> HelperSelection
-    requires machine_count <= machine_ids.length
-    requires machine_count <= name_starts.length
-    requires machine_count <= name_lengths.length {
-    select_helper_loop(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name, 0u64, 0u64, 0u64, 0u64)
-}
-
-machine select_helper_loop(
-    name_bytes: @[u8],
-    machine_ids: @[u64],
-    name_starts: @[u64],
-    name_lengths: @[u64],
-    machine_count: u64,
-    target_name: @[u8],
-    machine_index: u64,
-    match_count: u64,
-    matched_index: u64,
-    matched_machine_id: u64
-) -> HelperSelection
-    requires machine_count <= machine_ids.length
-    requires machine_count <= name_starts.length
-    requires machine_count <= name_lengths.length
-    requires machine_index <= machine_count
-    requires match_count <= machine_index
-    terminates by machine_count - machine_index {
-    transition machine_index == machine_count {
-        true -> {
-            transition match_count {
-                0u64 -> HelperSelection {
-                        status: HELPER_SELECT_NOT_FOUND,
-                        machine_index: 0u64,
-                        machine_id: 0u64
-                    },
-                1u64 -> HelperSelection {
-                        status: HELPER_SELECT_OK,
-                        machine_index: matched_index,
-                        machine_id: matched_machine_id
-                    },
-                _ -> HelperSelection {
-                        status: HELPER_SELECT_AMBIGUOUS,
-                        machine_index: 0u64,
-                        machine_id: 0u64
-                    }
-            }
-        },
-        false -> {
-            let start_offset: u64 = name_starts[machine_index];
-            let byte_length: u64 = name_lengths[machine_index];
-            let end_offset: u64 = start_offset +| byte_length;
-            let matched: bool = match start_offset <= end_offset && end_offset <= name_bytes.length && end_offset - start_offset == byte_length {
-                true -> path_matches_helper_name(@name_bytes[start_offset..end_offset], target_name),
-                false -> false
-            };
-            transition matched {
-                false ->
-                    select_helper_loop(
-                        name_bytes,
-                        machine_ids,
-                        name_starts,
-                        name_lengths,
-                        machine_count,
-                        target_name,
-                        machine_index + 1u64,
-                        match_count,
-                        matched_index,
-                        matched_machine_id
-                    ),
-                true -> {
-                    transition match_count >= 1u64 {
-                        true -> HelperSelection {
-                                status: HELPER_SELECT_AMBIGUOUS,
-                                machine_index: 0u64,
-                                machine_id: 0u64
-                            },
-                        false ->
-                            select_helper_loop(
-                                name_bytes,
-                                machine_ids,
-                                name_starts,
-                                name_lengths,
-                                machine_count,
-                                target_name,
-                                machine_index + 1u64,
-                                match_count + 1u64,
-                                machine_index,
-                                machine_ids[machine_index]
-                            )
-                    }
-                }
-            }
-        }
-    }
 }
 
 machine find_local_block_slot(

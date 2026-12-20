@@ -5,11 +5,13 @@
 // - `lengths_and_summaries.omg`: loop/collection length summaries
 // - `inputs_and_estimate.omg`: analysis inputs and work estimation
 // - `paths.omg`: CFG path enumeration and cycle handling
-// - `report.omg`: human-readable complexity report rendering
+// - `helper_selection.omg`: published helper path to a unique machine
+// - `report.omg`: control cycles, report analysis, comparison and rendering
 
 use inputs_and_estimate.omg as ie;
 use lengths_and_summaries.omg as ls;
 use paths.omg;
+use helper_selection.omg as helpers;
 use report.omg as rep;
 use work_algebra.omg as wa;
 
@@ -36,7 +38,7 @@ public machine complexity_operation_is_simple_header_op(
     |paths|::operation_is_simple_header_op(operation)
 }
 
-// 4. report.omg
+// 4. helper_selection.omg
 public machine complexity_select_helper_machine(
     name_bytes: @[u8],
     machine_ids: @[u64],
@@ -44,13 +46,14 @@ public machine complexity_select_helper_machine(
     name_lengths: @[u64],
     machine_count: u64,
     target_name: @[u8]
-) -> |rep|::HelperSelection
+) -> |helpers|::Selection
     requires machine_count <= machine_ids.length
     requires machine_count <= name_starts.length
     requires machine_count <= name_lengths.length {
-    |rep|::select_helper_machine(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
+    |helpers|::select(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
 }
 
+// report.omg
 public machine complexity_detect_machine_control_cycle_slices(
     blocks: @[|paths|::PathBlock],
     blocks_start: u64,

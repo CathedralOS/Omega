@@ -52,12 +52,14 @@
 // state keeps the retry bounded by the same overall fuel budget.
 
 mod estimate;
+mod helper_selection;
 mod inputs;
 mod paths;
 mod summaries;
 mod views;
 mod work;
 
+pub use helper_selection::display_path;
 use inputs::{Facts, Number, Traversal};
 use semantic_vocabulary::{
     BlockId, InvocationSite, MachineId, TargetMachineCallable, WorkScheduleIdentity,
@@ -410,18 +412,6 @@ impl Failure {
             ),
         }
     }
-}
-
-/// Qualified callable path from the published Psi declaration, when present.
-pub fn display_path(module: &TerminalModule, id: MachineId) -> String {
-    module
-        .machine(id)
-        .and_then(|machine| machine.declaration.as_ref())
-        .and_then(|declaration| module.identities.text(declaration.callable))
-        .filter(|text| text.len() < 4096)
-        .map(application_identity::type_identity::callable_display_path)
-        .unwrap_or_default()
-        .into_owned()
 }
 
 struct Fuel(u64);
@@ -870,25 +860,10 @@ pub fn analyze_helper(
     budget: Option<u64>,
     analysis_limit: Option<u64>,
 ) -> Result<Report, String> {
-    let mut matches = module.machines.iter().filter(|machine| {
-        let path = display_path(module, machine.id);
-        !path.is_empty()
-            && (path == name
-                || path
-                    .rsplit_once("::")
-                    .is_some_and(|(_, short)| short == name))
-    });
-    let helper = matches
-        .next()
-        .ok_or_else(|| format!("no published helper named {name}"))?;
-    if matches.next().is_some() {
-        return Err(format!(
-            "ambiguous published helper {name}, specify its qualified path"
-        ));
-    }
+    let helper = helper_selection::select(module, name)?;
     Ok(analyze_entry(
         module,
-        Some(TargetMachineCallable::Machine(helper.id)),
+        Some(TargetMachineCallable::Machine(helper)),
         budget,
         analysis_limit,
     ))

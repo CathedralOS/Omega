@@ -1,0 +1,104 @@
+// Resolve --helper in the packed table of published names. Only Found
+// identifies a row. Its table position and machine ID need not coincide.
+public data Selection [copy] {
+    case NotFound;
+    case Ambiguous;
+    case Found(machine_index: u64, machine_id: u64);
+}
+
+public machine select(
+    names: @[u8],
+    machine_ids: @[u64],
+    starts: @[u64],
+    lengths: @[u64],
+    count: u64,
+    requested: @[u8]
+) -> Selection
+    requires count <= machine_ids.length && count <= starts.length && count <= lengths.length {
+    transition requested.length == 0u64 {
+        true -> Selection::NotFound,
+        false -> scan(names, machine_ids, starts, lengths, count, requested, 0u64, Selection::NotFound)
+    }
+}
+
+machine scan(
+    names: @[u8],
+    machine_ids: @[u64],
+    starts: @[u64],
+    lengths: @[u64],
+    count: u64,
+    requested: @[u8],
+    index: u64,
+    found: Selection
+) -> Selection
+    requires count <= machine_ids.length && count <= starts.length && count <= lengths.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
+        true -> found,
+        false -> {
+            let start: u64 = starts[index];
+            let length: u64 = lengths[index];
+            let end: u64 = start +| length;
+            let matches: bool = match machine_ids[index] != 0u64 && start <= end && end <= names.length && end - start == length {
+                true -> matches_path(@names[start..end], requested),
+                false -> false
+            };
+            transition {
+                !matches -> scan(names, machine_ids, starts, lengths, count, requested, index + 1u64, found),
+                found in Selection::Found -> Selection::Ambiguous,
+                _ -> {
+                    let selected: Selection = Selection::Found { machine_index: index, machine_id: machine_ids[index] };
+                    scan(names, machine_ids, starts, lengths, count, requested, index + 1u64, selected)
+                }
+            }
+        }
+    }
+}
+
+// A shorter name must be exactly the leaf after the last separator.
+// Matching an arbitrary suffix would also accept partial qualifications.
+machine matches_path(
+    path: @[u8],
+    requested: @[u8]
+) -> bool {
+    transition {
+        requested.length > path.length -> false,
+        requested.length == path.length -> equal_bytes(path, requested, 0u64),
+        _ -> {
+            let start: u64 = leaf_start(path, path.length);
+            transition start <= path.length && path.length - start == requested.length {
+                true -> equal_bytes(@path[start..], requested, 0u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine leaf_start(
+    path: @[u8],
+    end: u64
+) -> u64
+    requires end <= path.length
+    ensures result <= path.length
+    terminates by end {
+    transition {
+        end < 2u64 -> 0u64,
+        path[end - 1u64] == 58u8 && path[end - 2u64] == 58u8 -> end,
+        _ -> leaf_start(path, end - 1u64)
+    }
+}
+
+machine equal_bytes(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    transition {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> equal_bytes(left, right, index + 1u64)
+    }
+}

@@ -195,6 +195,11 @@ helper starts with its own parameter requirements and fresh analysis
 state. These bounds can overlap. Never add them to estimate the entry.
 The comparison still requests review for incomplete entry evidence.
 
+[Helper selection](helper_selection.rs) and its
+[hosted counterpart](../../../../source/subsystems/source/complexity/helper_selection.omg)
+match a complete published path or its final name. For `pkg::beta::work`,
+`work` qualifies if unique. The partial path `beta::work` does not.
+
 Use `--machine` to publish the desired product entry. Add `--helper` to
 analyze one machine already in that publication with the full analysis
 budget. Use its qualified path if the short name is ambiguous. The helper
