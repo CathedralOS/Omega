@@ -4821,7 +4821,7 @@ public machine test_standalone_ranking_requires_current_unshadowed_catalog_path(
     require_ok(|ranking_inputs|::refusal(source, true, false, @tables, @resolved, @typed, @prepared, @declaration, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }
 
-public machine test_file_selected_bounded_distance_and_proof_only_inductive_twins()
+public machine test_file_selected_bounded_distance_twins()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
     // 1. Unqualified `Nat::BoundedDistance` is admitted even under `has_file_selection = true`
@@ -4878,8 +4878,26 @@ public machine test_file_selected_bounded_distance_and_proof_only_inductive_twin
     tables.expressions.path_members[0] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 10 },.. });
     tables.expressions.path_members[1] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 12, end: 27 },.. });
     require_ok(|ranking_inputs|::refusal(qual_source, true, true, @tables, @resolved, @typed, @prepared, @rank_decl, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+}
 
-    // 2. Proof-only recursive inductive `boundary machine` (like `mul_comm_axiom(...) -> Nat`)
+public trait InductiveFieldTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_inductive_fields_and_proof_only_boundaries()
+    satisfies InductiveFieldTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let source: @[u8] = "Nat::BoundedDistance";
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Proof-only recursive inductive `boundary machine` (like `mul_comm_axiom(...) -> Nat`)
     //    emits no runtime code without LOWER_REFUSAL_MACHINE_SUPPLY, whereas a runtime
     //    `boundary machine` returning `u64` still refuses with LOWER_REFUSAL_MACHINE_SUPPLY.
     let nat_sym: u32 = |rside|::insert_symbol_raw(
@@ -4954,6 +4972,98 @@ public machine test_file_selected_bounded_distance_and_proof_only_inductive_twin
     |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, axiom_sym, @mutable program);
     require_ok(|lpir|::is_ok(@program) && program.machine_count == 0u32);
 
+    // A stored callable returning Nat alone makes Nat proof-only.
+    typed.sym_types[(prev_sym - 1u32) as u64] = axiom_sig;
+    |lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, axiom_sym, @mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(|lpir|::is_ok(@program) && program.machine_count == 0u32);
+
+    // An earlier direct child cannot hide an input under another constructor.
+    typed.sym_types[(prev_sym - 1u32) as u64] = nat_ty;
+    let other_variant: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_VARIANT,
+        nat_sym,
+        |rside|::intern_name(@mutable resolved.names, "Other"),
+        true,
+        0,
+        0,
+        5
+    );
+    let callback: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        other_variant,
+        |rside|::intern_name(@mutable resolved.names, "callback"),
+        true,
+        0,
+        0,
+        8
+    );
+    require_ok(other_variant != 0 && callback != 0 && (callback as u64) <= typed.sym_types.length);
+    let callback_slot: u64 = (callback - 1u32) as u64;
+    let first_input: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64));
+    let producer: u32 = |tside|::finish_signature(@mutable typed.pool, first_input, 1, nat_ty);
+    require_ok(producer != 0);
+    typed.sym_types[callback_slot] = producer;
+    |lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(|lpir|::is_ok(@program));
+
+    let recursive_input: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, nat_ty));
+    let consumer: u32 = |tside|::finish_signature(@mutable typed.pool, recursive_input, 1, nat_ty);
+    require_ok(consumer != 0);
+    typed.sym_types[callback_slot] = consumer;
+    |lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, axiom_sym, @mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == callback);
+
+    // Double reversal is still negative, even when wrapped in a reference.
+    let sink: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, recursive_input, 1, |tside|::TYPE_U64);
+    let borrowed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, sink, |tside|::REF_ACCESS_SHARED, 0);
+    let nested_input: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, borrowed));
+    let nested: u32 = |tside|::finish_signature(@mutable typed.pool, nested_input, 1, |tside|::TYPE_U64);
+    require_ok(sink != 0 && borrowed != 0 && nested != 0);
+    typed.sym_types[callback_slot] = nested;
+    |lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == callback);
+
+    // Generic arguments preserve the input context, even below a tuple.
+    let wrapper: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Wrapper"),
+        true,
+        0,
+        0,
+        7
+    );
+    let application: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, wrapper, recursive_input, 1);
+    let tuple_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, application));
+    let payload: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_TUPLE, tuple_start, 1, 0);
+    require_ok(wrapper != 0 && application != 0 && payload != 0);
+    typed.sym_types[callback_slot] = payload;
+    |lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(|lpir|::is_ok(@program));
+    let payload_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, payload));
+    let wrapped_input: u32 = |tside|::finish_signature(@mutable typed.pool, payload_start, 1, |tside|::TYPE_U64);
+    require_ok(wrapped_input != 0);
+    typed.sym_types[callback_slot] = wrapped_input;
+    |lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == callback);
+    typed.sym_types[callback_slot] = producer;
+    |lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
     // Negative twin: non-recursive runtime boundary machine still refuses with LOWER_REFUSAL_MACHINE_SUPPLY.
     |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, runtime_boundary_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == runtime_boundary_sym);

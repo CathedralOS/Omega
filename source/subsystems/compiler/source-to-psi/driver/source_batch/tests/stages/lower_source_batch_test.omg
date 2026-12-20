@@ -3484,3 +3484,44 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
         }
     }
 }
+
+public trait InductiveSourceTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Give each input fresh tables. Reusing a workspace clears every symbol slot.
+// Keep the stored callable ceiling explicit so Stage 03 admits both inputs.
+public machine test_recursive_child_with_callable_result()
+    satisfies InductiveSourceTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_recursion_only_in_callable_result()
+    satisfies InductiveSourceTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_direct_recursion_cannot_hide_a_negative_function_field()
+    satisfies InductiveSourceTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: Tree) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && work.lowered.refusal.related_symbol != 0);
+}
+
+public machine test_direct_recursion_cannot_hide_a_negative_array_element()
+    satisfies InductiveSourceTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: [Tree; 2]) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && work.lowered.refusal.related_symbol != 0);
+}
