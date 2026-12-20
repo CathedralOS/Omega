@@ -366,38 +366,42 @@ data PassResult [copy] {
     nlen: u64;
 }
 
+public data MeaningClass [copy] {
+    parent_id: u16;
+    size: u16;
+    represented: bool;
+}
+
 // Float-meaning congruence closure with format preservation, widening
 // cancellation `convert(f32, convert(f64, x)) == x` when `x` is represented,
 // and FMA definitional identity `fma(a, b, c) == add(mul(a, b), c)`, using
 // caller-owned scratch slices (capacity = `nodes.length <= 65535`).
 // Mirrors `floating_point/meaning/meaning.rs::check_float_meaning_normalization`.
-public machine check_float_meaning_congruence_into(
+public machine check_float_meaning_congruence(
     init_nodes: @[FloatMeaningNode],
     premises: @[FloatMeaningEq],
     goal: FloatMeaningEq,
     nodes: @mutable [FloatMeaningNode],
-    parent: @mutable [u16],
-    sz: @mutable [u16],
-    repr: @mutable [bool]
+    classes: @mutable [MeaningClass]
 ) -> u8 {
     let cap: u64 = nodes.length;
-    match init_nodes.length == 0u64 || cap == 0u64 || init_nodes.length > cap || cap > 65535u64 || parent.length < cap || sz.length < cap || repr.length < cap {
+    match init_nodes.length == 0u64 || cap == 0u64 || init_nodes.length > cap || cap > 65535u64 || classes.length < cap {
         true -> FM_ERR_LIMIT,
         _ ->
             match (goal.left as u64) >= init_nodes.length || (goal.right as u64) >= init_nodes.length || !nodes_valid(init_nodes, 0u64) {
                 true -> FM_ERR_LIMIT,
                 _ -> {
-                    copy_init(init_nodes, nodes, parent, sz, repr, cap, 0u64);
-                    let prem_status: u8 = apply_premises(premises, nodes, init_nodes.length, cap, parent, sz, repr, 0u64);
+                    copy_init(init_nodes, nodes, classes, cap, 0u64);
+                    let prem_status: u8 = apply_premises(premises, nodes, init_nodes.length, cap, classes, 0u64);
                     match prem_status != FM_OK {
                         true -> prem_status,
                         _ -> {
-                            let fix_res: u8 = saturate(nodes, init_nodes.length, cap, parent, sz, repr, 0u32);
+                            let fix_res: u8 = saturate(nodes, init_nodes.length, cap, classes, 0u64);
                             match fix_res != FM_OK {
                                 true -> fix_res,
                                 _ -> {
-                                    let rl: u16 = uf_root(parent, cap, goal.left, 0u64);
-                                    let rr: u16 = uf_root(parent, cap, goal.right, 0u64);
+                                    let rl: u16 = uf_root(classes, cap, goal.left, 0u64);
+                                    let rr: u16 = uf_root(classes, cap, goal.right, 0u64);
                                     match rl == rr {
                                         true -> FM_OK,
                                         _ -> FM_ERR_NOT_ESTABLISHED
@@ -459,14 +463,12 @@ public machine check_float_meaning_congruence_into(
     machine copy_init(
         src: @[FloatMeaningNode],
         dst: @mutable [FloatMeaningNode],
-        parent: @mutable [u16],
-        sz: @mutable [u16],
-        repr: @mutable [bool],
+        classes: @mutable [MeaningClass],
         cap: u64,
         i: u64
     )
         requires cap >= 1u64 && cap <= 65535u64 && src.length <= cap && dst.length == cap
-        requires parent.length >= cap && sz.length >= cap && repr.length >= cap && i <= cap
+        requires classes.length >= cap && i <= cap
         terminates by cap - i {
         transition i < cap {
             true -> {
@@ -474,44 +476,44 @@ public machine check_float_meaning_congruence_into(
                     true -> {
                         let n: FloatMeaningNode = src[i];
                         dst[i] = n;
-                        repr[i] = n.kind == FM_VAL_PROJ || n.kind == FM_VAL_LIT;
+                        classes[i].represented = n.kind == FM_VAL_PROJ || n.kind == FM_VAL_LIT;
                     },
                     _ -> {
                         dst[i] = empty_node();
-                        repr[i] = false;
+                        classes[i].represented = false;
                     }
                 };
-                parent[i] = i as u16;
-                sz[i] = 1u16;
-                copy_init(src, dst, parent, sz, repr, cap, i + 1u64)
+                classes[i].parent_id = i as u16;
+                classes[i].size = 1u16;
+                copy_init(src, dst, classes, cap, i + 1u64)
             },
             _ -> {}
         }
     }
 
     machine uf_root(
-        parent: @mutable [u16],
+        classes: @mutable [MeaningClass],
         cap: u64,
         x: u16,
         steps: u64
     ) -> u16
-        requires cap >= 1u64 && cap <= 65535u64 && parent.length >= cap && steps <= cap
+        requires cap >= 1u64 && cap <= 65535u64 && classes.length >= cap && steps <= cap
         ensures (result as u64) < cap
         terminates by cap - steps {
         let xi: u64 = match (x as u64) < cap {
             true -> x as u64,
             _ -> 0u64
         };
-        let p: u16 = parent[xi];
+        let p: u16 = classes[xi].parent_id;
         let pi: u64 = match (p as u64) < cap {
             true -> p as u64,
             _ -> xi
         };
         transition pi != xi && steps < cap {
             true -> {
-                let gp: u16 = parent[pi];
-                parent[xi] = gp;
-                uf_root(parent, cap, gp, steps + 1u64)
+                let gp: u16 = classes[pi].parent_id;
+                classes[xi].parent_id = gp;
+                uf_root(classes, cap, gp, steps + 1u64)
             },
             _ -> xi as u16
         }
@@ -520,16 +522,14 @@ public machine check_float_meaning_congruence_into(
     machine uf_join(
         nodes: @[FloatMeaningNode],
         cap: u64,
-        parent: @mutable [u16],
-        sz: @mutable [u16],
-        repr: @mutable [bool],
+        classes: @mutable [MeaningClass],
         a: u16,
         b: u16
     ) -> u8
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
-        requires parent.length >= cap && sz.length >= cap && repr.length >= cap {
-        let ra: u16 = uf_root(parent, cap, a, 0u64);
-        let rb: u16 = uf_root(parent, cap, b, 0u64);
+        requires classes.length >= cap {
+        let ra: u16 = uf_root(classes, cap, a, 0u64);
+        let rb: u16 = uf_root(classes, cap, b, 0u64);
         match ra == rb {
             true -> FM_OK,
             _ -> {
@@ -538,23 +538,23 @@ public machine check_float_meaning_congruence_into(
                 match nodes[ia].fmt != nodes[ib].fmt {
                     true -> FM_ERR_FORMAT_MISMATCH,
                     _ -> {
-                        let keep: u64 = match sz[ia] >= sz[ib] {
+                        let keep: u64 = match classes[ia].size >= classes[ib].size {
                             true -> ia,
                             _ -> ib
                         };
-                        let drop: u64 = match sz[ia] >= sz[ib] {
+                        let drop: u64 = match classes[ia].size >= classes[ib].size {
                             true -> ib,
                             _ -> ia
                         };
-                        parent[drop] = keep as u16;
-                        let sum_sz: u64 = (sz[keep] as u64) + (sz[drop] as u64);
+                        classes[drop].parent_id = keep as u16;
+                        let sum_sz: u64 = (classes[keep].size as u64) + (classes[drop].size as u64);
                         match sum_sz <= cap {
                             true -> {
-                                sz[keep] = sum_sz as u16;
+                                classes[keep].size = sum_sz as u16;
                             },
                             _ -> {}
                         };
-                        repr[keep] = repr[keep] || repr[drop];
+                        classes[keep].represented = classes[keep].represented || classes[drop].represented;
                         FM_OK
                     }
                 }
@@ -567,13 +567,11 @@ public machine check_float_meaning_congruence_into(
         nodes: @[FloatMeaningNode],
         nlen: u64,
         cap: u64,
-        parent: @mutable [u16],
-        sz: @mutable [u16],
-        repr: @mutable [bool],
+        classes: @mutable [MeaningClass],
         i: u64
     ) -> u8
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap && nlen <= cap
-        requires parent.length >= cap && sz.length >= cap && repr.length >= cap && i <= premises.length
+        requires classes.length >= cap && i <= premises.length
         terminates by premises.length - i {
         transition i < premises.length {
             true -> {
@@ -581,10 +579,10 @@ public machine check_float_meaning_congruence_into(
                 match (eq.left as u64) >= nlen || (eq.right as u64) >= nlen {
                     true -> FM_ERR_LIMIT,
                     _ -> {
-                        let st: u8 = uf_join(nodes, cap, parent, sz, repr, eq.left, eq.right);
+                        let st: u8 = uf_join(nodes, cap, classes, eq.left, eq.right);
                         match st != FM_OK {
                             true -> st,
-                            _ -> apply_premises(premises, nodes, nlen, cap, parent, sz, repr, i + 1u64)
+                            _ -> apply_premises(premises, nodes, nlen, cap, classes, i + 1u64)
                         }
                     }
                 }
@@ -597,27 +595,27 @@ public machine check_float_meaning_congruence_into(
         a: FloatMeaningNode,
         b: FloatMeaningNode,
         cap: u64,
-        parent: @mutable [u16]
+        classes: @mutable [MeaningClass]
     ) -> bool
-        requires cap >= 1u64 && cap <= 65535u64 && parent.length >= cap {
+        requires cap >= 1u64 && cap <= 65535u64 && classes.length >= cap {
         match a.kind != FM_VAL_APP || b.kind != FM_VAL_APP || a.fmt != b.fmt || a.op != b.op {
             true -> false,
             _ -> {
-                let ra0: u16 = uf_root(parent, cap, a.a, 0u64);
-                let rb0: u16 = uf_root(parent, cap, b.a, 0u64);
+                let ra0: u16 = uf_root(classes, cap, a.a, 0u64);
+                let rb0: u16 = uf_root(classes, cap, b.a, 0u64);
                 match ra0 != rb0 {
                     true -> false,
                     _ ->
                         match a.op == FM_OP_CONVERT {
                             true -> true,
                             _ -> {
-                                let ra1: u16 = uf_root(parent, cap, a.b, 0u64);
-                                let rb1: u16 = uf_root(parent, cap, b.b, 0u64);
+                                let ra1: u16 = uf_root(classes, cap, a.b, 0u64);
+                                let rb1: u16 = uf_root(classes, cap, b.b, 0u64);
                                 match ra1 != rb1 {
                                     true -> false,
                                     _ ->
                                         match a.op == FM_OP_FMA {
-                                            true -> uf_root(parent, cap, a.c, 0u64) == uf_root(parent, cap, b.c, 0u64),
+                                            true -> uf_root(classes, cap, a.c, 0u64) == uf_root(classes, cap, b.c, 0u64),
                                             _ -> true
                                         }
                                 }
@@ -632,18 +630,18 @@ public machine check_float_meaning_congruence_into(
         nodes: @mutable [FloatMeaningNode],
         nlen: u64,
         cap: u64,
-        parent: @mutable [u16],
+        classes: @mutable [MeaningClass],
         cand: FloatMeaningNode,
         i: u64
     ) -> u64
-        requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap && parent.length >= cap && nlen <= cap && i <= nlen
+        requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap && classes.length >= cap && nlen <= cap && i <= nlen
         ensures result <= cap
         terminates by nlen - i {
         transition i < nlen {
             true ->
-                match apps_congruent(nodes[i], cand, cap, parent) {
+                match apps_congruent(nodes[i], cand, cap, classes) {
                     true -> i,
-                    _ -> find_or_push_app(nodes, nlen, cap, parent, cand, i + 1u64)
+                    _ -> find_or_push_app(nodes, nlen, cap, classes, cand, i + 1u64)
                 },
             _ ->
                 match nlen < cap {
@@ -660,30 +658,28 @@ public machine check_float_meaning_congruence_into(
         nodes: @[FloatMeaningNode],
         nlen: u64,
         cap: u64,
-        parent: @mutable [u16],
-        sz: @mutable [u16],
-        repr: @mutable [bool],
+        classes: @mutable [MeaningClass],
         i: u64,
         j: u64,
         changed: bool
     ) -> PassResult
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
-        requires parent.length >= cap && sz.length >= cap && repr.length >= cap
+        requires classes.length >= cap
         requires nlen <= cap && i < nlen && j <= nlen
         terminates by nlen - j {
         transition j < nlen {
             true -> {
-                let ri: u16 = uf_root(parent, cap, i as u16, 0u64);
-                let rj: u16 = uf_root(parent, cap, j as u16, 0u64);
-                match ri != rj && apps_congruent(nodes[i], nodes[j], cap, parent) {
+                let ri: u16 = uf_root(classes, cap, i as u16, 0u64);
+                let rj: u16 = uf_root(classes, cap, j as u16, 0u64);
+                match ri != rj && apps_congruent(nodes[i], nodes[j], cap, classes) {
                     true -> {
-                        let st: u8 = uf_join(nodes, cap, parent, sz, repr, i as u16, j as u16);
+                        let st: u8 = uf_join(nodes, cap, classes, i as u16, j as u16);
                         match st != FM_OK {
                             true -> PassResult { status: st, changed: true, nlen: nlen },
-                            _ -> congruence_inner(nodes, nlen, cap, parent, sz, repr, i, j + 1u64, true)
+                            _ -> congruence_inner(nodes, nlen, cap, classes, i, j + 1u64, true)
                         }
                     },
-                    _ -> congruence_inner(nodes, nlen, cap, parent, sz, repr, i, j + 1u64, changed)
+                    _ -> congruence_inner(nodes, nlen, cap, classes, i, j + 1u64, changed)
                 }
             },
             _ -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
@@ -694,29 +690,27 @@ public machine check_float_meaning_congruence_into(
         nodes: @mutable [FloatMeaningNode],
         nlen: u64,
         cap: u64,
-        parent: @mutable [u16],
-        sz: @mutable [u16],
-        repr: @mutable [bool],
+        classes: @mutable [MeaningClass],
         i: u64,
         changed: bool
     ) -> PassResult
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
-        requires parent.length >= cap && sz.length >= cap && repr.length >= cap
+        requires classes.length >= cap
         requires nlen <= cap && i <= nlen
         ensures result.nlen <= cap
         terminates by cap - i {
         transition i < nlen {
             true -> {
-                let cr: PassResult = congruence_inner(nodes, nlen, cap, parent, sz, repr, i, i + 1u64, changed);
+                let cr: PassResult = congruence_inner(nodes, nlen, cap, classes, i, i + 1u64, changed);
                 match cr.status != FM_OK {
                     true -> PassResult { status: cr.status, changed: cr.changed, nlen: nlen },
                     _ -> {
                         let n: FloatMeaningNode = nodes[i];
                         match n.kind == FM_VAL_APP && n.op == FM_OP_CONVERT && n.fmt == FMT_F64 {
                             true -> {
-                                let src_root: u16 = uf_root(parent, cap, n.a, 0u64);
+                                let src_root: u16 = uf_root(classes, cap, n.a, 0u64);
                                 let src_fmt: u8 = nodes[src_root as u64].fmt;
-                                match src_fmt == FMT_F32 && repr[src_root as u64] {
+                                match src_fmt == FMT_F32 && classes[src_root as u64].represented {
                                     true -> {
                                         let inv_cand: FloatMeaningNode = FloatMeaningNode {
                                             kind: FM_VAL_APP,
@@ -727,7 +721,7 @@ public machine check_float_meaning_congruence_into(
                                             c: 0u16,
                                             lit_bits: 0u64
                                         };
-                                        let inv_idx: u64 = find_or_push_app(nodes, nlen, cap, parent, inv_cand, 0u64);
+                                        let inv_idx: u64 = find_or_push_app(nodes, nlen, cap, classes, inv_cand, 0u64);
                                         match inv_idx >= cap {
                                             true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen },
                                             _ -> {
@@ -735,16 +729,16 @@ public machine check_float_meaning_congruence_into(
                                                     true -> nlen + 1u64,
                                                     _ -> nlen
                                                 };
-                                                let before_eq: bool = uf_root(parent, cap, inv_idx as u16, 0u64) == src_root;
-                                                let st: u8 = uf_join(nodes, cap, parent, sz, repr, inv_idx as u16, src_root);
+                                                let before_eq: bool = uf_root(classes, cap, inv_idx as u16, 0u64) == src_root;
+                                                let st: u8 = uf_join(nodes, cap, classes, inv_idx as u16, src_root);
                                                 match st != FM_OK {
                                                     true -> PassResult { status: st, changed: true, nlen: next_nlen },
-                                                    _ -> rewrite_and_merge_pass(nodes, next_nlen, cap, parent, sz, repr, i + 1u64, cr.changed || !before_eq)
+                                                    _ -> rewrite_and_merge_pass(nodes, next_nlen, cap, classes, i + 1u64, cr.changed || !before_eq)
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> rewrite_and_merge_pass(nodes, nlen, cap, parent, sz, repr, i + 1u64, cr.changed)
+                                    _ -> rewrite_and_merge_pass(nodes, nlen, cap, classes, i + 1u64, cr.changed)
                                 }
                             },
                             _ ->
@@ -759,7 +753,7 @@ public machine check_float_meaning_congruence_into(
                                             c: 0u16,
                                             lit_bits: 0u64
                                         };
-                                        let mul_idx: u64 = find_or_push_app(nodes, nlen, cap, parent, mul_cand, 0u64);
+                                        let mul_idx: u64 = find_or_push_app(nodes, nlen, cap, classes, mul_cand, 0u64);
                                         match mul_idx >= cap {
                                             true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen },
                                             _ -> {
@@ -776,7 +770,7 @@ public machine check_float_meaning_congruence_into(
                                                     c: 0u16,
                                                     lit_bits: 0u64
                                                 };
-                                                let add_idx: u64 = find_or_push_app(nodes, nlen1, cap, parent, add_cand, 0u64);
+                                                let add_idx: u64 = find_or_push_app(nodes, nlen1, cap, classes, add_cand, 0u64);
                                                 match add_idx >= cap {
                                                     true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen1 },
                                                     _ -> {
@@ -784,18 +778,23 @@ public machine check_float_meaning_congruence_into(
                                                             true -> nlen1 + 1u64,
                                                             _ -> nlen1
                                                         };
-                                                        let before_eq: bool = uf_root(parent, cap, i as u16, 0u64) == uf_root(parent, cap, add_idx as u16, 0u64);
-                                                        let st: u8 = uf_join(nodes, cap, parent, sz, repr, i as u16, add_idx as u16);
+                                                        let before_eq: bool = uf_root(classes, cap, i as u16, 0u64) == uf_root(
+                                                            classes,
+                                                            cap,
+                                                            add_idx as u16,
+                                                            0u64
+                                                        );
+                                                        let st: u8 = uf_join(nodes, cap, classes, i as u16, add_idx as u16);
                                                         match st != FM_OK {
                                                             true -> PassResult { status: st, changed: true, nlen: nlen2 },
-                                                            _ -> rewrite_and_merge_pass(nodes, nlen2, cap, parent, sz, repr, i + 1u64, cr.changed || !before_eq)
+                                                            _ -> rewrite_and_merge_pass(nodes, nlen2, cap, classes, i + 1u64, cr.changed || !before_eq)
                                                         }
                                                     }
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> rewrite_and_merge_pass(nodes, nlen, cap, parent, sz, repr, i + 1u64, cr.changed)
+                                    _ -> rewrite_and_merge_pass(nodes, nlen, cap, classes, i + 1u64, cr.changed)
                                 }
                         }
                     }
@@ -805,27 +804,28 @@ public machine check_float_meaning_congruence_into(
         }
     }
 
+    // Every changed pass joins at least two previously distinct classes.
+    // Even newly synthesized applications occupy slots from this same pool.
+    // At most cap - 1 joins can succeed, followed by one stable pass.
     machine saturate(
         nodes: @mutable [FloatMeaningNode],
         nlen: u64,
         cap: u64,
-        parent: @mutable [u16],
-        sz: @mutable [u16],
-        repr: @mutable [bool],
-        round: u32
+        classes: @mutable [MeaningClass],
+        round: u64
     ) -> u8
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
-        requires parent.length >= cap && sz.length >= cap && repr.length >= cap
-        requires nlen <= cap && round <= 32u32
-        terminates by 32u32 - round {
-        transition round < 32u32 {
+        requires classes.length >= cap
+        requires nlen <= cap && round <= cap
+        terminates by cap - round {
+        transition round < cap {
             true -> {
-                let pr: PassResult = rewrite_and_merge_pass(nodes, nlen, cap, parent, sz, repr, 0u64, false);
+                let pr: PassResult = rewrite_and_merge_pass(nodes, nlen, cap, classes, 0u64, false);
                 match pr.status != FM_OK {
                     true -> pr.status,
                     _ ->
                         match pr.changed {
-                            true -> saturate(nodes, pr.nlen, cap, parent, sz, repr, round + 1u32),
+                            true -> saturate(nodes, pr.nlen, cap, classes, round + 1u64),
                             _ -> FM_OK
                         }
                 }
@@ -835,42 +835,31 @@ public machine check_float_meaning_congruence_into(
     }
 }
 
-// Convenience wrapper with 64-node stack scratch buffers.
-public machine check_float_meaning_congruence(
-    init_nodes: @[FloatMeaningNode],
-    premises: @[FloatMeaningEq],
-    goal: FloatMeaningEq
-) -> u8 {
-    match init_nodes.length > 64u64 {
-        true -> FM_ERR_LIMIT,
-        _ -> {
-            mutable nodes: [FloatMeaningNode; 64];
-            mutable parent: [u16; 64];
-            mutable sz: [u16; 64];
-            mutable repr: [bool; 64];
-            check_float_meaning_congruence_into(init_nodes, premises, goal, @mutable nodes[..], @mutable parent[..], @mutable sz[..], @mutable repr[..])
-        }
-    }
+public data SubstitutionMemo [copy] {
+    phase: u8;
+    is_closed: bool;
+    value: i64;
+}
+
+public data SubstitutionStep [copy] {
+    node: u16;
+    leaving: bool;
 }
 
 // Budgeted acyclic value-equality substitution with dense first-wins roster
 // deduplication and active-stack cycle refusal, using caller-owned scratch
-// slices without any fixed node/value/stack cap.
+// slices and u16 node identifiers.
 // Mirrors `predicate_denotation/value_equalities.rs` 1:1.
-public machine evaluate_value_equality_substitution_into(
+public machine evaluate_value_equality_substitution(
     nodes: @[SubTermNode],
     defs: @[ValueDefEq],
     root: u16,
     budget: u32,
     def_rhs: @mutable [u16],
-    state: @mutable [u8],
-    closed: @mutable [bool],
-    vals: @mutable [i64],
-    stk_node: @mutable [u16],
-    stk_leave: @mutable [bool]
+    memo: @mutable [SubstitutionMemo],
+    stack: @mutable [SubstitutionStep]
 ) -> DenoteEvalResult {
-    match nodes.length == 0u64 || nodes.length > 65535u64 || (root as u64) >= nodes.length || state.length < nodes.length || closed.length < nodes.length
-            || vals.length < nodes.length || stk_node.length == 0u64 || stk_leave.length < stk_node.length {
+    match nodes.length == 0u64 || nodes.length > 65535u64 || (root as u64) >= nodes.length || memo.length < nodes.length || stack.length == 0u64 {
         true -> DenoteEvalResult {
                 status: DENOTE_ERR_INVALID,
                 is_closed: false,
@@ -878,15 +867,17 @@ public machine evaluate_value_equality_substitution_into(
                 steps_used: 0u32
             },
         _ -> {
-            // Dense first-wins definition index for `val_id < def_rhs.length` (0xFFFF = absent).
+            // Index the first definition of each value. A missing slot must
+            // not silently turn a defined value into a free variable.
             fill_u16(def_rhs, 65535u16, 0u64);
-            index_defs(defs, nodes.length, def_rhs, 0u64);
-            fill_u8(state, nodes.length, 0u8, 0u64);
-            fill_bool(closed, nodes.length, false, 0u64);
-            fill_i64(vals, nodes.length, 0i64, 0u64);
-            stk_node[0u64] = root;
-            stk_leave[0u64] = false;
-            run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, 1u64, 0u32, budget)
+            match index_defs(defs, nodes.length, def_rhs, 0u64) {
+                false -> DenoteEvalResult { status: DENOTE_ERR_INVALID, .. },
+                true -> {
+                    reset_memo(memo, nodes.length);
+                    stack[0u64] = SubstitutionStep { node: root, leaving: false };
+                    run(nodes, def_rhs, root, memo, stack, 1u64, 0u32, budget)
+                }
+            }
         }
     }
 
@@ -906,54 +897,18 @@ public machine evaluate_value_equality_substitution_into(
         }
     }
 
-    machine fill_u8(
-        buf: @mutable [u8],
-        len: u64,
-        v: u8,
-        i: u64
+    machine reset_memo(
+        memo: @mutable [SubstitutionMemo],
+        remaining: u64
     )
-        requires len <= buf.length && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires remaining <= memo.length
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> {},
             true -> {
-                buf[i] = v;
-                fill_u8(buf, len, v, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine fill_bool(
-        buf: @mutable [bool],
-        len: u64,
-        v: bool,
-        i: u64
-    )
-        requires len <= buf.length && i <= len
-        terminates by len - i {
-        transition i < len {
-            true -> {
-                buf[i] = v;
-                fill_bool(buf, len, v, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine fill_i64(
-        buf: @mutable [i64],
-        len: u64,
-        v: i64,
-        i: u64
-    )
-        requires len <= buf.length && i <= len
-        terminates by len - i {
-        transition i < len {
-            true -> {
-                buf[i] = v;
-                fill_i64(buf, len, v, i + 1u64)
-            },
-            _ -> {}
+                memo[remaining - 1u64] = SubstitutionMemo { .. };
+                reset_memo(memo, remaining - 1u64)
+            }
         }
     }
 
@@ -962,22 +917,27 @@ public machine evaluate_value_equality_substitution_into(
         nlen: u64,
         def_rhs: @mutable [u16],
         i: u64
-    )
+    ) -> bool
         requires i <= defs.length
         terminates by defs.length - i {
         transition i < defs.length {
+            false -> true,
             true -> {
                 let d: ValueDefEq = defs[i];
                 let vi: u64 = d.val_id as u64;
-                match vi < def_rhs.length && (d.rhs_node as u64) < nlen && def_rhs[vi] == 65535u16 {
+                match vi < def_rhs.length && (d.rhs_node as u64) < nlen {
+                    false -> false,
                     true -> {
-                        def_rhs[vi] = d.rhs_node;
-                    },
-                    _ -> {}
-                };
-                index_defs(defs, nlen, def_rhs, i + 1u64)
-            },
-            _ -> {}
+                        match def_rhs[vi] == 65535u16 {
+                            true -> {
+                                def_rhs[vi] = d.rhs_node;
+                            },
+                            false -> {}
+                        };
+                        index_defs(defs, nlen, def_rhs, i + 1u64)
+                    }
+                }
+            }
         }
     }
 
@@ -985,18 +945,15 @@ public machine evaluate_value_equality_substitution_into(
         nodes: @[SubTermNode],
         def_rhs: @[u16],
         root: u16,
-        state: @mutable [u8],
-        closed: @mutable [bool],
-        vals: @mutable [i64],
-        stk_node: @mutable [u16],
-        stk_leave: @mutable [bool],
+        memo: @mutable [SubstitutionMemo],
+        stack: @mutable [SubstitutionStep],
         top: u64,
         steps: u32,
         budget: u32
     ) -> DenoteEvalResult
         requires nodes.length >= 1u64 && (root as u64) < nodes.length
-        requires state.length >= nodes.length && closed.length >= nodes.length && vals.length >= nodes.length
-        requires stk_node.length >= 1u64 && stk_leave.length >= stk_node.length && top <= stk_node.length && steps <= budget
+        requires memo.length >= nodes.length
+        requires stack.length >= 1u64 && top <= stack.length && steps <= budget
         terminates by budget - steps {
         transition top > 0u64 {
             true ->
@@ -1010,8 +967,8 @@ public machine evaluate_value_equality_substitution_into(
                     _ -> {
                         let next_steps: u32 = steps + 1u32;
                         let idx: u64 = top - 1u64;
-                        let h: u16 = stk_node[idx];
-                        let leaving: bool = stk_leave[idx];
+                        let h: u16 = stack[idx].node;
+                        let leaving: bool = stack[idx].leaving;
                         let slot: u64 = h as u64;
                         match slot >= nodes.length {
                             true -> DenoteEvalResult {
@@ -1024,7 +981,7 @@ public machine evaluate_value_equality_substitution_into(
                                 let node: SubTermNode = nodes[slot];
                                 match leaving {
                                     true -> {
-                                        state [slot] = 2u8;
+                                        memo[slot].phase = 2u8;
                                         match node.kind {
                                             0u8 -> {
                                                 let vi: u64 = node.val_id as u64;
@@ -1033,75 +990,75 @@ public machine evaluate_value_equality_substitution_into(
                                                         let r: u64 = def_rhs[vi] as u64;
                                                         match r < nodes.length {
                                                             true -> {
-                                                                closed[slot] = closed[r];
-                                                                vals[slot] = vals[r];
+                                                                memo[slot].is_closed = memo[r].is_closed;
+                                                                memo[slot].value = memo[r].value;
                                                             },
                                                             _ -> {}
                                                         }
                                                     },
                                                     _ -> {
-                                                        closed[slot] = false;
-                                                        vals[slot] = 0i64;
+                                                        memo[slot].is_closed = false;
+                                                        memo[slot].value = 0i64;
                                                     }
                                                 }
                                             },
                                             1u8 -> {
-                                                closed[slot] = true;
-                                                vals[slot] = node.lit;
+                                                memo[slot].is_closed = true;
+                                                memo[slot].value = node.lit;
                                             },
                                             2u8 -> {
                                                 let li: u64 = node.left as u64;
                                                 let ri: u64 = node.right as u64;
-                                                match li < nodes.length && ri < nodes.length && closed[li] && closed[ri] {
+                                                match li < nodes.length && ri < nodes.length && memo[li].is_closed && memo[ri].is_closed {
                                                     true -> {
-                                                        let lv: i64 = vals[li];
-                                                        let rv: i64 = vals[ri];
+                                                        let lv: i64 = memo[li].value;
+                                                        let rv: i64 = memo[ri].value;
                                                         match lv >= -1000000000000i64 && lv <= 1000000000000i64 && rv >= -1000000000000i64 && rv <= 1000000000000i64 {
                                                             true -> {
-                                                                closed[slot] = true;
-                                                                vals[slot] = lv + rv;
+                                                                memo[slot].is_closed = true;
+                                                                memo[slot].value = lv + rv;
                                                             },
                                                             _ -> {
-                                                                closed[slot] = false;
+                                                                memo[slot].is_closed = false;
                                                             }
                                                         }
                                                     },
                                                     _ -> {
-                                                        closed[slot] = false;
+                                                        memo[slot].is_closed = false;
                                                     }
                                                 }
                                             },
                                             3u8 -> {
                                                 let li: u64 = node.left as u64;
                                                 let ri: u64 = node.right as u64;
-                                                match li < nodes.length && ri < nodes.length && closed[li] && closed[ri] {
+                                                match li < nodes.length && ri < nodes.length && memo[li].is_closed && memo[ri].is_closed {
                                                     true -> {
-                                                        let lv: i64 = vals[li];
-                                                        let rv: i64 = vals[ri];
+                                                        let lv: i64 = memo[li].value;
+                                                        let rv: i64 = memo[ri].value;
                                                         match lv >= -1000000000000i64 && lv <= 1000000000000i64 && rv >= -1000000000000i64 && rv <= 1000000000000i64 {
                                                             true -> {
-                                                                closed[slot] = true;
-                                                                vals[slot] = lv - rv;
+                                                                memo[slot].is_closed = true;
+                                                                memo[slot].value = lv - rv;
                                                             },
                                                             _ -> {
-                                                                closed[slot] = false;
+                                                                memo[slot].is_closed = false;
                                                             }
                                                         }
                                                     },
                                                     _ -> {
-                                                        closed[slot] = false;
+                                                        memo[slot].is_closed = false;
                                                     }
                                                 }
                                             },
                                             _ -> {
-                                                closed[slot] = false;
+                                                memo[slot].is_closed = false;
                                             }
                                         };
-                                        run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
+                                        run(nodes, def_rhs, root, memo, stack, idx, next_steps, budget)
                                     },
                                     _ ->
-                                        match state [slot] {
-                                            2u8 -> run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget),
+                                        match memo[slot].phase {
+                                            2u8 -> run(nodes, def_rhs, root, memo, stack, idx, next_steps, budget),
                                             1u8 -> DenoteEvalResult {
                                                     status: DENOTE_ERR_CYCLE,
                                                     is_closed: false,
@@ -1114,7 +1071,7 @@ public machine evaluate_value_equality_substitution_into(
                                                         let vi: u64 = node.val_id as u64;
                                                         match vi < def_rhs.length && def_rhs[vi] != 65535u16 {
                                                             true ->
-                                                                match stk_node.length < 2u64 || idx > stk_node.length - 2u64 {
+                                                                match stack.length < 2u64 || idx > stack.length - 2u64 {
                                                                     true ->
                                                                         DenoteEvalResult {
                                                                             status: DENOTE_ERR_BUDGET,
@@ -1123,42 +1080,30 @@ public machine evaluate_value_equality_substitution_into(
                                                                             steps_used: next_steps
                                                                         },
                                                                     _ -> {
-                                                                        state [slot] = 1u8;
-                                                                        stk_node[idx] = h;
-                                                                        stk_leave[idx] = true;
-                                                                        stk_node[idx + 1u64] = def_rhs[vi];
-                                                                        stk_leave[idx + 1u64] = false;
-                                                                        run(
-                                                                            nodes,
-                                                                            def_rhs,
-                                                                            root,
-                                                                            state,
-                                                                            closed,
-                                                                            vals,
-                                                                            stk_node,
-                                                                            stk_leave,
-                                                                            idx + 2u64,
-                                                                            next_steps,
-                                                                            budget
-                                                                        )
+                                                                        memo[slot].phase = 1u8;
+                                                                        stack[idx].node = h;
+                                                                        stack[idx].leaving = true;
+                                                                        stack[idx + 1u64].node = def_rhs[vi];
+                                                                        stack[idx + 1u64].leaving = false;
+                                                                        run(nodes, def_rhs, root, memo, stack, idx + 2u64, next_steps, budget)
                                                                     }
                                                                 },
                                                             _ -> {
-                                                                state [slot] = 2u8;
-                                                                closed[slot] = false;
-                                                                vals[slot] = 0i64;
-                                                                run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
+                                                                memo[slot].phase = 2u8;
+                                                                memo[slot].is_closed = false;
+                                                                memo[slot].value = 0i64;
+                                                                run(nodes, def_rhs, root, memo, stack, idx, next_steps, budget)
                                                             }
                                                         }
                                                     },
                                                     1u8 -> {
-                                                        state [slot] = 2u8;
-                                                        closed[slot] = true;
-                                                        vals[slot] = node.lit;
-                                                        run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
+                                                        memo[slot].phase = 2u8;
+                                                        memo[slot].is_closed = true;
+                                                        memo[slot].value = node.lit;
+                                                        run(nodes, def_rhs, root, memo, stack, idx, next_steps, budget)
                                                     },
                                                     2u8 ->
-                                                        match stk_node.length < 3u64 || idx > stk_node.length - 3u64 {
+                                                        match stack.length < 3u64 || idx > stack.length - 3u64 {
                                                             true ->
                                                                 DenoteEvalResult {
                                                                     status: DENOTE_ERR_BUDGET,
@@ -1167,30 +1112,18 @@ public machine evaluate_value_equality_substitution_into(
                                                                     steps_used: next_steps
                                                                 },
                                                             _ -> {
-                                                                state [slot] = 1u8;
-                                                                stk_node[idx] = h;
-                                                                stk_leave[idx] = true;
-                                                                stk_node[idx + 1u64] = node.right;
-                                                                stk_leave[idx + 1u64] = false;
-                                                                stk_node[idx + 2u64] = node.left;
-                                                                stk_leave[idx + 2u64] = false;
-                                                                run(
-                                                                    nodes,
-                                                                    def_rhs,
-                                                                    root,
-                                                                    state,
-                                                                    closed,
-                                                                    vals,
-                                                                    stk_node,
-                                                                    stk_leave,
-                                                                    idx + 3u64,
-                                                                    next_steps,
-                                                                    budget
-                                                                )
+                                                                memo[slot].phase = 1u8;
+                                                                stack[idx].node = h;
+                                                                stack[idx].leaving = true;
+                                                                stack[idx + 1u64].node = node.right;
+                                                                stack[idx + 1u64].leaving = false;
+                                                                stack[idx + 2u64].node = node.left;
+                                                                stack[idx + 2u64].leaving = false;
+                                                                run(nodes, def_rhs, root, memo, stack, idx + 3u64, next_steps, budget)
                                                             }
                                                         },
                                                     3u8 ->
-                                                        match stk_node.length < 3u64 || idx > stk_node.length - 3u64 {
+                                                        match stack.length < 3u64 || idx > stack.length - 3u64 {
                                                             true ->
                                                                 DenoteEvalResult {
                                                                     status: DENOTE_ERR_BUDGET,
@@ -1199,26 +1132,14 @@ public machine evaluate_value_equality_substitution_into(
                                                                     steps_used: next_steps
                                                                 },
                                                             _ -> {
-                                                                state [slot] = 1u8;
-                                                                stk_node[idx] = h;
-                                                                stk_leave[idx] = true;
-                                                                stk_node[idx + 1u64] = node.right;
-                                                                stk_leave[idx + 1u64] = false;
-                                                                stk_node[idx + 2u64] = node.left;
-                                                                stk_leave[idx + 2u64] = false;
-                                                                run(
-                                                                    nodes,
-                                                                    def_rhs,
-                                                                    root,
-                                                                    state,
-                                                                    closed,
-                                                                    vals,
-                                                                    stk_node,
-                                                                    stk_leave,
-                                                                    idx + 3u64,
-                                                                    next_steps,
-                                                                    budget
-                                                                )
+                                                                memo[slot].phase = 1u8;
+                                                                stack[idx].node = h;
+                                                                stack[idx].leaving = true;
+                                                                stack[idx + 1u64].node = node.right;
+                                                                stack[idx + 1u64].leaving = false;
+                                                                stack[idx + 2u64].node = node.left;
+                                                                stack[idx + 2u64].leaving = false;
+                                                                run(nodes, def_rhs, root, memo, stack, idx + 3u64, next_steps, budget)
                                                             }
                                                         },
                                                     _ -> DenoteEvalResult {
@@ -1236,47 +1157,10 @@ public machine evaluate_value_equality_substitution_into(
                 },
             _ -> DenoteEvalResult {
                     status: DENOTE_OK,
-                    is_closed: closed[root as u64],
-                    value: vals[root as u64],
+                    is_closed: memo[root as u64].is_closed,
+                    value: memo[root as u64].value,
                     steps_used: steps
                 }
-        }
-    }
-}
-
-// Convenience wrapper with 64-entry stack scratch buffers.
-public machine evaluate_value_equality_substitution(
-    nodes: @[SubTermNode],
-    defs: @[ValueDefEq],
-    root: u16,
-    budget: u32
-) -> DenoteEvalResult {
-    match nodes.length > 64u64 {
-        true -> DenoteEvalResult {
-                status: DENOTE_ERR_INVALID,
-                is_closed: false,
-                value: 0i64,
-                steps_used: 0u32
-            },
-        _ -> {
-            mutable def_rhs: [u16; 64];
-            mutable state: [u8; 64];
-            mutable closed: [bool; 64];
-            mutable vals: [i64; 64];
-            mutable stk_node: [u16; 64];
-            mutable stk_leave: [bool; 64];
-            evaluate_value_equality_substitution_into(
-                nodes,
-                defs,
-                root,
-                budget,
-                @mutable def_rhs[..],
-                @mutable state [..],
-                @mutable closed[..],
-                @mutable vals[..],
-                @mutable stk_node[..],
-                @mutable stk_leave[..]
-            )
         }
     }
 }
