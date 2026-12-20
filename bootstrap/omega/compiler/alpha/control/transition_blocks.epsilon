@@ -8,6 +8,12 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
         transition index < end { true -> item(index, base, self.parser.statements[index]) _ -> complete() }
     }
     machine complete() {
+        transition self.value_transition_done >= 0 {
+            true -> self.tape.emit_jump_label(12, self.value_transition_done)
+            _ -> complete_return()
+        }
+    }
+    machine complete_return() {
         transition self.state_types[self.emit_current_state] {
             2 -> self.emit_unit_return()
             _ -> self.tape.emit_ret()
@@ -72,9 +78,16 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
     }
     machine value(index: i32, base: i32, expression: i32) {
         transition expression >= 0 {
-            true -> advance(index, base, self.emit_value(expression))
+            true -> value_isolated(index, base, expression)
             _ -> statement(index + 1, base)
         }
+    }
+    machine value_isolated(index: i32, base: i32, expression: i32) {
+        let done: i32 = self.value_transition_done;
+        self.value_transition_done = -1;
+        let ok: i32 = self.emit_value(expression);
+        self.value_transition_done = done;
+        transition true { true -> advance(index, base, ok) }
     }
     machine advance(index: i32, base: i32, ok: i32) {
         transition ok { 1 -> statement(index + 1, base) _ -> 0 }

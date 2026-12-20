@@ -1840,3 +1840,7 @@ pr229_mut_field_reflexive_snapshot_ok	exit	42
 pr229_mut_field_reflexive_clobbered_bad	refuse	2	0	members(start, table)
 pr229_mut_field_reflexive_wrong_record_bad	refuse	2	0	members(start, table)
 pr229_mut_field_reflexive_strict_bad	refuse	2	0	members(start, table)
+pr230_nontail_case_arm_transition_ok	exit	42
+pr230_nontail_case_arm_transition_type_bad	refuse	1	0	true,
+pr230_nontail_case_arm_transition_missing_arm_bad	refuse	1
+pr230_nontail_case_arm_transition_transfer_bad	refuse	1	0	done_state(1u64)

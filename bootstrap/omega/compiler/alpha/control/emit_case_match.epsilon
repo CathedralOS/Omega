@@ -115,6 +115,14 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
 }
 
 machine OmegaScalarCompiler::emit_case_arm_body(@mutable self, row: OmegaExpressionSyntax) -> i32 {
+    let prev_done: i32 = self.value_transition_done;
+    self.value_transition_done = -1;
+    let ok: i32 = self.emit_case_arm_body_statements(row);
+    self.value_transition_done = prev_done;
+    return ok;
+}
+
+machine OmegaScalarCompiler::emit_case_arm_body_statements(@mutable self, row: OmegaExpressionSyntax) -> i32 {
     let base: i32 = self.parser.machine_states[self.local_state_row(self.emit_current_state)].first_statement;
     transition true { true -> next(base, row.payload0 + 1) }
     machine next(base: i32, index: i32) {
@@ -180,7 +188,21 @@ machine OmegaScalarCompiler::emit_case_arm_body(@mutable self, row: OmegaExpress
         }
     }
     machine nested_emit(first_off: i32, run_end: i32) {
-        return self.emit_dynamic_transition(self.emit_current_state, first_off, run_end);
+        let done: i32 = self.tape.new_label();
+        transition done >= 0 {
+            true -> nested_emit_joined(first_off, run_end, done)
+            _ -> 0
+        }
+    }
+    machine nested_emit_joined(first_off: i32, run_end: i32, done: i32) {
+        let prev_done: i32 = self.value_transition_done;
+        self.value_transition_done = done;
+        let ok: i32 = self.emit_dynamic_transition(self.emit_current_state, first_off, run_end);
+        self.value_transition_done = prev_done;
+        transition ok {
+            1 -> self.tape.define_label(done)
+            _ -> 0
+        }
     }
     machine store(base: i32, index: i32, assign: OmegaAssignmentStatementSyntax) {
         transition true { true -> advance(base, index, self.emit_checked_store(assign.target, assign.value)) }

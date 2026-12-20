@@ -440,7 +440,9 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     machine nested(index: i32, stable: i32, item: i32) {
         let first_off: i32 = index - base;
         let trans: OmegaTransitionStatementSyntax = self.parser.transition_statements[item];
-        transition (is_tail == 1) && (row.payload2 < 0) && (expected == self.state_types[state]) {
+        transition (row.payload2 < 0) &&
+            (((is_tail == 1) && (expected == self.state_types[state])) ||
+             ((is_tail == 0) && (expected > 0) && (expected != 2))) {
             true -> nested_run_end(stable, first_off,
                 self.next_transition_offset(state, first_off), trans.has_subject, trans.subject, trans.start)
             _ -> unsupported()
@@ -490,9 +492,25 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         let outer_first: i32 = self.first_operand_fact;
         let outer_count: i32 = self.operand_fact_count;
         let prev_tail: i32 = self.value_tail_expr;
+        let prev_vtt: i32 = self.value_transition_type;
         self.value_tail_expr = -1;
+        transition is_tail {
+            0 -> nested_subjectless_val(outer, outer_first, outer_count, prev_tail, prev_vtt, first_off, run_end, anchor)
+            _ -> nested_subjectless_run(outer, outer_first, outer_count, prev_tail, prev_vtt, first_off, run_end, anchor)
+        }
+    }
+    machine nested_subjectless_val(outer: OmegaBranchFact, outer_first: i32, outer_count: i32,
+        prev_tail: i32, prev_vtt: i32, first_off: i32, run_end: i32, anchor: i32) {
+        self.value_transition_type = expected;
+        transition true {
+            true -> nested_subjectless_run(outer, outer_first, outer_count, prev_tail, prev_vtt, first_off, run_end, anchor)
+        }
+    }
+    machine nested_subjectless_run(outer: OmegaBranchFact, outer_first: i32, outer_count: i32,
+        prev_tail: i32, prev_vtt: i32, first_off: i32, run_end: i32, anchor: i32) {
         self.expire_volatile_facts(state);
         let covered: i32 = self.check_predicate_arms(source, owner, state, first_off, run_end, outer_count);
+        self.value_transition_type = prev_vtt;
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer, outer_first, outer_count);
         transition covered {
@@ -506,8 +524,24 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         let outer_first: i32 = self.first_operand_fact;
         let outer_count: i32 = self.operand_fact_count;
         let prev_tail: i32 = self.value_tail_expr;
+        let prev_vtt: i32 = self.value_transition_type;
         self.value_tail_expr = -1;
+        transition is_tail {
+            0 -> nested_subjectful_val(outer, outer_first, outer_count, prev_tail, prev_vtt, stable, first_off, run_end, subject, anchor)
+            _ -> nested_subjectful_run(outer, outer_first, outer_count, prev_tail, prev_vtt, stable, first_off, run_end, subject, anchor)
+        }
+    }
+    machine nested_subjectful_val(outer: OmegaBranchFact, outer_first: i32, outer_count: i32,
+        prev_tail: i32, prev_vtt: i32, stable: i32, first_off: i32, run_end: i32, subject: i32, anchor: i32) {
+        self.value_transition_type = expected;
+        transition true {
+            true -> nested_subjectful_run(outer, outer_first, outer_count, prev_tail, prev_vtt, stable, first_off, run_end, subject, anchor)
+        }
+    }
+    machine nested_subjectful_run(outer: OmegaBranchFact, outer_first: i32, outer_count: i32,
+        prev_tail: i32, prev_vtt: i32, stable: i32, first_off: i32, run_end: i32, subject: i32, anchor: i32) {
         let ok: i32 = self.check_nested_subject_transition(source, owner, state, first_off, run_end, subject, stable, anchor);
+        self.value_transition_type = prev_vtt;
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer, outer_first, outer_count);
         transition ok {
