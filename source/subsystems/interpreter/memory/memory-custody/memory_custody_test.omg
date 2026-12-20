@@ -2237,3 +2237,227 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
     assert_true(stage_ok.status == |cu|::CUSTODY_OK && stage_ok.count == 3u64);
     assert_true(stage_claims[0u64].place == 20u64 && stage_claims[1u64].place == 20u64 && stage_claims[2u64].place == 20u64);
 }
+
+public machine test_affine_frontier_and_argument_binding_hardening()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap {
+    let empty_path: |af|::PathKey = |af|::empty_path();
+    let path_f0: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
+    let path_len2: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 2u64 };
+    let path_overlong: |af|::PathKey = |af|::PathKey { len: 3u64, seg0: 1u64, seg1: 2u64 };
+
+    // 1. exclude_linear_regions_slice rejects undersized roots_scratch instead of silently dropping roots.
+    let type_decls: [|af|::FrontierTypeDecl; 1] = [|af|::FrontierTypeDecl { type_id: 10u64, multiplicity: |af|::MULT_AFFINE, shape_kind: |af|::SHAPE_RECORD, has_literal_length: false, array_element_type: 0u64, array_length: 0u64, direct_field_start: 0u64, direct_field_count: 3u64 }];
+    let fields: [|af|::FrontierFieldDecl; 3] = [
+        |af|::FrontierFieldDecl {
+            owner_case_id: 0u64,
+            segment_id: 0u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 100u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        },
+        |af|::FrontierFieldDecl {
+            owner_case_id: 0u64,
+            segment_id: 1u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 101u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        },
+        |af|::FrontierFieldDecl {
+            owner_case_id: 0u64,
+            segment_id: 2u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 102u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        }
+    ];
+    let no_cases: [|af|::ActiveCaseBinding; 0] = [];
+    mutable frontier_entries: [|af|::FrontierEntry; 4] = zero_value::<[|af|::FrontierEntry; 4]>();
+    frontier_entries[0u64] = |af|::FrontierEntry { place: 10u64, path: empty_path, structural_type: 10u64 };
+    frontier_entries[1u64] = |af|::FrontierEntry { place: 20u64, path: empty_path, structural_type: 10u64 };
+    let claim_on_20: [|af|::ClaimPathEntry; 1] = [|af|::ClaimPathEntry { place: 20u64, path: path_f0 }];
+    mutable tiny_roots: [u64; 1] = zero_value::<[u64; 1]>();
+    let excl_cap: |af|::FrontierSliceOpOutcome = |af|::exclude_linear_regions_slice(
+        @type_decls[..],
+        1u64,
+        @fields[..],
+        3u64,
+        @no_cases[..],
+        0u64,
+        @mutable frontier_entries[..],
+        2u64,
+        @mutable tiny_roots[..],
+        @claim_on_20[..],
+        1u64
+    );
+    assert_true(excl_cap.status == |af|::FRONTIER_ERR_CAPACITY && excl_cap.count == 2u64);
+    assert_true(frontier_entries[1u64].place == 20u64 && frontier_entries[1u64].path.len == 0u64);
+
+    // Positive twin: sufficient roots_scratch excludes place 20 path [0] and splits into [1], [2].
+    mutable ok_roots: [u64; 2] = zero_value::<[u64; 2]>();
+    let excl_ok: |af|::FrontierSliceOpOutcome = |af|::exclude_linear_regions_slice(
+        @type_decls[..],
+        1u64,
+        @fields[..],
+        3u64,
+        @no_cases[..],
+        0u64,
+        @mutable frontier_entries[..],
+        2u64,
+        @mutable ok_roots[..],
+        @claim_on_20[..],
+        1u64
+    );
+    assert_true(excl_ok.status == |af|::FRONTIER_OK && excl_ok.count == 3u64);
+
+    // 2. consume_affine_projection_if_present_slice is atomic on FRONTIER_ERR_CAPACITY.
+    mutable tight_entries: [|af|::FrontierEntry; 1] = zero_value::<[|af|::FrontierEntry; 1]>();
+    tight_entries[0u64] = |af|::FrontierEntry { place: 10u64, path: empty_path, structural_type: 10u64 };
+    let tight_fail: |af|::FrontierSliceOpOutcome = |af|::consume_affine_projection_if_present_slice(
+        @type_decls[..],
+        1u64,
+        @fields[..],
+        3u64,
+        @no_cases[..],
+        0u64,
+        @mutable tight_entries[..],
+        1u64,
+        10u64,
+        10u64,
+        path_f0
+    );
+    assert_true(tight_fail.status == |af|::FRONTIER_ERR_CAPACITY && tight_fail.count == 1u64);
+    assert_true(tight_entries[0u64].place == 10u64 && tight_entries[0u64].path.len == 0u64 && tight_entries[0u64].structural_type == 10u64);
+
+    // 3. cleanup_field_type rejects unknown field_kind; overlong paths and corrupted FrontierTable count fail closed.
+    let bad_kind_field: |af|::FrontierFieldDecl = |af|::FrontierFieldDecl {
+        owner_case_id: 0u64,
+        segment_id: 0u64,
+        is_erased: false,
+        field_kind: 99u8,
+        structural_type: 0u64,
+        has_inline_carrier_decl: true,
+        inline_carrier_decl_id: 42u64
+    };
+    assert_true(|af|::cleanup_field_type(bad_kind_field).status == |af|::FRONTIER_ERR_MALFORMED);
+
+    let e_len2: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: path_len2, structural_type: 10u64 };
+    let e_over: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: path_overlong, structural_type: 10u64 };
+    assert_true(|af|::compare_frontier_entries(e_len2, e_over) != |af|::CMP_EQ);
+    assert_true(!|af|::frontier_table_insert(|af|::empty_frontier_table(), e_over).ok);
+    assert_true(!|af|::frontier_slice_insert(@mutable frontier_entries[..], 0u64, e_over).ok);
+    assert_true(|af|::consume_projected_affine_complement_slice(
+        @type_decls[..],
+        1u64,
+        @fields[..],
+        3u64,
+        @no_cases[..],
+        0u64,
+        @mutable tight_entries[..],
+        1u64,
+        |af|::ACCESS_OWNED,
+        10u64,
+        10u64,
+        path_overlong
+    ).status == |af|::FRONTIER_ERR_MALFORMED);
+    let corrupt_table: |af|::FrontierTable = |af|::FrontierTable {
+        count: 9u64,
+        entries: zero_value::<[|af|::FrontierEntry; 8]>()
+    };
+    assert_true(|af|::exclude_linear_regions(@type_decls[..], 1u64, @fields[..], 3u64, @no_cases[..], 0u64, corrupt_table, @claim_on_20[..], 1u64).status == |af|::FRONTIER_ERR_MALFORMED);
+
+    // 4. bind_scalar_arguments is atomic on failure; bind_boundary_scalar_arguments rejects unadmitted integer.
+    let s_params: [|ab|::ScalarParameterDecl; 2] = [
+        |ab|::ScalarParameterDecl { value_id: 10u64, scalar_type: 1u32 },
+        |ab|::ScalarParameterDecl { value_id: 20u64, scalar_type: 2u32 }
+    ];
+    let s_bad_second: [|ab|::ScalarArgumentInput; 2] = [
+        |ab|::ScalarArgumentInput {
+            scalar_type: 1u32,
+            is_integer: true,
+            integer_admitted: true,
+            raw_value: 7u64
+        },
+        |ab|::ScalarArgumentInput {
+            scalar_type: 2u32,
+            is_integer: true,
+            integer_admitted: false,
+            raw_value: 999u64
+        }
+    ];
+    mutable bound_ids: [u64; 2] = [777u64, 888u64];
+    let s_res: |ab|::ScalarBindResult = |ab|::bind_scalar_arguments(@s_params[..], @s_bad_second[..], @mutable bound_ids[..]);
+    assert_true(s_res.status == |ab|::BIND_ERR_ARGUMENT_INTEGER_OUTSIDE_TYPE && bound_ids[0u64] == 777u64 && bound_ids[1u64] == 888u64);
+    let b_types: [u32; 2] = [1u32, 2u32];
+    assert_true(|ab|::bind_boundary_scalar_arguments(@b_types[..], @s_bad_second[..]) == |ab|::BIND_ERR_MALFORMED);
+
+    // 5. bind_structural_arguments rejects overlong argument path (preventing aliasing bypass) and is atomic on failure.
+    let st_params: [|ab|::StructuralParameterSpec; 2] = [
+        |ab|::StructuralParameterSpec {
+            place_id: 1u64,
+            structural_type: 10u64,
+            access: |af|::ACCESS_MUTABLE_BORROW,
+            multiplicity: |af|::MULT_UNRESTRICTED,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        },
+        |ab|::StructuralParameterSpec {
+            place_id: 2u64,
+            structural_type: 10u64,
+            access: |af|::ACCESS_MUTABLE_BORROW,
+            multiplicity: |af|::MULT_UNRESTRICTED,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        }
+    ];
+    let st_args_overlong: [|ab|::StructuralArgumentValue; 2] = [
+        |ab|::StructuralArgumentValue {
+            opaque_identity: 500u64,
+            structural_type: 10u64,
+            path: path_len2,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        },
+        |ab|::StructuralArgumentValue {
+            opaque_identity: 500u64,
+            structural_type: 10u64,
+            path: path_overlong,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        }
+    ];
+    let no_sources: [|ab|::StructuralArgumentSource; 0] = [];
+    let no_prov: [|ab|::StructuralArgumentProvenance; 0] = [];
+    mutable bound_places: [u64; 2] = [555u64, 666u64];
+    let st_res: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
+        @st_params[..],
+        @st_args_overlong[..],
+        @no_sources[..],
+        @no_prov[..],
+        false,
+        @mutable bound_places[..]
+    );
+    assert_true(st_res.status == |ab|::BIND_ERR_MALFORMED && bound_places[0u64] == 555u64 && bound_places[1u64] == 666u64);
+}
