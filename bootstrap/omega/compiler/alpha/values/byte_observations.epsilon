@@ -86,6 +86,9 @@ machine OmegaScalarCompiler::emit_word_store(@mutable self, parameter: i32, widt
 // No byte is read until the remaining length has been checked.
 machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
     transition kind {
+        // Alpha has neither ISA. Return the observation in the callee so
+        // the caller still checks and evaluates the complete feature argument.
+        OmegaByteObservation::CpuSupports -> (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_ret() == 1)
         OmegaByteObservation::TrailingZerosU64 -> self.emit_integer_bit_primitive(kind, parameter)
         OmegaByteObservation::TrailingZerosU32 -> self.emit_integer_bit_primitive(kind, parameter)
         OmegaByteObservation::LeadingZerosU64 -> self.emit_integer_bit_primitive(kind, parameter)

@@ -1371,6 +1371,14 @@ complete source contents before selecting an implementation. An authored
 machine with a body and the same name follows
 ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/cases/byte_observations/main.omg)
 
+The Alpha tape target has neither the AArch64 nor the x86-64 instruction
+set. Its `cpu_supports` implementation therefore returns false for both
+core feature catalogs, including Neon and Sse2. Only the exact toolchain
+files `hardware/aarch64.omg` and `hardware/x86_64.omg` supply this operation.
+The caller still checks and evaluates the argument of the corresponding
+`Feature` type. The host running the constructor has no bearing on this
+[CPU feature policy](../../../wiki/spec/build/configuration.md#target-cpu-feature-policies).
+
 A machine can require `|bytes|::no_nul(path)` on a shared byte parameter.
 The caller must prove this for the actual view. A positive observation or
 an inherited requirement on the same immutable input provides that proof.
