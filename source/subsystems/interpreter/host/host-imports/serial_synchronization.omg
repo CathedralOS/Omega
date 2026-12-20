@@ -103,6 +103,7 @@ public machine resolution_valid(
                 11u8 -> target == 0u64,
                 12u8 -> target == 0u64,
                 13u8 -> target == 0u64,
+                18u8 -> target == 0u64,
                 253u8 -> target == 0u64,
                 _ -> false
             },
@@ -143,6 +144,7 @@ public machine row_allowed(
                 11u8 -> true,
                 12u8 -> true,
                 13u8 -> true,
+                18u8 -> true,
                 253u8 -> !live,
                 _ -> false
             },
@@ -573,6 +575,7 @@ machine verify_body_rows(
     len: u64,
     offset: u64,
     is_live: bool,
+    dormant_portable_crossings: bool,
     provider_edges: u64
 ) -> BodyRowsCheck
     requires start <= rows_pool.length
@@ -589,7 +592,8 @@ machine verify_body_rows(
             },
         false -> {
             let row: SerialSyncRow = rows_pool[start + offset];
-            match !row_allowed(row.tag, row.fact, is_live) {
+            let dormant_crossing_ok: bool = dormant_portable_crossings && !is_live && row.tag == 121u8 && row.fact == 255u8;
+            match !dormant_crossing_ok && !row_allowed(row.tag, row.fact, is_live) {
                 true -> BodyRowsCheck {
                         ok: false,
                         provider_edges: provider_edges,
@@ -602,7 +606,7 @@ machine verify_body_rows(
                         true -> provider_edges + 1u64,
                         false -> provider_edges
                     };
-                    verify_body_rows(rows_pool, start, len, offset + 1u64, is_live, next_edges)
+                    verify_body_rows(rows_pool, start, len, offset + 1u64, is_live, dormant_portable_crossings, next_edges)
                 }
             }
         }
@@ -645,7 +649,8 @@ machine verify_all_bodies(
     idx: u64,
     catalog_present: bool,
     catalog_required: bool,
-    live_count: u64
+    live_count: u64,
+    dormant_portable_crossings: bool
 ) -> SerialProjectionOutcome
     requires bodies.length <= sorted_ids.length
     requires bodies.length <= live_flags.length
@@ -687,7 +692,15 @@ machine verify_all_bodies(
                             match !calls_ok {
                                 true -> outcome_invalid(),
                                 false -> {
-                                    let rows_check: BodyRowsCheck = verify_body_rows(rows_pool, body.rows_start, body.rows_len, 0u64, is_live, 0u64);
+                                    let rows_check: BodyRowsCheck = verify_body_rows(
+                                        rows_pool,
+                                        body.rows_start,
+                                        body.rows_len,
+                                        0u64,
+                                        is_live,
+                                        dormant_portable_crossings,
+                                        0u64
+                                    );
                                     match rows_check.provider_edges > body.calls_len {
                                         true -> outcome_invalid(),
                                         false ->
@@ -704,7 +717,8 @@ machine verify_all_bodies(
                                                         idx + 1u64,
                                                         next_present,
                                                         next_required,
-                                                        live_count
+                                                        live_count,
+                                                        dormant_portable_crossings
                                                     )
                                             }
                                     }
@@ -714,6 +728,58 @@ machine verify_all_bodies(
                     }
             }
         }
+    }
+}
+
+// Mirrors `serial.rs::Projection::check` with `#24447` dormant portable crossings:
+// admits `(121, 255)` strictly on unreachable bodies when `dormant_portable_crossings`
+// was certified by `dormant_portable_provider_calls_valid`.
+public machine admit_serial_projection_with_dormant(
+    entry_id: u64,
+    bodies: @[SerialBodySlice],
+    calls_pool: @[u64],
+    rows_pool: @[SerialSyncRow],
+    catalog: @[u64],
+    id_slots: @mutable [IdSlot],
+    live_flags: @mutable [bool],
+    worklist: @mutable [u64],
+    dormant_portable_crossings: bool
+) -> SerialProjectionOutcome
+    reaches none {
+    match bodies.length == 0u64 || bodies.length > id_slots.length || bodies.length > live_flags.length || bodies.length > worklist.length {
+        true -> outcome_invalid(),
+        false ->
+            match !build_sorted_id_index(bodies, calls_pool.length, rows_pool.length, id_slots, live_flags, 0u64) {
+                true -> outcome_invalid(),
+                false -> {
+                    let entry_slot: u64 = lookup_id_slot(id_slots, bodies.length, entry_id);
+                    match entry_slot >= bodies.length {
+                        true -> outcome_invalid(),
+                        false -> {
+                            live_flags[entry_slot] = true;
+                            worklist[0u64] = entry_slot;
+                            let live_count: u64 = traverse_live(bodies, calls_pool, rows_pool, catalog, id_slots, live_flags, worklist, 1u64, false, 0u64);
+                            match !live_flags[entry_slot] {
+                                true -> outcome_invalid(),
+                                false ->
+                                    verify_all_bodies(
+                                        bodies,
+                                        calls_pool,
+                                        rows_pool,
+                                        catalog,
+                                        id_slots,
+                                        live_flags,
+                                        0u64,
+                                        false,
+                                        false,
+                                        live_count,
+                                        dormant_portable_crossings
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -732,26 +798,5 @@ public machine admit_serial_projection(
     worklist: @mutable [u64]
 ) -> SerialProjectionOutcome
     reaches none {
-    match bodies.length == 0u64 || bodies.length > id_slots.length || bodies.length > live_flags.length || bodies.length > worklist.length {
-        true -> outcome_invalid(),
-        false ->
-            match !build_sorted_id_index(bodies, calls_pool.length, rows_pool.length, id_slots, live_flags, 0u64) {
-                true -> outcome_invalid(),
-                false -> {
-                    let entry_slot: u64 = lookup_id_slot(id_slots, bodies.length, entry_id);
-                    match entry_slot >= bodies.length {
-                        true -> outcome_invalid(),
-                        false -> {
-                            live_flags[entry_slot] = true;
-                            worklist[0u64] = entry_slot;
-                            let live_count: u64 = traverse_live(bodies, calls_pool, rows_pool, catalog, id_slots, live_flags, worklist, 1u64, false, 0u64);
-                            match !live_flags[entry_slot] {
-                                true -> outcome_invalid(),
-                                false -> verify_all_bodies(bodies, calls_pool, rows_pool, catalog, id_slots, live_flags, 0u64, false, false, live_count)
-                            }
-                        }
-                    }
-                }
-            }
-    }
+    admit_serial_projection_with_dormant(entry_id, bodies, calls_pool, rows_pool, catalog, id_slots, live_flags, worklist, false)
 }

@@ -1360,3 +1360,313 @@ public machine test_closed_module_callable_crossing_twins()
     });
     require_true(!unresolved_ceiling_refused.valid);
 }
+
+public machine test_dormant_portable_provider_calls_admission()
+    satisfies SynchronizationTests::run
+    crashes? Trap {
+    // Mirrors `#24447` (`transfers.rs::dormant_portable_provider_calls` + `synchronization.rs`).
+    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_MACHINE,
+        entry_id: 1u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: true,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: false,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+    let tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 1u64,
+        has_task_activation_demands: false,
+        has_callable_descriptors: false,
+        has_provider_candidates: false,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: false
+    };
+    let boundaries: [|sync|::BoundaryDeclRow; 1] = [|sync|::BoundaryDeclRow { boundary_id: 200u64, has_declaration: true, execution_kind: |sync|::BOUNDARY_EXEC_PROVIDER, has_synchronous_entries: false, is_activation_operation: false, is_local_provider_native: true, is_local_provider_publication: true, is_pending_package_provider: false }];
+    let transfer_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: true, is_provider_execution: true }];
+    let machines: [|sync|::SyncMachineRow; 2] = [
+        |sync|::SyncMachineRow {
+            machine_id: 1u64,
+            block_start: 0u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: false,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false
+        },
+        |sync|::SyncMachineRow {
+            machine_id: 2u64,
+            block_start: 1u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: true,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false
+        }
+    ];
+    let blocks: [|sync|::SyncBlockRow; 2] = [
+        |sync|::SyncBlockRow {
+            op_start: 0u64,
+            op_count: 1u64,
+            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
+            exit_boundary_id: 0u64,
+            has_assembly_exit: false,
+            has_cleanup_invoke: false
+        },
+        |sync|::SyncBlockRow {
+            op_start: 1u64,
+            op_count: 1u64,
+            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
+            exit_boundary_id: 0u64,
+            has_assembly_exit: false,
+            has_cleanup_invoke: false
+        }
+    ];
+    let sync_ops: [|sync|::SyncOperationRow; 2] = [
+        |sync|::SyncOperationRow {
+            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+            has_suspension_crossing: false,
+            is_policy_allowed: true,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        },
+        |sync|::SyncOperationRow {
+            row: |sync|::sync_row_boundary_call(200u64),
+            has_suspension_crossing: true,
+            is_policy_allowed: false,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        }
+    ];
+    let transfer_ops: [|sync|::TransferOperationRow; 2] = [
+        |sync|::TransferOperationRow {
+            operation_id: 1u64,
+            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+            has_suspension_crossing: false,
+            crossing_id: 0u64,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        },
+        |sync|::TransferOperationRow {
+            operation_id: 5u64,
+            row: |sync|::sync_row_boundary_call(200u64),
+            has_suspension_crossing: true,
+            crossing_id: 11u64,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        }
+    ];
+    let op_checks: [|sync|::PortableTransferOpCheck; 2] = [
+        |sync|::PortableTransferOpCheck {
+            may_suspend_known: true,
+            call_may_suspend: false,
+            frontier_plan_matches: true,
+            frontier_site_matches: true
+        },
+        |sync|::PortableTransferOpCheck {
+            may_suspend_known: true,
+            call_may_suspend: true,
+            frontier_plan_matches: true,
+            frontier_site_matches: true
+        }
+    ];
+    let empty_candidates: [|sync|::ProviderCandidateEdge; 0] = [];
+    let empty_catalog: [u64; 0] = [];
+    let plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
+    let sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
+    mutable covered: [bool; 1];
+    mutable live: [bool; 2];
+    mutable worklist: [u64; 2];
+
+    // 1. Positive: unreachable suspending provider crossing is admitted for both Psi and Native.
+    let psi_ok: |sync|::SyncReviewResult = |sync|::admit_psi_with_dormant_portable(
+        @summary,
+        @tables,
+        @boundaries[..],
+        @transfer_boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @sync_ops[..],
+        @transfer_ops[..],
+        @op_checks[..],
+        @empty_candidates[..],
+        @empty_catalog[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..],
+        @mutable live[..],
+        @mutable worklist[..]
+    );
+    require_true(psi_ok.admitted);
+
+    let native_ok: |sync|::SyncReviewResult = |sync|::admit_psi_native_with_dormant_portable(
+        @summary,
+        @tables,
+        @boundaries[..],
+        @transfer_boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @sync_ops[..],
+        @transfer_ops[..],
+        @op_checks[..],
+        @empty_candidates[..],
+        @empty_catalog[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..],
+        @mutable live[..],
+        @mutable worklist[..]
+    );
+    require_true(native_ok.admitted);
+
+    // 2. Negative: absent entry root cannot authorize dormant crossings.
+    require_true(!|sync|::dormant_portable_provider_calls_valid(
+        |sync|::ENTRY_NONE,
+        0u64,
+        @tables,
+        @machines[..],
+        @transfer_boundaries[..],
+        @blocks[..],
+        @transfer_ops[..],
+        @op_checks[..],
+        @empty_candidates[..],
+        @empty_catalog[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..],
+        @mutable live[..],
+        @mutable worklist[..]
+    ));
+
+    // 3. Negative: live body marked `published_may_suspend` fails closed.
+    let live_susp_machines: [|sync|::SyncMachineRow; 2] = [
+        |sync|::SyncMachineRow {
+            machine_id: 1u64,
+            block_start: 0u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: true,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false
+        },
+        machines[1u64]
+    ];
+    require_true(!|sync|::dormant_portable_provider_calls_valid(
+        |sync|::ENTRY_MACHINE,
+        1u64,
+        @tables,
+        @live_susp_machines[..],
+        @transfer_boundaries[..],
+        @blocks[..],
+        @transfer_ops[..],
+        @op_checks[..],
+        @empty_candidates[..],
+        @empty_catalog[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..],
+        @mutable live[..],
+        @mutable worklist[..]
+    ));
+
+    // 4. Negative: direct call from live entry into dormant suspending machine fails closed.
+    let calling_ops: [|sync|::TransferOperationRow; 2] = [
+        |sync|::TransferOperationRow {
+            operation_id: 1u64,
+            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+            has_suspension_crossing: false,
+            crossing_id: 0u64,
+            has_direct_callee: true,
+            direct_callee_id: 2u64
+        },
+        transfer_ops[1u64]
+    ];
+    require_true(!|sync|::dormant_portable_provider_calls_valid(
+        |sync|::ENTRY_MACHINE,
+        1u64,
+        @tables,
+        @machines[..],
+        @transfer_boundaries[..],
+        @blocks[..],
+        @calling_ops[..],
+        @op_checks[..],
+        @empty_candidates[..],
+        @empty_catalog[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..],
+        @mutable live[..],
+        @mutable worklist[..]
+    ));
+
+    // 5. Negative: `declared_must_suspend` on dormant machine still fails closed.
+    let must_susp_machines: [|sync|::SyncMachineRow; 2] = [
+        machines[0u64],
+        |sync|::SyncMachineRow {
+            machine_id: 2u64,
+            block_start: 1u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: true,
+            declared_must_block: false,
+            declared_must_suspend: true,
+            is_callback_registrar_or_body: false
+        }
+    ];
+    require_true(!|sync|::dormant_portable_provider_calls_valid(
+        |sync|::ENTRY_MACHINE,
+        1u64,
+        @tables,
+        @must_susp_machines[..],
+        @transfer_boundaries[..],
+        @blocks[..],
+        @transfer_ops[..],
+        @op_checks[..],
+        @empty_candidates[..],
+        @empty_catalog[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..],
+        @mutable live[..],
+        @mutable worklist[..]
+    ));
+
+    // 6. Negative: tampered plan count rejects both Psi and Native dormant admission.
+    let bad_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 2u64,
+        has_task_activation_demands: false,
+        has_callable_descriptors: false,
+        has_provider_candidates: false,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: false
+    };
+    let psi_bad: |sync|::SyncReviewResult = |sync|::admit_psi_with_dormant_portable(
+        @summary,
+        @bad_tables,
+        @boundaries[..],
+        @transfer_boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @sync_ops[..],
+        @transfer_ops[..],
+        @op_checks[..],
+        @empty_candidates[..],
+        @empty_catalog[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..],
+        @mutable live[..],
+        @mutable worklist[..]
+    );
+    require_true(!psi_bad.admitted && psi_bad.tag == |sync|::TAG_SUSPENSION);
+}

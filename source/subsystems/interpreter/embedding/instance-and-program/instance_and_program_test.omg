@@ -1328,6 +1328,18 @@ public machine test_component_binding_admission_lookup_prepare_and_invoke()
     require_true(!|cbind|::contains_sorted_boundary_id(@sparse_ids[..], 14u64));
     require_true(!|cbind|::contains_sorted_boundary_id(@sparse_ids[..], 100u64));
 
+    // `#24431`: binding changes clear component synchronization verification,
+    // and parent admission requires verified + ready + matching identity/supply.
+    require_true(|cbind|::component_synchronization_verified_after_bind(true, false));
+    require_true(!|cbind|::component_synchronization_verified_after_bind(true, true));
+    require_true(!|cbind|::component_synchronization_verified_after_bind(false, false));
+    require_true(|cbind|::is_component_admitted_for_parent_sync(true, true, true, true, true));
+    require_true(!|cbind|::is_component_admitted_for_parent_sync(false, true, true, true, true));
+    require_true(!|cbind|::is_component_admitted_for_parent_sync(true, false, true, true, true));
+    require_true(!|cbind|::is_component_admitted_for_parent_sync(true, true, false, true, true));
+    require_true(!|cbind|::is_component_admitted_for_parent_sync(true, true, true, false, true));
+    require_true(!|cbind|::is_component_admitted_for_parent_sync(true, true, true, true, false));
+
     // 3. Unbound imports, require_ready, storage resolver, bind_import, and bind_component.
     let req: [u64; 3] = [1u64, 4u64, 9u64];
     let bound_imp: [u64; 1] = [1u64];

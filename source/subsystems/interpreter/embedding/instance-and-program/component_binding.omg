@@ -342,3 +342,24 @@ public machine classify_component_invoke(
             }
     }
 }
+
+// Mirrors `#24431` `TerminalComponentBinding::is_synchronization_verified`:
+// binding mutations (`bind_storage_resolver`, `bind_import`, `bind_component`)
+// clear verification, and parent `classify_synchronization_rows` requires a
+// verified, ready child matching receiving boundary, receiver, and supply.
+public machine component_synchronization_verified_after_bind(
+    previously_verified: bool,
+    binding_changed: bool
+) -> bool {
+    previously_verified && !binding_changed
+}
+
+public machine is_component_admitted_for_parent_sync(
+    synchronization_verified: bool,
+    child_is_ready: bool,
+    receiving_boundary_matches: bool,
+    receiver_matches_program: bool,
+    supply_matches_expected: bool
+) -> bool {
+    synchronization_verified && child_is_ready && receiving_boundary_matches && receiver_matches_program && supply_matches_expected
+}
