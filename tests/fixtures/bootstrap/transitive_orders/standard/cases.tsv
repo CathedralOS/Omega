@@ -1844,3 +1844,7 @@ pr230_nontail_case_arm_transition_ok	exit	42
 pr230_nontail_case_arm_transition_type_bad	refuse	1	0	true,
 pr230_nontail_case_arm_transition_missing_arm_bad	refuse	1
 pr230_nontail_case_arm_transition_transfer_bad	refuse	1	0	done_state(1u64)
+pr231_gt_mutable_field_across_call_ok	exit	42
+pr231_gt_mutable_field_ge_bad	refuse	2	0	- 1
+pr231_gt_mutable_field_clobbered_lhs_bad	refuse	2	0	- 1
+pr231_gt_mutable_field_wrong_var_bad	refuse	2	0	- 1

@@ -1,0 +1,38 @@
+data Applied [copy] {
+    case Value(h: u64);
+    case Bad;
+}
+
+data Stack [copy] {
+    base: u64;
+    frames: [u64; 4];
+}
+
+machine apply(stack: @mutable Stack, v: u64) -> Applied {
+    stack.base = 99u64;
+    Applied::Value { h: v }
+}
+
+machine f(stack: @mutable Stack, depth: u64) -> u64 {
+    transition {
+        depth > stack.base && depth <= stack.frames.length -> {
+            let saved: u64 = stack.frames[depth - 1];
+            transition apply(stack, saved) {
+                Applied::Bad -> 0u64,
+                Applied::Value { h } -> match h == 42u64 {
+                    true -> depth - 1,
+                    false -> 0u64
+                }
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable s: Stack = Stack { base: 0u64, frames: [42u64, 42u64, 0u64, 0u64] };
+    match f(@mutable s, 2u64) == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
