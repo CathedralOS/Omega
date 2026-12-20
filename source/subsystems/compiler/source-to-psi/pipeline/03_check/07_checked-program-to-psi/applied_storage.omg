@@ -118,12 +118,13 @@ machine package_module(
     transition {
         slot >= |symbols|::MAX_SYMBOLS || parent <= |symbols|::ROOT_SYMBOL || parent > resolved.symbol_count -> false,
         resolved.symbol_kind[slot] != |symbols|::KIND_MODULE -> false,
+        resolved.module_filename[slot] != 0 -> true,
         _ -> {
             let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, parent);
             transition file.owner {
                 |symbols|::FileOwner::Package { key } ->
                     file.scope == parent && file.filename != 0 && file.filename <= resolved.names.count && |provenance|::package_key_is_valid(key),
-                _ -> false
+                |symbols|::FileOwner::Toolchain { .. } -> file.scope == parent && file.filename != 0 && file.filename <= resolved.names.count
             }
         }
     }

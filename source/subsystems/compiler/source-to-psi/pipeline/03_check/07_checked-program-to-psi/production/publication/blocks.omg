@@ -71,6 +71,8 @@ machine translate_machine_blocks(
                     start.entry_block = state.entry_block && source_offset == 0;
                     start.segment_op = source_first_op;
                     start.segment_param = workspace.input.blocks.param_count;
+                    start.exit_boundary_id = 0u64;
+                    start.exit_arg_val = 0u64;
                     start.forwarded_return = match shape.referent != 0 && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
                         true -> lowered_block.term_val_a,
                         false -> 0
@@ -112,6 +114,51 @@ machine translate_machine_blocks(
                             let local_block_id: u64 = (output_block_slot -| state.first_block) +| 1;
                             let term_kind: u8 = lowered_block.terminator_kind;
                             match {
+                                ops_state.exit_boundary_id != 0u64 -> {
+                                    let ext_slot: u64 = workspace.input.external_exit_count;
+                                    transition ext_slot >= |canonical_publish|::CANONICAL_MAX_EXTERNAL_EXITS {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        false -> {
+                                            let edge_id: u64 = ops_state.next_edge_id;
+                                            workspace.input.external_exits[ext_slot] = |canonical_publish|::PublishedExternalExit {
+                                                block_slot: output_block_slot,
+                                                edge_id: edge_id,
+                                                boundary_id: ops_state.exit_boundary_id,
+                                                kind: |canonical_publish|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+                                                arg_val: ops_state.exit_arg_val
+                                            };
+                                            workspace.input.external_exit_count = ext_slot + 1u64;
+                                            workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
+                                                id: local_block_id,
+                                                first_param: first_block_param,
+                                                param_count: emitted_param_count,
+                                                first_op: first_op,
+                                                op_count: emitted_op_count,
+                                                exit: |scalar_body|::ScalarExit::ReturnUnit { edge: edge_id }
+                                            };
+                                            workspace.input.blocks.count = output_block_slot + 1u64;
+                                            let next_state: |block_state|::MachineBlockState = |block_state|::block_state_after_exit(
+                                                ops_state,
+                                                |block_state|::increment_u64_clamped(edge_id),
+                                                ops_state.crash_mask
+                                            );
+                                            translate_machine_blocks(
+                                                resolved,
+                                                typed,
+                                                verdict,
+                                                program,
+                                                block_start,
+                                                block_offset + 1u64,
+                                                block_count,
+                                                local_start,
+                                                local_count,
+                                                shape,
+                                                next_state,
+                                                workspace
+                                            )
+                                        }
+                                    }
+                                },
                                 term_kind == |lowered_ir|::TERM_RETURN -> {
                                     let edge_id: u64 = ops_state.next_edge_id;
                                     let source: u32 = lowered_block.term_val_a;

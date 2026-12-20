@@ -122,6 +122,7 @@ machine declaration_scope(
         scope == 0 || scope > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
         resolved.symbol_kind[slot] != |symbols|::KIND_MODULE || resolved.module_in_build_scope[slot] -> false,
         resolved.module_filename[slot] != 0 -> true,
+        resolved.module_is_toolchain[slot] -> true,
         _ -> {
             let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
             transition file.owner {
@@ -181,6 +182,7 @@ machine owner_of(
     program: @|ir|::LoweredProgram,
     row: |types|::BoundaryApplication,
     applied: bool,
+    caller_may_block: bool,
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
 ) -> u32 {
@@ -193,7 +195,8 @@ machine owner_of(
         !is_exit_primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
         !applied && (row.member_arguments != 0 || resolved.type_parameters[id - 1].count != 0) -> 0,
         (resolved.generic_binders[id - 1].lifetimes != 0 && !independent_result(typed, shape, input)) -> 0,
-        typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER -> 0,
+        typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
+        typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
         typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, program.boundary_provider_selection_count)) ->
             0,
@@ -320,6 +323,85 @@ machine native_request(
     }
 }
 
+public machine is_host_process_exit_primitive(
+    spec: |codec|::PublishedBoundaryMachineSpec
+) -> bool {
+    spec.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && spec.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT
+}
+
+public machine is_process_exit_call(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    inst: |ir|::LoweredInst
+) -> bool {
+    let application: u64 = inst.arg_a as u64;
+    transition inst.op != |ir|::OP_BOUNDARY_CALL || application == 0 || application > typed.boundary_applications.length {
+        true -> false,
+        false -> {
+            let member: u32 = typed.boundary_applications[application - 1].symbol;
+            let slot: u64 = (member as u64) -| 1;
+            let owner: u32 = match member != 0 && slot < typed.boundary_owner.length {
+                true -> typed.boundary_owner[slot],
+                false -> 0
+            };
+            (member != 0 && member == resolved.process_exit_primitive) || (owner != 0 && owner == resolved.process_exit_service)
+        }
+    }
+}
+
+public machine declare_process_exit(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    caller_may_block: bool,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64
+    requires slot < program.insts.length {
+    let inst: |ir|::LoweredInst = program.insts[slot];
+    let application: u64 = inst.arg_a as u64;
+    let signature: u32 = |types|::applied_boundary_signature(typed, inst.arg_a);
+    let table: u64 = input.boundary_machine_count;
+    let old: u64 = find(@catalog.applications[..], inst.arg_a, table);
+    transition {
+        application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> 0,
+        inst.type_id != |types|::type_data_c(@typed.pool, signature) || inst.imm_u64 != 1u64 || |types|::type_data_b(@typed.pool, signature) != 1u32 -> 0,
+        inst.selection != 0 -> 0,
+        _ -> {
+            let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
+            let unit_shape: |machine_results|::Shape = |machine_results|::Shape {
+                source: inst.type_id,
+                carrier: |scalar|::unit_result_type(),
+                ..
+            };
+            let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, unit_shape, input);
+            let param_slot: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+            let param_ty: u32 = match param_slot < typed.pool.args.length && param_slot < (typed.pool.args_count as u64) {
+                true -> typed.pool.args[param_slot],
+                false -> |types|::TYPE_NONE
+            };
+            let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, param_ty);
+            let order: u64 = input.boundary_param_order_count;
+            let scalars: u64 = input.boundary_scalar_param_count;
+            let structural: u64 = input.boundary_struct_param_count;
+            let may_block: bool = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
+            let outcome: |calling|::BoundaryCallResultWire = |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. };
+            transition {
+                owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
+                old != 0 -> old,
+                order >= input.boundary_param_order.length || |codec|::scalar_storage_type(input, carrier, false, 0) == 0 -> 0,
+                !|codec|::push_boundary_scalar_param(input, carrier) -> 0,
+                _ -> {
+                    input.boundary_param_order[order] = |calling|::PARAMETER_KIND_SCALAR;
+                    input.boundary_param_order_count = order + 1;
+                    declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, structural, may_block, catalog, input)
+                }
+            }
+        }
+    }
+}
+
 public machine emit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -327,6 +409,7 @@ public machine emit(
     slot: u64,
     machine_id: u64,
     op: u64,
+    caller_may_block: bool,
     result: |scalar|::ScalarValue,
     shape: |machine_results|::Shape,
     values: @[u64],
@@ -364,7 +447,7 @@ public machine emit(
             let selecting: bool = !(provider in |providers|::Action::Absent);
             let recording: bool = !(locator in |native|::Action::Absent);
             let applied: bool = (provider in |providers|::Action::Option) || (locator in |native|::Action::Commit);
-            let owner: u32 = owner_of(resolved, typed, program, row, applied, shape, input);
+            let owner: u32 = owner_of(resolved, typed, program, row, applied, caller_may_block, shape, input);
             let selected: bool = owner != 0 && owner == resolved.selection_protocol;
             let binding: bool = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
             let grouping: bool = selected && catalog.collect_requests && |requests|::test_group(resolved, typed, program, inst.selection, inst.arg_a);
@@ -411,7 +494,7 @@ public machine emit(
                         multiplicity: shape.multiplicity,
                         ..
                     },
-                inst.type_id == |types|::TYPE_UNIT || inst.type_id == |types|::TYPE_NEVER ->
+                inst.type_id == |types|::TYPE_UNIT || |storage|::is_uninhabited(typed, program, inst.type_id) ->
                     |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
@@ -428,9 +511,10 @@ public machine emit(
                 old == 0 && outcome.tag == |tags|::CALL_RESULT_SCALAR && |codec|::scalar_storage_type(input, result.scalar_type, false, 0) == 0 ->
                     |args|::Emitted { .. },
                 _ -> {
+                    let may_block: bool = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
                     let id: u64 = match old == 0 {
                         false -> old,
-                        true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, catalog, input)
+                        true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)
                     };
                     let emitted: |args|::Emitted = |args|::finish(input, rows, start, op, id, result, shape.storage);
                     match {
@@ -501,6 +585,7 @@ machine declare(
     order: u64,
     scalars: u64,
     structural: u64,
+    may_block: bool,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
@@ -551,7 +636,7 @@ machine declare(
                 false -> 0,
                 true -> {
                     input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
-                        source: |codec|::PublishedBoundarySource { package_key: package, .. },
+                        source: |codec|::PublishedBoundarySource { package_key: package, may_block: may_block, .. },
                         id: at + 1,
                         name_start: name,
                         name_len: input.name_len -| name,
@@ -569,6 +654,7 @@ machine declare(
                             true -> |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
                             false -> |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
                         },
+                        unconditional_termination: is_exit_primitive || is_exit_requirement,
                         has_owning_service: !is_exit_primitive,
                         owning_service: match is_exit_primitive {
                             true -> 0,

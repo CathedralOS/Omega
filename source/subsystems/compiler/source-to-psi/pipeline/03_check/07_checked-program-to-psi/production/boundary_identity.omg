@@ -116,6 +116,54 @@ public machine encode_storage(
     package_application(input, first, key, false)
 }
 
+public machine encode_toolchain_storage(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64
+) -> bool {
+    let end: u64 = input.name_len;
+    transition {
+        first >= end || end > input.name_pool.length -> false,
+        _ -> {
+            mutable declaration: Text;
+            nominal(@mutable declaration, @input.name_pool[first..end]);
+            mutable application: Text;
+            application.writer = |encoding|::start();
+            atom(@mutable application, "name", text(@declaration));
+            transition declaration.writer.ok && application.writer.ok {
+                false -> false,
+                true -> {
+                    input.name_len = first;
+                    |codec|::push_name_bytes(input, text(@application)) == first
+                }
+            }
+        }
+    }
+}
+
+public machine encode_local_storage(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64
+) -> bool {
+    let end: u64 = input.name_len;
+    transition {
+        first >= end || end > input.name_pool.length -> false,
+        _ -> {
+            mutable application: Text;
+            application.writer = |encoding|::start();
+            append(@mutable application, "name(");
+            append(@mutable application, @input.name_pool[first..end]);
+            append(@mutable application, ")");
+            transition application.writer.ok {
+                false -> false,
+                true -> {
+                    input.name_len = first;
+                    |codec|::push_name_bytes(input, text(@application)) == first
+                }
+            }
+        }
+    }
+}
+
 machine package_application(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,

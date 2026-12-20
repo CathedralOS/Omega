@@ -309,9 +309,13 @@ public machine direct(
                 first_struct: input.struct_arg_count,
                 ..
             };
+            let callee_carrier: |scalar|::ScalarType = match |storage|::is_uninhabited(typed, program, callee.return_type) {
+                true -> |scalar|::unit_result_type(),
+                false -> |storage|::scalar_type_for_type_id(typed, callee.return_type)
+            };
             let valid: bool = match storage_id != 0 {
                 true -> inst.type_id == callee.return_type,
-                false -> |scalar|::same_type(result.scalar_type, |storage|::scalar_type_for_type_id(typed, callee.return_type))
+                false -> |scalar|::same_type(result.scalar_type, callee_carrier)
             };
             transition {
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
@@ -336,9 +340,95 @@ public machine bind_requirements(
     input: @mutable |codec|::CanonicalPublishInput,
     callers: @[Caller]
 ) -> bool {
-    input.op_count <= input.ops.length && bodies(input, callers, 0)
+    let empty_apps: [u32; 0] = [];
+    let empty_sels: [|ir|::BoundaryProviderSelection; 0] = [];
+    let empty_bapps: [|types|::BoundaryApplication; 0] = [];
+    bind_requirements_inner(@empty_sels[..], @empty_bapps[..], 0u64, |machine_order|::Numbering { .. }, @empty_apps[..], input, callers)
+}
+
+public machine bind_requirements_with_boundaries(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    numbering: |machine_order|::Numbering,
+    applications: @[u32],
+    input: @mutable |codec|::CanonicalPublishInput,
+    callers: @[Caller]
+) -> bool {
+    transition program.boundary_provider_selection_count <= program.boundary_provider_selections.length {
+        false -> false,
+        true ->
+            bind_requirements_inner(
+                @program.boundary_provider_selections[..program.boundary_provider_selection_count],
+                @typed.boundary_applications[..],
+                typed.boundary_count as u64,
+                numbering,
+                applications,
+                input,
+                callers
+            )
+    }
+}
+
+machine bind_requirements_inner(
+    selections: @[|ir|::BoundaryProviderSelection],
+    boundary_apps: @[|types|::BoundaryApplication],
+    boundary_app_count: u64,
+    numbering: |machine_order|::Numbering,
+    applications: @[u32],
+    input: @mutable |codec|::CanonicalPublishInput,
+    callers: @[Caller]
+) -> bool {
+    input.op_count <= input.ops.length && bodies(selections, boundary_apps, boundary_app_count, numbering, applications, input, callers, 0)
+
+    machine find_provider_machine(
+        selections: @[|ir|::BoundaryProviderSelection],
+        member: u32,
+        index: u64
+    ) -> u64
+        requires index <= selections.length
+        terminates by selections.length - index {
+        transition {
+            index == selections.length -> 0u64,
+            selections[index].requirement_member == member -> selections[index].provider_machine as u64,
+            _ -> find_provider_machine(selections, member, index + 1u64)
+        }
+    }
+
+    machine boundary_callee(
+        selections: @[|ir|::BoundaryProviderSelection],
+        boundary_apps: @[|types|::BoundaryApplication],
+        boundary_app_count: u64,
+        numbering: |machine_order|::Numbering,
+        applications: @[u32],
+        boundary_id: u64
+    ) -> u64 {
+        let slot: u64 = boundary_id -| 1u64;
+        transition {
+            boundary_id == 0u64 || slot >= applications.length -> 0u64,
+            _ -> {
+                let app_id: u64 = applications[slot] as u64;
+                let app_slot: u64 = app_id -| 1u64;
+                transition {
+                    app_id == 0u64 || app_id > boundary_app_count || app_slot >= boundary_apps.length -> 0u64,
+                    _ -> {
+                        let member: u32 = boundary_apps[app_slot].symbol;
+                        let provider_machine: u64 = find_provider_machine(selections, member, 0u64);
+                        match provider_machine == 0u64 {
+                            true -> 0u64,
+                            false -> |machine_order|::published(numbering, provider_machine)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     machine bodies(
+        selections: @[|ir|::BoundaryProviderSelection],
+        boundary_apps: @[|types|::BoundaryApplication],
+        boundary_app_count: u64,
+        numbering: |machine_order|::Numbering,
+        applications: @[u32],
         input: @mutable |codec|::CanonicalPublishInput,
         callers: @[Caller],
         index: u64
@@ -351,14 +441,20 @@ public machine bind_requirements(
                 let caller: Caller = callers[index];
                 transition {
                     caller.first > caller.end || caller.end > input.op_count || caller.end > input.ops.length || caller.next_obligation == 0 -> false,
-                    !operations(input, caller.first, caller.end, caller.next_obligation) -> false,
-                    _ -> bodies(input, callers, index + 1)
+                    !operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, caller.first, caller.end, caller.next_obligation) ->
+                        false,
+                    _ -> bodies(selections, boundary_apps, boundary_app_count, numbering, applications, input, callers, index + 1)
                 }
             }
         }
     }
 
     machine operations(
+        selections: @[|ir|::BoundaryProviderSelection],
+        boundary_apps: @[|types|::BoundaryApplication],
+        boundary_app_count: u64,
+        numbering: |machine_order|::Numbering,
+        applications: @[u32],
         input: @mutable |codec|::CanonicalPublishInput,
         slot: u64,
         end: u64,
@@ -370,17 +466,35 @@ public machine bind_requirements(
             true -> true,
             false -> {
                 let op: |scalar|::ScalarOperation = input.ops[slot];
-                let id: u64 = |codec|::direct_call_callee(input, op);
+                let direct_id: u64 = |codec|::direct_call_callee(input, op);
+                let boundary_id: u64 = match direct_id == 0u64 && op.kind == |codec|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count
+                        && op.constant < input.struct_ops.length && input.struct_ops[op.constant].op_tag == |wire|::OP_BOUNDARY_CALL {
+                    true -> input.struct_ops[op.constant].id_a,
+                    false -> 0u64
+                };
+                let id: u64 = match direct_id != 0u64 {
+                    true -> direct_id,
+                    false -> boundary_callee(selections, boundary_apps, boundary_app_count, numbering, applications, boundary_id)
+                };
                 transition {
-                    id == 0 -> operations(input, slot + 1, end, next),
+                    id == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                     id > input.machine_count || id > input.machines.length || input.machines[id - 1].id != id -> false,
                     _ -> {
-                        let count: u64 = input.machines[id - 1].contract_require_count as u64;
+                        let req_first: u32 = input.machines[id - 1].first_contract_require;
+                        let req_count: u32 = input.machines[id - 1].contract_require_count;
+                        let count: u64 = req_count as u64;
+                        match boundary_id != 0u64 && count != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length {
+                            true -> {
+                                input.boundary_machines[boundary_id - 1].scalar_require_first = req_first;
+                                input.boundary_machines[boundary_id - 1].scalar_require_count = req_count;
+                            },
+                            false -> {}
+                        };
                         transition {
-                            count == 0 -> operations(input, slot + 1, end, next),
+                            count == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                             count > 18446744073709551615u64 - next -> false,
                             !attach(input, slot, op, next, count) -> false,
-                            _ -> operations(input, slot + 1, end, next + count)
+                            _ -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next + count)
                         }
                     }
                 }

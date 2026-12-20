@@ -60,6 +60,17 @@ public machine value_scalar(
         || (carrier.tag == 3 && (carrier.width == 32 || carrier.width == 64) && !carrier.signed)
 }
 
+public machine is_uninhabited(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    type_id: u32
+) -> bool {
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
+    let owner: u64 = |typed_table|::type_data_a(@typed.pool, type_id) as u64;
+    type_id == |typed_table|::TYPE_NEVER || kind == |typed_table|::TY_KIND_NEVER || ((kind == |typed_table|::TY_KIND_DATA || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE)
+        && owner > 0u64 && owner <= program.empty_records.length && program.empty_records[owner - 1u64])
+}
+
 public machine scalar_type_for_type_id(
     typed: @|typed_table|::TypedSyntaxSideTable,
     type_id: u32
@@ -231,7 +242,11 @@ public machine declaration_key(
     fallback: [u8; 32]
 ) -> [u8; 32] {
     match path.owner {
-        |resolved_table|::FileOwner::Toolchain { revision } -> revision,
+        |resolved_table|::FileOwner::Toolchain { revision } ->
+            match |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: revision }) {
+                true -> revision,
+                false -> fallback
+            },
         |resolved_table|::FileOwner::Package { key } ->
             match |provenance|::package_key_is_valid(key) {
                 true -> key.digest,
@@ -510,8 +525,12 @@ machine application_name(
     ) -> bool {
         let path: Name = push_declaration_path(resolved, symbol, input);
         transition path.owner {
-            |resolved_table|::FileOwner::Package { key } -> path.len > 0 && |identities|::encode_storage(input, path.start, @key.digest),
-            _ -> false
+            |resolved_table|::FileOwner::Package { key } ->
+                path.len > 0 && match |provenance|::package_key_is_valid(key) {
+                    true -> |identities|::encode_storage(input, path.start, @key.digest),
+                    false -> |identities|::encode_local_storage(input, path.start)
+                },
+            |resolved_table|::FileOwner::Toolchain { .. } -> path.len > 0 && |identities|::encode_toolchain_storage(input, path.start)
         }
     }
 }
@@ -772,7 +791,7 @@ machine visit(
                     }
                 },
                 owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
-                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
+                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || typed.cleanup_selections[index].application.arena_index != 0 ->
                     Declaration::Unsupported,
                 !row.valid || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
@@ -1060,7 +1079,8 @@ machine byte_predicate(
         domain == 0 || domain > resolved.symbol_count || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.domain_predicates.length -> 0,
         owner == 0 || owner > resolved.symbol_count || record >= |resolved_table|::MAX_SYMBOLS -> 0,
         resolved.symbol_kind[slot] != |resolved_table|::KIND_DOMAIN || resolved.symbol_parent[slot] != resolved.symbol_parent[record] -> 0,
-        !|resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]) -> 0,
+        !|resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]) && !|applications|::package_module(resolved, resolved.symbol_parent[slot]) ->
+            0,
         _ -> typed.domain_predicates[slot].byte_mask
     }
 }

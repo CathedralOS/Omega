@@ -636,6 +636,55 @@ machine emit_block_ops(
                         }
                     }
                 },
+                opcode == |lowered_ir|::OP_BOUNDARY_CALL && |boundary_calls|::is_process_exit_call(resolved, typed, instruction) -> {
+                    let arg_index: u64 = instruction.arg_b as u64;
+                    transition state.numbering.base != 0 || instruction.imm_u64 != 1u64 || arg_index >= (program.arg_count as u64) || arg_index >= program.args.length {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                        false -> {
+                            let arg_source: u32 = program.args[arg_index];
+                            let arg_value: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], arg_source);
+                            let arg_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], arg_source);
+                            transition arg_value == 0u64 || !|scalar_body|::same_type(arg_type, |scalar_body|::signed_type(32u16)) {
+                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                                false -> {
+                                    let exit_id: u64 = |boundary_calls|::declare_process_exit(
+                                        resolved,
+                                        typed,
+                                        program,
+                                        inst_slot,
+                                        state.caller_may_block,
+                                        @mutable workspace.boundaries,
+                                        @mutable workspace.input
+                                    );
+                                    transition exit_id == 0u64 {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                                        false -> {
+                                            let after: u64 = |collection_views|::finish_block(
+                                                @mutable workspace.value_places[..],
+                                                @mutable workspace.input,
+                                                inst_base,
+                                                inst_base +| inst_count,
+                                                state.next_op_id,
+                                                state.pending_views
+                                            );
+                                            transition after == 0u64 {
+                                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                                                false -> {
+                                                    mutable closed: |block_state|::MachineBlockState = state;
+                                                    closed.next_op_id = after;
+                                                    closed.pending_views = 0u64;
+                                                    closed.exit_boundary_id = exit_id;
+                                                    closed.exit_arg_val = arg_value;
+                                                    closed
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 |place_uses|::calls_machine(opcode) -> {
                     let result_shape: |machine_results|::Shape = |machine_results|::describe(
                         resolved,
@@ -693,6 +742,7 @@ machine emit_block_ops(
                                 inst_slot,
                                 state.machine_id,
                                 state.next_op_id,
+                                state.caller_may_block,
                                 output,
                                 result_shape,
                                 @workspace.val_remap[..],
