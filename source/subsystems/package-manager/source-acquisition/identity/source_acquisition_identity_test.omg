@@ -589,13 +589,18 @@ public machine test_git_object_id_and_zero_alloc_resolution()
     let bad_mix: |ir|::ImmutableResolution = |ir|::immutable_resolution_git(oid1, oid256);
     assert_true(bad_mix.err == |ir|::ERR_GIT_FORMAT_MISMATCH);
 
-    // Invalid algorithm tag or mismatched byte_len fails closed as ERR_INVALID_GIT_OID.
+    // Invalid algorithm tag or mismatched byte_len fails closed as ERR_INVALID_GIT_OID,
+    // and derive_git_tree_content_digest returns 0 instead of colliding with ALG_SHA256.
     mutable bad_alg: |ir|::GitObjectId = oid1;
     bad_alg.algorithm = 99u64;
     assert_true(|ir|::immutable_resolution_git(bad_alg, bad_alg).err == |ir|::ERR_INVALID_GIT_OID);
+    assert_true(|ir|::derive_git_tree_content_digest(bad_alg) == 0u64);
     mutable bad_len: |ir|::GitObjectId = oid1;
     bad_len.byte_len = 33u64;
     assert_true(|ir|::immutable_resolution_git(oid1, bad_len).err == |ir|::ERR_INVALID_GIT_OID);
+    assert_true(|ir|::derive_git_tree_content_digest(bad_len) == 0u64);
+    assert_true(|ir|::derive_git_tree_content_digest(oid1) != 0u64);
+    assert_true(|ir|::derive_git_tree_content_digest(oid256) != 0u64);
 
     // Matching SHA-1 commit & tree succeed with 0 heap allocs and exact 66-byte evidence.
     let ok_res: |ir|::ImmutableResolution = |ir|::immutable_resolution_git(oid1, oid1);
@@ -655,6 +660,20 @@ public machine test_unbounded_slice_git_locators_lineage_and_oid_parsing()
     // Reject query string past byte 64
     let bad_query: @[u8] = "https://github.com/cathedralos/very-long-repository-name-exceeding-sixty-four?ref=main";
     assert_true(|gl|::parse_git_locator_slice(bad_query).err == |gl|::ERR_QUERY_OR_FRAGMENT);
+
+    // GitHub 100-byte repository name ceiling: 100 bytes passes (with or without .git), 101 bytes fails closed.
+    let gh_repo_100: @[u8] = "https://github.com/org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.git";
+    let gh_repo_100_norm: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gh_repo_100);
+    assert_true(gh_repo_100_norm.err == |gl|::ID_OK && gh_repo_100_norm.field_b.len == 100u64);
+
+    let gh_repo_101: @[u8] = "https://github.com/org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert_true(|gl|::normalize_git_lineage_slice(gh_repo_101).err == |gl|::ERR_MALFORMED_REPO_PATH);
+
+    let gh_repo_101_git: @[u8] = "https://github.com/org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.git";
+    assert_true(|gl|::normalize_git_lineage_slice(gh_repo_101_git).err == |gl|::ERR_MALFORMED_REPO_PATH);
+
+    // GitHub ".git"-only repository name fails closed after suffix stripping.
+    assert_true(|gl|::normalize_git_lineage_slice("https://github.com/org/.git").err == |gl|::ERR_MALFORMED_REPO_PATH);
 
     // Slice Git OID parsing (40-char SHA-1 and 64-char SHA-256)
     let sha1: |ir|::GitObjectId = |ep|::identity_parse_git_object_id_slice("0123456789abcdef0123456789ABCDEF01234567");
