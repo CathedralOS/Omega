@@ -1336,6 +1336,7 @@ fn specialized_protocol(
             },
             boundary_id,
             type_args,
+            type_arg_refs: Vec::new(),
             const_overrides: Vec::new(),
         });
     Some(boundary_id)

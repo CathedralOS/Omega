@@ -236,6 +236,30 @@ pub(crate) fn form_provider_selection_from_side_tables(
         ))
         .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch));
     }
+    if let Some(selected) = slot_application_identity {
+        let satisfied =
+            crate::compile_product::package_selections::format_conformance_satisfied_application(
+                syntax,
+                dense_index,
+                resolved,
+                sources,
+                scope,
+                conformance,
+                provider.symbol,
+                provider.application_graph.as_deref(),
+            );
+        if satisfied.as_ref().is_none_or(|(declaration, application)| {
+            *declaration != slot.symbol || application != selected
+        }) {
+            return Err(Diagnostic::error(format!(
+                "provider `{}` does not satisfy the selected application of `{}`: it satisfies `{}` and the choice selects `{selected}`",
+                provider.path,
+                slot.path,
+                satisfied.map_or_else(|| "no complete application".to_owned(), |(_, text)| text),
+            ))
+            .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch));
+        }
+    }
     if conformance.type_parameters.is_empty() && !conformance.trait_lifetime_arguments.is_empty() {
         let own_lifetimes: Vec<&str> = conformance
             .lifetime_parameters

@@ -1501,7 +1501,7 @@ fn compile_product_for_extent_target(
     })?;
 
     let resolved_symbols = stats.resolved.symbol_count;
-    let typed = timings.record_scope_counted(
+    let mut typed = timings.record_scope_counted(
         stages::TYPE,
         |_| symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved),
         |typed| {
@@ -2254,6 +2254,7 @@ fn compile_product_for_extent_target(
         {
             calling_policy_specs.push(policy_spec);
         }
+        let trait_source_id = trait_def.name.source_span().source_id;
         let target_names: Vec<&str> = match selection.target {
             Some(target) => vec![target.canonical_name()],
             None if fallback_targets.is_empty() && exported => {
@@ -2277,14 +2278,13 @@ fn compile_product_for_extent_target(
                 row.selected == selected_for_static_slot
                     && row.target_name == target_name
                     && row.trait_symbol_id == selection.subject.symbol.raw()
+                    && row.schema_application == selection.subject.application
                     && row.conformance_symbol_id == conf_sym
+                    && row.provider_application == selection.provider.application
             }) {
                 continue;
             }
-            let trait_file = source
-                .parsed
-                .files
-                .get(trait_def.name.source_span().source_id);
+            let trait_file = source.parsed.files.get(trait_source_id);
             let trait_package = trait_file.and_then(|file| file.package_identity);
             let trait_is_toolchain = prepared_entry_contracts.iter().any(|entry| {
                 entry.target_name == target_name
@@ -2301,12 +2301,29 @@ fn compile_product_for_extent_target(
                         _ => false,
                     }
             });
+            let (subject_type_args, _) = selection
+                .subject
+                .application_graph
+                .as_deref()
+                .map(|graph| resolve_provider_application_type_args(&mut typed, graph))
+                .unwrap_or_default();
+            let (provider_type_args, provider_type_arg_refs) = selection
+                .provider
+                .application_graph
+                .as_deref()
+                .map(|graph| resolve_provider_application_type_args(&mut typed, graph))
+                .unwrap_or_default();
             prepared_provider_selections.push(PreparedProviderSelection {
                 target_name: target_name.to_owned(),
                 schema_name: schema_name.clone(),
+                schema_application: selection.subject.application.clone(),
                 trait_symbol_id: selection.subject.symbol.raw(),
                 provider_name: provider_name.clone(),
+                provider_application: selection.provider.application.clone(),
                 conformance_symbol_id: conf_sym,
+                subject_type_args,
+                provider_type_args,
+                provider_type_arg_refs,
                 package,
                 custody,
                 selected: selected_for_static_slot,
@@ -3556,9 +3573,14 @@ pub(super) fn collect_user_providers(
         prepared_provider_selections.push(PreparedProviderSelection {
             target_name: String::new(),
             schema_name,
+            schema_application: None,
             trait_symbol_id: trait_sym.raw(),
             provider_name,
+            provider_application: None,
             conformance_symbol_id: conf_sym.raw(),
+            subject_type_args: Vec::new(),
+            provider_type_args: Vec::new(),
+            provider_type_arg_refs: Vec::new(),
             package,
             custody,
             selected: false,
@@ -4300,10 +4322,30 @@ fn close_and_check_target_dependency_reach(
             .target
             .is_none_or(|choice_target| choice_target.canonical_name() == target)
     }) {
+        let is_applied = selection.subject.application.is_some();
         selected.extend(
             lowered_requirements
                 .iter()
-                .filter(|row| row.requirement.owner == selection.subject.symbol)
+                .filter(|row| {
+                    row.requirement.owner == selection.subject.symbol
+                        && (!is_applied
+                            || module
+                                .interfaces
+                                .provider_candidates
+                                .iter()
+                                .any(|candidate| {
+                                    candidate.boundary == row.boundary
+                                        && module.interfaces.provider_selections.iter().any(
+                                            |choice| {
+                                                choice.target == target
+                                                    && (choice.schema_application
+                                                        == candidate.receiving_application
+                                                        || choice.schema_application
+                                                            == candidate.declaration_application)
+                                            },
+                                        )
+                                }))
+                })
                 .map(|row| row.boundary),
         );
     }
@@ -4756,6 +4798,198 @@ fn build_side_table_dependency_calls(
         }
     }
     summaries
+}
+
+fn resolve_provider_application_type_args(
+    typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+) -> (Vec<u32>, Vec<syntax_trees::types::TypeReferenceHandle>) {
+    let Some(root_op) = graph.operands.try_get(graph.root) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Some(app) = graph.applications.try_get(root_op.application) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Some(arg_handles) = graph.static_arguments.span(app.arguments) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut type_args = Vec::with_capacity(arg_handles.len());
+    let mut type_arg_refs = Vec::with_capacity(arg_handles.len());
+    for &arg_handle in arg_handles {
+        let Some(arg_op) = graph.operands.try_get(arg_handle) else {
+            type_args.push(0);
+            type_arg_refs.push(syntax_trees::types::TypeReferenceHandle::invalid());
+            continue;
+        };
+        if arg_op.structural_type.is_valid() {
+            let (ty_raw, ref_handle) =
+                resolve_provider_operand_type(typed, graph, arg_op.structural_type, 0);
+            type_args.push(ty_raw);
+            type_arg_refs.push(ref_handle);
+        } else if let Some(integer) = &arg_op.integer
+            && let Some(value) = integer.value_u64()
+        {
+            type_args.push(typed.typed.type_pool.intern_const_u64(value).raw());
+            type_arg_refs.push(syntax_trees::types::TypeReferenceHandle::invalid());
+        } else {
+            type_args.push(0);
+            type_arg_refs.push(syntax_trees::types::TypeReferenceHandle::invalid());
+        }
+    }
+    (type_args, type_arg_refs)
+}
+
+fn resolve_provider_operand_type(
+    typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+    handle: arena::Handle<crate::declaration_selection::product_operands::ProductOperandType>,
+    depth: usize,
+) -> (u32, syntax_trees::types::TypeReferenceHandle) {
+    use crate::declaration_selection::product_operands::ProductOperandType;
+    use syntax_trees::item::Item;
+    use typed_trees::side_table::TypeId;
+    let invalid = syntax_trees::types::TypeReferenceHandle::invalid();
+    if depth > 32 {
+        return (0, invalid);
+    }
+    let Some(node) = graph.types.try_get(handle) else {
+        return (0, invalid);
+    };
+    let unwrap_alias_ref = |typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+                            mut reference: syntax_trees::types::TypeReferenceHandle|
+     -> syntax_trees::types::TypeReferenceHandle {
+        for _ in 0..8 {
+            if !reference.is_valid() {
+                break;
+            }
+            if let syntax_trees::types::TypeReferenceNode::Named(_) =
+                typed.ast.type_references.type_reference(reference)
+                && let Some(symbol) = typed.resolved.type_symbol(&typed.dense_index, reference)
+                && let Some(target) = typed.ast.root_item_handles().iter().find_map(|&item| {
+                    if typed.resolved.item_symbol(&typed.dense_index, item) != Some(symbol) {
+                        return None;
+                    }
+                    let Item::TypeAlias(alias) = typed.ast.root_item(item) else {
+                        return None;
+                    };
+                    (alias.type_parameters.is_empty() && alias.expansion.is_valid())
+                        .then_some(alias.expansion)
+                })
+            {
+                reference = target;
+                continue;
+            }
+            break;
+        }
+        reference
+    };
+    match node {
+        ProductOperandType::Unit => (TypeId::UNIT.raw(), invalid),
+        ProductOperandType::Named(name_handle) => {
+            let Some(name_entry) = graph.names.try_get(*name_handle) else {
+                return (0, invalid);
+            };
+            let builtin = match name_entry.text.as_str() {
+                "bool" => Some(TypeId::BOOL),
+                "byte" | "u8" => Some(TypeId::U8),
+                "u16" => Some(TypeId::U16),
+                "u32" => Some(TypeId::U32),
+                "u64" => Some(TypeId::U64),
+                "i8" => Some(TypeId::I8),
+                "i16" => Some(TypeId::I16),
+                "i32" => Some(TypeId::I32),
+                "i64" => Some(TypeId::I64),
+                "f32" => Some(TypeId::F32),
+                "f64" => Some(TypeId::F64),
+                "address" => Some(TypeId::ADDRESS),
+                _ => None,
+            };
+            if let Some(ty) = builtin {
+                return (ty.raw(), invalid);
+            }
+            let Some(decl_span) = name_entry.declaration else {
+                return (0, invalid);
+            };
+            let found = typed.ast.root_item_handles().iter().find_map(|&item| {
+                let sym = typed.resolved.item_symbol(&typed.dense_index, item)?;
+                match typed.ast.root_item(item) {
+                    Item::Data(data) if data.name.source_span() == decl_span => {
+                        Some((sym, invalid))
+                    }
+                    Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
+                        let target =
+                            if alias.type_parameters.is_empty() && alias.expansion.is_valid() {
+                                unwrap_alias_ref(typed, alias.expansion)
+                            } else {
+                                invalid
+                            };
+                        Some((sym, target))
+                    }
+                    _ => None,
+                }
+            });
+            let Some((sym, alias_ref)) = found else {
+                return (0, invalid);
+            };
+            let ty_raw = typed
+                .typed
+                .symbol_type(sym.zero_based_index() as u32)
+                .map_or(0, |ty| ty.raw());
+            (ty_raw, alias_ref)
+        }
+        ProductOperandType::Generic {
+            name, arguments, ..
+        } => {
+            let Some(name_entry) = graph.names.try_get(*name) else {
+                return (0, invalid);
+            };
+            let Some(decl_span) = name_entry.declaration else {
+                return (0, invalid);
+            };
+            let Some(base_sym) = typed.ast.root_item_handles().iter().find_map(|&item| {
+                let sym = typed.resolved.item_symbol(&typed.dense_index, item)?;
+                match typed.ast.root_item(item) {
+                    Item::Data(data) if data.name.source_span() == decl_span => Some(sym),
+                    _ => None,
+                }
+            }) else {
+                return (0, invalid);
+            };
+            let Some(arg_handles) = graph.type_arguments.span(*arguments) else {
+                return (0, invalid);
+            };
+            let mut resolved_args = Vec::with_capacity(arg_handles.len());
+            for &child in arg_handles {
+                let (child_raw, _) = resolve_provider_operand_type(typed, graph, child, depth + 1);
+                if child_raw == 0 {
+                    return (0, invalid);
+                }
+                resolved_args.push(child_raw);
+            }
+            let ty = typed
+                .typed
+                .type_pool
+                .intern_generic_instance(base_sym.raw(), &resolved_args);
+            (ty.raw(), invalid)
+        }
+        ProductOperandType::CanonicalConst(value) => {
+            if let Ok(parsed) = value.encoding.parse::<u64>() {
+                (
+                    typed.typed.type_pool.intern_const_u64(parsed).raw(),
+                    invalid,
+                )
+            } else {
+                (0, invalid)
+            }
+        }
+        ProductOperandType::Invalid
+        | ProductOperandType::Reference { .. }
+        | ProductOperandType::Array { .. }
+        | ProductOperandType::Slice(_)
+        | ProductOperandType::Constrained { .. }
+        | ProductOperandType::Dynamic { .. }
+        | ProductOperandType::ConstExpression(_) => (0, invalid),
+    }
 }
 
 #[cfg(test)]

@@ -408,11 +408,12 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             Some(StorageShape::Reference { referent, .. }) => *referent,
             _ => profile_carrier,
         };
+        let view_ref = spec_type_arg_refs.first().copied().unwrap_or_default();
         if operation == terminal_psi::TerminalAccessLifecycleOperation::View
             && spec_type_args.len() == 2
             && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[0])
             && let Some(crate::body::ValueType::Record(view_carrier, ..)) =
-                context.lower_type(machine_id, view_ty_id, &[])?
+                context.lower_type_for_reference(machine_id, view_ref, view_ty_id, &[])?
         {
             Some((
                 operation,
@@ -532,7 +533,7 @@ pub(super) fn lower_machine_signature_with_type_args(
 ) -> Checked<Signature> {
     let prev_active_tparams = context.active_type_parameters;
     let prev_active_arg_refs = if explicit_type_args.is_none() {
-        let next_arg_refs = context.spec_type_arg_refs_for(plan.and_then(|p| p.spec_id));
+        let next_arg_refs = context.plan_type_arg_refs(plan);
         Some(std::mem::replace(
             &mut context.active_spec_type_arg_refs,
             next_arg_refs,

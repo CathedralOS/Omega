@@ -1191,12 +1191,7 @@ impl<'a> SideTableContext<'a> {
                 let local_index = self.prepared.local_expression_index(spec_id, slot)?;
                 self.prepared.closed_call_target(spec_id, local_index)
             })
-            .is_some_and(|target| {
-                matches!(
-                    target,
-                    PreparedCallTarget::Machine { .. } | PreparedCallTarget::Provider { .. }
-                )
-            })
+            .is_some_and(|target| matches!(target, PreparedCallTarget::Machine { .. }))
             && let Some(boundary_id) = self.boundary_for_call_site(call_site_scope, call_expression)
         {
             return Some(ResolvedSideTableCall::Boundary(boundary_id));

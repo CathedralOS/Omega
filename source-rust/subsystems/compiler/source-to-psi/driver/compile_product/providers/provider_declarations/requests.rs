@@ -134,6 +134,24 @@ pub fn collect_product_provider_selections_from_side_tables(
                 .composition
                 .unwrap_or(semantic_vocabulary::source_selections::CompositionMode::Fused),
         )?;
+        let slot_app = selection.subject.application.clone();
+        let prov_app = selection.provider.application.clone();
+        let selection = super::form_provider_selection_from_side_tables(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            source_provenance::DependencyScope::Product,
+            selection.subject,
+            slot_app.as_deref(),
+            selection.provider,
+            prov_app.as_deref(),
+            selection.target,
+            selection.composition_mode,
+            selection.source_span,
+        )
+        .map_err(|diagnostic| vec![diagnostic])?
+        .selection;
         if !selections.contains(&selection) {
             selections.push(selection);
         }

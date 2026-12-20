@@ -60,90 +60,106 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                 continue;
             }
         }
-        let subject_path = match &entry.subject {
+        let (subject_path, subject_application_graph) = match &entry.subject {
             RetainedProviderSubject::Declaration {
                 identity,
                 application,
                 ..
             } => {
-                if let Some(application) = application {
-                    retained_application::reanchor_retained_application_for_receiving_sources(
-                        application,
-                        sources,
-                        identity,
-                        scope,
-                    )
-                    .map_err(|diagnostic| vec![diagnostic])?;
-                }
-                identity.as_str()
+                let graph = if let Some(application) = application {
+                    Some(Box::new(
+                        retained_application::reanchor_retained_application_for_receiving_sources(
+                            application,
+                            sources,
+                            identity,
+                            scope,
+                        )
+                        .map_err(|diagnostic| vec![diagnostic])?,
+                    ))
+                } else {
+                    None
+                };
+                (identity.as_str(), graph)
             }
-            RetainedProviderSubject::OperatorFamily(family) => family.canonical_path.as_str(),
+            RetainedProviderSubject::OperatorFamily(family) => {
+                (family.canonical_path.as_str(), None)
+            }
         };
-        if let Some(application) = &entry.provider_application {
-            retained_application::reanchor_retained_application_for_receiving_sources(
-                application,
-                sources,
-                &entry.provider_identity,
-                scope,
-            )
-            .map_err(|diagnostic| vec![diagnostic])?;
-        }
-        let rejoin =
-            |declaration: &RetainedDeclaration, path: &str, application: Option<String>| {
-                let source =
-                    retained_application::receiving_file(sources, declaration.source(), scope)?
-                        .source_id;
-                let mut matches = syntax
-                    .root_item_handles()
-                    .iter()
-                    .copied()
-                    .filter_map(|handle| {
-                        let symbol = resolved.item_symbol(dense_index, handle)?;
-                        let span = match syntax.root_item(handle) {
-                            syntax_trees::item::Item::Trait(definition)
-                                if definition.is_boundary
-                                    && declaration.kind() == symbols::SymbolKind::Trait =>
-                            {
-                                definition.name.source_span()
-                            }
-                            syntax_trees::item::Item::Machine(machine)
-                                if declaration.kind() == symbols::SymbolKind::Machine =>
-                            {
-                                machine.name.source_span()
-                            }
-                            syntax_trees::item::Item::Conformance(record)
-                                if declaration.kind() == symbols::SymbolKind::Conformance =>
-                            {
-                                record.alias.as_ref()?.source_span()
-                            }
-                            syntax_trees::item::Item::Const(constant)
-                                if declaration.kind() == symbols::SymbolKind::Const =>
-                            {
-                                constant.declaration.name.source_span()
-                            }
-                            syntax_trees::item::Item::Data(data)
-                                if declaration.kind() == symbols::SymbolKind::Data =>
-                            {
-                                data.name.source_span()
-                            }
-                            _ => return None,
-                        };
-                        (span.source_id == source
-                            && span.span == declaration.span()
-                            && sources.source_is_selected(source)
-                            && sources.get(source)?.dependency_scope == scope)
-                            .then_some(symbol)
-                    });
-                // Require a unique match in this scope; ambiguous spans fail closed.
-                let symbol = matches.next()?;
-                matches.next().is_none().then(|| {
-                    super::record::SideTableProviderSelectionIdentity {
-                        symbol,
-                        path: path.to_owned(),
-                        application: application.clone(),
-                    }
+        let provider_application_graph = if let Some(application) = &entry.provider_application {
+            Some(Box::new(
+                retained_application::reanchor_retained_application_for_receiving_sources(
+                    application,
+                    sources,
+                    &entry.provider_identity,
+                    scope,
+                )
+                .map_err(|diagnostic| vec![diagnostic])?,
+            ))
+        } else {
+            None
+        };
+        let rejoin = |declaration: &RetainedDeclaration,
+                      path: &str,
+                      application: Option<String>,
+                      application_graph: Option<
+            Box<crate::declaration_selection::product_operands::ProductStaticOperandGraph>,
+        >| {
+            let source =
+                retained_application::receiving_file(sources, declaration.source(), scope)?
+                    .source_id;
+            let mut matches = syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter_map(|handle| {
+                    let symbol = resolved.item_symbol(dense_index, handle)?;
+                    let span = match syntax.root_item(handle) {
+                        syntax_trees::item::Item::Trait(definition)
+                            if definition.is_boundary
+                                && declaration.kind() == symbols::SymbolKind::Trait =>
+                        {
+                            definition.name.source_span()
+                        }
+                        syntax_trees::item::Item::Machine(machine)
+                            if declaration.kind() == symbols::SymbolKind::Machine =>
+                        {
+                            machine.name.source_span()
+                        }
+                        syntax_trees::item::Item::Conformance(record)
+                            if declaration.kind() == symbols::SymbolKind::Conformance =>
+                        {
+                            record.alias.as_ref()?.source_span()
+                        }
+                        syntax_trees::item::Item::Const(constant)
+                            if declaration.kind() == symbols::SymbolKind::Const =>
+                        {
+                            constant.declaration.name.source_span()
+                        }
+                        syntax_trees::item::Item::Data(data)
+                            if declaration.kind() == symbols::SymbolKind::Data =>
+                        {
+                            data.name.source_span()
+                        }
+                        _ => return None,
+                    };
+                    (span.source_id == source
+                        && span.span == declaration.span()
+                        && sources.source_is_selected(source)
+                        && sources.get(source)?.dependency_scope == scope)
+                        .then_some(symbol)
+                });
+            // Require a unique match in this scope; ambiguous spans fail closed.
+            let symbol = matches.next()?;
+            matches
+                .next()
+                .is_none()
+                .then(|| super::record::SideTableProviderSelectionIdentity {
+                    symbol,
+                    path: path.to_owned(),
+                    application: application.clone(),
+                    application_graph,
                 })
-            };
+        };
         let Some(subject) = (match &entry.subject {
             RetainedProviderSubject::Declaration {
                 declaration,
@@ -153,6 +169,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                 declaration,
                 subject_path,
                 application.as_ref().map(|app| app.identity.clone()),
+                subject_application_graph,
             ),
             RetainedProviderSubject::OperatorFamily(_) => {
                 super::record::resolve_provider_operand_in_scope(
@@ -181,6 +198,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                 .provider_application
                 .as_ref()
                 .map(|app| app.identity.clone()),
+            provider_application_graph,
         ) else {
             return Err(vec![
                 Diagnostic::error(format!(

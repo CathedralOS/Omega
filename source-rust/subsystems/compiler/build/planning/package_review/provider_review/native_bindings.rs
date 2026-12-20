@@ -415,11 +415,15 @@ fn resolve_boundary_requirement<'a>(
         .file_at(trait_def.name.source_span())
         .filter(|file| files.source_is_selected(file.source_id))
         .ok_or_else(incomplete)?;
-    let trait_path = format!(
-        "{}::{}",
-        trait_file.logical_filename().map_err(unavailable)?,
-        trait_def.name.as_str(ast)
-    );
+    let trait_path = if trait_file.origin.is_toolchain() {
+        trait_def.name.as_str(ast).to_owned()
+    } else {
+        format!(
+            "{}::{}",
+            trait_file.logical_filename().map_err(unavailable)?,
+            trait_def.name.as_str(ast)
+        )
+    };
     let schema_declaration =
         nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
 
