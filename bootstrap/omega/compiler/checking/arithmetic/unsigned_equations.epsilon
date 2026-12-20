@@ -72,15 +72,49 @@ machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Equation(term);
         self.entry_bounds[self.bound_total].root = slot;
         self.bound_total = self.bound_total + 1;
-        transition (self.parameter_types[slot] == 64) && (self.bound_total < 16384) &&
-            (self.equation_term_count <= 16382) {
-            true -> save_slice_diff(slot, self.equation_terms[term])
+        transition self.bound_total < 16384 {
+            true -> save_derived(slot, self.equation_terms[term])
             _ -> 1
         }
     }
-    machine save_slice_diff(slot: i32, node: OmegaEquationTerm) {
+    machine save_derived(slot: i32, node: OmegaEquationTerm) {
         transition node {
-            OmegaEquationTerm::Difference{hi_term, lo_term} -> save_slice_hi(slot, self.equation_terms[hi_term], lo_term)
+            OmegaEquationTerm::Difference{hi_term, lo_term} -> save_slice_diff(slot, hi_term, lo_term)
+            OmegaEquationTerm::Addition{left, right} -> save_add_floor(slot, self.equation_terms[left], self.equation_terms[right])
+            _ -> 1
+        }
+    }
+    machine save_add_floor(slot: i32, left_node: OmegaEquationTerm, right_node: OmegaEquationTerm) {
+        transition left_node {
+            OmegaEquationTerm::Constant{value} -> save_floor_const(slot, value)
+            _ -> save_add_floor_right(slot, right_node)
+        }
+    }
+    machine save_add_floor_right(slot: i32, right_node: OmegaEquationTerm) {
+        transition right_node {
+            OmegaEquationTerm::Constant{value} -> save_floor_const(slot, value)
+            _ -> 1
+        }
+    }
+    machine save_floor_const(slot: i32, value: i32) {
+        transition value >= 1 {
+            true -> save_floor_interval(slot, value)
+            _ -> 1
+        }
+    }
+    machine save_floor_interval(slot: i32, value: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Interval;
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].offset = 0;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].minimum = value;
+        self.entry_bounds[self.bound_total].maximum = -1;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine save_slice_diff(slot: i32, hi_term: i32, lo_term: i32) {
+        transition (self.parameter_types[slot] == 64) && (self.equation_term_count <= 16382) {
+            true -> save_slice_hi(slot, self.equation_terms[hi_term], lo_term)
             _ -> 1
         }
     }
