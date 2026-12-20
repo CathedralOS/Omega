@@ -947,6 +947,13 @@ pub(crate) fn finish_side_table_storage(
     let parallel = worker_budget::current_workers() > 1;
     let carried = references::results::publish(program, &[], parallel)?;
     finish_storage(diagnostic, program, &mut Vec::new(), carried, parallel)?;
+    // Use the same local alternatives as the checker. Receivers recompute
+    // these demands against the final published provider candidates.
+    program
+        .with_provisional_provider_candidates(|program| publish_frame_demands(diagnostic, program))
+}
+
+fn publish_frame_demands(diagnostic: MachineId, program: &mut Elaboration) -> Checked<()> {
     // Frame demand depends on the completed suspension frontiers.
     use terminal_semantics::calls::owned_activation::{caller_demand, prepare_shape};
     let module = &mut program.module;

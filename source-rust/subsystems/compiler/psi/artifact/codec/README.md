@@ -42,9 +42,13 @@ Native code encodes structural domains, access plans and quotient declarations t
   (`152`), and [static interrupt scopes](synchronization/interrupts.rs)
   (`152`, `153`) reach native Stage 01 target and provider checking.
   In-memory preparation (`admit_psi_preparation`) admits checked local
-  fences and checked asynchronous native callbacks; saved `.psi`
-  publication (`admit_psi_publication`), Build waits, and the
-  interpreter still refuse tag `152` outside static interrupt scopes.
+  fences and checked asynchronous native callbacks. Registered test
+  cohorts (`admit_psi_cohort`) retain reviewed callback registrations
+  until a test selects an entry. Serial execution must prove every
+  registrar unreachable from that entry. The check includes provider
+  alternatives, descriptor targets and cleanup invocations. Portable
+  publication (`admit_psi_publication`) and Build waits still refuse
+  tag `152` outside static interrupt scopes.
   Before installation, `admit_psi_publication` also permits a provider
   choice with local candidates for the declared synchronous services.
   An uninstalled program may retain an open provider requirement only with
@@ -86,8 +90,9 @@ or a body with a blocking or suspension declaration. The instruction
 list excludes indirect calls, boundary calls, assembly, cleanup calls
 and suspension crossings. Only the original in-memory module retains
 the checked policy roots. The compile-time interpreter checks the
-selected entry against those roots. Ordinary Psi execution and portable
-`.psi` publication continue to refuse tag 152.
+selected entry against those roots. A policy cannot use the serial entry
+check to bypass its own review. Reachable registrars and invalid
+registrations still produce tag 152.
 
 When an executable program still has local provider choices, the compiler
 may need a calling policy to plan the installation itself. The complete
