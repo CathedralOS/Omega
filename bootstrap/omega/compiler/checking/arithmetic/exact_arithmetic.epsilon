@@ -4462,6 +4462,40 @@ machine OmegaScalarCompiler::guard_diff_const_upper_in_expr(
              ((have_strict == 0) && (strict == 1) && (k_need < lit)) ||
              ((have_strict == 1) && (strict == 0) && (lit < 2147483647) && (k_need <= lit + 1))) {
             true -> gcmp_diff(diff_expr)
+            _ -> gcmp_norm_base(small, diff_expr, have_strict)
+        }
+    }
+    // Symmetric form: `base <=/< limit - lit` implies `base + k_need <=/< limit`.
+    machine gcmp_norm_base(small: i32, diff_expr: i32, have_strict: i32) {
+        transition self.same_unsigned_value(small, base_expr) {
+            1 -> gcmp_diff_sub_lit(diff_expr, have_strict)
+            _ -> -1
+        }
+    }
+    machine gcmp_diff_sub_lit(diff_expr: i32, have_strict: i32) {
+        transition self.value_kinds[diff_expr] {
+            OmegaCheckedValueKind::ExactSubtraction -> gcmp_sub_lit_row(
+                self.parser.binary_expressions[self.value_payloads[diff_expr]], have_strict)
+            OmegaCheckedValueKind::ExactWordArithmetic -> gcmp_sub_lit_word(
+                self.parser.binary_expressions[self.parser.expressions[diff_expr].payload0], have_strict)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> gcmp_sub_lit_word(
+                self.parser.binary_expressions[self.parser.expressions[diff_expr].payload0], have_strict)
+            _ -> -1
+        }
+    }
+    machine gcmp_sub_lit_word(srow: OmegaBinaryExpressionSyntax, have_strict: i32) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> gcmp_sub_lit_row(srow, have_strict)
+            _ -> -1
+        }
+    }
+    machine gcmp_sub_lit_row(srow: OmegaBinaryExpressionSyntax, have_strict: i32) {
+        let lit: i32 = self.interval_literal(srow.right);
+        transition (lit >= 0) &&
+            (((have_strict >= strict) && (k_need <= lit)) ||
+             ((have_strict == 0) && (strict == 1) && (k_need < lit)) ||
+             ((have_strict == 1) && (strict == 0) && (lit < 2147483647) && (k_need <= lit + 1))) {
+            true -> srow.left
             _ -> -1
         }
     }

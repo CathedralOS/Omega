@@ -826,6 +826,18 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     machine signed_rhs(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition self.scan_signed_bound_literal(source, row.right, kind) {
             OmegaSignedBoundLit::Value{value} -> apply_signed(row.operator, value)
+            _ -> signed_rhs_const(kind, row)
+        }
+    }
+    machine signed_rhs_const(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (kind == 65) && (self.eval_const_expr(source, row.right, 65) == 1) {
+            true -> signed_rhs_i32(row.operator, self.const_eval_low, self.const_eval_high)
+            _ -> {}
+        }
+    }
+    machine signed_rhs_i32(op: OmegaBinaryOperatorKind, low: i32, high: i32) {
+        transition ((high == 0) && (low >= 0)) || ((high == -1) && (low < 0) && (low != -2147483648)) {
+            true -> apply_signed(op, low)
             _ -> {}
         }
     }

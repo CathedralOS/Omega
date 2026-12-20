@@ -1,0 +1,17 @@
+const BIG: i64 = 9223372036854775800i64;
+
+machine wide_id(x: i64) -> i64
+    requires x >= -BIG && x <= BIG
+    ensures result >= -BIG && result <= BIG {
+    x
+}
+
+machine wide_diff(a: i64, b: i64) -> i64
+    requires a >= -BIG && a <= BIG && b >= -BIG && b <= BIG {
+    wide_id(a) - wide_id(b)
+}
+
+public machine main() -> u8 {
+    let _v: i64 = wide_diff(1i64, 2i64);
+    42u8
+}
