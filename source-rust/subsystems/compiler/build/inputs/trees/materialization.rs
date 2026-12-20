@@ -30,14 +30,7 @@ pub(crate) fn materialize_retained_tree(
     tree: &BuildStagedOutputTree,
     destination: &Path,
 ) -> Result<BuildStagedOutputTreeCommitment, BuildStagedOutputMaterializationError> {
-    validate_empty_destination(destination)?;
-    let destination_dir =
-        Dir::open_ambient_dir(destination, ambient_authority()).map_err(|error| {
-            materialization_error(format!(
-                "cannot open staged-output destination `{}`: {error}",
-                destination.display()
-            ))
-        })?;
+    let destination_dir = open_empty_destination(destination)?;
 
     for entry in &tree.entries {
         let relative = retained_native_path(&entry.relative_path)?;
@@ -75,7 +68,7 @@ pub(crate) fn materialize_retained_tree(
                 set_materialized_file_mode(&file, &path, *executable)?;
             }
             RetainedStagedOutputEntryKind::Symlink { target } => {
-                create_materialized_symlink(target, &path)?;
+                create_materialized_symlink(&destination_dir, &relative, target, &path)?;
             }
         }
     }
@@ -214,9 +207,9 @@ pub(crate) fn validate_retained_tree(
     Ok(())
 }
 
-fn validate_empty_destination(
+fn open_empty_destination(
     destination: &Path,
-) -> Result<(), BuildStagedOutputMaterializationError> {
+) -> Result<Dir, BuildStagedOutputMaterializationError> {
     let metadata = std::fs::symlink_metadata(destination).map_err(|error| {
         materialization_error(format!(
             "cannot inspect staged-output destination `{}`: {error}",
@@ -229,14 +222,37 @@ fn validate_empty_destination(
             destination.display()
         )));
     }
-    let mut children = std::fs::read_dir(destination).map_err(|error| {
+    let destination_dir =
+        Dir::open_ambient_dir(destination, ambient_authority()).map_err(|error| {
+            materialization_error(format!(
+                "cannot open staged-output destination `{}`: {error}",
+                destination.display()
+            ))
+        })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let opened = destination_dir.dir_metadata().map_err(|error| {
+            materialization_error(format!(
+                "cannot inspect opened staged-output destination `{}`: {error}",
+                destination.display()
+            ))
+        })?;
+        if opened.dev() != metadata.dev() || opened.ino() != metadata.ino() {
+            return Err(materialization_error(format!(
+                "staged-output destination `{}` changed while opening",
+                destination.display()
+            )));
+        }
+    }
+    let mut children = destination_dir.entries().map_err(|error| {
         materialization_error(format!(
             "cannot enumerate staged-output destination `{}`: {error}",
             destination.display()
         ))
     })?;
     match children.next() {
-        None => Ok(()),
+        None => Ok(destination_dir),
         Some(Ok(_)) => Err(materialization_error(format!(
             "staged-output destination `{}` must be empty",
             destination.display()
@@ -384,21 +400,26 @@ fn validate_retained_symlink_materialization() -> Result<(), BuildStagedOutputMa
 
 #[cfg(unix)]
 fn create_materialized_symlink(
+    destination_dir: &Dir,
+    relative: &Path,
     target: &[u8],
     path: &Path,
 ) -> Result<(), BuildStagedOutputMaterializationError> {
-    use std::os::unix::fs::symlink;
     let target = retained_symlink_target(target)?;
-    symlink(&target, path).map_err(|error| {
-        materialization_error(format!(
-            "cannot create staged-output symlink `{}`: {error}",
-            path.display()
-        ))
-    })
+    destination_dir
+        .symlink_contents(&target, relative)
+        .map_err(|error| {
+            materialization_error(format!(
+                "cannot create staged-output symlink `{}`: {error}",
+                path.display()
+            ))
+        })
 }
 
 #[cfg(not(unix))]
 fn create_materialized_symlink(
+    _destination_dir: &Dir,
+    _relative: &Path,
     _target: &[u8],
     path: &Path,
 ) -> Result<(), BuildStagedOutputMaterializationError> {

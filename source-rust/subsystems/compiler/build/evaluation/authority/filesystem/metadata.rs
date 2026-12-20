@@ -157,34 +157,17 @@ impl record_storage::Record for CanonicalFilesystemMetadataIndex {
         let policy_version = u32::read(input)?;
         let source_content_commitment = <[u8; 32]>::read(input)?;
         let length = input.sequence::<(Vec<u8>, CanonicalFilesystemMetadataRowKind)>()?;
-        let mut rows: Vec<(Vec<u8>, CanonicalFilesystemMetadataRowKind)> =
-            Vec::with_capacity(length);
-        let mut needs_sort = false;
+        if length > CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
+            return Err(input.error("canonical filesystem metadata row limit exceeded"));
+        }
+        let mut rows = Vec::with_capacity(length);
         for _ in 0..length {
             let path = Vec::<u8>::read(input)?;
             let kind = CanonicalFilesystemMetadataRowKind::read(input)?;
-            if let Some((last, _)) = rows.last() {
-                match last.cmp(&path) {
-                    std::cmp::Ordering::Less => {}
-                    std::cmp::Ordering::Equal => return Err(input.error("duplicate map key")),
-                    std::cmp::Ordering::Greater => needs_sort = true,
-                }
-            }
-            rows.push((path, kind));
+            rows.push(CanonicalFilesystemMetadataRow::new(path, kind));
         }
-        if needs_sort {
-            rows.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-            for pair in rows.windows(2) {
-                if pair[0].0 == pair[1].0 {
-                    return Err(input.error("duplicate map key"));
-                }
-            }
-        }
-        Ok(Self {
-            policy_version,
-            source_content_commitment,
-            rows,
-        })
+        Self::new(policy_version, source_content_commitment, rows)
+            .map_err(|error| input.error(error.to_string()))
     }
 }
 
@@ -566,6 +549,80 @@ mod tests {
             .unwrap();
         let bytes = writer.finish();
         let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+        assert!(CanonicalFilesystemMetadataIndex::read(&mut reader).is_err());
+    }
+
+    #[test]
+    fn canonical_metadata_index_record_read_revalidates_all_invariants() {
+        let encode_raw =
+            |policy_version: u32, rows: &[(&[u8], CanonicalFilesystemMetadataRowKind)]| {
+                let mut writer = RecordWriter::new(RecordLimits::default());
+                policy_version.write(&mut writer).unwrap();
+                [0u8; 32].write(&mut writer).unwrap();
+                writer.sequence(rows.len()).unwrap();
+                for (path, kind) in rows {
+                    path.to_vec().write(&mut writer).unwrap();
+                    kind.write(&mut writer).unwrap();
+                }
+                writer.finish()
+            };
+
+        // Unsupported policy version.
+        let bad_version = encode_raw(2, &[(b"", CanonicalFilesystemMetadataRowKind::Directory)]);
+        let mut reader = RecordReader::<()>::new(&bad_version, RecordLimits::default()).unwrap();
+        assert!(CanonicalFilesystemMetadataIndex::read(&mut reader).is_err());
+
+        // Missing root directory.
+        let missing_root = encode_raw(
+            CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION,
+            &[(b"src", CanonicalFilesystemMetadataRowKind::Directory)],
+        );
+        let mut reader = RecordReader::<()>::new(&missing_root, RecordLimits::default()).unwrap();
+        assert!(CanonicalFilesystemMetadataIndex::read(&mut reader).is_err());
+
+        // Non-canonical path (`..`).
+        let bad_path = encode_raw(
+            CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION,
+            &[
+                (b"", CanonicalFilesystemMetadataRowKind::Directory),
+                (b"../escape", CanonicalFilesystemMetadataRowKind::Directory),
+            ],
+        );
+        let mut reader = RecordReader::<()>::new(&bad_path, RecordLimits::default()).unwrap();
+        assert!(CanonicalFilesystemMetadataIndex::read(&mut reader).is_err());
+
+        // Missing parent directory.
+        let missing_parent = encode_raw(
+            CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION,
+            &[
+                (b"", CanonicalFilesystemMetadataRowKind::Directory),
+                (
+                    b"src/main.omg",
+                    CanonicalFilesystemMetadataRowKind::File {
+                        executable: false,
+                        logical_byte_length: 1,
+                    },
+                ),
+            ],
+        );
+        let mut reader = RecordReader::<()>::new(&missing_parent, RecordLimits::default()).unwrap();
+        assert!(CanonicalFilesystemMetadataIndex::read(&mut reader).is_err());
+
+        // Logical byte length exceeding i64::MAX.
+        let oversized_len = encode_raw(
+            CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION,
+            &[
+                (b"", CanonicalFilesystemMetadataRowKind::Directory),
+                (
+                    b"huge.bin",
+                    CanonicalFilesystemMetadataRowKind::File {
+                        executable: false,
+                        logical_byte_length: (i64::MAX as u64) + 1,
+                    },
+                ),
+            ],
+        );
+        let mut reader = RecordReader::<()>::new(&oversized_len, RecordLimits::default()).unwrap();
         assert!(CanonicalFilesystemMetadataIndex::read(&mut reader).is_err());
     }
 }

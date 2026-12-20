@@ -286,3 +286,68 @@ fn list_handles_sibling_prefixes_around_slash_byte() {
         ]
     );
 }
+
+#[test]
+fn captured_source_records_round_trip_and_reject_forged_digests_or_metadata_mismatch() {
+    use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+    use std::sync::Arc;
+
+    let input = input_with_template();
+    let mut writer = RecordWriter::new(RecordLimits::default());
+    input.write(&mut writer).unwrap();
+    let bytes = writer.finish();
+    let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+    assert_eq!(
+        <CapturedBuildSourceInput as Record>::read(&mut reader).unwrap(),
+        input
+    );
+    reader.finish().unwrap();
+
+    // Tampering with trailing file_bytes u64 must be rejected on read.
+    let mut wrong_total = bytes.clone();
+    *wrong_total.last_mut().unwrap() ^= 0x01;
+    let mut wrong_reader = RecordReader::<()>::new(&wrong_total, RecordLimits::default()).unwrap();
+    assert!(<CapturedBuildSourceInput as Record>::read(&mut wrong_reader).is_err());
+
+    // Tampering with a file entry digest must be rejected on read.
+    let mut forged_entry_writer = RecordWriter::new(RecordLimits::default());
+    CapturedSourceEntry::File {
+        bytes: Arc::from(b"payload".as_slice()),
+        digest: [0x11; 32],
+        executable: false,
+    }
+    .write(&mut forged_entry_writer)
+    .unwrap();
+    let forged_entry_bytes = forged_entry_writer.finish();
+    let mut forged_entry_reader =
+        RecordReader::<()>::new(&forged_entry_bytes, RecordLimits::default()).unwrap();
+    assert!(CapturedSourceEntry::read(&mut forged_entry_reader).is_err());
+
+    // Tampering with a symlink entry digest must be rejected on read.
+    let mut forged_link_writer = RecordWriter::new(RecordLimits::default());
+    CapturedSourceEntry::Symlink {
+        target: Arc::from(b"target".as_slice()),
+        digest: [0x22; 32],
+    }
+    .write(&mut forged_link_writer)
+    .unwrap();
+    let forged_link_bytes = forged_link_writer.finish();
+    let mut forged_link_reader =
+        RecordReader::<()>::new(&forged_link_bytes, RecordLimits::default()).unwrap();
+    assert!(CapturedSourceEntry::read(&mut forged_link_reader).is_err());
+
+    // Forged CapturedBuildSourceInput omitting an entry present in metadata must be rejected.
+    let meta = Arc::new(index(&[
+        (b"", CanonicalFilesystemMetadataRowKind::Directory),
+        (b"templates", CanonicalFilesystemMetadataRowKind::Directory),
+    ]));
+    let empty_entries: Arc<[(Vec<u8>, CapturedSourceEntry)]> = Arc::from([]);
+    let mut omitted_writer = RecordWriter::new(RecordLimits::default());
+    meta.write(&mut omitted_writer).unwrap();
+    empty_entries.write(&mut omitted_writer).unwrap();
+    0u64.write(&mut omitted_writer).unwrap();
+    let omitted_bytes = omitted_writer.finish();
+    let mut omitted_reader =
+        RecordReader::<()>::new(&omitted_bytes, RecordLimits::default()).unwrap();
+    assert!(<CapturedBuildSourceInput as Record>::read(&mut omitted_reader).is_err());
+}

@@ -166,3 +166,104 @@ fn rebasing_a_source_directory_preserves_link_confinement() {
         "expected retained symlink refusal on non-Unix host, got: {err:?}"
     );
 }
+
+#[test]
+fn staged_output_tree_and_generated_source_records_verify_invariants_on_read() {
+    use super::{
+        BuildStagedOutputTreeCommitment, PackageGeneratedSource, RetainedStagedOutputEntry,
+        RetainedStagedOutputEntryKind, commitment_for_retained_entries,
+    };
+    use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+    use std::sync::Arc;
+
+    let tree = baseline_tree();
+    let mut writer = RecordWriter::new(RecordLimits::default());
+    tree.write(&mut writer).unwrap();
+    let mut bytes = writer.finish();
+    let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+    assert_eq!(BuildStagedOutputTree::read(&mut reader).unwrap(), tree);
+    reader.finish().unwrap();
+
+    // Flipping a commitment byte must be rejected on read.
+    bytes[0] ^= 0x01;
+    let mut bad_reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+    assert!(BuildStagedOutputTree::read(&mut bad_reader).is_err());
+
+    // Forged tree with matching commitment digest but escaping symlink target must be rejected.
+    let escaping_entries = vec![RetainedStagedOutputEntry {
+        relative_path: b"escape".to_vec(),
+        kind: RetainedStagedOutputEntryKind::Symlink {
+            target: b"../secret".to_vec(),
+        },
+    }];
+    let escaping_commitment = commitment_for_retained_entries(&escaping_entries).unwrap();
+    let mut forged_writer = RecordWriter::new(RecordLimits::default());
+    escaping_commitment.write(&mut forged_writer).unwrap();
+    escaping_entries.write(&mut forged_writer).unwrap();
+    let forged_bytes = forged_writer.finish();
+    let mut forged_reader =
+        RecordReader::<()>::new(&forged_bytes, RecordLimits::default()).unwrap();
+    assert!(BuildStagedOutputTree::read(&mut forged_reader).is_err());
+
+    // Forged tree with missing parent directory must be rejected even with matching commitment.
+    let orphan_entries = vec![RetainedStagedOutputEntry {
+        relative_path: b"missing/child.txt".to_vec(),
+        kind: RetainedStagedOutputEntryKind::File {
+            bytes: Arc::from(b"x".as_slice()),
+            executable: false,
+        },
+    }];
+    let orphan_commitment = commitment_for_retained_entries(&orphan_entries).unwrap();
+    let mut orphan_writer = RecordWriter::new(RecordLimits::default());
+    orphan_commitment.write(&mut orphan_writer).unwrap();
+    orphan_entries.write(&mut orphan_writer).unwrap();
+    let orphan_bytes = orphan_writer.finish();
+    let mut orphan_reader =
+        RecordReader::<()>::new(&orphan_bytes, RecordLimits::default()).unwrap();
+    assert!(BuildStagedOutputTree::read(&mut orphan_reader).is_err());
+
+    // Valid PackageGeneratedSource round-trips cleanly.
+    let generated = PackageGeneratedSource::from_retained_parts(
+        b"gen/item.omg".to_vec(),
+        Arc::from(b"data Item {}\n".as_slice()),
+    );
+    let mut gen_writer = RecordWriter::new(RecordLimits::default());
+    generated.write(&mut gen_writer).unwrap();
+    let mut gen_bytes = gen_writer.finish();
+    let mut gen_reader = RecordReader::<()>::new(&gen_bytes, RecordLimits::default()).unwrap();
+    assert_eq!(
+        PackageGeneratedSource::read(&mut gen_reader).unwrap(),
+        generated
+    );
+    gen_reader.finish().unwrap();
+
+    // Tampering with the trailing digest byte must fail on read.
+    *gen_bytes.last_mut().unwrap() ^= 0xff;
+    let mut bad_gen_reader = RecordReader::<()>::new(&gen_bytes, RecordLimits::default()).unwrap();
+    assert!(PackageGeneratedSource::read(&mut bad_gen_reader).is_err());
+
+    // Invalid generated source path (not `.omg`) must fail on read even with matching digest.
+    let bad_path_source = PackageGeneratedSource::from_retained_parts(
+        b"not_omega.txt".to_vec(),
+        Arc::from(b"data Item {}\n".as_slice()),
+    );
+    let mut bad_path_writer = RecordWriter::new(RecordLimits::default());
+    bad_path_source.write(&mut bad_path_writer).unwrap();
+    let bad_path_bytes = bad_path_writer.finish();
+    let mut bad_path_reader =
+        RecordReader::<()>::new(&bad_path_bytes, RecordLimits::default()).unwrap();
+    assert!(PackageGeneratedSource::read(&mut bad_path_reader).is_err());
+
+    // Non-matching commitment count must fail on read.
+    let mismatched_commitment =
+        BuildStagedOutputTreeCommitment::from_retained_parts([0u8; 32], 1, 0);
+    let mut mismatch_writer = RecordWriter::new(RecordLimits::default());
+    mismatched_commitment.write(&mut mismatch_writer).unwrap();
+    Vec::<RetainedStagedOutputEntry>::new()
+        .write(&mut mismatch_writer)
+        .unwrap();
+    let mismatch_bytes = mismatch_writer.finish();
+    let mut mismatch_reader =
+        RecordReader::<()>::new(&mismatch_bytes, RecordLimits::default()).unwrap();
+    assert!(BuildStagedOutputTree::read(&mut mismatch_reader).is_err());
+}

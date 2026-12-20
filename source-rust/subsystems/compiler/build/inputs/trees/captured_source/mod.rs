@@ -32,7 +32,7 @@ use crate::filesystem_authority::{
 use diagnostics::Diagnostic;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CapturedSourceEntry {
     Directory,
     File {
@@ -44,6 +44,67 @@ pub enum CapturedSourceEntry {
         target: Arc<[u8]>,
         digest: [u8; 32],
     },
+}
+
+impl record_storage::Record for CapturedSourceEntry {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| match self {
+            Self::Directory => output.write_var_u32(0),
+            Self::File {
+                bytes,
+                digest,
+                executable,
+            } => {
+                output.write_var_u32(1)?;
+                bytes.write(output)?;
+                digest.write(output)?;
+                executable.write(output)
+            }
+            Self::Symlink { target, digest } => {
+                output.write_var_u32(2)?;
+                target.write(output)?;
+                digest.write(output)
+            }
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| match input.read_var_u32()? {
+            0 => Ok(Self::Directory),
+            1 => {
+                let bytes = Arc::<[u8]>::read(input)?;
+                let digest = <[u8; 32]>::read(input)?;
+                let executable = bool::read(input)?;
+                if digest != crate::build_output::digest_encoder::content_identity(bytes.as_ref()) {
+                    return Err(
+                        input.error("captured source file digest does not match its content")
+                    );
+                }
+                Ok(Self::File {
+                    bytes,
+                    digest,
+                    executable,
+                })
+            }
+            2 => {
+                let target = Arc::<[u8]>::read(input)?;
+                let digest = <[u8; 32]>::read(input)?;
+                if digest != crate::build_output::digest_encoder::content_identity(target.as_ref())
+                {
+                    return Err(
+                        input.error("captured source symlink digest does not match its target")
+                    );
+                }
+                Ok(Self::Symlink { target, digest })
+            }
+            _ => Err(input.error("unknown CapturedSourceEntry variant")),
+        })
+    }
 }
 
 impl CapturedSourceEntry {
@@ -133,11 +194,41 @@ impl<'a> CapturedSourceFile<'a> {
     }
 }
 
-#[derive(Debug, Clone, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Eq)]
 pub struct CapturedBuildSourceInput {
     canonical_source_metadata: Arc<CanonicalFilesystemMetadataIndex>,
     entries: Arc<[(Vec<u8>, CapturedSourceEntry)]>, // Non-root entries only, sorted in strict unsigned canonical byte order.
     file_bytes: u64, // Sum of regular-file byte lengths across `entries`.
+}
+
+impl record_storage::Record for CapturedBuildSourceInput {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.canonical_source_metadata.write(output)?;
+            self.entries.write(output)?;
+            self.file_bytes.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let canonical_source_metadata = Arc::<CanonicalFilesystemMetadataIndex>::read(input)?;
+            let entries = Arc::<[(Vec<u8>, CapturedSourceEntry)]>::read(input)?;
+            let file_bytes = u64::read(input)?;
+            Self::validate_decoded(&canonical_source_metadata, &entries, file_bytes)
+                .map_err(|reason| input.error(reason))?;
+            Ok(Self {
+                canonical_source_metadata,
+                entries,
+                file_bytes,
+            })
+        })
+    }
 }
 
 impl PartialEq for CapturedBuildSourceInput {
@@ -239,6 +330,47 @@ impl CapturedBuildSourceInput {
             entries: Arc::from(retained),
             file_bytes,
         })
+    }
+
+    fn validate_decoded(
+        canonical_source_metadata: &CanonicalFilesystemMetadataIndex,
+        entries: &[(Vec<u8>, CapturedSourceEntry)],
+        recorded_file_bytes: u64,
+    ) -> Result<(), &'static str> {
+        let mut previous_path: Option<&[u8]> = None;
+        let mut computed_file_bytes = 0u64;
+        for (relative_path, entry) in entries {
+            if relative_path.is_empty()
+                || !canonical_filesystem_metadata_path_is_canonical(relative_path, false)
+            {
+                return Err("captured build input contains a noncanonical relative path");
+            }
+            if previous_path.is_some_and(|previous| previous >= relative_path.as_slice()) {
+                return Err("captured build input entries are not strictly sorted");
+            }
+            previous_path = Some(relative_path.as_slice());
+            let Some(row_kind) = canonical_source_metadata.row(relative_path) else {
+                return Err("captured build input entry is absent from canonical source metadata");
+            };
+            if !entry.matches_row_kind(row_kind) {
+                return Err("captured build input entry disagrees with canonical source metadata");
+            }
+            if let CapturedSourceEntry::File { bytes, .. } = entry {
+                computed_file_bytes = computed_file_bytes
+                    .checked_add(bytes.len() as u64)
+                    .ok_or("captured build input file bytes exceed u64")?;
+            }
+        }
+        let expected_non_empty = canonical_source_metadata
+            .row_count()
+            .saturating_sub(usize::from(canonical_source_metadata.row(b"").is_some()));
+        if entries.len() != expected_non_empty {
+            return Err("captured build input omits canonical source entries");
+        }
+        if computed_file_bytes != recorded_file_bytes {
+            return Err("captured build input file_bytes disagrees with entry lengths");
+        }
+        Ok(())
     }
 
     /// Validate the selected view after narrowing the package inventory.

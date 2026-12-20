@@ -79,17 +79,84 @@ impl BuildStagedOutputTreeCommitment {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildStagedOutputTree {
     pub(crate) commitment: BuildStagedOutputTreeCommitment, // Always matches `commitment_for_retained_entries(&entries)`.
     pub(crate) entries: Vec<RetainedStagedOutputEntry>, // Strictly sorted by unsigned byte order of `relative_path`.
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+impl record_storage::Record for BuildStagedOutputTree {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.commitment.write(output)?;
+            self.entries.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let commitment = BuildStagedOutputTreeCommitment::read(input)?;
+            let entries = Vec::<RetainedStagedOutputEntry>::read(input)?;
+            let verified = checked_retained_commitment(&entries)
+                .map_err(|error| input.error(error.to_string()))?;
+            if verified != commitment {
+                return Err(input.error(
+                    "retained staged-output entries do not reproduce the recorded commitment",
+                ));
+            }
+            Ok(Self {
+                commitment,
+                entries,
+            })
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageGeneratedSource {
     relative_path: Vec<u8>, // Validated package-relative `.omg` path.
     bytes: Arc<[u8]>,       // Shared UTF-8 source bytes from the retained tree.
     digest: [u8; 32],       // `content_identity(bytes)`.
+}
+
+impl record_storage::Record for PackageGeneratedSource {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.relative_path.write(output)?;
+            self.bytes.write(output)?;
+            self.digest.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let relative_path = Vec::<u8>::read(input)?;
+            let bytes = Arc::<[u8]>::read(input)?;
+            let digest = <[u8; 32]>::read(input)?;
+            Self::validate_publication(&relative_path, &bytes)
+                .map_err(|error| input.error(error))?;
+            let expected_digest =
+                crate::build_output::digest_encoder::content_identity(bytes.as_ref());
+            if digest != expected_digest {
+                return Err(input.error("generated source digest does not match its content"));
+            }
+            Ok(Self {
+                relative_path,
+                bytes,
+                digest,
+            })
+        })
+    }
 }
 
 impl PackageGeneratedSource {
