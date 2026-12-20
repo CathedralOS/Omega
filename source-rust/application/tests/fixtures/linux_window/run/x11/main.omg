@@ -1,5 +1,5 @@
-use {system}/window/platforms/linux/surface.omg;
-use {system}/window/platforms/linux/x11.omg;
+use {window}/platforms/linux/surface.omg;
+use {window}/platforms/linux/x11.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/process/process_exit.omg;
 

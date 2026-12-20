@@ -12,8 +12,6 @@ use filesystem/platforms/windows/raw/position_native.omg as windows_filesystem_p
 use filesystem/platforms/windows/raw/reparse_native.omg as windows_filesystem_reparse;
 use filesystem/platforms/windows/raw/transfer_native.omg as windows_filesystem_transfer;
 use filesystem/platforms/windows/removal/native.omg as windows_filesystem_removal;
-use window/platforms/windows/gui_host.omg as windows_gui_host;
-use window/platforms/windows/gui.omg as windows_gui_impl;
 use filesystem/filesystem.omg;
 
 // Distinct contracts can share a DLL export. ReadFile and WriteFile pass
@@ -25,8 +23,6 @@ machine configure(
     Build::select_provider::<|filesystem|::Filesystem, |windows_filesystem_provider|::FilesystemWindowsProvider>(builder, windows_arm64);
     Build::select_provider::<|windows_filesystem_host|::WindowsFilesystemHost, |windows_filesystem_impl|::NativeWindowsFilesystem>(builder, windows_x86_64);
     Build::select_provider::<|windows_filesystem_host|::WindowsFilesystemHost, |windows_filesystem_impl|::NativeWindowsFilesystem>(builder, windows_arm64);
-    Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_x86_64);
-    Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_arm64);
     Build::select_provider::<|windows_filesystem_transfer|::WindowsFilesystemTransfer, |windows_filesystem_transfer|::WindowsX64FilesystemTransfer>(
         builder,
         windows_x86_64

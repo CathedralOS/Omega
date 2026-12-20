@@ -1,6 +1,6 @@
 use {omega}/language/core/process/external_binding.omg as native;
-use window/platforms/linux/x11.omg;
-use window/platforms/linux/surface.omg;
+use platforms/linux/x11.omg;
+use platforms/linux/surface.omg;
 
 machine configure(
     builder: @mutable BuildPlan

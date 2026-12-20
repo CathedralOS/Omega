@@ -33,7 +33,6 @@ use thread/platforms/linux/bindings.omg as linux_threads;
 use time/platforms/linux/bindings.omg as linux_time;
 use virtual_memory/platforms/linux/bindings.omg as linux_virtual_memory;
 use wait_wake/platforms/linux/bindings.omg as linux_wait_wake;
-use window/platforms/linux/bindings.omg as linux_window;
 use firmware/platforms/uefi/bindings.omg as uefi_boot_services;
 use arguments/platforms/wasm/bindings.omg as wasm_arguments;
 use console/platforms/wasm/bindings.omg as wasm_console;
@@ -99,7 +98,6 @@ machine build<'selection>(
     |linux_time|::configure(builder);
     |linux_virtual_memory|::configure(builder);
     |linux_wait_wake|::configure(builder);
-    |linux_window|::configure(builder);
 
     |uefi_boot_services|::configure(builder);
 

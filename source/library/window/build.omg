@@ -1,0 +1,8 @@
+use platforms/linux/bindings.omg as linux_window;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "window" };
+    |linux_window|::configure(builder);
+}
