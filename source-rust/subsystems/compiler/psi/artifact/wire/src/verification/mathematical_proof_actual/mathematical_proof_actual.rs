@@ -197,7 +197,7 @@ fn check_grants(
     ))
 }
 
-fn index_carriers_by_id(
+pub(crate) fn index_carriers_by_id(
     carriers: &[terminal_psi::TerminalMathematicalCarrier],
 ) -> Vec<(
     terminal_psi::TerminalIdentityIndex,
@@ -213,7 +213,7 @@ fn index_carriers_by_id(
     rows
 }
 
-fn find_carrier_by_id<'a>(
+pub(crate) fn find_carrier_by_id<'a>(
     index: &[(
         terminal_psi::TerminalIdentityIndex,
         &'a terminal_psi::TerminalMathematicalCarrier,
@@ -244,7 +244,7 @@ fn find_carrier_by_id<'a>(
         .map(|slot| index[1 + slot].1)
 }
 
-fn index_carriers_by_text(
+pub(crate) fn index_carriers_by_text(
     module: &terminal_psi::TerminalModule,
 ) -> Vec<(&str, &terminal_psi::TerminalMathematicalCarrier)> {
     let mut rows: Vec<_> = module
@@ -259,7 +259,7 @@ fn index_carriers_by_text(
     rows
 }
 
-fn find_carrier_by_text<'a>(
+pub(crate) fn find_carrier_by_text<'a>(
     index: &[(&str, &'a terminal_psi::TerminalMathematicalCarrier)],
     identity: &str,
 ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
@@ -514,10 +514,17 @@ pub fn verify_module_mathematical_actuals(
                         &actual.owner.contract.erased_proof_formals,
                         &actual.block.erased_proof_formals,
                     )?;
-                    if module.identities.text(source.type_identity)
-                        != expected.identities.text(formal.type_identity)
-                    {
+                    let identity = expected
+                        .identities
+                        .text(formal.type_identity)
+                        .ok_or(Error::SourceCarrierMismatch)?;
+                    if module.identities.text(source.type_identity) != Some(identity) {
                         return Err(Error::SourceCarrierMismatch);
+                    }
+                    let actual_carrier = find_carrier_by_text(&actual_carriers_by_text, identity)
+                        .ok_or(Error::KernelCarrierMismatch)?;
+                    if actual_carrier.carrier_key != carrier.carrier_key {
+                        return Err(Error::KernelCarrierMismatch);
                     }
                     let _authorized = grants(carrier)?;
                 }

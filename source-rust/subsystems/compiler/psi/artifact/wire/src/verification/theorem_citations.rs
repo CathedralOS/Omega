@@ -922,9 +922,6 @@ fn validate_application_supplies(
         &terminal_psi::TheoremInstantiation,
     ) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
-    if application.instantiation.is_empty() {
-        return Ok(());
-    }
     let owner = module
         .machine(application.machine)
         .ok_or("logical application has no owner")?;
@@ -932,6 +929,9 @@ fn validate_application_supplies(
         terminal_semantics::theorems::applied(module, application.machine, application.source)?;
     if applied.proof_parameters.len() != application.instantiation.len() {
         return Err("logical use needs one proof for each of its contract's own proof parameters");
+    }
+    if application.instantiation.is_empty() {
+        return Ok(());
     }
     for (expected, supply) in applied
         .proof_parameters
@@ -1089,6 +1089,80 @@ mod tests {
         assert_eq!(
             super::validate_theorem_supply_sites(&call_structural_module),
             Err("call lost its complete proof argument telescope")
+        );
+    }
+
+    #[test]
+    fn validate_theorem_evidence_rejects_empty_instantiation_for_higher_order_application() {
+        use crate::semantic_module::entry_tests::unit_machine;
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId, Proposition};
+        use terminal_psi::{
+            ErasedProofFormal, ProofFormalSource, TerminalModule, TheoremApplication,
+            TheoremContract, TheoremParameter, TheoremSource,
+        };
+
+        let nested_contract = TheoremContract {
+            parameters: Vec::new(),
+            data_subjects: Vec::new(),
+            requires: vec![Proposition::Truth],
+            ensures: vec![Proposition::Truth],
+            proof_parameters: Vec::new(),
+        };
+        let higher_order_contract = TheoremContract {
+            parameters: Vec::new(),
+            data_subjects: Vec::new(),
+            requires: vec![Proposition::Truth],
+            ensures: vec![Proposition::Truth],
+            proof_parameters: vec![nested_contract.clone()],
+        };
+
+        let mut owner = unit_machine(MachineId::new(1).unwrap());
+        owner.contract.erased_proof_formals.push(ErasedProofFormal {
+            type_identity: TerminalIdentityIndex(1),
+            source: ProofFormalSource::GenericParameter(0),
+        });
+
+        // Positive case: first-order contract with empty instantiation passes validate_theorem_evidence.
+        let mut first_order_module = TerminalModule::declarations();
+        first_order_module.machines = vec![owner.clone()];
+        first_order_module
+            .proofs
+            .theorem_parameters
+            .push(TheoremParameter {
+                machine: owner.id,
+                proof_position: 0,
+                contract: nested_contract,
+            });
+        first_order_module
+            .proofs
+            .theorem_applications
+            .push(TheoremApplication {
+                machine: owner.id,
+                edge: EdgeId::new(1).unwrap(),
+                successor: BlockId::new(1).unwrap(),
+                source: TheoremSource::Formal(0),
+                arguments: Vec::new(),
+                data_arguments: Vec::new(),
+                requirements: Vec::new(),
+                instantiation: Vec::new(),
+            });
+        assert!(
+            super::validate_theorem_evidence(
+                &first_order_module,
+                &mut mathematical_kernel::Budget::default(),
+            )
+            .is_ok()
+        );
+
+        // Negative case: higher-order contract requiring a proof parameter cannot pass with empty instantiation.
+        let mut higher_order_module = first_order_module;
+        higher_order_module.proofs.theorem_parameters[0].contract = higher_order_contract;
+        assert_eq!(
+            super::validate_theorem_evidence(
+                &higher_order_module,
+                &mut mathematical_kernel::Budget::default(),
+            ),
+            Err("logical use needs one proof for each of its contract's own proof parameters")
         );
     }
 }
