@@ -1012,3 +1012,118 @@ public machine seen_target_set_insert(
             }
     }
 }
+
+public const CHOICE_INT_U8: u8 = 0u8;
+public const CHOICE_INT_U16: u8 = 1u8;
+public const CHOICE_INT_U32: u8 = 2u8;
+public const CHOICE_INT_U64: u8 = 3u8;
+public const CHOICE_INT_I8: u8 = 4u8;
+public const CHOICE_INT_I16: u8 = 5u8;
+public const CHOICE_INT_I32: u8 = 6u8;
+public const CHOICE_INT_I64: u8 = 7u8;
+public const CHOICE_INT_USIZE: u8 = 8u8;
+public const CHOICE_INT_ISIZE: u8 = 9u8;
+public const CHOICE_INT_UNSPECIFIED: u8 = 255u8;
+
+// Mirrors `#24143` `capture_applied_provider_operand`: validates integer literal
+// suffixes against declared `TypeParameterKind::Const` integer types, failing
+// closed on mismatched suffixes or unknown integer type tags.
+public machine validate_applied_choice_const_integer_type(
+    declared_param_int_type: u8,
+    literal_suffix_int_type: u8,
+    literal_fits_declared_range: bool
+) -> bool
+    reaches none {
+    match declared_param_int_type > CHOICE_INT_ISIZE {
+        true -> false,
+        false ->
+            match literal_suffix_int_type == CHOICE_INT_UNSPECIFIED {
+                true -> literal_fits_declared_range,
+                false ->
+                    match literal_suffix_int_type > CHOICE_INT_ISIZE {
+                        true -> false,
+                        false -> literal_suffix_int_type == declared_param_int_type && literal_fits_declared_range
+                    }
+            }
+    }
+}
+
+machine constrained_choice_domains_loop(
+    carrier_type_id: u64,
+    domain_carriers: @[u64],
+    domain_count: u64,
+    domain_index: u64
+) -> bool
+    reaches none
+    requires domain_count <= domain_carriers.length
+    requires domain_index <= domain_count
+    terminates by domain_count - domain_index {
+    match domain_index == domain_count {
+        true -> true,
+        false ->
+            match domain_carriers[domain_index] == carrier_type_id {
+                false -> false,
+                true -> constrained_choice_domains_loop(carrier_type_id, domain_carriers, domain_count, domain_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24143` `package_selections::capture_operand_type`: every domain
+// constraint in `ProductOperandType::Constrained` must qualify the base carrier.
+public machine validate_constrained_choice_operand_domains(
+    carrier_type_id: u64,
+    domain_carriers: @[u64],
+    domain_count: u64
+) -> bool
+    reaches none
+    requires domain_count <= domain_carriers.length {
+    constrained_choice_domains_loop(carrier_type_id, domain_carriers, domain_count, 0u64)
+}
+
+// Mirrors `#24143` unselected const-tag verification planning for generic conformances.
+public machine plan_symbolic_const_tag_verification(
+    is_generic_conformance: bool,
+    has_integer_const_type_params: bool,
+    specialized_at_concrete_value: bool,
+    has_ensures_obligations: bool
+) -> bool
+    reaches none {
+    is_generic_conformance && has_integer_const_type_params && specialized_at_concrete_value && has_ensures_obligations
+}
+
+machine sorted_slot_domains_equal_loop(
+    left_domains: @[u64],
+    right_domains: @[u64],
+    count: u64,
+    domain_index: u64
+) -> bool
+    reaches none
+    requires count <= left_domains.length
+    requires count <= right_domains.length
+    requires domain_index <= count
+    terminates by count - domain_index {
+    match domain_index == count {
+        true -> true,
+        false ->
+            match left_domains[domain_index] == right_domains[domain_index] {
+                false -> false,
+                true -> sorted_slot_domains_equal_loop(left_domains, right_domains, count, domain_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24143` & `#24158` domain-qualified provider slot selection: distinct
+// domain qualifications of the same carrier select distinct providers.
+public machine qualified_provider_slot_domains_match(
+    carrier_id_a: u64,
+    sorted_domains_a: @[u64],
+    count_a: u64,
+    carrier_id_b: u64,
+    sorted_domains_b: @[u64],
+    count_b: u64
+) -> bool
+    reaches none
+    requires count_a <= sorted_domains_a.length
+    requires count_b <= sorted_domains_b.length {
+    carrier_id_a == carrier_id_b && count_a == count_b && sorted_slot_domains_equal_loop(sorted_domains_a, sorted_domains_b, count_a, 0u64)
+}

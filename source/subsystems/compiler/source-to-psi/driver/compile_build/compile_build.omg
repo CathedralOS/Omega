@@ -777,3 +777,73 @@ public machine collect_evaluated_constant_reads(
         }
     }
 }
+
+public const BUILD_REACH_OK: u8 = 0u8;
+public const BUILD_REACH_ERR_UNAUTHORIZED_SERVICE: u8 = 1u8;
+public const BUILD_REACH_ERR_UNRESOLVED_SERVICE: u8 = 2u8;
+
+machine build_protocol_bytes_equal_loop(
+    left_bytes: @[u8],
+    right_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    reaches none
+    requires left_bytes.length == right_bytes.length
+    requires byte_index <= left_bytes.length
+    terminates by left_bytes.length - byte_index {
+    match byte_index == left_bytes.length {
+        true -> true,
+        false ->
+            match left_bytes[byte_index] == right_bytes[byte_index] {
+                false -> false,
+                true -> build_protocol_bytes_equal_loop(left_bytes, right_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+machine build_protocol_bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none {
+    match left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> build_protocol_bytes_equal_loop(left_bytes, right_bytes, 0u64)
+    }
+}
+
+// Mirrors `#24122` `compile_build.rs` / `provider_execution.rs`: Build-stage
+// dependency reach admits the three Build-host prelude protocols while checking
+// all other dependency services whenever `reach_policy.edges` is non-empty.
+public machine is_build_stage_prelude_protocol(
+    protocol_name: @[u8]
+) -> bool
+    reaches none {
+    build_protocol_bytes_equal(protocol_name, "BuildRequestOperations") || build_protocol_bytes_equal(protocol_name, "BuildBindingOperations")
+        || build_protocol_bytes_equal(protocol_name, "BuildProductOperations")
+}
+
+public machine admit_build_stage_dependency_reach_edge(
+    reach_policy_edge_count: u64,
+    service_name: @[u8],
+    service_resolved_in_interfaces: bool,
+    authorized_in_policy: bool
+) -> u8
+    reaches none {
+    match reach_policy_edge_count == 0u64 {
+        true -> BUILD_REACH_OK,
+        false ->
+            match is_build_stage_prelude_protocol(service_name) {
+                true -> BUILD_REACH_OK,
+                false ->
+                    match service_resolved_in_interfaces {
+                        false -> BUILD_REACH_ERR_UNRESOLVED_SERVICE,
+                        true ->
+                            match authorized_in_policy {
+                                true -> BUILD_REACH_OK,
+                                false -> BUILD_REACH_ERR_UNAUTHORIZED_SERVICE
+                            }
+                    }
+            }
+    }
+}

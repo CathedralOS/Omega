@@ -265,3 +265,26 @@ public machine test_admit_native_bindings_into_exceed_legacy_cap()
         }
     }
 }
+
+// #24122 & #24028: Live `native_binding_declarations` default-body admission and canonical key matching.
+public machine test_native_binding_default_body_policy_and_canonical_keys()
+    satisfies CompilerDriverNativeBindingDeclarationsTests::run
+    crashes? Trap {
+    // Positive twins: non-default binding passes; unreached dependency default-body binding stays unjudged.
+    require_true(|bindings|::admit_native_binding_default_body_policy(true, false, true, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_OK);
+    require_true(|bindings|::admit_native_binding_default_body_policy(true, true, false, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_SKIPPED_UNREACHED);
+
+    // Negative twins: missing requirement, conflict, uncalled local default-body, and reached dep default-body fail closed.
+    require_true(|bindings|::admit_native_binding_default_body_policy(false, false, true, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_MISSING_REQUIREMENT);
+    require_true(|bindings|::admit_native_binding_default_body_policy(true, false, true, true, true) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_CONFLICTING_PRECEDENCE);
+    require_true(|bindings|::admit_native_binding_default_body_policy(true, true, true, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_DEFAULT_BODY_TARGET);
+    require_true(|bindings|::admit_native_binding_default_body_policy(true, true, false, true, false) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_DEFAULT_BODY_TARGET);
+
+    // Canonical package-qualified requirement key matching (#24028).
+    let short_req: @[u8] = "Console::write";
+    let exact_path: @[u8] = "main.omg::Console::write";
+    require_true(|bindings|::canonical_native_requirement_key_matches("package:abcd1234::main.omg::Console::write", short_req, exact_path));
+    require_true(|bindings|::canonical_native_requirement_key_matches("Console::write#1", short_req, exact_path));
+    require_true(!|bindings|::canonical_native_requirement_key_matches("named-callable(path(main.omg::Console::write))", short_req, exact_path));
+    require_true(!|bindings|::canonical_native_requirement_key_matches("package:abcd1234::main.omg::Console::flush", short_req, exact_path));
+}

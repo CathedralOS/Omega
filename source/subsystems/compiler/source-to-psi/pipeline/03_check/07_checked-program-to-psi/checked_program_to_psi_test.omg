@@ -1,3 +1,4 @@
+use {stage07_accepted_production}/accepted_production.omg as s7_ap;
 use {stage07_production_and_build}/build_custody.omg as s7_bc;
 use {stage07_provider_supply}/supply_resolution.omg as s7_ps_res;
 use {stage07_provider_supply}/validation.omg as s7_ps_val;
@@ -187,4 +188,21 @@ public machine test_stage07_wired_subpackage_facades()
     let retain_bad: |s7_ss|::PublicationRetainOutcome = |stage07|::stage07_retain_publication_once(init_retain, 9u64, true, 77u32, 0u32);
     require_ok(retain_ok.status == |s7_ss|::PUB_RESULT_PUBLISHED && retain_ok.artifact_id == 77u32);
     require_ok(retain_bad.status == |s7_ss|::PUB_RESULT_OPTIMIZATION_MISMATCH);
+}
+
+// #23894: Stage 07 driver facade wires applied `LoweredBuildOperand` publication on `Description`.
+public machine test_stage07_description_applied_operand_wiring()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    let applied_plan: |s7_ap|::DescriptionOperandPlan = |stage07|::stage07_plan_published_description_operand(true, true, 505u64, 12u64, 48u64);
+    require_ok(applied_plan.kind == |s7_ap|::DESC_OPERAND_APPLIED && applied_plan.application_id == 505u64 && applied_plan.preserved_span_start == 12u64
+        && applied_plan.preserved_span_end == 48u64);
+
+    let plain_plan: |s7_ap|::DescriptionOperandPlan = |stage07|::stage07_plan_published_description_operand(false, false, 0u64, 4u64, 9u64);
+    require_ok(plain_plan.kind == |s7_ap|::DESC_OPERAND_PLAIN_PATH && plain_plan.application_id == 0u64 && plain_plan.preserved_span_start == 4u64
+        && plain_plan.preserved_span_end == 9u64);
+
+    // Negative twin: invalid applied lowered operand fails closed without emitting an application.
+    let failed_plan: |s7_ap|::DescriptionOperandPlan = |stage07|::stage07_plan_published_description_operand(true, false, 505u64, 12u64, 48u64);
+    require_ok(failed_plan.kind == |s7_ap|::DESC_OPERAND_ERR_PUBLISH && failed_plan.application_id == 0u64);
 }
