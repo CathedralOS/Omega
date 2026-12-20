@@ -1425,8 +1425,31 @@ public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates?
         }
         machine nested_worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {",
     );
-    // @Volatile: wire tag 122 marks the unsupported nested-suspension form on Wasm.
-    assert_wasm_protocol_refused(act_build, &nested, "tag 122");
+    let (_nested_dir, nested_output) = omega_compare_tests(
+        "wasm32-fixed-activation-nested",
+        act_build,
+        &nested,
+        "wasm32_wasi",
+        &[],
+    );
+    assert_compare_passed(
+        "wasm32_fixed_activation_nested",
+        "wasm32_wasi",
+        &nested_output,
+        &[
+            "run_act_main_fixed",
+            "run_act_split_and_leases",
+            "run_act_try_claim",
+        ],
+    );
+    // @Volatile: wire tag 122 rejects suspension outside the closed caller-owned worker graph on Wasm.
+    let unowned_suspend = act_main.replace(
+        "public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates? {",
+        "machine outer_suspending() -> u32 reaches none suspends? crashes? Trap { 1u32 }
+public machine entry_act_main() blocks? suspends? crashes? Trap crashes? Abort terminates? {
+    let _s: u32 = suspends? outer_suspending();",
+    );
+    assert_wasm_protocol_refused(act_build, &unowned_suspend, "tag 122");
     assert_omega_run_agrees_with_wasmtime(
         "wasm32-fixed-activation-run",
         act_build,
