@@ -1632,16 +1632,38 @@ machine OmegaScalarCompiler::match_expr_at_slice_length_direct(
     }
 }
 
+machine OmegaScalarCompiler::guarded_call_upper(
+    @mutable self, value: i32, bound: i32, need_strict: i32
+) -> i32 {
+    let state: i32 = self.value_states[value];
+    let argument: i32 = self.call_result_upper_arg(state, value);
+    transition (argument >= 0) && (self.value_states[bound] == state) &&
+        (self.stable_predicate(state, argument) == 1) &&
+        (self.same_scalar_place(argument, bound) == 1) {
+        true -> self.result_param_strict[self.value_payloads[self.immutable_value_source(value)]] >= need_strict
+        _ -> 0
+    }
+}
+
 machine OmegaScalarCompiler::transitive_guard_lower_ordered(
     @mutable self, index: i32, subject: i32, strength: i32, strict: i32,
     scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
     let u: i32 = self.unwrap_unsigned_widening(index);
     let m: i32 = self.unwrap_unsigned_widening(subject);
-    transition self.value_kinds[u] {
-        OmegaCheckedValueKind::Place -> mid_kind(u, m)
-        OmegaCheckedValueKind::Literal -> lit_match_local(self.value_payloads[u], m)
-        _ -> 0
+    // Compose result <[=] argument with argument <[=] limit. A strict
+    // conclusion needs a strict edge. Reuse only the actual argument of
+    // the checked call, with a stable value across any local snapshot.
+    transition self.guarded_call_upper(u, m, (strength == 1) && (strict == 0)) {
+        1 -> 1
+        _ -> lower_kind(u, m)
+    }
+    machine lower_kind(u: i32, m: i32) {
+        transition self.value_kinds[u] {
+            OmegaCheckedValueKind::Place -> mid_kind(u, m)
+            OmegaCheckedValueKind::Literal -> lit_match_local(self.value_payloads[u], m)
+            _ -> 0
+        }
     }
     machine lit_match_local(uval: i32, m: i32) {
         let orig: i32 = self.immutable_value_source(m);

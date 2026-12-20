@@ -1,0 +1,27 @@
+data Region [copy] {
+    offset: u64;
+    count: u64;
+}
+
+machine last(count: u64) -> u64
+    requires count > 0u64
+    ensures result <= count {
+    count
+}
+
+machine read(bytes: @[u8], region: Region) -> u8 {
+    let fits: bool = region.count > 0u64 && region.offset < bytes.length
+        && region.count < bytes.length - region.offset;
+    match fits {
+        true -> {
+            let position: u64 = last(region.count);
+            bytes[position + region.offset]
+        },
+        false -> 0u8
+    }
+}
+
+machine main() -> u8 {
+    let bytes: [u8; 3] = [1u8, 7u8, 42u8];
+    read(@bytes[..], Region { offset: 0u64, count: 2u64 })
+}
