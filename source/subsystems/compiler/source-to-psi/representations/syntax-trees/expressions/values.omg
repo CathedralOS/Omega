@@ -68,6 +68,15 @@ public machine binary_spelling(
     }
 }
 
+// A comparison's Boolean result carries no information about its operands.
+// Recognize the operation even before a generic result width is known.
+public machine is_comparison(
+    operator: BinaryOperator
+) -> bool {
+    let spelling: u8 = binary_spelling(operator);
+    spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
+}
+
 public data TableMembershipExpression [copy] {
     value: |rel|::PageHandle;
     domain: |rel|::PageHandleSpan;
