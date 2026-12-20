@@ -589,9 +589,27 @@ machine case_destination_type(
     let actual: u32 = get_expr_type(typed, handle);
     let index: u64 = handle.arena_index as u64;
     transition {
-        |tside|::type_kind(@typed.pool, actual) != |tside|::TY_KIND_DATA -> actual,
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
             actual,
+        // A literal or logical result can take a destination width. A stored
+        // value or a machine result already has its own carrier.
+        actual == |tside|::TYPE_BOOL && expected != actual && |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_BOOL -> {
+            let fresh: bool = match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Boolean { .. } -> true,
+                |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or,
+                _ -> false
+            };
+            transition fresh {
+                true -> {
+                    typed.expr_types[index - 1] = expected;
+                    expected
+                },
+                false -> actual
+            }
+        },
+        |tside|::type_kind(@typed.pool, actual) != |tside|::TY_KIND_DATA -> actual,
         // A declaration has the same nominal type as its cases. Only the
         // selected case or a record literal constructs a value of that type.
         tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name && |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[index - 1]) == |rside|::KIND_DATA -> {
@@ -5216,7 +5234,7 @@ machine finish_expression_type(
                             let operand_ty: u32 = get_expr_type(typed, expression.operand);
                             match expression.operator {
                                 |exprs|::UnaryOperator::LogicalNot ->
-                                    match operand_ty == |tside|::TYPE_BOOL {
+                                    match |tside|::type_kind(@typed.pool, operand_ty) == |tside|::TY_KIND_BOOL {
                                         true -> |tside|::TYPE_BOOL,
                                         false -> {
                                             |tside|::record_refusal(
@@ -5307,36 +5325,27 @@ machine finish_expression_type(
                             let math: bool = term != 0;
                             match {
                                 selected != 0 -> selected,
-                                expression.operator in |exprs|::BinaryOperator::And ->
-                                    match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
+                                expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
+                                    let left_bool: bool = |tside|::type_kind(@typed.pool, left_ty) == |tside|::TY_KIND_BOOL;
+                                    match left_bool && |tside|::type_kind(@typed.pool, right_ty) == |tside|::TY_KIND_BOOL {
                                         true -> |tside|::TYPE_BOOL,
                                         false -> {
+                                            let invalid: u32 = match left_bool {
+                                                true -> right_ty,
+                                                false -> left_ty
+                                            };
                                             |tside|::record_refusal(
                                                 typed,
                                                 |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
                                                 span_start,
                                                 span_end,
                                                 |tside|::TYPE_BOOL,
-                                                right_ty
+                                                invalid
                                             );
                                             |tside|::TYPE_NONE
                                         }
-                                    },
-                                expression.operator in |exprs|::BinaryOperator::Or ->
-                                    match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
-                                        true -> |tside|::TYPE_BOOL,
-                                        false -> {
-                                            |tside|::record_refusal(
-                                                typed,
-                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                                span_start,
-                                                span_end,
-                                                |tside|::TYPE_BOOL,
-                                                right_ty
-                                            );
-                                            |tside|::TYPE_NONE
-                                        }
-                                    },
+                                    }
+                                },
                                 expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual || expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual ->
                                     |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
@@ -6278,7 +6287,7 @@ machine drain_expr_worklist(
                         },
                         work.kind == WORK_CHECK_BOOL -> {
                             let cond_ty: u32 = get_expr_type(typed, work.handle);
-                            match cond_ty == |tside|::TYPE_BOOL {
+                            match |tside|::type_kind(@typed.pool, cond_ty) == |tside|::TY_KIND_BOOL {
                                 true -> {},
                                 false ->
                                     |tside|::record_refusal(

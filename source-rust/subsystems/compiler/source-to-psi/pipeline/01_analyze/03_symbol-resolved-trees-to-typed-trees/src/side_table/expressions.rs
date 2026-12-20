@@ -1,6 +1,7 @@
 // We propagate expected types into expressions, record destination coercions, infer external locator widths, and type every expression node into the additive side-table.
 
 use super::*;
+use syntax_trees::expression::{TableBinaryExpression, TableUnaryExpression};
 
 impl<'input> SideTableTyper<'input> {
     fn select_imported_domain(
@@ -543,6 +544,28 @@ impl<'input> SideTableTyper<'input> {
             self.typed.type_pool.kind(expected),
             self.typed.type_pool.kind(actual),
         ) {
+            // Only fresh truth results take a width here. A binding or a call
+            // already has a carrier, even when it has the legacy truth type.
+            (Some(TypeKind::Bool), Some(TypeKind::Bool))
+                if actual == TypeId::BOOL
+                    && matches!(
+                        self.ast.expressions.expression(expression),
+                        ExpressionNode::Boolean(_)
+                            | ExpressionNode::Unary(TableUnaryExpression {
+                                operator: UnaryOperator::LogicalNot,
+                                ..
+                            })
+                            | ExpressionNode::Binary(TableBinaryExpression {
+                                operator: BinaryOperator::And | BinaryOperator::Or,
+                                ..
+                            })
+                    ) =>
+            {
+                if let Some(slot) = expression_slot {
+                    let _ = self.typed.bind_expression_type(slot, expected);
+                }
+                return Some(expected);
+            }
             (Some(TypeKind::Int), Some(TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
                     let _ = self.typed.bind_expression_type(slot, expected);
@@ -1478,7 +1501,9 @@ impl<'input> SideTableTyper<'input> {
                 let operand_type = self.type_expression(unary.operand, None)?;
                 match unary.operator {
                     UnaryOperator::LogicalNot => {
-                        if operand_type == TypeId::BOOL || operand_type == TypeId::NEVER {
+                        if self.typed.type_pool.kind(operand_type) == Some(TypeKind::Bool)
+                            || operand_type == TypeId::NEVER
+                        {
                             Some(TypeId::BOOL)
                         } else {
                             self.record_refusal(
