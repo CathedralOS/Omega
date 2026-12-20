@@ -54,3 +54,66 @@ public machine resolve_source_view(
             }
     }
 }
+
+// --- #24580 Mutable byte-view multiplicity and generic record identities ---
+
+public const VIEW_ACCESS_OWNED: u8 = 0u8;
+public const VIEW_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const VIEW_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const VIEW_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const VIEW_MULT_UNRESTRICTED: u8 = 0u8;
+public const VIEW_MULT_AFFINE: u8 = 1u8;
+public const VIEW_MULT_LINEAR: u8 = 2u8;
+public const VIEW_MULT_INVALID: u8 = 255u8;
+
+// Mirrors `#24580` `boundaries_and_interning.rs::intern_element_view_record`:
+// SharedBorrow views are unrestricted; MutableBorrow, WriteOnlyBorrow, and Owned
+// views are affine; unknown access tags fail closed as `VIEW_MULT_INVALID`.
+public machine element_view_multiplicity(
+    access: u8
+) -> u8
+    reaches none {
+    match access {
+        1u8 -> VIEW_MULT_UNRESTRICTED,
+        0u8 -> VIEW_MULT_AFFINE,
+        2u8 -> VIEW_MULT_AFFINE,
+        3u8 -> VIEW_MULT_AFFINE,
+        _ -> VIEW_MULT_INVALID
+    }
+}
+
+// Mirrors `#24580` `boundaries_and_interning.rs::intern_element_view_record`:
+// matching an existing view record requires both shape and multiplicity equality
+// so `@mutable [u8]` (affine) never aliases a `Linear` claim with the same shape.
+public machine element_view_record_matches(
+    existing_shape_matches: bool,
+    existing_multiplicity: u8,
+    requested_access: u8
+) -> bool
+    reaches none {
+    let requested_multiplicity: u8 = element_view_multiplicity(requested_access);
+    requested_multiplicity != VIEW_MULT_INVALID && existing_shape_matches && existing_multiplicity == requested_multiplicity
+}
+
+public const GENERIC_RECORD_ARG_CACHE_IDENTITY: u8 = 0u8;
+public const GENERIC_RECORD_ARG_CANONICAL: u8 = 1u8;
+public const GENERIC_RECORD_ARG_RAW_FALLBACK: u8 = 2u8;
+
+// Mirrors `#24580` `records.rs::declare_data_record`:
+// accepts both `"generic("` and `"named("` cached record identities; otherwise
+// formats canonical generic arguments before falling back to raw `#{id}`.
+public machine classify_generic_record_arg_identity(
+    cached_identity_is_generic_or_named: bool,
+    canonical_substituted_or_structured: bool
+) -> u8
+    reaches none {
+    match cached_identity_is_generic_or_named {
+        true -> GENERIC_RECORD_ARG_CACHE_IDENTITY,
+        false ->
+            match canonical_substituted_or_structured {
+                true -> GENERIC_RECORD_ARG_CANONICAL,
+                false -> GENERIC_RECORD_ARG_RAW_FALLBACK
+            }
+    }
+}

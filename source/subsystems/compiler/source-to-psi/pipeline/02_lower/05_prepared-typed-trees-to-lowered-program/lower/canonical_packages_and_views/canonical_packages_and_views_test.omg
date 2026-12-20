@@ -782,3 +782,22 @@ public machine test_associated_clauses_into_beyond_8_and_fail_closed()
     let presorted: |can|::ClausesSliceResult = |can|::associated_clauses_into(@sorted_in[..], @mutable out[..], @mutable small[..], 1u64);
     assert_true(presorted.status == 0u64 && presorted.len == 9u64 && !presorted.did_sort);
 }
+
+public machine test_element_view_multiplicity_and_generic_record_identities()
+    satisfies Stage05CanonicalPackagesAndViewsTests::run
+    crashes? Trap {
+    // Mirrors `#24580` `boundaries_and_interning.rs::intern_element_view_record`.
+    // `@mutable [u8]` (affine) must match affine records, NOT Linear `ActivationClaim`.
+    assert_true(|entrypoints|::element_view_record_matches(true, |sv|::VIEW_MULT_AFFINE, |sv|::VIEW_ACCESS_MUTABLE_BORROW));
+    assert_true(!|entrypoints|::element_view_record_matches(true, |sv|::VIEW_MULT_LINEAR, |sv|::VIEW_ACCESS_MUTABLE_BORROW));
+    assert_true(|entrypoints|::element_view_record_matches(true, |sv|::VIEW_MULT_UNRESTRICTED, |sv|::VIEW_ACCESS_SHARED_BORROW));
+    assert_true(!|entrypoints|::element_view_record_matches(true, |sv|::VIEW_MULT_AFFINE, |sv|::VIEW_ACCESS_SHARED_BORROW));
+    assert_true(!|entrypoints|::element_view_record_matches(false, |sv|::VIEW_MULT_AFFINE, |sv|::VIEW_ACCESS_MUTABLE_BORROW));
+    // Unknown access tag fails closed.
+    assert_true(!|entrypoints|::element_view_record_matches(true, |sv|::VIEW_MULT_AFFINE, 99u8));
+
+    // Mirrors `#24580` `records.rs::declare_data_record`.
+    assert_true(|entrypoints|::classify_generic_record_arg_identity(true, false) == |sv|::GENERIC_RECORD_ARG_CACHE_IDENTITY);
+    assert_true(|entrypoints|::classify_generic_record_arg_identity(false, true) == |sv|::GENERIC_RECORD_ARG_CANONICAL);
+    assert_true(|entrypoints|::classify_generic_record_arg_identity(false, false) == |sv|::GENERIC_RECORD_ARG_RAW_FALLBACK);
+}
