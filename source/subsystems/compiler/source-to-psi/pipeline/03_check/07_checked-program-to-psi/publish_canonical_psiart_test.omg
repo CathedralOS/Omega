@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
@@ -5588,10 +5589,12 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
     let prim_block: u32 = |lowered_ir|::append_block(@mutable program);
     let req_block: u32 = |lowered_ir|::append_block(@mutable program);
     |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_BRANCH, flag, 0, prim_block, req_block);
+    |lowered_ir|::begin_block_insts(@mutable program, prim_block);
     let prim_code: u32 = |lowered_ir|::append_inst(@mutable program, prim_block, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0, 0, 10);
     require_ok(prim_app > 0 && req_app > 0 && prim_code > 0 && |lowered_ir|::append_arg(@mutable program, prim_code));
     _ = |lowered_ir|::append_inst(@mutable program, prim_block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, prim_app, 0, 1);
     |lowered_ir|::set_block_terminator(@mutable program, prim_block, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    |lowered_ir|::begin_block_insts(@mutable program, req_block);
     let req_code: u32 = |lowered_ir|::append_inst(@mutable program, req_block, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0, 0, 20);
     require_ok(req_code > 0 && |lowered_ir|::append_arg(@mutable program, req_code));
     _ = |lowered_ir|::append_inst(@mutable program, req_block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, req_app, 1, 1);
@@ -11418,4 +11421,84 @@ public machine test_nested_record_slice_projected_field_read_and_write()
     typed.sym_types[(param_xs_sym - 1u32) as u64] = mut_view_ty;
     program.insts[(val_77 - 1u32) as u64].type_id = |typed_table|::TYPE_U8;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_sealed_stream_requires_the_resolved_owner_and_alpha_target()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap {
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "StandardOutput");
+    let primitive: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "AlphaConsoleWriteBytePrimitive");
+    require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    require_ok(primitive > 0 && (primitive as u64) <= typed.boundary_owner.length && (primitive as u64) <= typed.sym_types.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    resolved.primitives.write_byte.service = owner;
+    resolved.primitives.write_byte.primitive = primitive;
+    typed.boundary_owner[(primitive - 1) as u64] = owner;
+    program.reach.counts[0] = 1;
+    program.reach.symbols[0] = owner as u64;
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U8));
+    let sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, first, 1, |typed_table|::TYPE_UNIT);
+    typed.sym_types[(primitive - 1) as u64] = sig;
+    let app: u32 = |typed_table|::retain_boundary_application(@mutable typed, primitive, 0, 0, sig, 0, 0);
+    let value: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0, 0, 42);
+    require_ok(app > 0 && |lowered_ir|::append_arg(@mutable program, value));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, app, 0, 1);
+    program.machines[0].return_type = |typed_table|::TYPE_UNIT;
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    require_ok(|canonical_stage07|::select_application_entry(@resolved, @typed, @program, "main") == 1);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1;
+    mutable custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let wrong: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_for_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        "main",
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!wrong.result.ok && wrong.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+    custody.requested_target_id = |selections|::TARGET_ALPHA_BOOTSTRAP as u32;
+    custody.selection_target_id = custody.requested_target_id;
+    let published: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_for_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        "main",
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(published.result.ok && bufs.workspace.input.boundary_machine_count == 1 && bufs.workspace.input.external_exit_count == 0);
+    let spec: |canonical_publish|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[0];
+    require_ok(spec.source.execution.tag == |execution|::ALPHA_CONSOLE_WRITE_BYTE && spec.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE);
+    require_ok(spec.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !spec.unconditional_termination && !spec.has_owning_service);
+    require_ok(spec.fixed_reach_count == 1 && spec.service_ceiling_count == 1 && |canonical_stage07|::all_boundaries_discharged(@bufs.workspace));
+    bufs.workspace.input.candidate_count = 1;
+    bufs.workspace.input.candidates[0].boundary = 1;
+    bufs.workspace.input.candidates[0].candidate = 1;
+    require_ok(!|canonical_stage07|::all_boundaries_discharged(@bufs.workspace));
+    resolved.primitives.write_byte.service = 0;
+    let unowned: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_for_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        "main",
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!unowned.result.ok)
 }
