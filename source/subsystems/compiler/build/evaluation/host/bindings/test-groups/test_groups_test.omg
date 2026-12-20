@@ -239,3 +239,42 @@ public machine test_wired_all_test_groups_entrypoints()
     require_true(|entrypoints|::test_groups_valid_group_tag("unit"));
     require_true(!|entrypoints|::test_groups_valid_group_tag(""));
 }
+
+public machine test_full_tables_allow_replacement_and_refuse_insertions()
+    satisfies BuildEvaluationHostTestGroupsTests::run
+    crashes? Trap
+{
+    mutable rows: [|test_groups|::TestTargetEngineRow; 3] = [
+        |test_groups|::TestTargetEngineRow { target_code: 2, .. },
+        |test_groups|::TestTargetEngineRow {
+            target_code: 5,
+            native_policy: |test_groups|::ENGINE_POLICY_REQUIRED,
+            ..
+        },
+        |test_groups|::TestTargetEngineRow { target_code: 8, .. }
+    ];
+    let disabled: u8 = |test_groups|::ENGINE_POLICY_DISABLED;
+    let changed: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(@mutable rows[..], 3, 5, false, disabled);
+    require_true(changed.ok && changed.updated_count == 3 && !changed.inserted_new);
+    require_true(rows[1].psi_policy == disabled && rows[1].native_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
+    require_true(!|test_groups|::upsert_test_target_engine(@mutable rows[..], 3, 4, true, disabled).ok);
+    require_true(!|test_groups|::upsert_test_target_engine(@mutable rows[..0], 0, 4, true, disabled).ok);
+    require_true(rows[0].target_code == 2 && rows[1].target_code == 5 && rows[2].target_code == 8);
+    rows[2].target_code = 5;
+    require_true(!|test_groups|::upsert_test_target_engine(@mutable rows[..], 3, 2, false, disabled).ok);
+    require_true(rows[0].psi_policy == |test_groups|::ENGINE_POLICY_IF_AVAILABLE);
+
+    let replacement: |test_fixtures|::SortedFixtureEntry = |test_fixtures|::SortedFixtureEntry {
+        path_key: 9,
+        expectation_kind: |test_fixtures|::FIXTURE_SETTING_EXPECT_BYTES,
+        payload_digest: 42
+    };
+    mutable fixtures: [|test_fixtures|::SortedFixtureEntry; 1] = [|test_fixtures|::SortedFixtureEntry { path_key: 9, expectation_kind: |test_fixtures|::FIXTURE_SETTING_EXPECT_MISSING,.. }];
+    let saved: |test_fixtures|::UpsertFixtureResult = |test_fixtures|::upsert_sorted_fixture_entry(@mutable fixtures[..], 1, replacement);
+    require_true(saved.ok && saved.updated_count == 1 && !saved.inserted_new);
+    mutable other: |test_fixtures|::SortedFixtureEntry = replacement;
+    other.path_key = 11;
+    require_true(!|test_fixtures|::upsert_sorted_fixture_entry(@mutable fixtures[..], 1, other).ok);
+    require_true(!|test_fixtures|::upsert_sorted_fixture_entry(@mutable fixtures[..0], 0, other).ok);
+    require_true(fixtures[0].path_key == 9 && fixtures[0].payload_digest == 42);
+}
