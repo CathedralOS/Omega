@@ -2011,10 +2011,10 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         0x7b
     );
     selected
-        .read_local_field(p(1), Some(c(2)), f(12), v(5))
+        .read_local_field(p(1), Some(c(2)), f(12), v(4))
         .unwrap();
     assert_eq!(
-        eval_selected_with_locals(&selected.code, &sum_inputs, v(5), total_words).unwrap(),
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
         (-123_456i64) as u64
     );
 
@@ -2062,10 +2062,10 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     );
 
     selected
-        .structural_byte_sequence_field_length(&view, Some(f(14)), &[], v(5))
+        .structural_byte_sequence_field_length(&view, Some(f(14)), &[], v(4))
         .unwrap();
     assert_eq!(
-        eval_selected_with_locals(&selected.code, &sum_inputs, v(5), total_words).unwrap(),
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
         7
     );
     assert!(
