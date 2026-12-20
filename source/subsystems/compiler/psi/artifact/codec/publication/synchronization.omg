@@ -4131,3 +4131,83 @@ public machine callback_target_descriptors_admitted(
 ) -> bool {
     has_closed_descriptors || (has_reachable_operation && targets_are_resolved && target_kind == CALLBACK_TARGET_CALLABLE)
 }
+
+// --- #24596 Non-waiting terminating callbacks when caller holds no tokens ---
+
+public data ServiceWaitWakeRow [copy] {
+    service_id: u64;
+    is_wait_wake: bool;
+    has_wait_wake_parent: bool;
+}
+
+machine service_non_wait_wake(
+    services: @[ServiceWaitWakeRow],
+    service_id: u64,
+    service_index: u64
+) -> bool
+    reaches none
+    requires service_index <= services.length
+    terminates by services.length - service_index {
+    match service_index == services.length {
+        true -> false,
+        false -> {
+            let row: ServiceWaitWakeRow = services[service_index];
+            match row.service_id == service_id {
+                true -> !row.is_wait_wake && !row.has_wait_wake_parent,
+                false -> service_non_wait_wake(services, service_id, service_index + 1u64)
+            }
+        }
+    }
+}
+
+machine reach_has_no_wait_wake(
+    reach: @[u64],
+    services: @[ServiceWaitWakeRow],
+    reach_index: u64
+) -> bool
+    reaches none
+    requires reach_index <= reach.length
+    terminates by reach.length - reach_index {
+    match reach_index == reach.length {
+        true -> true,
+        false ->
+            match service_non_wait_wake(services, reach[reach_index], 0u64) {
+                false -> false,
+                true -> reach_has_no_wait_wake(reach, services, reach_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24596` `linear/flow.rs::pure_callback_contract`:
+// when `caller_holds_tokens` is true, keeps strict empty reach, empty
+// invocations, empty synchronous entries, empty termination premises, and no
+// Trap crashes. When false, admits non-`WaitWake` services (checking both the
+// service and its parents), Trap crashes, and call-site-discharged termination
+// premises while still failing closed on missing services, blocking, suspending,
+// unproved termination, `WaitWake`, and linear synchronization tokens.
+public machine pure_callback_contract_admitted_non_waiting(
+    input: PureCallbackContractInput,
+    envelope_reach: @[u64],
+    published_ceiling: @[u64],
+    published_sync_entries: @[u64],
+    services: @[ServiceWaitWakeRow]
+) -> bool
+    reaches none {
+    let base_ok: bool = !input.envelope_suspends && !input.envelope_blocks && !input.proof_may_suspend && !input.proof_may_block && input.envelope_termination_ok
+        && input.proof_terminates && !input.touches_linear_sync_token;
+    match !base_ok {
+        true -> false,
+        false ->
+            match input.caller_holds_tokens {
+                true ->
+                    input.envelope_invocations_empty && input.proof_synchronous_entries_empty && input.proof_termination_premises_empty && !input.has_trap_crash_route
+                        && envelope_reach.length == 0u64 && published_ceiling.length == 0u64 && published_sync_entries.length == 0u64,
+                false ->
+                    reach_has_no_wait_wake(envelope_reach, services, 0u64) && reach_has_no_wait_wake(published_ceiling, services, 0u64) && reach_has_no_wait_wake(
+                        published_sync_entries,
+                        services,
+                        0u64
+                    )
+            }
+    }
+}
