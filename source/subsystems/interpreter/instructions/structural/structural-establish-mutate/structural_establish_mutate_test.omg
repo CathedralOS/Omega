@@ -737,6 +737,52 @@ public machine test_referent_reference_paths_lockstep_and_csr_fallback()
     );
     assert_true(!bad_oob.matched);
 
+    // Negative twin 5: identical duplicate paths fail closed on both lockstep and large (> 8) paths.
+    fill_12_paths(@mutable decl_segs[..], @mutable decl_spans[..], 0u64, false);
+    fill_12_paths(@mutable off_segs[..], @mutable off_spans[..], 0u64, false);
+    decl_spans[1u64] = decl_spans[0u64];
+    off_spans[1u64] = off_spans[0u64];
+    let bad_lockstep_small: |ec|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+        @decl_segs[..],
+        @mutable decl_spans[..],
+        4u64,
+        @off_segs[..],
+        @mutable off_spans[..],
+        4u64
+    );
+    assert_true(!bad_lockstep_small.matched);
+
+    fill_12_paths(@mutable decl_segs[..], @mutable decl_spans[..], 0u64, false);
+    fill_12_paths(@mutable off_segs[..], @mutable off_spans[..], 0u64, true);
+    decl_spans[11u64] = decl_spans[0u64];
+    off_spans[0u64] = off_spans[11u64];
+    let bad_large_dup: |ec|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+        @decl_segs[..],
+        @mutable decl_spans[..],
+        12u64,
+        @off_segs[..],
+        @mutable off_spans[..],
+        12u64
+    );
+    assert_true(!bad_large_dup.matched);
+
+    // Establishing a structural local over a retired slot clears stale literal metadata.
+    mutable stale_occ: |est|::PlaceOccupancy = |est|::empty_occupancy();
+    stale_occ.is_literal[0u64] = true;
+    stale_occ.literal_digest[0u64] = 0xbeefu64;
+    stale_occ.literal_type[0u64] = 700u64;
+    let re_est: |est|::EstablishOutcome = |est|::establish_structural_local(stale_occ, 0u64, |est|::MULT_UNRESTRICTED);
+    assert_true(re_est.status == |est|::EST_OK && !re_est.state.is_literal[0u64] && re_est.state.literal_digest[0u64] == 0u64 && re_est.state.literal_type[0u64] == 0u64);
+    assert_true(|est|::establish_byte_sequence_literal(re_est.state, 0u64, 700u64, 0xbeefu64, true).status == |est|::EST_MALFORMED);
+
+    mutable stale_slots: [|est|::PlaceOccupancySlot; 2];
+    stale_slots[1u64].is_literal = true;
+    stale_slots[1u64].literal_digest = 0xbeefu64;
+    stale_slots[1u64].literal_type = 700u64;
+    let re_est_slice: |est|::EstablishSliceOutcome = |est|::establish_structural_local_slice(@mutable stale_slots[..], 1u64, |est|::MULT_UNRESTRICTED);
+    assert_true(re_est_slice.status == |est|::EST_OK && !stale_slots[1u64].is_literal && stale_slots[1u64].literal_digest == 0u64 && stale_slots[1u64].literal_type == 0u64);
+    assert_true(|est|::establish_byte_sequence_literal_slice(@mutable stale_slots[..], 1u64, 700u64, 0xbeefu64, true).status == |est|::EST_MALFORMED);
+
     machine fill_12_paths(
         segs: @mutable [|ec|::ReferentPathSegment],
         spans: @mutable [|ec|::ReferentPathSpan],

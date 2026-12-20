@@ -666,3 +666,84 @@ public machine test_leaf_copy_shared_byte_view_reborrow_skips_transplant()
     let bad_count: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_OTHER, @descriptors[..], 4u64, 200u64);
     assert_true(bad_count.status == |lc|::COPY_MALFORMED);
 }
+
+public machine test_copy_observe_hardened_atomic_decodes_and_tags()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap {
+    // 1. decode_byte_carrier_record_slices is atomic on late field error and ordered-pair violation.
+    let bytes: [u64; 8] = [10u64, 0u64, 5u64, 0u64, 200u64, 0u64, 0u64, 0u64];
+    let f0: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 1u64,
+        offset: 0u64,
+        byte_width: 2u64,
+        max_value: 100u64,
+        has_field_qualifications: false
+    };
+    let f1: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 2u64,
+        offset: 2u64,
+        byte_width: 2u64,
+        max_value: 100u64,
+        has_field_qualifications: false
+    };
+    let f2_bad: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 3u64,
+        offset: 4u64,
+        byte_width: 2u64,
+        max_value: 100u64,
+        has_field_qualifications: false
+    };
+    let fields_bad_val: [|br|::ByteRecordLeaf; 3] = [f0, f1, f2_bad];
+    mutable out_vals: [u64; 3] = [901u64, 902u64, 903u64];
+    let bad_val: |br|::DecodedByteRecordSliceOutcome = |br|::decode_byte_carrier_record_slices(
+        @bytes[..],
+        8u64,
+        0u64,
+        true,
+        6u64,
+        @fields_bad_val[..],
+        3u64,
+        false,
+        @mutable out_vals[..]
+    );
+    assert_true(bad_val.status == |br|::DECODE_VALUE_INVALID && out_vals[0u64] == 901u64 && out_vals[1u64] == 902u64 && out_vals[2u64] == 903u64);
+
+    let fields_ordered: [|br|::ByteRecordLeaf; 2] = [f0, f1];
+    let bad_ord: |br|::DecodedByteRecordSliceOutcome = |br|::decode_byte_carrier_record_slices(
+        @bytes[..],
+        8u64,
+        0u64,
+        true,
+        4u64,
+        @fields_ordered[..],
+        2u64,
+        true,
+        @mutable out_vals[..]
+    );
+    assert_true(bad_ord.status == |br|::DECODE_REQUIREMENT_VIOLATED && out_vals[0u64] == 901u64 && out_vals[1u64] == 902u64);
+
+    // 2. decode_zeroed_byte_carrier_record_slices is atomic on late unsupported domain.
+    let f1_qual: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 2u64,
+        offset: 2u64,
+        byte_width: 2u64,
+        max_value: 100u64,
+        has_field_qualifications: true
+    };
+    let fields_zero_bad: [|br|::ByteRecordLeaf; 2] = [f0, f1_qual];
+    let bad_zero: |br|::DecodedByteRecordSliceOutcome = |br|::decode_zeroed_byte_carrier_record_slices(
+        8u64,
+        0u64,
+        true,
+        4u64,
+        @fields_zero_bad[..],
+        2u64,
+        @mutable out_vals[..]
+    );
+    assert_true(bad_zero.status == |br|::DECODE_UNSUPPORTED_DOMAIN && out_vals[0u64] == 901u64 && out_vals[1u64] == 902u64);
+
+    // 3. Unknown multiplicity and unknown carrier kind fail closed as COPY_MALFORMED.
+    assert_true(|lc|::validate_leaf_copy_header(true, 99u64, false, false, false) == |lc|::COPY_MALFORMED);
+    let empty_descs: [|lc|::ByteDescriptorRow; 1] = [|lc|::ByteDescriptorRow { opaque_identity: 1u64, is_root_path: false, is_immutable_binding: true }];
+    assert_true(|lc|::validate_leaf_copy_subtree_transplant(99u64, @empty_descs[..], 0u64, 1u64).status == |lc|::COPY_MALFORMED);
+}

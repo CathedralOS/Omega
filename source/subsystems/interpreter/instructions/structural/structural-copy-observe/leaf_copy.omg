@@ -45,13 +45,19 @@ public machine validate_leaf_copy_header(
     has_establishments_or_claims: bool,
     dest_occupied_or_discarded: bool
 ) -> u64 {
-    transition (is_case_copy && multiplicity != MULT_UNRESTRICTED && !shared_descriptor) {
-        true -> COPY_AFFINE_CASE_FORBIDDEN,
+    let valid_multiplicity: bool = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR;
+    transition (!valid_multiplicity) {
+        true -> COPY_MALFORMED,
         false -> {
-            let mult_ok: bool = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && shared_descriptor);
-            transition (!mult_ok || has_establishments_or_claims || dest_occupied_or_discarded) {
-                true -> COPY_MALFORMED,
-                false -> COPY_OK
+            transition (is_case_copy && multiplicity != MULT_UNRESTRICTED && !shared_descriptor) {
+                true -> COPY_AFFINE_CASE_FORBIDDEN,
+                false -> {
+                    let mult_ok: bool = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && shared_descriptor);
+                    transition (!mult_ok || has_establishments_or_claims || dest_occupied_or_discarded) {
+                        true -> COPY_MALFORMED,
+                        false -> COPY_OK
+                    }
+                }
             }
         }
     }
@@ -332,12 +338,17 @@ public machine validate_leaf_copy_subtree_transplant(
     descriptor_count: u64,
     source_identity: u64
 ) -> LeafCopyCheckResult {
-    transition (!should_transplant_leaf_copy_subtree(carrier_kind)) {
-        true -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: 0u64 },
+    transition (carrier_kind > CARRIER_ELEMENT_VIEW) {
+        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
         false -> {
-            transition (descriptor_count > descriptors.length) {
-                true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
-                false -> scan_descriptors(descriptors, 0u64, descriptor_count, source_identity, 0u64)
+            transition (!should_transplant_leaf_copy_subtree(carrier_kind)) {
+                true -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: 0u64 },
+                false -> {
+                    transition (descriptor_count > descriptors.length) {
+                        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
+                        false -> scan_descriptors(descriptors, 0u64, descriptor_count, source_identity, 0u64)
+                    }
+                }
             }
         }
     }

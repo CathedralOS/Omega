@@ -171,9 +171,9 @@ public machine establish_structural_local(
                     scalar_arrays: st.scalar_arrays,
                     live_claims: st.live_claims,
                     affine_frontier: next_af,
-                    is_literal: st.is_literal,
-                    literal_digest: st.literal_digest,
-                    literal_type: st.literal_type
+                    is_literal: set_bool_8(st.is_literal, place, false),
+                    literal_digest: set_u64_8(st.literal_digest, place, 0u64),
+                    literal_type: set_u64_8(st.literal_type, place, 0u64)
                 },
                 routed_to_linear_home: is_linear
             }
@@ -362,9 +362,9 @@ public machine establish_structural_local_slice(
                         has_scalar_array: slot.has_scalar_array,
                         has_live_claim: slot.has_live_claim,
                         in_affine_frontier: is_affine,
-                        is_literal: slot.is_literal,
-                        literal_digest: slot.literal_digest,
-                        literal_type: slot.literal_type
+                        is_literal: false,
+                        literal_digest: 0u64,
+                        literal_type: 0u64
                     };
                     EstablishSliceOutcome { status: EST_OK, routed_to_linear_home: is_linear }
                 }

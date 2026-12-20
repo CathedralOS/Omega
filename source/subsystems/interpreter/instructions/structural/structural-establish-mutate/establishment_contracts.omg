@@ -558,6 +558,38 @@ machine lockstep_ref_spans_equal(
     }
 }
 
+machine ref_spans_strictly_increasing(
+    segs: @[ReferentPathSegment],
+    spans: @[ReferentPathSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= spans.length && count >= 1u64 && idx <= count - 1u64
+    reaches none
+    terminates by count - 1u64 - idx {
+    transition idx < count - 1u64 {
+        false -> true,
+        true ->
+            match compare_ref_spans(segs, spans[idx], segs, spans[idx + 1u64]) == REF_CMP_LESS {
+                false -> false,
+                true -> ref_spans_strictly_increasing(segs, spans, count, idx + 1u64)
+            }
+    }
+}
+
+machine ref_spans_are_strictly_increasing(
+    segs: @[ReferentPathSegment],
+    spans: @[ReferentPathSpan],
+    count: u64
+) -> bool
+    requires count <= spans.length
+    reaches none {
+    match count <= 1u64 {
+        true -> true,
+        false -> ref_spans_strictly_increasing(segs, spans, count, 0u64)
+    }
+}
+
 machine ref_spans_is_sorted(
     segs: @[ReferentPathSegment],
     spans: @[ReferentPathSpan],
@@ -762,31 +794,56 @@ public machine validate_referent_reference_paths_csr(
             transition !bounds_ok {
                 true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
                 false -> {
-                    transition lockstep_ref_spans_equal(declared_segments, @declared_spans[..], offered_segments, @offered_spans[..], declared_count, 0u64) {
+                    let lockstep_equal: bool = lockstep_ref_spans_equal(
+                        declared_segments,
+                        @declared_spans[..],
+                        offered_segments,
+                        @offered_spans[..],
+                        declared_count,
+                        0u64
+                    );
+                    transition lockstep_equal && ref_spans_are_strictly_increasing(declared_segments, @declared_spans[..], declared_count) {
                         true -> ReferentPathMatchResult { matched: true, used_lockstep_fast_path: true },
                         false -> {
                             transition declared_count <= 8u64 {
                                 true -> {
-                                    let small_ok: bool = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64) && !small_has_duplicates(
-                                        offered_segments,
-                                        @offered_spans[..],
-                                        offered_count,
-                                        0u64
-                                    ) && small_all_contained(declared_segments, @declared_spans[..], offered_segments, @offered_spans[..], declared_count, 0u64);
-                                    ReferentPathMatchResult { matched: small_ok, used_lockstep_fast_path: false }
+                                    transition lockstep_equal {
+                                        true -> {
+                                            let unique_ok: bool = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64);
+                                            ReferentPathMatchResult { matched: unique_ok, used_lockstep_fast_path: unique_ok }
+                                        },
+                                        false -> {
+                                            let small_ok: bool = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64)
+                                                && !small_has_duplicates(offered_segments, @offered_spans[..], offered_count, 0u64) && small_all_contained(
+                                                declared_segments,
+                                                @declared_spans[..],
+                                                offered_segments,
+                                                @offered_spans[..],
+                                                declared_count,
+                                                0u64
+                                            );
+                                            ReferentPathMatchResult { matched: small_ok, used_lockstep_fast_path: false }
+                                        }
+                                    }
                                 },
                                 false -> {
-                                    sort_ref_spans_in_place(declared_segments, declared_spans, declared_count);
-                                    sort_ref_spans_in_place(offered_segments, offered_spans, offered_count);
-                                    let sorted_ok: bool = lockstep_ref_spans_equal(
-                                        declared_segments,
-                                        @declared_spans[..],
-                                        offered_segments,
-                                        @offered_spans[..],
-                                        declared_count,
-                                        0u64
-                                    );
-                                    ReferentPathMatchResult { matched: sorted_ok, used_lockstep_fast_path: false }
+                                    transition declared_count > 9223372036854775807u64 {
+                                        true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
+                                        false -> {
+                                            sort_ref_spans_in_place(declared_segments, declared_spans, declared_count);
+                                            sort_ref_spans_in_place(offered_segments, offered_spans, offered_count);
+                                            let sorted_ok: bool = ref_spans_are_strictly_increasing(declared_segments, @declared_spans[..], declared_count)
+                                                && lockstep_ref_spans_equal(
+                                                declared_segments,
+                                                @declared_spans[..],
+                                                offered_segments,
+                                                @offered_spans[..],
+                                                declared_count,
+                                                0u64
+                                            );
+                                            ReferentPathMatchResult { matched: sorted_ok, used_lockstep_fast_path: false }
+                                        }
+                                    }
                                 }
                             }
                         }
