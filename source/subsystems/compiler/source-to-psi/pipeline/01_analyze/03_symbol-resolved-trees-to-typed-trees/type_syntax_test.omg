@@ -1,4 +1,5 @@
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
+use declarations/record_casts.omg as rec_casts;
 use expressions/finish_expression.omg as finish;
 use types/type_declarations.omg;
 use types/record_fields.omg as records;
@@ -4514,4 +4515,64 @@ public machine test_generic_atomic_reference_and_qualified_wide_resident()
         let name: u32 = |rside|::intern_name(@mutable resolved.names, spelling);
         |rside|::insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 0)
     }
+}
+
+public trait ByteFieldDomainCastTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_byte_field_accepts_matching_typed_domain_entry_cast_and_refuses_others()
+    satisfies ByteFieldDomainCastTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+
+    let utf8_domain: u32 = 17u32;
+    let other_domain: u32 = 18u32;
+    let field_sym: u64 = 12u64;
+    typed.byte_field_domains[field_sym - 1u64] = utf8_domain;
+
+    let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let view_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    // Node 0: `@"" [..]` (a borrow, not a bare String literal).
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Borrow { .. };
+    // Node 1: `@"" [..] as + Utf8` (already typed with matching membership domain).
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(0),
+            target_type: make_handle(0),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    };
+    tables.expressions.count = 2u64;
+    typed.membership_domains[1] = utf8_domain;
+
+    // Positive twin: matching typed domain-entry cast on a byte-view borrow.
+    require_ok(|rec_casts|::byte_field(@tables, @resolved, field_sym, view_ty, make_handle(1), @mutable typed));
+
+    // Negative twin 1: wrong domain fails closed.
+    typed.membership_domains[1] = other_domain;
+    require_ok(!|rec_casts|::byte_field(@tables, @resolved, field_sym, view_ty, make_handle(1), @mutable typed));
+
+    // Negative twin 2: bare non-cast borrow fails closed.
+    typed.membership_domains[1] = utf8_domain;
+    require_ok(!|rec_casts|::byte_field(@tables, @resolved, field_sym, view_ty, make_handle(0), @mutable typed));
+
+    // Negative twin 3: domain removal cast (`as - Utf8`) fails closed.
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(0),
+            target_type: make_handle(0),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE, first: true,.. }),
+            ..
+        }
+    };
+    require_ok(!|rec_casts|::byte_field(@tables, @resolved, field_sym, view_ty, make_handle(1), @mutable typed));
 }
