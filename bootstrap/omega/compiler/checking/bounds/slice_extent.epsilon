@@ -2006,14 +2006,37 @@ machine OmegaScalarCompiler::strict_sum_below_max(@mutable self, source: @[u8], 
     }
 }
 
+// Check whether a captured equation term is statically known to be >= 1
+// from positive constants alone (so multiplying by it preserves sum bounds).
+machine OmegaScalarCompiler::term_is_const_positive(@mutable self, term: i32, depth: i32) -> i32 {
+    transition (term >= 0) && (depth > 0) {
+        true -> node(self.equation_terms[term])
+        _ -> 0
+    }
+    machine node(row: OmegaEquationTerm) {
+        transition row {
+            OmegaEquationTerm::Constant{value} -> value >= 1
+            OmegaEquationTerm::Addition{left, right} ->
+                (self.term_is_const_positive(left, depth - 1) == 1) ||
+                (self.term_is_const_positive(right, depth - 1) == 1)
+            OmegaEquationTerm::Product{left, right} ->
+                (self.term_is_const_positive(left, depth - 1) == 1) &&
+                (self.term_is_const_positive(right, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+}
+
 // The exactness of a retained u32 expression extends to every subexpression.
+// For a product, only recurse into a factor when the sibling factor is known
+// strictly positive, so `(a + b) * 0 <= s.length` never bounds `a + b`.
 // Unresolved or mutable actuals have no slot identity and cannot match.
 machine OmegaScalarCompiler::term_contains_addends(@mutable self, term: i32, a: i32, b: i32) -> i32 {
     transition (a >= 0) && (b >= 0) { true -> term_head(self.equation_terms[term]) _ -> 0 }
     machine term_head(node: OmegaEquationTerm) {
         transition node {
             OmegaEquationTerm::Addition{left, right} -> addition(left, right)
-            OmegaEquationTerm::Product{left, right} -> children(left, right)
+            OmegaEquationTerm::Product{left, right} -> product(left, right)
             _ -> 0
         }
     }
@@ -2022,6 +2045,10 @@ machine OmegaScalarCompiler::term_contains_addends(@mutable self, term: i32, a: 
             1 -> 1
             _ -> children(left, right)
         }
+    }
+    machine product(left: i32, right: i32) {
+        return ((self.term_is_const_positive(right, 8) == 1) && (self.term_contains_addends(left, a, b) == 1)) ||
+            ((self.term_is_const_positive(left, 8) == 1) && (self.term_contains_addends(right, a, b) == 1));
     }
     machine children(left: i32, right: i32) {
         return (self.term_contains_addends(left, a, b) == 1) || (self.term_contains_addends(right, a, b) == 1);

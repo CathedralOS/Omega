@@ -260,6 +260,70 @@ machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, e
     }
 }
 
+// Extract pure conjuncts from a read-only predicate whose evaluation cannot
+// mutate caller storage, preserving volatile pure conjuncts (such as mutable
+// record field guards) alongside read-only helper calls.
+machine OmegaScalarCompiler::collect_pure_outcome(@mutable self, state: i32, expression: i32, truth: i32) {
+    transition (expression >= 0) && (self.operand_fact_count < 512) {
+        true -> inspect()
+        _ -> {}
+    }
+    machine inspect() {
+        transition self.pure_value(expression) == 1 {
+            true -> retain(self.operand_fact_count)
+            _ -> shape()
+        }
+    }
+    machine retain(index: i32) {
+        self.operand_facts[index].condition = expression;
+        self.operand_facts[index].truth = truth;
+        self.operand_fact_count = index + 1;
+        return;
+    }
+    machine shape() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> observation()
+            OmegaCheckedValueKind::Place -> snapshot()
+            OmegaCheckedValueKind::LogicalNot -> negated()
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> {}
+        }
+    }
+    machine observation() {
+        transition (self.no_nul_input(state, expression) >= 0) ||
+            ((truth == 1) && (self.stable_predicate(state, expression) == 1)) {
+            true -> retain(self.operand_fact_count)
+            _ -> {}
+        }
+    }
+    machine snapshot() {
+        let origin: i32 = self.immutable_value_source(expression);
+        transition (origin != expression) && (self.cell_types[98304 + origin] == 1) {
+            true -> unfold(origin)
+            _ -> {}
+        }
+    }
+    machine unfold(origin: i32) {
+        self.collect_pure_outcome(state, origin, truth);
+        return;
+    }
+    machine negated() { self.collect_pure_outcome(state, self.value_payloads[expression], 1 - truth); return; }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conjunction(row)
+            OmegaBinaryOperatorKind::Or -> disjunction(row)
+            _ -> {}
+        }
+    }
+    machine conjunction(row: OmegaBinaryExpressionSyntax) { transition truth { 1 -> children(row) _ -> {} } }
+    machine disjunction(row: OmegaBinaryExpressionSyntax) { transition truth { 0 -> children(row) _ -> {} } }
+    machine children(row: OmegaBinaryExpressionSyntax) {
+        self.collect_pure_outcome(state, row.left, truth);
+        self.collect_pure_outcome(state, row.right, truth);
+        return;
+    }
+}
+
 machine OmegaScalarCompiler::collect_stable_range(@mutable self, state: i32, start: i32, end: i32) {
     transition true { true -> next(start) }
     machine next(index: i32) {
@@ -754,8 +818,39 @@ machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, con
         transition (self.pure_value(condition) == 1) && ((permits_volatile == 1) ||
             (self.stable_predicate(state, condition) == 1)) {
             true -> whole(prev, prev_first, prev_count)
+            _ -> check_read_only(prev, prev_first, prev_count)
+        }
+    }
+    machine check_read_only(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        transition (permits_volatile == 1) && (self.read_only_value(condition, 16) == 1) {
+            true -> collect_read_only(prev, prev_count)
             _ -> collect(prev, prev_first, prev_count)
         }
+    }
+    machine collect_read_only(prev: OmegaBranchFact, prev_count: i32) {
+        self.collect_pure_outcome(state, condition, truth);
+        transition self.operand_fact_count > prev_count {
+            true -> promote_read_only(prev, prev_count, self.operand_facts[prev_count])
+            _ -> {}
+        }
+    }
+    machine promote_read_only(prev: OmegaBranchFact, prev_count: i32, picked: OmegaBranchFact) {
+        transition (prev.condition >= 0) &&
+            ((self.pure_value(prev.condition) == 1) || (self.stable_predicate(state, prev.condition) == 1)) {
+            true -> promote_with_prev(prev, prev_count, picked)
+            _ -> promote_drop_prev(prev_count, picked)
+        }
+    }
+    machine promote_with_prev(prev: OmegaBranchFact, prev_count: i32, picked: OmegaBranchFact) {
+        self.operand_facts[prev_count] = prev;
+        self.value_guard = picked;
+        return;
+    }
+    machine promote_drop_prev(prev_count: i32, picked: OmegaBranchFact) {
+        self.operand_facts[prev_count] = self.operand_facts[self.operand_fact_count - 1];
+        self.operand_fact_count = self.operand_fact_count - 1;
+        self.value_guard = picked;
+        return;
     }
     machine whole(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
         transition permits_volatile {
@@ -906,8 +1001,8 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
         }
     }
     machine fallthrough(offset: i32, expression: i32) {
-        transition self.pure_value(expression) {
-            1 -> fallthrough_pure(offset, expression)
+        transition (self.pure_value(expression) == 1) || (self.read_only_value(expression, 16) == 1) {
+            true -> fallthrough_pure(offset, expression)
             _ -> fallthrough_impure(offset, expression)
         }
     }
@@ -1189,6 +1284,7 @@ machine OmegaScalarCompiler::preserve_statement_arm_range(
             OmegaStatementKind::Call -> step(cursor - 1, active_edge)
             OmegaStatementKind::UnitExpression -> step(cursor - 1, active_edge)
             OmegaStatementKind::Discard -> step(cursor - 1, active_edge)
+            OmegaStatementKind::CrashTrap -> step(cursor - 1, active_edge)
             OmegaStatementKind::Assembly -> target(cursor, active_edge, self.parser.expressions[row.item_index].payload2)
             OmegaStatementKind::Assignment -> target(cursor, active_edge, self.parser.assignment_statements[row.item_index].target)
             _ -> 0
@@ -1842,6 +1938,8 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
     }
     machine call_kind(call: OmegaCallExpressionSyntax) {
         transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::ZeroValue -> 1
+            OmegaCheckedValueKind::Literal -> 1
             OmegaCheckedValueKind::Call -> ordinary_call(call, self.value_payloads[expression])
             OmegaCheckedValueKind::WrappingPrimitive -> pure_primitive_call(call)
             OmegaCheckedValueKind::SaturatingPrimitive -> pure_primitive_call(call)
@@ -1879,7 +1977,8 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
         }
     }
     machine check_param(call: OmegaCallExpressionSyntax, first: i32, count: i32, offset: i32) {
-        transition self.parameter_types[first + offset] < 500000 {
+        transition (self.parameter_types[first + offset] < 500000) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(first + offset)].is_mutable == 0) {
             true -> call_params(call, first, count, offset + 1)
             _ -> 0
         }
