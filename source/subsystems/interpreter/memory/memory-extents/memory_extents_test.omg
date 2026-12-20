@@ -528,3 +528,178 @@ public machine test_unified_memory_extents_entrypoints()
     assert_true(ok_map.status == 0u8);
     assert_true(bad_map.status != 0u8);
 }
+
+public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
+    satisfies InterpreterMemoryExtentsTests::run
+    crashes? Trap {
+    let max_u64: u64 = |ext|::U64_MAX_VALUE;
+
+    // 1. Overflowing extent rejected by extent_split_at, extent_partition_owned, extent_loan, and extent_merge.
+    let overflow_ext: |ext|::Extent = |ext|::Extent {
+        base: max_u64 - 4u64,
+        length: 16u64,
+        address_space: 1u64,
+        rights_mask: 7u64,
+        provenance: 1u64,
+        era: 1u64,
+        origin_id: 1u64,
+        lineage_root: 1u64,
+        lineage_path: |ext|::empty_split_path(),
+        sharing: |ext|::SHARING_EXCLUSIVE
+    };
+    assert_true(|ext|::extent_split_at(overflow_ext, 2u64).status == |ext|::EXT_ERR_EMPTY_OR_OVERFLOW);
+    assert_true(|ext|::extent_partition_owned(overflow_ext, 0u64, 16u64).status == |ext|::EXT_ERR_EMPTY_OR_OVERFLOW);
+    assert_true(|ext|::extent_loan(overflow_ext, 0u64, 8u64, |ext|::POLARITY_SHARED).status == |ext|::EXT_ERR_OUT_OF_RANGE);
+    assert_true(|ext|::extent_loan(overflow_ext, 0u64, 4u64, |ext|::POLARITY_SHARED).status == |ext|::EXT_OK);
+
+    // Sibling merge rejects overflowing upper extent, corrupted depth > 64, and invalid sharing.
+    let lower_sib: |ext|::Extent = |ext|::Extent {
+        base: max_u64 - 4u64,
+        length: 4u64,
+        address_space: 1u64,
+        rights_mask: 7u64,
+        provenance: 1u64,
+        era: 1u64,
+        origin_id: 1u64,
+        lineage_root: 1u64,
+        lineage_path: |ext|::SplitPath { bits: 0u64, depth: 1u64 },
+        sharing: |ext|::SHARING_EXCLUSIVE
+    };
+    let upper_overflow: |ext|::Extent = |ext|::Extent {
+        base: max_u64,
+        length: 10u64,
+        address_space: 1u64,
+        rights_mask: 7u64,
+        provenance: 1u64,
+        era: 1u64,
+        origin_id: 1u64,
+        lineage_root: 1u64,
+        lineage_path: |ext|::SplitPath { bits: 1u64, depth: 1u64 },
+        sharing: |ext|::SHARING_EXCLUSIVE
+    };
+    assert_true(|ext|::extent_merge(lower_sib, upper_overflow).status == |ext|::EXT_ERR_EMPTY_OR_OVERFLOW);
+    assert_true(!|ext|::split_path_are_ordered_siblings(|ext|::SplitPath { bits: 0u64, depth: 65u64 }, |ext|::SplitPath { bits: 1u64, depth: 65u64 }));
+    mutable bad_share_l: |ext|::Extent = lower_sib;
+    bad_share_l.sharing = 99u8;
+    mutable bad_share_u: |ext|::Extent = upper_overflow;
+    bad_share_u.sharing = 99u8;
+    assert_true(|ext|::extent_merge(bad_share_l, bad_share_u).status == |ext|::EXT_ERR_METADATA_MISMATCH);
+
+    // 2. mapping rejects invalid destination.sharing and corrupted state.source_mode.
+    let bad_dest: |ext|::Extent = |ext|::Extent {
+        base: 8192u64,
+        length: 64u64,
+        address_space: 2u64,
+        rights_mask: 15u64,
+        provenance: 21u64,
+        era: 31u64,
+        origin_id: 2u64,
+        lineage_root: 2u64,
+        lineage_path: |ext|::empty_split_path(),
+        sharing: 99u8
+    };
+    let mgrant: |map|::MappingGrant = |map|::MappingGrant {
+        identity: 90u64,
+        source_mode: |map|::SOURCE_OWNED,
+        source_space: 1u64,
+        destination_space: 2u64,
+        required_source_rights: 1u64,
+        required_destination_rights: 2u64,
+        mapped_rights: 3u64,
+        mapped_provenance: 91u64,
+        mapped_era: 92u64,
+        map_obligations: 1u64,
+        unmap_obligations: 4u64,
+        peer_revocation_obligations: 2u64
+    };
+    assert_true(|map|::begin_mapping(|map|::SOURCE_OWNED, 4096u64, 64u64, 1u64, 5u64, bad_dest, 100u64, mgrant).status == |map|::MAP_ERR_SOURCE_MODE);
+
+    mutable ok_dest: |ext|::Extent = bad_dest;
+    ok_dest.sharing = |ext|::SHARING_EXCLUSIVE;
+    let started: |map|::MapStartResult = |map|::begin_mapping(|map|::SOURCE_OWNED, 4096u64, 64u64, 1u64, 5u64, ok_dest, 100u64, mgrant);
+    assert_true(started.status == |map|::MAP_OK);
+    mutable corrupt_active: |map|::MappingState = started.state;
+    corrupt_active.activated = true;
+    corrupt_active.source_mode = 99u8;
+    assert_true(|map|::mapped_loan_mut(corrupt_active, 0u64, 16u64) == |map|::MAP_ERR_SOURCE_MODE);
+    assert_true(|map|::mapped_stable_loan(corrupt_active, 0u64, 16u64) == |map|::MAP_ERR_SOURCE_MODE);
+
+    // 3. ledger_merge_claims rejects mismatched alignment or committed > bound; external loans reject invalid range.
+    mutable bad_claims: [|lc|::ActivationClaim; 2] = [
+        |lc|::ActivationClaim {
+            id: 1u64,
+            site_id: 1u64,
+            branch_id: 0u64,
+            bound: 32u64,
+            alignment: 8u64,
+            committed: 16u64,
+            lineage_root: 1u64,
+            lineage_path: |ext|::SplitPath { bits: 0u64, depth: 1u64 }
+        },
+        |lc|::ActivationClaim {
+            id: 2u64,
+            site_id: 1u64,
+            branch_id: 0u64,
+            bound: 32u64,
+            alignment: 16u64,
+            committed: 16u64,
+            lineage_root: 1u64,
+            lineage_path: |ext|::SplitPath { bits: 1u64, depth: 1u64 }
+        }
+    ];
+    assert_true(|lc|::ledger_merge_claims(@mutable bad_claims[..], 2u64, 2u64, 1u64, 2u64).status == |lc|::LC_ERR_INVALID_ALIGN);
+    bad_claims[1u64].alignment = 8u64;
+    bad_claims[1u64].committed = 40u64;
+    assert_true(|lc|::ledger_merge_claims(@mutable bad_claims[..], 2u64, 2u64, 1u64, 2u64).status == |lc|::LC_ERR_COMMITTED_EXCEEDS_BOUND);
+
+    let zero_loan: |ext|::ExtentLoan = |ext|::ExtentLoan {
+        base: 4096u64,
+        length: 0u64,
+        polarity: |ext|::POLARITY_SHARED,
+        address_space: 10u64,
+        rights_mask: 5u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 1u64,
+        lineage_root: 1u64
+    };
+    let egrant: |lc|::ExternalLoanGrant = |lc|::ExternalLoanGrant {
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        address_space: 10u64,
+        provenance: 20u64,
+        required_rights: 1u64,
+        completion_mask: 3u64
+    };
+    let reach: |lc|::ExternalReachReceipt = |lc|::ExternalReachReceipt {
+        identity: 800u64,
+        loan_id: 600u64,
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        lineage_root: 1u64,
+        rights_mask: 5u64,
+        base: 4096u64,
+        length: 0u64,
+        confined_to_range: true
+    };
+    let comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+        loan_id: 600u64,
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        reach_receipt: 800u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        lineage_root: 1u64,
+        rights_mask: 5u64,
+        base: 4096u64,
+        length: 0u64,
+        borrow_released: true,
+        established_mask: 3u64
+    };
+    assert_true(|lc|::validate_begin_external_loan(zero_loan, 600u64, egrant, true, reach) == |lc|::LC_ERR_MISMATCH);
+    assert_true(|lc|::validate_complete_external_loan(zero_loan, 600u64, egrant, 800u64, comp) == |lc|::LC_ERR_MISMATCH);
+}

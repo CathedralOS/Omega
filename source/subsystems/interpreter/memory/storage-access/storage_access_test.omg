@@ -200,3 +200,50 @@ public machine test_wired_storage_access_entrypoints()
     assert_true(|sa|::mask_contains_all(7u64, 5u64));
     assert_true(!|sa|::mask_contains_all(5u64, 7u64));
 }
+
+public machine test_storage_access_region_count_and_overflow_hardening()
+    satisfies InterpreterStorageAccessTests::run
+    crashes? Trap {
+    let grant: |sa|::BoundProfileAuthority = |sa|::BoundProfileAuthority {
+        receipt: 1u64,
+        base: 4096u64,
+        length: 64u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        required_rights: 3u64,
+        permitted_reach: 5u64
+    };
+    let ok_regions: [|sa|::ResourceRegion; 1] = [|sa|::ResourceRegion { offset: 0u64, length: 32u64, reach_mask: 1u64 }];
+    // Oversized region_count > regions.length must fail closed instead of silently returning SA_OK.
+    assert_true(|sa|::admit_resource_profile(grant, @ok_regions[..], 2u64) == |sa|::SA_ERR_REGION_OUT_OF_BOUNDS);
+    assert_true(|sa|::admit_resource_profile(grant, @ok_regions[..], 1u64) == |sa|::SA_OK);
+
+    // Overflowing authority or loan ranges must fail closed with SA_ERR_RANGE_OVERFLOW.
+    let overflow_authority: |sa|::BoundProfileAuthority = |sa|::BoundProfileAuthority {
+        receipt: 2u64,
+        base: |sa|::U64_MAX_VALUE - 10u64,
+        length: 64u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        required_rights: 3u64,
+        permitted_reach: 5u64
+    };
+    let overflow_loan: |sa|::LoanAuthorityView = |sa|::LoanAuthorityView {
+        base: |sa|::U64_MAX_VALUE - 5u64,
+        length: 20u64,
+        polarity: |auth|::BORROW_EXCLUSIVE,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        rights_mask: 7u64
+    };
+    assert_true(|sa|::restrict_to_loan(overflow_authority, overflow_loan).status == |sa|::SA_ERR_RANGE_OVERFLOW);
+}
