@@ -70,7 +70,7 @@ public machine validate_byte_view_array_window_capture(
     match spec.is_whole_u8_array {
         false -> RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
         true ->
-            match spec.window_length > U64_MAXIMUM - spec.window_offset {
+            match spec.access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW || spec.window_length > U64_MAXIMUM - spec.window_offset {
                 true -> RESIDENCE_ERR_MALFORMED,
                 false -> {
                     let window_end: u64 = spec.window_offset + spec.window_length;
@@ -345,22 +345,30 @@ public machine validate_capture_graph_reference_edge(
                         status: RESIDENCE_ERR_CYCLIC_GRAPH,
                         effective_child_access: RESIDENCE_ACCESS_SHARED_BORROW
                     },
-                false -> {
-                    let effective_access: u32 = match parent_access == RESIDENCE_ACCESS_SHARED_BORROW {
-                        true -> RESIDENCE_ACCESS_SHARED_BORROW,
-                        false -> declared_child_access
-                    };
-                    match (effective_access == RESIDENCE_ACCESS_SHARED_BORROW || effective_access == RESIDENCE_ACCESS_MUTABLE_BORROW) && resolved_child_type_matches {
+                false ->
+                    match parent_access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW {
                         true -> ReferenceGraphEdgeOutcome {
-                                status: RESIDENCE_OK,
-                                effective_child_access: effective_access
-                            },
-                        false -> ReferenceGraphEdgeOutcome {
                                 status: RESIDENCE_ERR_MALFORMED,
-                                effective_child_access: effective_access
+                                effective_child_access: RESIDENCE_ACCESS_SHARED_BORROW
+                            },
+                        false -> {
+                            let effective_access: u32 = match parent_access == RESIDENCE_ACCESS_SHARED_BORROW {
+                                true -> RESIDENCE_ACCESS_SHARED_BORROW,
+                                false -> declared_child_access
+                            };
+                            match (effective_access == RESIDENCE_ACCESS_SHARED_BORROW || effective_access == RESIDENCE_ACCESS_MUTABLE_BORROW)
+                                    && resolved_child_type_matches {
+                                true -> ReferenceGraphEdgeOutcome {
+                                        status: RESIDENCE_OK,
+                                        effective_child_access: effective_access
+                                    },
+                                false -> ReferenceGraphEdgeOutcome {
+                                        status: RESIDENCE_ERR_MALFORMED,
+                                        effective_child_access: effective_access
+                                    }
                             }
+                        }
                     }
-                }
             }
     }
 }
@@ -631,7 +639,7 @@ public machine validate_original_storage_response_entry(
     matching_buffer_found: bool
 ) -> OriginalResponseValidationResult {
     transition {
-        !requests_count_matches || backings_count != values_count ->
+        !requests_count_matches || backings_count != values_count || access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW ->
             OriginalResponseValidationResult {
                 status: RESIDENCE_ERR_MALFORMED,
                 is_raw_byte_extent: false,
@@ -672,6 +680,7 @@ public machine validate_capture_graph_node(
     projection_type_matches_backing: bool
 ) -> u32 {
     transition {
+        access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW -> RESIDENCE_ERR_MALFORMED,
         access == RESIDENCE_ACCESS_MUTABLE_BORROW && !owner_qualifications_covered -> RESIDENCE_ERR_QUALIFICATION_UNPRESERVED,
         has_opaque_leaf && !projection_type_matches_backing -> RESIDENCE_ERR_MALFORMED,
         _ -> RESIDENCE_OK
@@ -754,7 +763,7 @@ public machine validate_prepare_original_storage_responses(
                                     false -> scan_responses(requests, index + 1u64)
                                 },
                             false ->
-                                match entry.endpoints_count != entry.backings_count {
+                                match entry.access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW || entry.endpoints_count != entry.backings_count {
                                     true -> RESIDENCE_ERR_MALFORMED,
                                     false -> scan_responses(requests, index + 1u64)
                                 }
@@ -897,7 +906,10 @@ public machine validate_original_loan_buffer_attachments(
     buffer_argument_indices: @[u64],
     out_attached_buffers: @mutable [u64]
 ) -> LoanAttachmentResult {
-    scan_requests(requests, buffer_argument_indices, 0u64, out_attached_buffers, 0u64)
+    match preflight_requests(requests, buffer_argument_indices, 0u64, 0u64, out_attached_buffers.length) {
+        false -> LoanAttachmentResult { status: RESIDENCE_ERR_MALFORMED, attached_count: 0u64 },
+        true -> scan_requests(requests, buffer_argument_indices, 0u64, out_attached_buffers, 0u64)
+    }
 
     machine find_buffer(
         buffer_argument_indices: @[u64],
@@ -913,6 +925,33 @@ public machine validate_original_loan_buffer_attachments(
                     true -> index,
                     false -> find_buffer(buffer_argument_indices, argument_index, index + 1u64)
                 }
+        }
+    }
+
+    machine preflight_requests(
+        requests: @[LoanAttachmentRequest],
+        buffer_argument_indices: @[u64],
+        index: u64,
+        attached_count: u64,
+        capacity: u64
+    ) -> bool
+        requires index <= requests.length && attached_count <= capacity
+        terminates by requests.length - index {
+        transition index < requests.length {
+            false -> true,
+            true -> {
+                let req: LoanAttachmentRequest = requests[index];
+                match !req.argument_path_is_empty {
+                    true -> preflight_requests(requests, buffer_argument_indices, index + 1u64, attached_count, capacity),
+                    false -> {
+                        let buffer_idx: u64 = find_buffer(buffer_argument_indices, req.argument_index, 0u64);
+                        match buffer_idx == buffer_argument_indices.length || attached_count == capacity {
+                            true -> false,
+                            false -> preflight_requests(requests, buffer_argument_indices, index + 1u64, attached_count + 1u64, capacity)
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -3399,3 +3399,282 @@ public machine test_entry_scratch_retains_capacity_without_leaves_or_establishme
     require_true(!|bie|::bi_entry_scratch_release(@mutable slot, @mutable huge, leaf_bytes));
     require_true(slot.has_buffer && slot.buffer_id == 99u64 && huge.leaf_count == 0u64 && !huge.requires_erased_establishment);
 }
+
+public machine test_boundary_inputs_hardening_unknown_tags_atomicity_and_scratch_reuse()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap {
+    // 1. access_views_and_initialization: reject unknown access tags + clear reused handle scratch.
+    require_true(!|avi|::access_view_source_covers_target(99u8, 99u8));
+    require_true(!|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, 99u8));
+    let avi_segments: [u32; 4] = [1u32, 2u32, 1u32, 3u32];
+    let avi_keys: [u64; 2] = [10u64, 20u64];
+    let avi_rows: [|avi|::AccessViewEstablishmentRow; 2] = [
+        |avi|::AccessViewEstablishmentRow {
+            input_key: 20u64,
+            access: |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            view_place: |avi|::PathSliceRange {
+                opaque_identity: 100u64,
+                segment_start_index: 0u64,
+                segment_length: 0u64
+            },
+            referent_place: |avi|::PathSliceRange {
+                opaque_identity: 1u64,
+                segment_start_index: 0u64,
+                segment_length: 2u64
+            },
+            metadata_fingerprint: 7u64
+        },
+        |avi|::AccessViewEstablishmentRow {
+            input_key: 10u64,
+            access: |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            view_place: |avi|::PathSliceRange {
+                opaque_identity: 101u64,
+                segment_start_index: 0u64,
+                segment_length: 0u64
+            },
+            referent_place: |avi|::PathSliceRange {
+                opaque_identity: 1u64,
+                segment_start_index: 3u64,
+                segment_length: 1u64
+            },
+            metadata_fingerprint: 8u64
+        }
+    ];
+    mutable reused_handles: [u64; 2] = [77u64, 88u64];
+    require_true(|avi|::validate_access_view_establishments(@avi_segments[..], @avi_keys[..], 2u64, @avi_rows[..], 2u64, @mutable reused_handles[..]) == |avi|::ACCESS_VIEW_STATUS_OK);
+    require_true(reused_handles[0u64] == 2u64 && reused_handles[1u64] == 1u64);
+
+    let bad_access_rows: [|avi|::AccessViewEstablishmentRow; 1] = [|avi|::AccessViewEstablishmentRow { input_key: 10u64, access: 99u8, view_place: |avi|::PathSliceRange { opaque_identity: 100u64, segment_start_index: 0u64, segment_length: 0u64 }, referent_place: |avi|::PathSliceRange { opaque_identity: 1u64, segment_start_index: 0u64, segment_length: 1u64 }, metadata_fingerprint: 7u64 }];
+    mutable bad_access_handles: [u64; 1] = [55u64];
+    require_true(|avi|::validate_access_view_establishments(@avi_segments[..], @avi_keys[..], 1u64, @bad_access_rows[..], 1u64, @mutable bad_access_handles[..]) == |avi|::ACCESS_VIEW_STATUS_UNEXPECTED);
+    require_true(bad_access_handles[0u64] == 0u64);
+
+    // 2. byte_views_and_structural_buffers: reject non-readable-borrow / unknown access on completion metadata.
+    let owned_buf: |bvsb|::ByteViewBufferState = |bvsb|::ByteViewBufferState {
+        identity_token: 42u64,
+        argument_index: 1u64,
+        access: |bvsb|::BUFFER_ACCESS_OWNED,
+        byte_length: 8u64,
+        has_original_storage: true,
+        acknowledged: true
+    };
+    require_true(|bvsb|::validate_byte_view_completion_metadata(owned_buf, 42u64, 1u64, |bvsb|::BUFFER_ACCESS_OWNED, 8u64) == |bvsb|::BUFFER_STATUS_ERR_METADATA_MISMATCH);
+    let unknown_buf: |bvsb|::ByteViewBufferState = |bvsb|::ByteViewBufferState {
+        identity_token: 42u64,
+        argument_index: 1u64,
+        access: 99u8,
+        byte_length: 8u64,
+        has_original_storage: true,
+        acknowledged: true
+    };
+    require_true(|bvsb|::validate_byte_view_completion_metadata(unknown_buf, 42u64, 1u64, 99u8, 8u64) == |bvsb|::BUFFER_STATUS_ERR_METADATA_MISMATCH);
+
+    // 3. case_membership_and_host_atoms: reject unknown parameter_access + atomic filter_active_projected_qualifications.
+    let bad_atom: |cmha|::ProjectedHostAtomCheck = |cmha|::ProjectedHostAtomCheck {
+        parameter_access: 99u8,
+        atom_path_is_empty: true,
+        structural_type_matches: true,
+        qualifications_match: true,
+        projected_qualifications_match: true,
+        overlaps_owned_home: false,
+        overlaps_existing_host_atom: false
+    };
+    require_true(|cmha|::validate_projected_host_atom_binding(bad_atom) == |cmha|::HOST_ATOM_ERR_METADATA_MISMATCH);
+
+    let filter_discs: [|cmha|::CaseDiscriminatorCheck; 3] = [
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 1u64,
+            stored_case_id: 2u64,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 3u64,
+            stored_case_id: 3u64,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 4u64,
+            stored_case_id: 9u64,
+            stored_case_is_declared: false
+        }
+    ];
+    mutable filter_rows: [|cmha|::ProjectedQualificationRow; 3] = [
+        |cmha|::ProjectedQualificationRow {
+            domain_id: 10u64,
+            discriminator_start: 0u64,
+            discriminator_count: 1u64
+        },
+        |cmha|::ProjectedQualificationRow {
+            domain_id: 20u64,
+            discriminator_start: 1u64,
+            discriminator_count: 1u64
+        },
+        |cmha|::ProjectedQualificationRow {
+            domain_id: 30u64,
+            discriminator_start: 2u64,
+            discriminator_count: 1u64
+        }
+    ];
+    let filter_err: |cmha|::ActiveQualificationFilterResult = |cmha|::filter_active_projected_qualifications(@mutable filter_rows[..], 3u64, @filter_discs[..]);
+    require_true(filter_err.status == |cmha|::CASE_PROJ_ERR_UNDECLARED_CASE && filter_err.kept_count == 0u64);
+    require_true(filter_rows[0u64].domain_id == 10u64 && filter_rows[1u64].domain_id == 20u64 && filter_rows[2u64].domain_id == 30u64);
+
+    // 4. byte_arrays_and_storage: reject unknown argument_access & collection_storage.
+    require_true(|bas|::validate_byte_view_handback(true, true, true, 99u8) == |bas|::BYTE_ARRAY_ERR_HANDBACK_MISMATCH);
+    let bad_storage_spec: |bas|::EstablishByteArrayBindingSpec = |bas|::EstablishByteArrayBindingSpec {
+        source_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        collection_storage: 99u8,
+        extent_kind: |bas|::COLLECTION_EXTENT_LIVE_LENGTH,
+        extent_fixed_capacity: 0u64,
+        descriptor_length: 8u64,
+        value_qualifications_empty: true,
+        referent_qualifications_empty: true,
+        reborrowed_binding_kind: |bas|::BYTE_BINDING_IMMUTABLE,
+        reborrowed_has_descriptor_home: false,
+        has_aggregate_view_tip: false,
+        aggregate_view_is_byte_array: false,
+        aggregate_view_array_length: 0u64,
+        aggregate_view_byte_length: 0u64,
+        has_backing_collection: true,
+        backing_is_byte_array: true,
+        backing_array_length: 8u64,
+        stored_byte_length: 8u64
+    };
+    require_true(|bas|::classify_byte_array_establishment(bad_storage_spec) == |bas|::ESTABLISH_ERR_INVALID_BACKING);
+
+    // 5. original_residence: reject unknown access tags + atomic loan buffer attachment.
+    let bad_win: |orig|::ByteViewArrayWindowSpec = |orig|::ByteViewArrayWindowSpec {
+        is_whole_u8_array: true,
+        window_offset: 0u64,
+        window_length: 4u64,
+        stored_array_length: 8u64,
+        entry_bytes_length: 4u64,
+        access: 99u32,
+        owner_qualifications_covered: true
+    };
+    require_true(|orig|::validate_byte_view_array_window_capture(bad_win) == |orig|::RESIDENCE_ERR_MALFORMED);
+    let empty_active_types: [u64; 0] = [];
+    require_true(|orig|::validate_capture_graph_reference_edge(@empty_active_types[..], 0u64, 7u64, 99u32, |orig|::RESIDENCE_ACCESS_SHARED_BORROW, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::validate_original_storage_response_entry(true, 2u64, 2u64, 2u64, false, 99u32, false, false).status == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::validate_capture_graph_node(99u32, true, false, true) == |orig|::RESIDENCE_ERR_MALFORMED);
+    let bad_prep: [|orig|::PrepareOriginalResponseEntry; 1] = [|orig|::PrepareOriginalResponseEntry { is_raw_byte_view: false, values_count: 1u64, backings_count: 1u64, endpoints_count: 1u64, access: 99u32, owner_found: true }];
+    let empty_raw_cells: [|orig|::RawByteCellKeyEntry; 0] = [];
+    require_true(|orig|::validate_prepare_original_storage_responses(@bad_prep[..], 1u64, @empty_raw_cells[..], @empty_raw_cells[..]) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    let loan_reqs: [|orig|::LoanAttachmentRequest; 2] = [
+        |orig|::LoanAttachmentRequest { argument_path_is_empty: true, argument_index: 5u64 },
+        |orig|::LoanAttachmentRequest { argument_path_is_empty: true, argument_index: 99u64 }
+    ];
+    let buf_args: [u64; 1] = [5u64];
+    mutable attached_out: [u64; 2] = [77u64, 88u64];
+    let attach_err: |orig|::LoanAttachmentResult = |orig|::validate_original_loan_buffer_attachments(@loan_reqs[..], @buf_args[..], @mutable attached_out[..]);
+    require_true(attach_err.status == |orig|::RESIDENCE_ERR_MALFORMED && attach_err.attached_count == 0u64);
+    require_true(attached_out[0u64] == 77u64 && attached_out[1u64] == 88u64);
+
+    // 6. reference_outputs_and_storage_buffers: reject unknown access & buffer kinds.
+    require_true(!|rosb|::ref_access_covers(99u8, 99u8));
+    require_true(|rosb|::validate_storage_buffer_reference_selection(99u8, |rosb|::REF_ACCESS_MUTABLE_BORROW, |rosb|::REF_ACCESS_SHARED_BORROW) == |rosb|::REF_STAGE_ERR_BYTE_VIEW_DISALLOWED);
+    let empty_req_rows: [|rosb|::RequiredNormalQualificationRow; 0] = [];
+    let empty_whole_domains: [u64; 0] = [];
+    let empty_proj_rows: [|rosb|::ProjectedQualificationEntry; 0] = [];
+    require_true(|rosb|::validate_reference_output_normal_memberships(99u8, true, 0u64, @empty_req_rows[..], @empty_whole_domains[..], @empty_proj_rows[..]) == |rosb|::REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS);
+
+    // 7. scalar_fields_and_borrowed_completion: reject owned/unknown header access, atomic byte extraction, unknown access/shape/field kinds.
+    let owned_hdr: |sfbc|::BorrowedCompletionHeader = |sfbc|::BorrowedCompletionHeader {
+        identity_matches: true,
+        buffer_argument_index: 0u64,
+        binding_argument_index: 0u64,
+        buffer_access: |sfbc|::ACCESS_OWNED,
+        binding_access: |sfbc|::ACCESS_OWNED,
+        buffer_structural_type_id: 1u64,
+        binding_structural_type_id: 1u64,
+        values_match_original: true,
+        paths_strictly_ascending: true
+    };
+    require_true(|sfbc|::validate_borrowed_completion_header(owned_hdr) == |sfbc|::COMPLETION_STATUS_HEADER_MISMATCH);
+    let unknown_hdr: |sfbc|::BorrowedCompletionHeader = |sfbc|::BorrowedCompletionHeader {
+        identity_matches: true,
+        buffer_argument_index: 0u64,
+        binding_argument_index: 0u64,
+        buffer_access: 99u8,
+        binding_access: 99u8,
+        buffer_structural_type_id: 1u64,
+        binding_structural_type_id: 1u64,
+        values_match_original: true,
+        paths_strictly_ascending: true
+    };
+    require_true(|sfbc|::validate_borrowed_completion_header(unknown_hdr) == |sfbc|::COMPLETION_STATUS_HEADER_MISMATCH);
+    require_true(!|sfbc|::reference_access_covers(99u8, 99u8));
+
+    let partial_bad_bytes: [|sfbc|::SortedLeafByteValue; 2] = [
+        |sfbc|::SortedLeafByteValue {
+            parent_path_key: 3u64,
+            element_index: 0u64,
+            is_unsigned_scalar: true,
+            scalar_word: 65u64
+        },
+        |sfbc|::SortedLeafByteValue {
+            parent_path_key: 3u64,
+            element_index: 1u64,
+            is_unsigned_scalar: true,
+            scalar_word: 300u64
+        }
+    ];
+    mutable atomic_bytes: [u8; 2] = [17u8, 19u8];
+    require_true(|sfbc|::stage_entry_byte_array(@partial_bad_bytes[..], 3u64, @mutable atomic_bytes[..]) == |sfbc|::COMPLETION_STATUS_BYTE_OUT_OF_RANGE);
+    require_true(atomic_bytes[0u64] == 17u8 && atomic_bytes[1u64] == 19u8);
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@partial_bad_bytes[..], 2u64, 3u64, 2u64, @mutable atomic_bytes[..]) == |sfbc|::COMPLETION_STATUS_BYTE_OUT_OF_RANGE);
+    require_true(atomic_bytes[0u64] == 17u8 && atomic_bytes[1u64] == 19u8);
+
+    let unknown_decls: [|sfbc|::ScalarReqTypeDecl; 2] = [
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 1u64,
+            shape_kind: 99u8,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_count: 0u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 2u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_RECORD,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_count: 1u64
+        }
+    ];
+    let unknown_fields: [|sfbc|::ScalarReqFieldDecl; 1] = [|sfbc|::ScalarReqFieldDecl { field_id: 500u64, field_identity: 1u64, is_erased: false, field_kind: 99u8, child_type_id: 0u64 }];
+    mutable req_cache: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
+    require_true(|sfbc|::type_contents_requires_contents(@mutable req_cache, @unknown_decls[..], 2u64, @unknown_fields[..], 1u64));
+    require_true(|sfbc|::type_contents_requires_contents(@mutable req_cache, @unknown_decls[..], 2u64, @unknown_fields[..], 2u64));
+
+    let unknown_field_params: [|sfbc|::ScalarEntryParameterRoot; 1] = [|sfbc|::ScalarEntryParameterRoot { argument_index: 4u32, root_exists: true, opaque_identity: 10u64, structural_type_id: 2u64, root_path_start: 0u64, root_path_len: 0u64 }];
+    let empty_segs: [|sfbc|::ScalarFieldPathSegment; 0] = [];
+    let empty_zeros: [u32; 0] = [];
+    let empty_ev: [|sfbc|::ScalarEvidenceEntry; 0] = [];
+    let bad_field_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+        @unknown_decls[..],
+        2u64,
+        @unknown_fields[..],
+        @unknown_field_params[..],
+        1u64,
+        @empty_segs[..],
+        @empty_zeros[..],
+        0u64,
+        @empty_ev[..],
+        0u64,
+        @empty_segs[..]
+    );
+    require_true(bad_field_res.status == |sfbc|::SCALAR_FIELD_ERR_MALFORMED && bad_field_res.failed_argument_index == 4u32 && bad_field_res.failed_field_id == 500u64);
+
+    // 8. structural_contents: reject single out-of-bounds span in strictly_sorted and overflowing span len in sequence roster.
+    let one_seg: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 }];
+    let oob_single_span: [|sc|::ContentsPathSpan; 1] = [|sc|::ContentsPathSpan { start: 2u64, len: 1u64 }];
+    require_true(!|sc|::verify_contents_paths_strictly_sorted(@oob_single_span[..], 1u64, @one_seg[..]));
+    let overflow_len_span: [|sc|::ContentsPathSpan; 1] = [|sc|::ContentsPathSpan { start: 0u64, len: 5u64 }];
+    require_true(!|sc|::verify_contents_paths_strictly_sorted(@overflow_len_span[..], 1u64, @one_seg[..]));
+    require_true(|sc|::validate_immutable_sequence_contents_roster(true, true, true, false, false, true, true, 4u64, @overflow_len_span[..], 1u64, @one_seg[..]) == |sc|::CONTENTS_ERR_INCOMPLETE_IMMUTABLE_ROSTER);
+}
