@@ -231,6 +231,8 @@ public data EntryGuard [copy] {
 public const MAX_ENTRY_GUARDS: u64 = 512;
 
 public data LoweredLocal [copy] {
+    // Only the declared mutable domain is owed back, independently of requires.
+    restoration: EntryRange;
     numeric_policy: u8;
     entry_range: EntryRange;
     // The closed interval alone cannot distinguish x < 8 from x <= 7.
@@ -796,6 +798,7 @@ public data LoweredProgram {
     blocks: [LoweredBlock; MAX_LOWERED_BLOCKS];
     block_count: u32;
     insts: [LoweredInst; MAX_LOWERED_INSTS];
+    atomic_domains: [u32; MAX_LOWERED_INSTS];
     origins: [OperationOrigin; MAX_LOWERED_INSTS];
     inst_count: u32;
     args: [u32; MAX_LOWERED_ARGS];
@@ -2747,6 +2750,7 @@ public machine append_local(
         },
         true -> {
             program.locals[slot] = LoweredLocal {
+                restoration: EntryRange::Unrestricted,
                 numeric_policy: 0,
                 defaulted: false,
                 entry_range: EntryRange::Unrestricted,
@@ -2831,6 +2835,7 @@ public machine append_inst(
         true -> {
             // Storage is reused across compilations.
             program.origins[slot] = OperationOrigin { .. };
+            program.atomic_domains[slot] = 0;
             program.insts[slot] = LoweredInst {
                 selection: 0,
                 implicit_discard: false,

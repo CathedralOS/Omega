@@ -96,6 +96,8 @@ machine proves_deref_ensures(
 ) -> bool {
     let owner: u64 = machine_id as u64;
     transition {
+        owner > 0 && owner <= program.machines.length && !restores_domains(program, states, program.machines[owner - 1], program.machines[owner - 1].param_count) ->
+            false,
         owner == 0u64 || owner > program.deref_ensures.length || owner > program.machines.length -> false,
         _ -> {
             let post: |lpir|::DerefPostcondition = program.deref_ensures[owner - 1u64];
@@ -119,6 +121,30 @@ machine proves_deref_ensures(
     }
 }
 
+machine restores_domains(
+    program: @|lpir|::LoweredProgram,
+    states: @|check_workspace|::LocalStateTable,
+    row: |lpir|::LoweredMachine,
+    remaining: u32
+) -> bool
+    terminates by remaining {
+    let slot: u64 = (row.param_start as u64) + ((remaining as u64) -| 1);
+    transition {
+        remaining == 0 -> true,
+        slot >= program.locals.length || slot >= states.ranges.length || slot >= (program.local_count as u64) -> false,
+        _ -> {
+            let restored: bool = match program.locals[slot].restoration {
+                |lpir|::EntryRange::Unrestricted -> true,
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(states.ranges[slot], minimum, maximum)
+            };
+            transition restored {
+                false -> false,
+                true -> restores_domains(program, states, row, remaining - 1)
+            }
+        }
+    }
+}
+
 machine apply_call_deref_ensures(
     program: @|lpir|::LoweredProgram,
     callee: |lpir|::LoweredMachine,
@@ -129,39 +155,68 @@ machine apply_call_deref_ensures(
     transition callee_slot >= program.deref_ensures.length {
         true -> {},
         false -> {
+            apply_domains(program, callee, arg_base, states, 0);
             let post: |lpir|::DerefPostcondition = program.deref_ensures[callee_slot];
-            let param: u64 = post.param_local as u64;
-            let first: u64 = callee.param_start as u64;
-            match post.range {
-                |lpir|::EntryRange::Bounded { minimum, maximum } -> {
-                    match param > first && param <= first + (callee.param_count as u64) {
+            apply_post(program, callee, arg_base, states, post);
+        }
+    }
+}
+
+machine apply_domains(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    arg_base: u32,
+    states: @mutable |check_workspace|::LocalStateTable,
+    offset: u32
+)
+    requires offset <= callee.param_count
+    terminates by callee.param_count - offset {
+    let slot: u64 = (callee.param_start as u64) + (offset as u64);
+    transition offset < callee.param_count && slot < program.locals.length && slot < (program.local_count as u64) {
+        false -> {},
+        true -> {
+            let post: |lpir|::DerefPostcondition = |lpir|::DerefPostcondition {
+                param_local: (slot + 1) as u32,
+                range: program.locals[slot].restoration
+            };
+            apply_post(program, callee, arg_base, states, post);
+            apply_domains(program, callee, arg_base, states, offset + 1)
+        }
+    }
+}
+
+machine apply_post(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    arg_base: u32,
+    states: @mutable |check_workspace|::LocalStateTable,
+    post: |lpir|::DerefPostcondition
+) {
+    let param: u64 = post.param_local as u64;
+    let first: u64 = callee.param_start as u64;
+    match post.range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+            match param > first && param <= first + (callee.param_count as u64) {
+                true -> {
+                    let arg_idx: u64 = (arg_base as u64) +| ((param - 1u64) - first);
+                    match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
                         true -> {
-                            let arg_idx: u64 = (arg_base as u64) +| ((param - 1u64) - first);
-                            match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                            let actual_id: u64 = program.args[arg_idx] as u64;
+                            let actual_slot: u64 = actual_id -| 1u64;
+                            match actual_id > 0u64 && actual_slot < |lpir|::MAX_LOWERED_INSTS {
                                 true -> {
-                                    let actual_id: u64 = program.args[arg_idx] as u64;
-                                    let actual_slot: u64 = actual_id -| 1u64;
-                                    match actual_id > 0u64 && actual_slot < |lpir|::MAX_LOWERED_INSTS {
+                                    let borrow_inst: |lpir|::LoweredInst = program.insts[actual_slot];
+                                    let src_id: u64 = borrow_inst.arg_a as u64;
+                                    let src_slot: u64 = src_id -| 1u64;
+                                    match borrow_inst.op == |lpir|::OP_BORROW && src_id > 0u64 && src_slot < |lpir|::MAX_LOWERED_INSTS {
                                         true -> {
-                                            let borrow_inst: |lpir|::LoweredInst = program.insts[actual_slot];
-                                            let src_id: u64 = borrow_inst.arg_a as u64;
-                                            let src_slot: u64 = src_id -| 1u64;
-                                            match borrow_inst.op == |lpir|::OP_BORROW && src_id > 0u64 && src_slot < |lpir|::MAX_LOWERED_INSTS {
+                                            let src_inst: |lpir|::LoweredInst = program.insts[src_slot];
+                                            let target_local: u64 = src_inst.arg_a as u64;
+                                            let target_slot: u64 = target_local -| 1u64;
+                                            match src_inst.op == |lpir|::OP_LOAD_LOCAL && target_local > 0u64 && target_slot < |lpir|::MAX_LOWERED_LOCALS {
                                                 true -> {
-                                                    let src_inst: |lpir|::LoweredInst = program.insts[src_slot];
-                                                    let target_local: u64 = src_inst.arg_a as u64;
-                                                    let target_slot: u64 = target_local -| 1u64;
-                                                    match src_inst.op == |lpir|::OP_LOAD_LOCAL && target_local > 0u64 && target_slot < |lpir|::MAX_LOWERED_LOCALS {
-                                                        true -> {
-                                                            states.ranges[target_slot] = |cverdict|::Interval {
-                                                                known: true,
-                                                                minimum: minimum,
-                                                                maximum: maximum
-                                                            };
-                                                            states.kb_mask[target_slot] = 0u64;
-                                                        },
-                                                        false -> {}
-                                                    };
+                                                    states.ranges[target_slot] = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
+                                                    states.kb_mask[target_slot] = 0u64;
                                                 },
                                                 false -> {}
                                             };
@@ -175,10 +230,11 @@ machine apply_call_deref_ensures(
                         false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
-        }
-    }
+        },
+        |lpir|::EntryRange::Unrestricted -> {}
+    };
 }
 
 // Every normal exit must establish the entire declared interval. A residual

@@ -52,6 +52,12 @@ public machine test_execution_order_gate_and_worker_composition()
     assert_true(closed_gate.check_constraints);
     assert_true(closed_gate.check_protocols);
     assert_true(!closed_gate.filter_formal_events);
+    let serial_gate: |loo|::ExecutionGateDecision = |loo|::evaluate_execution_order_gate(
+        |loo|::ExecutionOrderFlags { serial: true, prepares_workers: true, .. },
+        summary_clean,
+        false
+    );
+    assert_true(serial_gate.failure.kind == |loo|::FAILURE_NONE && serial_gate.check_constraints && !serial_gate.check_protocols);
 
     // Closed-interface rejects cycle_wait_formals when strict gate fires; open-interface permits them.
     let summary_cycle_wait: |loo|::ExecutionOrderSummary = |loo|::ExecutionOrderSummary {
@@ -362,18 +368,42 @@ public machine test_interrupt_preemption_and_concurrent_lock_order()
     let p1_actuals: [|loo|::ActualBinding; 2] = [actual_a, actual_b];
     let p2_actuals: [|loo|::ActualBinding; 2] = [actual_b, actual_a];
     let formal_0_before_1: [|loo|::OrderEdge; 1] = [|loo|::OrderEdge { before: |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 0u64 }, after: |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 1u64, field_id: 0u64 }, machine_id: 30u64, operation_id: 11u64 }];
-    let b1: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[..], 0u64, @formal_0_before_1[..], @p1_actuals[..]);
+    let b1: |loo|::PreemptionResult = |loo|::bind_participant_constraints(
+        @mutable combined_buf[..],
+        0u64,
+        @formal_0_before_1[..],
+        @p1_actuals[..],
+        @mutable reached_buf[..]
+    );
     assert_true(b1.failure.kind == |loo|::FAILURE_NONE);
-    let duplicate: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[0..1], 1, @formal_0_before_1[..], @p1_actuals[..]);
+    let duplicate: |loo|::PreemptionResult = |loo|::bind_participant_constraints(
+        @mutable combined_buf[0..1],
+        1,
+        @formal_0_before_1[..],
+        @p1_actuals[..],
+        @mutable reached_buf[..]
+    );
     assert_true(duplicate.failure.kind == |loo|::FAILURE_NONE && duplicate.shared_edge_count == 1);
-    let truncated: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[0..1], 1, @formal_0_before_1[..], @p2_actuals[..]);
+    let truncated: |loo|::PreemptionResult = |loo|::bind_participant_constraints(
+        @mutable combined_buf[0..1],
+        1,
+        @formal_0_before_1[..],
+        @p2_actuals[..],
+        @mutable reached_buf[..]
+    );
     assert_true(truncated.failure.kind == |loo|::FAILURE_UNPROVED && truncated.failure.operation_id == 11);
     let b1_len: u64 = match b1.shared_edge_count <= 8u64 {
         true -> b1.shared_edge_count,
         false -> 8u64
     };
-    let b2: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[..], b1_len, @formal_0_before_1[..], @p2_actuals[..]);
-    assert_true(b2.failure.kind == |loo|::FAILURE_NONE);
+    let b2: |loo|::PreemptionResult = |loo|::bind_participant_constraints(
+        @mutable combined_buf[..],
+        b1_len,
+        @formal_0_before_1[..],
+        @p2_actuals[..],
+        @mutable reached_buf[..]
+    );
+    assert_true(b2.failure.kind == |loo|::FAILURE_LOCK_ORDER_CYCLE);
     let b2_len: u64 = match b2.shared_edge_count <= 8u64 {
         true -> b2.shared_edge_count,
         false -> 8u64

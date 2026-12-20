@@ -23,6 +23,8 @@ public const PERM_ERR_ERASES_OBLIGATION: u32 = 3u32;
 
 public const DISP_UNSET: u32 = 0u32;
 public const DISP_FALSE: u32 = 1u32;
+// Internal successful disposition with a transitive nominal destructor.
+public const DISP_NOMINAL: u32 = 4;
 public const DISP_TRUE: u32 = 2u32;
 
 public const MAX_TYPES: u64 = 64u64;
@@ -202,7 +204,7 @@ public machine prepare_disposition_with_scratch(
             match final_st == 3u32 {
                 true -> DISP_UNSET,
                 _ ->
-                    match final_st == DISP_TRUE {
+                    match final_st == DISP_TRUE || final_st == DISP_NOMINAL {
                         true -> DISP_TRUE,
                         _ -> DISP_FALSE
                     }
@@ -235,6 +237,7 @@ public machine prepare_disposition_with_scratch(
         i: u64,
         all_ok: bool,
         any_nontrivial: bool,
+        any_nominal: bool,
         any_pending: bool
     ) -> u32
         requires num_types <= types.length
@@ -266,8 +269,9 @@ public machine prepare_disposition_with_scratch(
                                             d,
                                             rows,
                                             i + 1u64,
-                                            all_ok && (cst == DISP_TRUE),
-                                            any_nontrivial || nt,
+                                            all_ok && (cst == DISP_TRUE || cst == DISP_NOMINAL),
+                                            any_nontrivial || nt || cst == DISP_NOMINAL,
+                                            any_nominal || cst == DISP_NOMINAL,
                                             any_pending || (cst == 0u32)
                                         )
                                 }
@@ -281,7 +285,11 @@ public machine prepare_disposition_with_scratch(
                     true -> 0u32,
                     _ ->
                         match all_ok && any_nontrivial {
-                            true -> DISP_TRUE,
+                            true ->
+                                match any_nominal {
+                                    true -> DISP_NOMINAL,
+                                    false -> DISP_TRUE
+                                },
                             _ -> DISP_FALSE
                         }
                 }
@@ -303,7 +311,7 @@ public machine prepare_disposition_with_scratch(
                 match d.has_nominal_cleanup {
                     true ->
                         match d.nominal_cleanup_valid {
-                            true -> DISP_TRUE,
+                            true -> DISP_NOMINAL,
                             _ -> 3u32
                         },
                     _ ->
@@ -330,7 +338,19 @@ public machine prepare_disposition_with_scratch(
                                                                     _ ->
                                                                         match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
                                                                             false -> 3u32,
-                                                                            true -> scan_children(types, num_types, children, d, rows, 0u64, true, false, false)
+                                                                            true ->
+                                                                                scan_children(
+                                                                                    types,
+                                                                                    num_types,
+                                                                                    children,
+                                                                                    d,
+                                                                                    rows,
+                                                                                    0u64,
+                                                                                    true,
+                                                                                    false,
+                                                                                    false,
+                                                                                    false
+                                                                                )
                                                                         }
                                                                 },
                                                             _ -> DISP_FALSE

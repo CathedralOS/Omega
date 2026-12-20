@@ -34,6 +34,71 @@ use crash_contracts.omg;
 use element_bounds.omg;
 use call_guarantees.omg;
 
+// Refute or prove the entire new resident, never the returned old value.
+machine atomic_update_preserves_domain(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst,
+    slot: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let domain: u64 = match slot < program.atomic_domains.length {
+        true -> program.atomic_domains[slot] as u64,
+        false -> 0
+    };
+    let exchange: bool = inst.arg_a == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE || inst.arg_a == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
+    let index: u64 = (inst.arg_b as u64) + match exchange {
+        true -> 2u64,
+        false -> 1u64
+    };
+    transition {
+        slot >= program.atomic_domains.length -> false,
+        domain == 0 || inst.arg_a == |lpir|::ATOMIC_OP_LOAD -> true,
+        domain > program.domain_bounds.length || index >= program.args.length || index >= (program.arg_count as u64) -> false,
+        _ -> {
+            let bounds: |lpir|::DomainBounds = program.domain_bounds[domain - 1];
+            let operand: u32 = program.args[index];
+            let id: u64 = operand as u64;
+            let width: u32 = |scalar_facts|::int_type_bit_width(typed, bounds.carrier);
+            transition {
+                !bounds.complete || id == 0 || id > verdict.ranges.length || id > program.insts.length -> false,
+                program.insts[id - 1].type_id != bounds.carrier -> false,
+                _ ->
+                    match bounds.interval {
+                        |lpir|::EntryRange::Unrestricted -> false,
+                        |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                            let range: |cverdict|::Interval = verdict.ranges[id - 1];
+                            transition {
+                                exchange || inst.arg_a == |lpir|::ATOMIC_OP_STORE || inst.arg_a == |lpir|::ATOMIC_OP_SWAP ->
+                                    |integer_bounds|::within(range, minimum, maximum),
+                                width == 0 || width > 64 || |scalar_facts|::int_type_is_signed(typed, bounds.carrier) || minimum < 0 -> false,
+                                inst.arg_a == |lpir|::ATOMIC_OP_FETCH_AND && minimum == 0 -> true,
+                                inst.arg_a == |lpir|::ATOMIC_OP_FETCH_ADD || inst.arg_a == |lpir|::ATOMIC_OP_FETCH_SUB -> |integer_bounds|::within(range, 0, 0),
+                                _ -> {
+                                    let resident: |s6_kb|::KnownBits = |scalar_facts|::kb_from_interval(
+                                        |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum },
+                                        width
+                                    );
+                                    let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb_with_range(workspace, verdict, operand, width);
+                                    let updated: |s6_kb|::KnownBits = match inst.arg_a {
+                                        |lpir|::ATOMIC_OP_FETCH_OR -> |s6_kb|::kb_bit_or(resident, bits),
+                                        |lpir|::ATOMIC_OP_FETCH_AND -> |s6_kb|::kb_bit_and(resident, bits),
+                                        |lpir|::ATOMIC_OP_FETCH_XOR -> |s6_kb|::kb_bit_xor(resident, bits),
+                                        _ -> |s6_kb|::kb_unknown(width)
+                                    };
+                                    let lower: u64 = |s6_kb|::kb_known_ones(updated);
+                                    let upper: u64 = |s6_kb|::all_bits_u64(width) & |s6_kb|::bit_not_u64(|s6_kb|::kb_known_zeros(updated));
+                                    bits.width == width && (lower as i128) >= minimum && (upper as i128) <= maximum
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1586,7 +1651,13 @@ machine check_instruction(
             // An atomic operation alone establishes no lock identity.
             |deadlock_graph|::record_atomic(@mutable workspace.deadlock);
             match |instruction_shapes|::valid_atomic_op_shape(inst) && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
-                true -> |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
+                true -> {
+                    |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+                    match |cverdict|::is_ok(verdict) && !atomic_update_preserves_domain(program, typed, inst, inst_slot, workspace, verdict) {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.arg_a),
+                        false -> {}
+                    };
+                },
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -1612,6 +1683,27 @@ machine check_instruction(
                     };
                 },
                 true -> {
+                    let operand: |lpir|::LoweredInst = program.insts[(inst.arg_a - 1) as u64];
+                    let local: u64 = operand.arg_a as u64;
+                    match (operand.op == |lpir|::OP_PARAM || operand.op == |lpir|::OP_LOAD_LOCAL) && local > 0 && local <= program.locals.length {
+                        true -> {
+                            let binding: u64 = program.locals[local - 1].sym_id as u64;
+                            match binding > 0 && binding <= typed.callable_contracts.length && typed.callable_contracts[binding - 1].may_diverge
+                                    && machine_idx > 0 && (machine_idx as u64) <= program.progress.length && !program.progress[(machine_idx as u64) - 1].may_diverge {
+                                true ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        inst.arg_a
+                                    ),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     let callee_ty: u32 = program.insts[(inst.arg_a - 1u32) as u64].type_id;
                     let sig_ty: u32 = |instruction_shapes|::resolve_indirect_signature(typed, callee_ty);
                     let param_start: u64 = |tside|::type_data_a(@typed.pool, sig_ty) as u64;

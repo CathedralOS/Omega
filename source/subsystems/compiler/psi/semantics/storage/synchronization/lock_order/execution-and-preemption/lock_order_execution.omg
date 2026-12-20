@@ -58,24 +58,17 @@ public machine check_concurrent_worker_summary(
     nested_count_after_push: u64,
     nested_has_local_arg: bool
 ) -> u64 {
-    transition serial {
-        true -> CHECK_OK,
-        false -> {
-            transition !summarized || has_unresolved_binding || has_cycle_wait_formals {
-                true -> CHECK_UNPROVED,
-                false -> {
-                    transition has_self_loop || holds_on_return {
-                        true -> CHECK_DEADLOCK,
-                        false -> {
-                            transition has_nonformal_or_unknown || nested_count_after_push > MAX_PENDING_WORKERS || nested_has_local_arg {
-                                true -> CHECK_UNPROVED,
-                                false -> CHECK_OK
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    // Serial execution discharges protocol progress only. Lock edges and
+    // nested activation bindings must still be checked in caller coordinates.
+    transition {
+        !summarized || has_unresolved_binding -> CHECK_UNPROVED,
+        has_self_loop -> CHECK_DEADLOCK,
+        nested_count_after_push > MAX_PENDING_WORKERS || nested_has_local_arg -> CHECK_UNPROVED,
+        serial -> CHECK_OK,
+        has_cycle_wait_formals -> CHECK_UNPROVED,
+        holds_on_return -> CHECK_DEADLOCK,
+        has_nonformal_or_unknown -> CHECK_UNPROVED,
+        _ -> CHECK_OK
     }
 }
 

@@ -279,6 +279,14 @@ public machine integer_operand(
     |tside|::is_int_type(@typed.pool, ty) || |type_declarations|::policy_integer_parameter(resolved, typed, ty)
 }
 
+public machine integer_literal(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle
+) -> bool {
+    let id: u64 = handle.arena_index as u64;
+    id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && (tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Integer)
+}
+
 public machine comparison(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -309,14 +317,14 @@ public machine comparison(
                 has_scoped_operator: has_scoped_operator,
                 both_int_or_anon: true,
                 at_least_one_typed_int: true,
-                both_exact_policy: plain_integer_operand(tables, resolved, parameters, expression.left, typed, false) && plain_integer_operand(
+                both_exact_policy: integer_literal(tables, expression.left) || integer_literal(tables, expression.right) || plain_integer_operand(
                     tables,
                     resolved,
                     parameters,
-                    expression.right,
+                    expression.left,
                     typed,
                     false
-                ),
+                ) && plain_integer_operand(tables, resolved, parameters, expression.right, typed, false),
                 is_comparison: true,
                 ..
             }) == |sel_op|::CORE_MEANING_BUILTIN,
