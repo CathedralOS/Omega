@@ -38,9 +38,6 @@ fn function(source: &abstract_operations::AbstractFunction) -> EmissionFunctionF
         result: source.result.clone(),
         entry_claims: source.entry_claims.clone(),
         source_occurrences: Vec::new(),
-        requires_graph_storage_replay: abstract_operations::requires_graph_storage_replay(
-            source.operations(),
-        ),
         descriptors: Vec::new(),
         primitive_locals: Vec::new(),
         scalar_call_results: Vec::new(),

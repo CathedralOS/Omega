@@ -52,7 +52,6 @@ pub fn prepare_object_for_image(
     let mut functions = Vec::with_capacity(locations.len());
     let mut semantic_code_attribution = Vec::new();
     let mut machine_attribution_ranges = Vec::with_capacity(locations.len());
-    let mut requires_graph_storage_replay = false;
     for location in locations {
         let machine = location.machine;
         let fragment = fragments
@@ -63,8 +62,6 @@ pub fn prepare_object_for_image(
         let abstracted =
             facts_index.unique(machine, "shared function has no unique current source")?;
         let abi = source::function_abi(source, machine)?;
-        requires_graph_storage_replay |= abstracted.requires_graph_storage_replay
-            || super::structural::requires_call_graph_replay(source, machine)?;
         let offset = location.text_offset;
         let frame =
             Some(frame_index.unique(machine, "shared frame has no unique function geometry")?);
@@ -206,7 +203,6 @@ pub fn prepare_object_for_image(
         hosted_entry: None,
         physical_entry: None,
         retained_entry_storage,
-        requires_graph_storage_replay,
         fragment_replay: None,
         composition_source: None,
         psi: text.psi,

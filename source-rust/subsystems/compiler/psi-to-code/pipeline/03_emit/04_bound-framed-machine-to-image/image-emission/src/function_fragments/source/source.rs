@@ -14,8 +14,7 @@
 // (SplitMix64 mixing via `mix_u64`, <= 50% load factor, 1-based bucket slots
 // with 0 as empty) only if an out-of-order key appears.
 //
-// Provenance: unit tests for graph-storage replay and temporary-stack peak
-// replay live in `tests.rs` and `tests/temporary_stack.rs`;
+// Temporary stack replay tests live in tests/temporary_stack.rs.
 // `machine_row_index_tests` at the bottom covers `MachineRowIndex`.
 
 pub(super) fn profile(
@@ -32,8 +31,6 @@ use semantic_vocabulary::MachineId;
 
 mod stack_calls;
 
-#[cfg(test)]
-pub(super) use abstract_operations::requires_graph_storage_replay;
 pub(super) use stack_calls::{CallStackEdge, InternalCallIndex, stack_calls_indexed};
 
 pub(super) fn fragments(source: &ObjectEmissionInput) -> &FunctionFragmentEmissionPlan {

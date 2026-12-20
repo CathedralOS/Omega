@@ -3,7 +3,7 @@
 // Directory map:
 // - Root: `abstract_operation_program` (core IR), `abstract_operations` (facade)
 // - `operations/`: `calls`, `control_flow`
-// - `semantics/`: `atomic_coherence`, `quotients`, `replay_requirements`,
+// - `semantics/`: `atomic_coherence`, `quotients`,
 //   `storage_mutations`
 // - Sub-packages: `optimization-unit/` (`native_optimization_unit`),
 //   `optimization-unit-semantics/` (`native_optimization_unit_semantics`),
@@ -20,7 +20,6 @@ use operations/calls.omg;
 use operations/control_flow.omg as cf;
 use semantics/atomic_coherence.omg as ac;
 use semantics/quotients.omg as quot;
-use semantics/replay_requirements.omg as rreq;
 use semantics/storage_mutations.omg as sm;
 use {native_optimization_unit}/graph/graph_queries.omg as ogq;
 use {native_optimization_unit}/identity/identity_and_unoptimized.omg as oiu;
@@ -215,7 +214,7 @@ public machine select_verified_private_entry_roots(
     |vpe|::select_root_machines(machines, requested_ids, out_ids, out_indices, out_count)
 }
 
-// Wires direct `atomic_coherence`, `quotients`, and `replay_requirements`.
+// Wires direct `atomic_coherence` and `quotients`.
 public machine sort_dedup_atomic_writes(
     buf: @mutable [|ac|::ReachingWrite],
     count: u64
@@ -298,12 +297,6 @@ public machine check_quotient_licensed_copy(
     arg_pool: @[|quot|::CallArgRow]
 ) -> bool {
     |quot|::licensed_copy(adaptations, representations, q_operations, machine_id, operation, source, source_type, res_summary, ops, arg_pool)
-}
-
-public machine check_operation_requires_graph_storage_replay(
-    op: |rreq|::ReplayOpSummary
-) -> bool {
-    |rreq|::operation_requires_graph_storage_replay(op)
 }
 
 public machine ao_integer_type(

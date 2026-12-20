@@ -38,14 +38,6 @@ pub(super) fn fragment(
         .function(machine)
         .ok_or(Error::Mismatch("missing ordinary function fragment"))
 }
-pub(super) fn requires_call_graph_replay(
-    source: &ObjectEmissionInput,
-    machine: MachineId,
-) -> Result<bool, Error> {
-    Ok(!super::internal_calls::plan(source, machine)?
-        .unpublished_calls
-        .is_empty())
-}
 
 fn boundary_settlements(
     source: &ObjectEmissionInput,
@@ -111,13 +103,10 @@ pub(super) fn populate(
     };
     parameters.extend_from_slice(&plan.parameters);
     homes.extend_from_slice(&plan.homes);
+    let fragment = fragment(source, function.machine)?;
     function
         .internal_unit_calls
-        .extend(super::internal_calls::place_calls(
-            source,
-            function.machine,
-            rows,
-        )?);
+        .extend(super::internal_calls::place_calls(plan, fragment, rows)?);
     Ok(())
 }
 pub(super) fn settlement_attributions(

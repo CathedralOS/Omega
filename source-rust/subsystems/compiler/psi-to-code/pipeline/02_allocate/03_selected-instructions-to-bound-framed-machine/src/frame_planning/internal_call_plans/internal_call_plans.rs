@@ -4,9 +4,7 @@
 // `capture` walks every function in the post-allocation program and:
 //   1. Records incoming structural parameter descriptors and indirect homes (for
 //      non-hardware-entry functions, skipping inline register/stack values).
-//   2. Splits each function's call contracts into `unpublished_calls` and the
-//      published calls admitted by `published_call`.
-//   3. For each published call, resolves every structural argument's concrete
+//   2. For each published direct call, resolves every structural argument's concrete
 //      `StructuralSourceLocation` (incoming placement, established primitive local,
 //      established byte/element view, or structural block parameter), gathers copy
 //      extent/transfer instructions for owned value copies (building a lazy sorted
@@ -15,8 +13,7 @@
 
 // Scope boundary: we publish direct-machine internal call records only. Inlined
 // calls, indirect callable targets, borrowed-scalar-reference arguments, cleanup
-// call sites, and calls with structural results stay in `unpublished_calls` rather
-// than entering the published call list.
+// call sites, and calls with structural results have no direct call record.
 
 // Provenance: machine-keyed lookups live in `source.rs`, view/local/result checks
 // live in `established_views.rs`, `primitive_locals/`, and `scalar_result.rs`,
@@ -69,12 +66,6 @@ pub fn capture(
             .iter()
             .map(|function| PhysicalFunctionInternalCalls {
                 machine: function.machine,
-                unpublished_calls: function
-                    .calls
-                    .iter()
-                    .filter(|call| !published_call(function, call))
-                    .map(|call| call.instruction)
-                    .collect(),
                 publication: prepare(&source, function),
             })
             .collect(),
@@ -143,12 +134,14 @@ fn prepare(
             usize,
         )>,
     > = None;
-    for contract in selected
-        .calls
-        .iter()
-        .filter(|contract| published_call(selected, contract))
-    {
+    for contract in &selected.calls {
         let call = &contract.call;
+        let Some(target) = call.target.machine() else {
+            continue;
+        };
+        if !publishes_direct_call(selected, contract) {
+            continue;
+        }
         let frame_bytes = match cached_frame_bytes {
             Some(bytes) => bytes,
             None => {
@@ -352,9 +345,7 @@ fn prepare(
             instruction: contract.instruction,
             source: call_source,
             owner: contract.owner,
-            target: call.target.machine().ok_or(Error::Mismatch(
-                "legacy call mirror requires a direct machine target",
-            ))?,
+            target,
             semantic_result,
             scalar_arguments,
             arguments,
@@ -364,14 +355,11 @@ fn prepare(
     Ok(publication)
 }
 
-fn published_call(
+fn publishes_direct_call(
     selected: &SelectedFunction,
     contract: &selected_instructions::SelectedCallContract,
 ) -> bool {
     if !contract.inline_path.is_empty() {
-        return false;
-    }
-    if contract.call.target.machine().is_none() {
         return false;
     }
     if contract.call.arguments.iter().any(|argument| {

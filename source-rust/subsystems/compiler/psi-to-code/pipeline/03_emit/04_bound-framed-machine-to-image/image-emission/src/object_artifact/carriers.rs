@@ -24,7 +24,6 @@ pub struct ObjectArtifact {
     pub(crate) hosted_entry: Option<crate::hosted_program::EncodedHostedProgramEntry>, // Mutually exclusive with `physical_entry`.
     pub(crate) physical_entry: Option<crate::PhysicalEntryBinding>, // Mutually exclusive with `hosted_entry`.
     pub(crate) retained_entry_storage: ObjectSymbolHandle, // Invalid handle unless the body uses shared image-residence storage.
-    pub(crate) requires_graph_storage_replay: bool,
     pub(crate) fragment_replay: Option<crate::function_fragments::replay::FragmentReplay>,
     pub(crate) composition_source: Option<std::sync::Arc<ObjectArtifact>>, // Pre-composition root snapshot when `private_functions` were linked with retention.
     // Identity, target, and entry selection.

@@ -710,21 +710,9 @@ public machine test_calls_and_boundary_contracts(
     require_true(|cl|::scalar_arg_source_value(bool_arg) == 77u64 && |cl|::scalar_arg_scalar_type(bool_arg) == |cl|::SCALAR_TYPE_BOOLEAN);
 
     // Fail-closed unique function lookups for internal call plans and call origins.
-    bufs.int_call_funcs[0u64] = |cl|::PhysicalFunctionInternalCalls {
-        machine: 1u64,
-        unpublished_calls: |lay|::SliceRange { start: 0u64, end: 0u64 },
-        publication_ok: true
-    };
-    bufs.int_call_funcs[1u64] = |cl|::PhysicalFunctionInternalCalls {
-        machine: 2u64,
-        unpublished_calls: |lay|::SliceRange { start: 0u64, end: 0u64 },
-        publication_ok: true
-    };
-    bufs.int_call_funcs[2u64] = |cl|::PhysicalFunctionInternalCalls {
-        machine: 2u64,
-        unpublished_calls: |lay|::SliceRange { start: 0u64, end: 0u64 },
-        publication_ok: true
-    };
+    bufs.int_call_funcs[0u64] = |cl|::PhysicalFunctionInternalCalls { machine: 1u64, publication_ok: true };
+    bufs.int_call_funcs[1u64] = |cl|::PhysicalFunctionInternalCalls { machine: 2u64, publication_ok: true };
+    bufs.int_call_funcs[2u64] = |cl|::PhysicalFunctionInternalCalls { machine: 2u64, publication_ok: true };
     let ic1: |cl|::UniqueFunctionResult = |cl|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 1u64);
     let ic_dup: |cl|::UniqueFunctionResult = |cl|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 2u64);
     let ic_miss: |cl|::UniqueFunctionResult = |cl|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 9u64);

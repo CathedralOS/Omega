@@ -18,7 +18,6 @@ pub struct EmissionFunctionFacts {
     pub result: operation_operands::values::AbstractFunctionResult,
     pub entry_claims: Vec<terminal_psi::EntryClaim>,
     pub source_occurrences: Vec<EmissionOperationProvenance>,
-    pub requires_graph_storage_replay: bool,
     pub descriptors: Vec<DescriptorProducerFact>,
     pub primitive_locals: Vec<PrimitiveLocalFact>,
     pub scalar_call_results: Vec<ScalarCallResultFact>,

@@ -19,7 +19,6 @@ use operations/calls.omg;
 use operations/control_flow.omg as cf;
 use semantics/atomic_coherence.omg as ac;
 use semantics/quotients.omg as quot;
-use semantics/replay_requirements.omg as rreq;
 use semantics/storage_mutations.omg as sm;
 
 public data AoTestBufs {
@@ -818,7 +817,7 @@ public machine test_arrival_parameter_ownership_and_invalid_places(
     require_ok(!|cf|::structural_binding(@invalid_bindings[..], 30u64).found);
 }
 
-public machine test_quotients_and_replay_requirements(
+public machine test_quotients(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
@@ -907,27 +906,6 @@ public machine test_quotients_and_replay_requirements(
     require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 101u64, 3u64, 20u64, res_in, @call_ops[..], @call_args[..]));
     require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 102u64, 5u64, 10u64, res_out, @call_ops[..], @call_args[..]));
     require_ok(!|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 100u64, 1u64, 10u64, res_affine, @call_ops[..], @call_args[..]));
-
-    // Replay requirements classification.
-    let pure_ops: [|rreq|::ReplayOpSummary; 2] = [
-        |rreq|::ReplayOpSummary {
-            kind: |rreq|::OP_PURE_SCALAR,
-            has_invoke_owned_cleanup: false,
-            has_owned_structural_arg: false
-        },
-        |rreq|::ReplayOpSummary {
-            kind: |rreq|::OP_CALL_STRUCTURAL_UNIT_OR_SCALAR,
-            has_invoke_owned_cleanup: false,
-            has_owned_structural_arg: false
-        }
-    ];
-    let owned_arg_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: |rreq|::OP_CALL_STRUCTURAL_UNIT_OR_SCALAR, has_invoke_owned_cleanup: false, has_owned_structural_arg: true }];
-    let cleanup_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: |rreq|::OP_PURE_SCALAR, has_invoke_owned_cleanup: true, has_owned_structural_arg: false }];
-    let unknown_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: 99u8, has_invoke_owned_cleanup: false, has_owned_structural_arg: false }];
-    require_ok(!|rreq|::requires_graph_storage_replay(@pure_ops[..]));
-    require_ok(|rreq|::requires_graph_storage_replay(@owned_arg_ops[..]));
-    require_ok(|rreq|::requires_graph_storage_replay(@cleanup_ops[..]));
-    require_ok(|rreq|::requires_graph_storage_replay(@unknown_ops[..]));
 }
 
 public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
@@ -1589,19 +1567,6 @@ public machine test_wired_abstract_operations_direct_modules(
         qualification_establishment_count: 0u32
     };
     require_ok(!|aoe|::check_quotient_licensed_copy(@empty_ad[..], @empty_rep[..], @empty_qop[..], 1u64, 1u64, 1u64, 1u64, qres, @empty_cop[..], @empty_arg[..]));
-    let op_pure: |rreq|::ReplayOpSummary = |rreq|::ReplayOpSummary {
-        kind: |rreq|::OP_PURE_SCALAR,
-        has_invoke_owned_cleanup: false,
-        has_owned_structural_arg: false
-    };
-    let op_eff: |rreq|::ReplayOpSummary = |rreq|::ReplayOpSummary {
-        kind: |rreq|::OP_STORAGE_OR_EFFECT,
-        has_invoke_owned_cleanup: false,
-        has_owned_structural_arg: false
-    };
-    require_ok(!|aoe|::check_operation_requires_graph_storage_replay(op_pure));
-    require_ok(|aoe|::check_operation_requires_graph_storage_replay(op_eff));
-    require_ok(bufs.ws.reached.length > 0u64);
 }
 
 public machine test_wired_all_direct_abstract_operations_entrypoints(

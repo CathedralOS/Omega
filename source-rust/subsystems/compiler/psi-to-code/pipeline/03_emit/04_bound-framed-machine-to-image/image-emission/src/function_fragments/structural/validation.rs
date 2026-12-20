@@ -44,7 +44,8 @@ pub(in crate::function_fragments) fn validate_function(
             return Err(invalid());
         }
     }
-    let calls = super::super::internal_calls::place_calls(source, function.machine, rows)?;
+    let fragment = fragment(source, function.machine)?;
+    let calls = super::super::internal_calls::place_calls(plan, fragment, rows)?;
     if function.internal_unit_calls != calls {
         return Err(invalid());
     }
