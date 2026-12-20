@@ -13,7 +13,21 @@ impl<'a> SideTableContext<'a> {
         type_args: &[u32],
         spec_type_args: &[u32],
     ) -> Checked<StructuralTypeId> {
-        let base_name = format!("{}@{owner_symbol}", definition.name.as_str(self.syntax));
+        let name = definition.name.as_str(self.syntax);
+        // Closed applications cross compilation units. A symbol index is
+        // only meaningful within the current resolution table.
+        let base_name = if let Some(sources) = self.sources.filter(|_| !type_args.is_empty()) {
+            let span = definition.name.source_span();
+            let owner = super::super::declarations::nominal_source(
+                sources,
+                span.source_id,
+                name,
+                machine_id,
+            )?;
+            format!("{name}@{}#{}", owner.identity(None), span.span.start)
+        } else {
+            format!("{name}@{owner_symbol}")
+        };
         let multiplicity = if self
             .resolved
             .layout_storage_symbols

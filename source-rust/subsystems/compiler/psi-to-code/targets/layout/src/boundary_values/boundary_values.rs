@@ -11,7 +11,7 @@
 //
 // We intentionally do not choose opaque representations or authorize boundary crossings
 // here. Opaque types lacking a pre-selected carrier, generic type parameters, rigid
-// array extents, zero-sized records, recursive by-value records, and sum/case types are
+// array extents, zero-sized records, recursive by-value records, and sums with payload storage are
 // refused at recipe or layout construction rather than approximated.
 
 use arena::Handle;
@@ -619,10 +619,20 @@ impl<'module> TerminalBoundaryRecipes<'module> {
             StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
             | StructuralTypeShape::TargetSum { .. } => {
-                return Err(
-                    "case data is not yet classifiable as a boundary value; pass it by reference"
-                        .into(),
-                );
+                // The tag is storage supplied by the sum representation.
+                // It need not occur as a declared scalar in this program.
+                let Some(ScalarType::Integer(tag)) = declaration
+                    .shape
+                    .sole_case_tag(|id| self.module.structural_type(id))
+                else {
+                    return Err(
+                        "case data is not yet classifiable as a boundary value; pass it by reference"
+                            .into(),
+                    );
+                };
+                BoundaryValueRecipe::Integer {
+                    byte_size: tag.bits().ok_or("sum has no fixed tag width")? / 8,
+                }
             }
         };
         Ok(self.recipes.values.insert(recipe))

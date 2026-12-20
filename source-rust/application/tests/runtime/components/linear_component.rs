@@ -3,9 +3,15 @@ use super::project;
 
 const BUILD: &str = include_str!("../../fixtures/synchronization/positive/linear_waits/build.omg");
 const MAIN: &str = include_str!("../../fixtures/synchronization/positive/linear_waits/main.omg");
-const PACKAGE: &str = include_str!(
-    "../../../../../tests/fixtures/synchronization/run/independent_wait/supplier/build.omg"
-);
+const PACKAGE: &str = r#"
+use {omega}/language/core/concurrency/synchronization.omg;
+use main.omg as supplier;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "signals" };
+    Build::select_provider::<|synchronization|::AtomicParking, |supplier|::UncontendedWaitWake>(builder, linux_x86_64);
+}
+"#;
 
 pub(super) fn verify(
     mode: &str,
@@ -33,13 +39,21 @@ pub(super) fn verify(
     let caller = format!(
         "use {{signals}}/main.omg as signals;\n{signature}{body}\n}}\npublic machine main(){entry}"
     );
+    // Each independently compiled closure must install its own parking
+    // provider. Use the same trapping implementation in both products.
+    let (caller, parking) = caller.split_once("public UncontendedWaitWake").unwrap();
+    let implementation = format!("{implementation}\npublic UncontendedWaitWake{parking}");
+    let build = build.replace(
+        "|application|::UncontendedWaitWake",
+        "|signals|::UncontendedWaitWake",
+    );
     let scratch = project::stage(
         "linear-component",
         &[
             ("supplier/build.omg", PACKAGE),
-            ("supplier/main.omg", implementation),
+            ("supplier/main.omg", &implementation),
             ("application/build.omg", &build),
-            ("application/main.omg", &caller),
+            ("application/main.omg", caller),
         ],
     );
     let root = scratch.path().join("application");

@@ -248,7 +248,36 @@ fn sibling_source(
         })
 }
 
-fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Issuer> {
+pub(super) fn scalar_application(
+    context: &SideTableContext<'_>,
+    arguments: &[u32],
+) -> Option<Vec<String>> {
+    use application_identity::type_identity::encoding::{atom, compound};
+    use application_identity::type_identity::vocabulary::{Label, TypeForm};
+    arguments
+        .iter()
+        .map(|&argument| {
+            let ty = typed_trees::side_table::TypeId::new(argument)?;
+            let name = context.typed.type_pool.scalar_name(ty)?;
+            Some(compound(TypeForm::Named, [atom(Label::Name, &name)]))
+        })
+        .collect()
+}
+
+pub(super) fn applied_path(path: &str, arguments: &[String]) -> String {
+    use application_identity::type_identity::encoding::{atom, compound};
+    use application_identity::type_identity::vocabulary::{Label, TypeForm};
+    compound(
+        TypeForm::Generic,
+        std::iter::once(atom(Label::Name, path)).chain(arguments.iter().cloned()),
+    )
+}
+
+fn issuer(
+    context: &SideTableContext<'_>,
+    route: ExpressionHandle,
+    application: Option<&[String]>,
+) -> Option<Issuer> {
     let syntax = context.syntax;
     let expressions = &syntax.expressions;
     let ExpressionNode::Call(call) = expressions.expression(route) else {
@@ -288,9 +317,8 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
         .resolved
         .expression_symbol(context.dense_index, *target)?;
     let mut schema = None;
-    let (name, declaration, exact_path, kind) = if let Some((owner_symbol, ordinal)) =
-        context.resolved.trait_method(selected)
-    {
+    let method = context.resolved.trait_method(selected);
+    let (name, declaration, exact_path, kind) = if let Some((owner_symbol, ordinal)) = method {
         let declaration = context.trait_definition(owner_symbol)?;
         let owner = declaration.name.as_str(syntax);
         let declared_source = declaration.name.source_span().source_id;
@@ -486,24 +514,31 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
             .ok()
         });
         let nominal_owner = nominal.as_ref().map(|owner| owner.identity(None));
-        let exact_path =
-            if matches!(route_kind, RouteKind::Exact) && declaration.type_parameters.is_empty() {
-                let entry_state = syntax
-                    .items
-                    .state_handles(declaration.states)
-                    .first()
-                    .map(|&state| syntax.items.state(state).name.as_str(syntax))
-                    .unwrap_or("entry");
-                nominal.as_ref().map(|owner| {
-                    format!(
-                        "side_table::{}#{}",
-                        owner.identity(Some(entry_state)),
-                        declaration.name.source_span().span.start
-                    )
-                })
-            } else {
-                None
-            };
+        let exact_path = if matches!(route_kind, RouteKind::Exact) {
+            let entry_state = syntax
+                .items
+                .state_handles(declaration.states)
+                .first()
+                .map(|&state| syntax.items.state(state).name.as_str(syntax))
+                .unwrap_or("entry");
+            nominal.as_ref().map(|owner| {
+                format!(
+                    "side_table::{}#{}",
+                    owner.identity(Some(entry_state)),
+                    declaration.name.source_span().span.start
+                )
+            })
+        } else {
+            None
+        };
+        let exact_path = if declaration.type_parameters.is_empty() {
+            exact_path
+        } else {
+            application
+                .filter(|arguments| arguments.len() == declaration.type_parameters.len())
+                .zip(exact_path)
+                .map(|(arguments, path)| applied_path(&path, arguments))
+        };
         (
             declaration.name.as_str(syntax).to_owned(),
             nominal_owner,
@@ -1361,6 +1396,7 @@ pub(super) fn declarations(
             Issuance::Unrestricted => (false, Vec::new()),
         };
         let mut name = super::contracts::format_domain_qualified_name(syntax, definition);
+        let mut application_index = None;
         if instance.declaration.generation() == 2
             && let Some((_, _, _, arg_identities)) = context
                 .generic_access_domains
@@ -1368,6 +1404,7 @@ pub(super) fn declarations(
         {
             use application_identity::type_identity::encoding::{atom, compound};
             use application_identity::type_identity::vocabulary::{Label, TypeForm};
+            application_index = Some(instance.identity.0.saturating_sub(1) as usize);
             let mut parts = Vec::with_capacity(1 + arg_identities.len());
             parts.push(atom(Label::Name, &name));
             parts.extend(arg_identities.iter().cloned());
@@ -1410,9 +1447,11 @@ pub(super) fn declarations(
         }
         let predicate =
             super::contracts::domain_predicate(context, machine, definition, predicate_carrier)?;
+        let application =
+            application_index.map(|index| context.generic_access_domains[index].3.as_slice());
         let routes = operands
             .into_iter()
-            .map(|route| issuer(context, route).ok_or_else(|| unsupported(machine)))
+            .map(|route| issuer(context, route, application).ok_or_else(|| unsupported(machine)))
             .collect::<Checked<Vec<_>>>()?;
         let target_name = context.format_schema_type_reference(definition.target_type);
         let target_short = target_name
@@ -1432,7 +1471,10 @@ pub(super) fn declarations(
                         }
                         let callers = callers
                             .into_iter()
-                            .map(|route| issuer(context, route).ok_or_else(|| unsupported(machine)))
+                            .map(|route| {
+                                issuer(context, route, application)
+                                    .ok_or_else(|| unsupported(machine))
+                            })
                             .collect::<Checked<Vec<_>>>()?;
                         Ok(AccessRule { region, callers })
                     })
@@ -1685,13 +1727,13 @@ pub(super) fn application_for_definition(
         if let Some(plan) = domain_policy_plan(context, definition) {
             let invalid_issuance = matches!(plan.issuance, Issuance::Only(ref routes) if routes
                 .iter()
-                .any(|&route| issuer(context, route).is_none()));
+                .any(|&route| issuer(context, route, None).is_none()));
             let invalid_rules = plan
                 .readers
                 .into_iter()
                 .chain(plan.writers)
                 .flat_map(|(_, callers)| callers)
-                .any(|route| issuer(context, route).is_none());
+                .any(|route| issuer(context, route, None).is_none());
             if invalid_issuance || invalid_rules {
                 return Err(unsupported(machine));
             }

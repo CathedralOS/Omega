@@ -205,6 +205,30 @@ impl StructuralTypeShape {
         }
     }
 
+    /// The ordinary tag is the only storage of a one-case sum when every
+    /// payload is an empty packed record. Payload ownership is unchanged.
+    pub fn sole_case_tag<'a>(
+        &self,
+        lookup: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>,
+    ) -> Option<ScalarType> {
+        let Self::Sum { cases } = self else {
+            return None;
+        };
+        let [case] = cases.as_slice() else {
+            return None;
+        };
+        for field in &case.fields {
+            let payload = lookup(field.field_type.as_structural()?)?;
+            if !matches!(&payload.shape, Self::Record {
+                fields, storage: crate::StructuralRecordStorage::Packed,
+            } if fields.is_empty())
+            {
+                return None;
+            }
+        }
+        Some(self.zero_case()?.1)
+    }
+
     /// The case established by an all-zero image. A pending policy has not
     /// supplied its target's tag mapping and cannot establish a case.
     pub fn zero_case(&self) -> Option<(&StructuralCaseDeclaration, ScalarType)> {

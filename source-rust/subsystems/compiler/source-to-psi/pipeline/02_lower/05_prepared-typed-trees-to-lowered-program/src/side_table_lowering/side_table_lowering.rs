@@ -4844,6 +4844,22 @@ fn lower_from_side_tables_internal(
                         machine.name.source_span().span.start
                     ))
                 }
+                (Some(owner), context::MachineSource::Item(_))
+                    if !machine.type_parameters.is_empty()
+                        && machine.type_parameters.len() == context.plan_type_args(plan).len()
+                        && context.plan_const_overrides(plan).is_empty() =>
+                {
+                    access::scalar_application(&context, context.plan_type_args(plan)).map(
+                        |arguments| {
+                            let path = format!(
+                                "side_table::{}#{}",
+                                owner.identity(Some(state)),
+                                machine.name.source_span().span.start
+                            );
+                            access::applied_path(&path, &arguments)
+                        },
+                    )
+                }
                 _ => None,
             },
             scalar,

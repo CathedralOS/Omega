@@ -84,20 +84,37 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         .structural_types()
                         .get(&returned.value.structural_type)
                         .ok_or("component return lost its structural declaration")?;
+                    let signature = execution
+                        .program
+                        .verified_machine(self.entry)
+                        .map_err(|_| "component return lost its entry")?
+                        .result
+                        .structural()
+                        .ok_or("component return lost its structural signature")?;
+                    let borrowed = !signature.reference_sources.is_empty();
+                    let claims = &execution.returned_claims;
+                    let borrowed_claims = borrowed
+                        && !claims.is_empty()
+                        && signature.multiplicity == terminal_psi::StructuralMultiplicity::Affine
+                        && declaration.nominal_cleanup.is_none()
+                        && !declaration.descriptor_cleanup;
                     if returned
                         .value
                         .qualifications
                         .iter()
                         .any(|domain| selected.result_membership(*domain).is_none())
-                        || !returned.value.projected_qualifications.is_empty()
+                        || returned.value.projected_qualifications
+                            != signature.projected_qualifications
+                        || (!borrowed && !returned.value.projected_qualifications.is_empty())
                         || !returned.value.path.is_empty()
-                        || (!declaration.owns_linear_claim && !declaration.no_code_affine_cleanup)
+                        || (!declaration.owns_linear_claim
+                            && !declaration.no_code_affine_cleanup
+                            && !borrowed_claims)
                     {
                         return Err(
                             "internal compiler error: component return requires a checked claim, membership, or cleanup transfer type",
                         );
                     }
-                    let claims = &execution.returned_claims;
                     if declaration.owns_linear_claim {
                         if claims.len() != 1
                             || !claims[0].path.is_empty()
@@ -107,16 +124,18 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                                 "linear component return lacks its exact whole owned claim",
                             );
                         }
+                    } else if borrowed_claims {
+                        if !claims
+                            .iter()
+                            .map(|binding| binding.claim)
+                            .eq(returned.claims.iter().copied())
+                            || claims.iter().any(|binding| binding.path.is_empty())
+                        {
+                            return Err("component return lost a projected linear claim");
+                        }
                     } else if !claims.is_empty() || !returned.claims.is_empty() {
                         return Err("nonlinear component return carries unexpected claims");
                     }
-                    let borrowed = execution
-                        .program
-                        .verified_machine(self.entry)
-                        .map_err(|_| "component return lost its entry")?
-                        .result
-                        .structural()
-                        .is_some_and(|signature| !signature.reference_sources.is_empty());
                     let direct_opaque_match = !borrowed
                         && matches!(
                             execution.structural_host_atoms.get(
