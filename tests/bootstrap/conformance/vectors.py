@@ -1235,6 +1235,34 @@ def ocreq_multifile_cases():
                 payload, _ = ocreq_multi_package_request(ordered, edges, root)
                 yield case, payload, status
 
+            # Selections name declarations by source site. The supplier
+            # completes before the app promotes product.omg and renumbers
+            # the catalog. Only a Product path can carry its provider.
+            caller_source = b"use env.omg;public machine answer()->u8 reaches none{ |env|::Target::value() }"
+            bad_provider = providers.replace(b"{42}", b"{true}")
+            for case, picks, body, edges, expected in (
+                ("supplier-provider", linux + choose, providers, both, 42),
+                ("supplier-provider-indexed", other, providers + b" " * 32768, both, 43),
+                ("supplier-provider-private", choose, bad_provider, [stage_edge], 42),
+                ("refuse-supplier-provider-body", choose, bad_provider, both, None),
+                ("refuse-supplier-unused-member", choose,
+                 providers.replace(b"prepare() reaches none{}", b"prepare() reaches none{unknown()}", 1), both, None),
+                ("refuse-supplier-other-target", linux + choose, providers.replace(b"{43}", b"{true}"), both, None),
+                ("refuse-supplier-inactive", choose.replace(b"alpha_bootstrap", b"linux_arm64"), providers, both, None),
+                ("refuse-local-build-supplier-duplicate", choose + other, providers, both, None),
+            ):
+                config = b"use env.omg;" + supplier_build[:-1] + picks + b"}"
+                dep = dict(supplier, snapshots=[(2, b"build.omg", (0, config)),
+                                                (2, b"env.omg", (0, body)),
+                                                (2, b"mod.omg", (0, caller_source))])
+                product_build, run = (import_pkg + build, caller) if edges == both else (successor, local)
+                application = dict(app, snapshots=[(2, b"build.omg", (0, first)),
+                                                   (2, b"product.omg", (0, product_build)),
+                                                   (2, b"run.omg", (0, run))])
+                owners = [application, dep] if root == 0 else [dep, application]
+                payload, _ = ocreq_multi_package_request(owners, edges, root)
+                yield case, payload, expected
+
             # The same alias can name different owners in different scopes.
             # Only the Build supplier contains settings.omg. Only the Product
             # supplier contains mod.omg.

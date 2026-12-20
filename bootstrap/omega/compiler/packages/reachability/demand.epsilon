@@ -381,7 +381,18 @@ machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8
         self.enqueue_demanded_span(self.build.provider_definition, count);
         self.enqueue_demanded_span(self.build.primitive_definition, count);
         self.enqueue_product_service_files(count);
-        transition true { true -> finish(count) }
+        transition true { true -> providers(count, 0) }
+    }
+    machine providers(count: i32, index: i32) {
+        transition index < self.build.selected_provider_count {
+            true -> provider(count, index, self.build.selected_providers[index])
+            _ -> finish(count)
+        }
+    }
+    machine provider(count: i32, index: i32, choice: GroundProductProvider) {
+        self.enqueue_demanded_span(choice.service, count);
+        self.enqueue_demanded_span(choice.implementation, count);
+        transition true { true -> providers(count, index + 1) }
     }
     machine finish(count: i32) {
         let preflight: OmegaUnitPreflight = self.expand_demanded_units(source, count);

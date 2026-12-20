@@ -415,24 +415,35 @@ machine OmegaScalarCompiler::first_inline_binder(@mutable self, item: OmegaMachi
     }
 }
 
-// Only complete, subject-owned boundary implementations reach this join.
-// Their machine rows are contiguous in requirement order, in either parse.
-machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplementationSyntax, implementation: i32) {
-    transition true { true -> scan(0) }
+// A supplier contributes only the exact implementation selected by an
+// executed Build. Product ordinals can change after successor promotion.
+machine OmegaScalarCompiler::selected_provider_slot(@mutable self, start: i32, first: i32) -> i32 {
+    transition true { true -> scan(first) }
     machine scan(index: i32) {
         transition index < self.build.selected_provider_count {
             true -> compare(index, self.build.selected_providers[index])
-            _ -> {}
+            _ -> -1
         }
     }
     machine compare(index: i32, choice: GroundProductProvider) {
-        transition (choice.target == self.build.product_target) && (choice.implementation.start == row.name.start) {
-            true -> bind(index)
+        transition choice.implementation.start == start {
+            true -> index
             _ -> scan(index + 1)
         }
     }
+}
+
+machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplementationSyntax, implementation: i32) {
+    // Multiple target rows may share one implementation. Check its members
+    // once. Only selected_service_member routes calls for the emitted target.
+    transition true { true -> next(0) }
+    machine next(first: i32) {
+        let index: i32 = self.selected_provider_slot(row.name.start, first);
+        transition index >= 0 { true -> bind(index) _ -> {} }
+    }
     machine bind(index: i32) {
         self.construction.provider_implementations[index] = implementation;
+        transition true { true -> next(index + 1) }
     }
 }
 
@@ -445,7 +456,7 @@ machine OmegaScalarCompiler::product_providers_ready(@mutable self) -> i32 {
         }
     }
     machine check(index: i32, choice: GroundProductProvider) {
-        transition (choice.target != self.build.product_target) || (self.construction.provider_implementations[index] >= 0) {
+        transition self.construction.provider_implementations[index] >= 0 {
             true -> scan(index + 1)
             _ -> unsupported(choice.implementation.start)
         }

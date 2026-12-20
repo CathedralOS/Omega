@@ -866,7 +866,29 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         self.demand_data(self.console_byte_read);
         self.demand_data(self.console_io_result);
         self.demand_machine(self.exit_provider_machine);
-        transition true { true -> pop() }
+        transition true { true -> provider(0) }
+    }
+    // Each committed Build row obligates its entire implementation, even
+    // when no caller reaches an operation or its target is not emitted.
+    // product_providers_ready has already joined the checked member blocks.
+    machine provider(index: i32) {
+        transition index < self.build.selected_provider_count {
+            true -> members(index, self.construction.member_blocks[self.construction.provider_implementations[index]])
+            _ -> pop()
+        }
+    }
+    machine members(index: i32, block: OmegaMemberBlock) {
+        transition true { true -> member(index, block.first, block.end) }
+    }
+    machine member(index: i32, current: i32, end: i32) {
+        transition current < end {
+            true -> seed_member(index, current, end)
+            _ -> provider(index + 1)
+        }
+    }
+    machine seed_member(index: i32, current: i32, end: i32) {
+        self.demand_machine(current);
+        transition true { true -> member(index, current + 1, end) }
     }
     machine pop() {
         transition self.demand.head < self.demand.tail {

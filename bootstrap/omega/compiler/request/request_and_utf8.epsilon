@@ -513,6 +513,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
 
     machine owner_kind(index: i32) {
         self.owners[index].incoming = 0;
+        self.owners[index].product_reached = 0;
         self.owners[index].installed = 0;
         self.owners[index].first_edge = 0;
         self.owners[index].edge_end = 0;
@@ -938,6 +939,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     // once, after all incoming edges. Leftover rows are cyclic or unreachable.
     machine graph() {
         self.owners[0].ready = self.root_package;
+        self.owners[self.root_package].product_reached = 1;
         transition self.owners[self.root_package].incoming == 0 {
             true -> drain(0, 1)
             _ -> invalid(self.cursor - 8)
@@ -956,12 +958,16 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     }
     machine walk(head: i32, tail: i32, at: i32, end: i32) {
         transition at < end {
-            true -> target_at(head, tail, at + 12 + omega_request_u32(request, at + 8), end)
+            true -> target_at(head, tail, at + 12 + omega_request_u32(request, at + 8), end, omega_request_u32(request, at + 4))
             _ -> drain(head + 1, tail)
         }
     }
-    machine target_at(head: i32, tail: i32, at: i32, end: i32) {
+    // By the time a requester drains, all paths to it have contributed.
+    // Build-only paths schedule suppliers without installing Product choices.
+    machine target_at(head: i32, tail: i32, at: i32, end: i32, scope: i32) {
         let target: i32 = omega_request_u32(request, at);
+        let product: i32 = (scope == 1) && (self.owners[self.owners[head].ready].product_reached == 1);
+        self.owners[target].product_reached = self.owners[target].product_reached | product;
         self.owners[target].incoming = self.owners[target].incoming - 1;
         transition self.owners[target].incoming {
             0 -> enqueue(head, tail, at, end, target)
