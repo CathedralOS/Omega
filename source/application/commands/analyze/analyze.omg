@@ -24,7 +24,7 @@ use project_build/staged_entry.omg as staged;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
-use {cli_options}/compile.omg;
+use arguments/target.omg as target_option;
 use {cli_options}/subcommands.omg as tokens;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
@@ -171,7 +171,6 @@ public data AnalyzeScratch {
     render_buf: [u8; 2097152];
     path_buf: [u8; 4096];
     wire_path_buf: [u8; 4096];
-    target_buf: [u8; 128];
 }
 
 // ============================================================================
@@ -286,22 +285,6 @@ machine write_stdout_chunked(
     }
 }
 
-// ============================================================================
-// Target name resolution
-// ============================================================================
-
-data TargetParsed [copy] {
-    ok: bool;
-    family: u8;
-}
-
-machine bytes_eq(
-    left: @[u8],
-    right: @[u8]
-) -> bool {
-    |tokens|::bytes_equal(left, right)
-}
-
 machine bytes_starts_with(
     haystack: @[u8],
     prefix_bytes: @[u8]
@@ -309,19 +292,6 @@ machine bytes_starts_with(
     match haystack.length < prefix_bytes.length {
         true -> false,
         false -> |tokens|::bytes_equal(@haystack[0..prefix_bytes.length], prefix_bytes)
-    }
-}
-
-machine parse_target_name(
-    name: @[u8]
-) -> TargetParsed {
-    transition {
-        bytes_eq(name, "linux_x86_64") || bytes_eq(name, "linux_arm64") -> TargetParsed { ok: true, family: |layout|::TARGET_LINUX },
-        bytes_eq(name, "macos_arm64") || bytes_eq(name, "macos_x86_64") -> TargetParsed { ok: true, family: |layout|::TARGET_MACOS },
-        bytes_eq(name, "windows_x86_64") || bytes_eq(name, "windows_arm64") -> TargetParsed { ok: true, family: |layout|::TARGET_WINDOWS },
-        bytes_eq(name, "wasm32") || bytes_eq(name, "uefi_x86_64") || bytes_eq(name, "uefi_arm64") || bytes_eq(name, "freestanding_x86_64") || bytes_eq(name, "freestanding_arm64") ->
-            TargetParsed { ok: true, family: |layout|::TARGET_WASM },
-        _ -> TargetParsed { ok: false, family: 0u8 }
     }
 }
 
@@ -5648,111 +5618,44 @@ machine read_arg_into(
     }
 }
 
-machine execute_analyze(
+machine execute_artifact(
     req: |args|::AnalyzeRequest,
     ws: @mutable AnalyzeWorkspace
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    // 1. Resolve target name (default: linux_x86_64)
-    let target_read: ArgReadResult = match req.has_target {
-        true -> read_arg_into(req.target_arg_index, @mutable ws.scratch.target_buf[..]),
-        false -> ArgReadResult { ok: true, len: 0u64 }
-    };
-    let target_len: u64 = target_read.len;
-    transition req.has_target && (!target_read.ok || target_len > ws.scratch.target_buf.length) {
-        true -> {
-            |err|::ErrorConsole::write_line("cannot analyze program: could not read --target argument");
-            1i32
-        },
+    let target_profile: u8 = |target_option|::resolve(req.has_target, req.target_arg_index, req.verbose);
+    transition target_profile == |targets|::PROFILE_NONE {
+        true -> 1i32,
         false -> {
-            let target_parsed: TargetParsed = match req.has_target {
-                true -> parse_target_name(@ws.scratch.target_buf[0..target_len]),
-                false -> TargetParsed {
-                        ok: true,
-                        family: profile_to_layout_family(|hosted|::HostTarget::profile())
-                    }
-            };
-            transition !target_parsed.ok {
+            let path_read: ArgReadResult = read_arg_into(req.artifact_arg_index, @mutable ws.scratch.path_buf[..]);
+            let path_length: u64 = path_read.len;
+            transition !path_read.ok || path_length > ws.scratch.path_buf.length {
                 true -> {
-                    |err|::ErrorConsole::write("error: unknown target `");
-                    |err|::ErrorConsole::write(@ws.scratch.target_buf[0..target_len]);
-                    |err|::ErrorConsole::write_line("`");
+                    |err|::ErrorConsole::write_line("cannot analyze program: invalid --artifact path");
                     1i32
                 },
                 false -> {
-                    // 2. Read artifact path and bytes
-                    let path_read: ArgReadResult = read_arg_into(req.artifact_arg_index, @mutable ws.scratch.path_buf[..]);
-                    let path_len: u64 = path_read.len;
-                    transition !path_read.ok || path_len > ws.scratch.path_buf.length {
-                        true -> {
-                            |err|::ErrorConsole::write_line("cannot analyze program: invalid --artifact path");
+                    let path: @[u8] = @ws.scratch.path_buf[..path_length];
+                    match blocks? |saved|::read_artifact(path, @mutable ws.artifact_bytes[..], req.has_max_bytes, req.max_bytes) {
+                        |saved|::Result::Failed { reason } -> {
+                            |err|::ErrorConsole::write("cannot analyze program: cannot read ");
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write(": ");
+                            |saved|::report(reason);
                             1i32
                         },
-                        false -> {
-                            match blocks? |saved|::read_artifact(
-                                    @ws.scratch.path_buf[0..path_len],
-                                    @mutable ws.artifact_bytes[..],
+                        |saved|::Result::Ok { length } -> {
+                            transition length <= ws.artifact_bytes.length && |report_metrics|::artifact_bytes_within_limit(
+                                    length,
+                                    length,
                                     req.has_max_bytes,
                                     req.max_bytes
                                 ) {
-                                |saved|::Result::Failed { reason } -> {
-                                    |err|::ErrorConsole::write("cannot analyze program: cannot read ");
-                                    |err|::ErrorConsole::write(@ws.scratch.path_buf[0..path_len]);
-                                    |err|::ErrorConsole::write(": ");
-                                    |saved|::report(reason);
-                                    1i32
-                                },
-                                |saved|::Result::Ok { length as art_len } -> {
-                                    transition !|report_metrics|::artifact_bytes_within_limit(art_len, art_len, req.has_max_bytes, req.max_bytes)
-                                            || !|report_metrics|::artifact_bytes_within_limit(art_len, art_len, true, ws.artifact_bytes.length)
-                                            || art_len > ws.artifact_bytes.length {
-                                        true ->
-                                            |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics)),
-                                        false -> {
-                                            let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-                                            let limits: |closed|::PsiLoadLimits = match req.has_max_bytes {
-                                                true ->
-                                                    |closed|::PsiLoadLimits {
-                                                        has_max_input_bytes: true,
-                                                        max_input_bytes: req.max_bytes,
-                                                        work_units: base_limits.work_units
-                                                    },
-                                                false -> base_limits
-                                            };
-                                            let insp: |mi|::ModuleInspection = |mi|::read(
-                                                @ws.artifact_bytes[0..art_len],
-                                                limits,
-                                                @mutable ws.scratch.identities[..],
-                                                @mutable ws.scratch.render_buf[..],
-                                                @mutable ws.scratch.metadata,
-                                                @mutable ws.scratch.tables
-                                            );
-                                            match insp {
-                                                |mi|::ModuleInspection::Module { summary } ->
-                                                    blocks? run_analysis_on_module(
-                                                        req,
-                                                        |hosted|::HostTarget::profile(),
-                                                        target_parsed.family,
-                                                        target_len,
-                                                        false,
-                                                        0u64,
-                                                        summary,
-                                                        @ws.artifact_bytes[0..art_len],
-                                                        @mutable ws.scratch
-                                                    ),
-                                                other -> {
-                                                    |inspection_error|::report(other);
-                                                    |inspection_error|::refusal_exit_status(
-                                                        false,
-                                                        |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                true -> blocks? inspect_and_analyze(req, target_profile, false, 0u64, @ws.artifact_bytes[..length], @mutable ws.scratch),
+                                false ->
+                                    |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
                             }
                         }
                     }
@@ -5762,11 +5665,64 @@ machine execute_analyze(
     }
 }
 
+// Both inputs reach this point as Psi bytes. Only a source publication
+// supplies a line count and only a saved artifact may specify an input cap.
+machine inspect_and_analyze(
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool,
+    source_lines: u64,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    let defaults: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    let limits: |closed|::PsiLoadLimits = match req.has_max_bytes {
+        true -> |closed|::PsiLoadLimits {
+                has_max_input_bytes: true,
+                max_input_bytes: req.max_bytes,
+                work_units: defaults.work_units
+            },
+        false -> defaults
+    };
+    let inspected: |mi|::ModuleInspection = |mi|::read(
+        artifact_bytes,
+        limits,
+        @mutable scratch.identities[..],
+        @mutable scratch.render_buf[..],
+        @mutable scratch.metadata,
+        @mutable scratch.tables
+    );
+    match inspected {
+        |mi|::ModuleInspection::Module { summary } ->
+            blocks? run_analysis_on_module(req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch),
+        other -> {
+            |inspection_error|::report(other);
+            |inspection_error|::refusal_exit_status(
+                false,
+                |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
+            )
+        }
+    }
+}
+
+machine profile_to_layout_family(
+    profile: u8
+) -> u8 {
+    transition {
+        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 || profile == |targets|::PROFILE_LINUX_RISCV64 ->
+            |layout|::TARGET_LINUX,
+        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 -> |layout|::TARGET_MACOS,
+        profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> |layout|::TARGET_WINDOWS,
+        _ -> 0u8
+    }
+}
+
 machine run_analysis_on_module(
     req: |args|::AnalyzeRequest,
-    default_target_profile: u8,
-    target_family: u8,
-    target_len: u64,
+    target_profile: u8,
     has_source_lines: bool,
     source_lines: u64,
     summary: |mi|::ModuleSummary,
@@ -5798,24 +5754,18 @@ machine run_analysis_on_module(
                 max_access_percent: req.max_access_percent,
                 min_allocation: req.min_allocation
             };
-            // Check hosted native target requirement when padding or sparse enabled
+            let target_family: u8 = profile_to_layout_family(target_profile);
+            let target_name: @[u8] = |targets|::profile_target_name(target_profile);
             transition (config.padding || config.sparse) && !|layout|::target_is_hosted_native(target_family) {
                 true -> {
                     |err|::ErrorConsole::write("cannot analyze program: record analysis requires a hosted native target, got ");
-                    match req.has_target && target_len <= scratch.target_buf.length {
-                        true -> |err|::ErrorConsole::write_line(@scratch.target_buf[0..target_len]),
-                        false -> |err|::ErrorConsole::write_line(|targets|::profile_target_name(default_target_profile))
-                    };
+                    |err|::ErrorConsole::write_line(target_name);
                     1i32
                 },
                 false -> {
-                    // Put target name into text_pool
-                    let tgt_res: |model|::AppendTextOutcome = match req.has_target && target_len <= scratch.target_buf.length {
-                        true -> |model|::append_text_bytes(@mutable scratch.text_pool[..], 0u32, @scratch.target_buf[0..target_len]),
-                        false -> |model|::append_text_bytes(@mutable scratch.text_pool[..], 0u32, |targets|::profile_target_name(default_target_profile))
-                    };
+                    let target_text: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable scratch.text_pool[..], 0u32, target_name);
                     mutable est: ExtractState = ExtractState {
-                        text_used: tgt_res.next_used,
+                        text_used: target_text.next_used,
                         field_used: 0u64,
                         cfield_used: 0u64
                     };
@@ -6007,7 +5957,7 @@ machine run_analysis_on_module(
                         },
                         false -> {
                             let header: |model|::ReportHeader = |model|::ReportHeader {
-                                target: tgt_res.slice,
+                                target: target_text.slice,
                                 config: config,
                                 types: type_count,
                                 machines: machine_count,
@@ -6211,7 +6161,7 @@ machine run_artifact_in_slots(
     blocks?
     terminates? {
     match slots.length >= 1u64 {
-        true -> blocks? execute_analyze(req, @mutable slots[0u64]),
+        true -> blocks? execute_artifact(req, @mutable slots[0u64]),
         false -> 1i32
     }
 }
@@ -6269,78 +6219,6 @@ data SourceAnalyzeWorkspace {
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     analysis: AnalyzeWorkspace;
-}
-
-data SourceTargetSelection [copy] {
-    profile: u8;
-    family: u8;
-    name_length: u64;
-}
-
-machine profile_to_layout_family(
-    profile: u8
-) -> u8 {
-    transition {
-        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> |layout|::TARGET_LINUX,
-        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 -> |layout|::TARGET_MACOS,
-        profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> |layout|::TARGET_WINDOWS,
-        _ -> |layout|::TARGET_WASM
-    }
-}
-
-machine resolve_source_target(
-    req: |args|::AnalyzeRequest,
-    target_buf: @mutable [u8]
-) -> SourceTargetSelection
-    reaches |process|::ProcessArguments + |process|::StandardError {
-    transition !req.has_target {
-        true -> {
-            let host_profile: u8 = |hosted|::HostTarget::profile();
-            SourceTargetSelection {
-                profile: host_profile,
-                family: profile_to_layout_family(host_profile),
-                name_length: 0u64
-            }
-        },
-        false -> {
-            let read_result: ArgReadResult = read_arg_into(req.target_arg_index, target_buf);
-            let target_len: u64 = read_result.len;
-            transition !read_result.ok || target_len > target_buf.length {
-                true -> {
-                    |err|::ErrorConsole::write_line("cannot analyze program: could not read --target argument");
-                    SourceTargetSelection {
-                        profile: |targets|::PROFILE_NONE,
-                        family: 0u8,
-                        name_length: 0u64
-                    }
-                },
-                false -> {
-                    let target_name: @[u8] = @target_buf[..target_len];
-                    let profile: u8 = |targets|::profile_from_target_name(target_name);
-                    transition profile == |targets|::PROFILE_NONE {
-                        true -> {
-                            mutable message: [u8; 18432];
-                            let written: u64 = |compile|::render_target_refusal(target_name, false, req.verbose, @mutable message[..]);
-                            match written > 0u64 && written <= message.length {
-                                true -> |err|::ErrorConsole::write_line(@message[..written]),
-                                false -> |diagnostics|::report_error("invalid target profile", req.verbose)
-                            };
-                            SourceTargetSelection {
-                                profile: |targets|::PROFILE_NONE,
-                                family: 0u8,
-                                name_length: 0u64
-                            }
-                        },
-                        false -> SourceTargetSelection {
-                                profile: profile,
-                                family: profile_to_layout_family(profile),
-                                name_length: target_len
-                            }
-                    }
-                }
-            }
-        }
-    }
 }
 
 machine count_source_lines(
@@ -6421,7 +6299,7 @@ machine report_source_check_refusal(
 
 machine publish_and_analyze_checked(
     workspace: @|frontend|::Stage06Workspace,
-    target_selection: SourceTargetSelection,
+    target_profile: u8,
     source_lines: u64,
     req: |args|::AnalyzeRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -6432,8 +6310,8 @@ machine publish_and_analyze_checked(
     terminates?
     crashes? Trap {
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
-    custody.requested_target_id = target_selection.profile as u32;
-    custody.selection_target_id = target_selection.profile as u32;
+    custody.requested_target_id = target_profile as u32;
+    custody.selection_target_id = target_profile as u32;
     let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_canonical_psiart_with_custody(
         @workspace.resolved,
         @workspace.typed,
@@ -6449,38 +6327,7 @@ machine publish_and_analyze_checked(
             |diagnostics|::report_error("could not publish source program to checked Psi", req.verbose);
             1i32
         },
-        true -> {
-            let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-            let inspection_result: |mi|::ModuleInspection = |mi|::read(
-                @analysis.artifact_bytes[..artifact_length],
-                limits,
-                @mutable analysis.scratch.identities[..],
-                @mutable analysis.scratch.render_buf[..],
-                @mutable analysis.scratch.metadata,
-                @mutable analysis.scratch.tables
-            );
-            match inspection_result {
-                |mi|::ModuleInspection::Module { summary } ->
-                    blocks? run_analysis_on_module(
-                        req,
-                        target_selection.profile,
-                        target_selection.family,
-                        target_selection.name_length,
-                        true,
-                        source_lines,
-                        summary,
-                        @analysis.artifact_bytes[..artifact_length],
-                        @mutable analysis.scratch
-                    ),
-                other -> {
-                    |inspection_error|::report(other);
-                    |inspection_error|::refusal_exit_status(
-                        false,
-                        |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
-                    )
-                }
-            }
-        }
+        true -> blocks? inspect_and_analyze(req, target_profile, true, source_lines, @analysis.artifact_bytes[..artifact_length], @mutable analysis.scratch)
     }
 }
 
@@ -6491,7 +6338,7 @@ machine compile_and_analyze_source(
     display_path: @[u8],
     logical_path: @[u8],
     source: @[u8],
-    target_selection: SourceTargetSelection,
+    target_profile: u8,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace
 ) -> i32
@@ -6508,12 +6355,7 @@ machine compile_and_analyze_source(
         false -> {
             mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             plan_request.check_only = true;
-            let plan: |planner|::SelectedStage = |planner|::select_stage(
-                ws.roots,
-                logical_path,
-                |targets|::profile_target_name(target_selection.profile),
-                plan_request
-            );
+            let plan: |planner|::SelectedStage = |planner|::select_stage(ws.roots, logical_path, |targets|::profile_target_name(target_profile), plan_request);
             transition {
                 plan.status != |planner|::PLAN_OK -> {
                     |diagnostics|::report_error(|planner|::plan_status_message(plan.status), req.verbose);
@@ -6538,7 +6380,7 @@ machine compile_and_analyze_source(
                                 @plan,
                                 plan_request,
                                 inventory,
-                                target_selection,
+                                target_profile,
                                 source_lines,
                                 req,
                                 ws,
@@ -6573,7 +6415,7 @@ machine compile_and_analyze_source(
                                 true ->
                                     blocks? publish_and_analyze_checked(
                                         @ws.frontend_workspace,
-                                        target_selection,
+                                        target_profile,
                                         source_lines,
                                         req,
                                         @mutable ws.publication_workspace,
@@ -6598,7 +6440,7 @@ machine analyze_build_with_slabs(
     plan: @|planner|::SelectedStage,
     plan_request: |planner|::BuildPlanRequest,
     inventory: @|capture|::Inventory,
-    target_selection: SourceTargetSelection,
+    target_profile: u8,
     source_lines: u64,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace,
@@ -6654,7 +6496,7 @@ machine analyze_build_with_slabs(
                 @ws.publication_workspace,
                 inventory,
                 prefix,
-                target_selection.profile,
+                target_profile,
                 @mutable ws.children,
                 root,
                 @mutable ws.child,
@@ -6667,7 +6509,7 @@ machine analyze_build_with_slabs(
                 true ->
                     blocks? publish_and_analyze_checked(
                         @ws.bound.checked,
-                        target_selection,
+                        target_profile,
                         source_lines,
                         req,
                         @mutable ws.publication_workspace,
@@ -6688,8 +6530,8 @@ machine execute_analyze_source(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let target_selection: SourceTargetSelection = resolve_source_target(req, @mutable ws.analysis.scratch.target_buf[..]);
-    transition target_selection.profile == |targets|::PROFILE_NONE {
+    let target_profile: u8 = |target_option|::resolve(req.has_target, req.target_arg_index, req.verbose);
+    transition target_profile == |targets|::PROFILE_NONE {
         true -> 1i32,
         false -> {
             let path_read: ArgReadResult = read_arg_into(req.root_arg_index, @mutable ws.analysis.scratch.path_buf[..]);
@@ -6741,7 +6583,7 @@ machine execute_analyze_source(
                                                                 @resolved_path[..end],
                                                                 @resolved_path[name_start..end],
                                                                 @storage[..length],
-                                                                target_selection,
+                                                                target_profile,
                                                                 req,
                                                                 ws
                                                             ),

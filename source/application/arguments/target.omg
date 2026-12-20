@@ -1,0 +1,59 @@
+// Resolve the optional single --target for inspect, analyze, complexity and rewrite.
+// These commands default to the host and reject unknown names before opening the input.
+// Build target sets and run's post-inspection target choice have different contracts.
+use project_build/host_target.omg as hosted;
+use project_build/source_diagnostics.omg as diagnostics;
+use {backend_target}/target_profile.omg as targets;
+use {cli_options}/compile.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/arguments/arguments.omg as argv;
+use {system}/console/stderr.omg as err;
+
+machine explicit_profile(
+    name: @[u8],
+    verbose: bool
+) -> u8
+    reaches |process|::StandardError {
+    let profile: u8 = |targets|::profile_from_target_name(name);
+    match profile == |targets|::PROFILE_NONE {
+        true -> {
+            mutable message: [u8; 18432];
+            let written: u64 = |compile|::render_target_refusal(name, false, verbose, @mutable message[..]);
+            match written > 0 && written <= message.length {
+                true -> |err|::ErrorConsole::write_line(@message[..written]),
+                false -> |diagnostics|::report_error("invalid target profile", verbose)
+            };
+        },
+        false -> {}
+    };
+    profile
+}
+
+public machine resolve(
+    has_target: bool,
+    target_arg_index: u64,
+    verbose: bool
+) -> u8
+    reaches |process|::ProcessArguments + |process|::StandardError {
+    transition has_target {
+        false -> |hosted|::HostTarget::profile(),
+        true -> {
+            mutable text: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable text[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= text.length {
+                        true -> explicit_profile(@text[..length], verbose),
+                        false -> {
+                            |diagnostics|::report_error("target argument exceeds buffer", verbose);
+                            |targets|::PROFILE_NONE
+                        }
+                    }
+                },
+                _ -> {
+                    |diagnostics|::report_error("could not read target argument", verbose);
+                    |targets|::PROFILE_NONE
+                }
+            }
+        }
+    }
+}

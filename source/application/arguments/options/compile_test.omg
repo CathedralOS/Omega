@@ -220,7 +220,7 @@ public machine test_target_refusal_rendering()
         "\n  error: target-set input `*` is not an exact target profile; name each requested profile explicitly"
     ));
     let escaped: u64 = |pb|::render_target_refusal("foo\tbar", false, true, @mutable output[..]);
-    let prefix: @[u8] = "\n  error: unknown target profile `foo\\tbar`; expected ";
+    let prefix: @[u8] = "\n  error: unknown target profile `foo\\tbar`; expected linux_arm64, linux_riscv64, linux_x86_64, ";
     assert_true(escaped > prefix.length && prefix.length <= output.length && |tp|::bytes_eq(@output[..prefix.length], prefix));
 }
 

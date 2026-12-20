@@ -17,6 +17,11 @@ parser advances the same [cursor](arguments/cursor.omg) and returns an
 build-input buffers. [application.omg](application.omg) matches the result
 and selects a handler or prints [usage](arguments/usage.omg).
 
+For `source analyze`, `source complexity`, `source rewrite` and source-mode
+`psi inspect`, [target resolution](arguments/target.omg) maps one `--target`
+to a profile. An omitted target uses the [host](project_build/host_target.omg).
+Analysis uses that profile for both source and saved Psi inputs.
+
 | Command | Read the request | Handle it | Next decision |
 | --- | --- | --- | --- |
 | `build --list-profiles` | [compile](arguments/commands/compile.omg) | [list_profiles](commands/compile/compile.omg) | [List parsed names](commands/compile/profiles.omg) using [free declarations](project_build/entry/profiles.omg) |

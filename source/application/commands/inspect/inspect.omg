@@ -29,7 +29,7 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
-use {cli_options}/compile.omg;
+use arguments/target.omg as target_option;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -615,50 +615,6 @@ data SourceInspectScratch {
     inspect: InspectScratch;
 }
 
-machine resolve_inspect_target(
-    has_target: bool,
-    target_arg_index: u64,
-    verbose: bool
-) -> u8
-    reaches |process|::ProcessArguments + |process|::StandardError {
-    transition !has_target {
-        true -> |hosted|::HostTarget::profile(),
-        false -> {
-            mutable target_text: [u8; 4096];
-            match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable target_text[..]) {
-                |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= target_text.length {
-                        true -> {
-                            let target_name: @[u8] = @target_text[..length];
-                            let profile: u8 = |targets|::profile_from_target_name(target_name);
-                            match profile == |targets|::PROFILE_NONE {
-                                true -> {
-                                    mutable message: [u8; 18432];
-                                    let written: u64 = |compile|::render_target_refusal(target_name, false, verbose, @mutable message[..]);
-                                    match written > 0u64 && written <= message.length {
-                                        true -> |err|::ErrorConsole::write_line(@message[..written]),
-                                        false -> |diagnostics|::report_error("invalid target profile", verbose)
-                                    };
-                                    |targets|::PROFILE_NONE
-                                },
-                                false -> profile
-                            }
-                        },
-                        false -> {
-                            |diagnostics|::report_error("target argument exceeds buffer", verbose);
-                            |targets|::PROFILE_NONE
-                        }
-                    }
-                },
-                _ -> {
-                    |diagnostics|::report_error("could not read target argument", verbose);
-                    |targets|::PROFILE_NONE
-                }
-            }
-        }
-    }
-}
-
 machine report_check_refusal(
     check: |project|::SourceCheck,
     display_path: @[u8],
@@ -1031,7 +987,7 @@ machine inspect_source_in_slots(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let target: u8 = resolve_inspect_target(request.has_target, request.target_arg_index, request.verbose);
+    let target: u8 = |target_option|::resolve(request.has_target, request.target_arg_index, request.verbose);
     transition target == |targets|::PROFILE_NONE || slots.length == 0u64 {
         true -> false,
         false -> {

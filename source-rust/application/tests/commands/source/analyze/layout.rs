@@ -1,8 +1,80 @@
 // We check structure-padding reports across targets, attainable-reduction thresholds,
 // and suppression of unavoidable tail padding or constrained layouts.
-use super::analyze;
+use super::{TemporaryDirectory, analyze, invoke, invoke_with, success};
+use target::{TargetPlatformFamily, TargetProfile};
 
 const NESTED: &str = "layout/run/nested/main.omg";
+
+// Resolve the profile before checking whether the selected rules support its layout.
+// Set OMEGA_HOSTED_CLI to compare both the report and the complete diagnostic.
+#[test]
+fn saved_analysis_uses_the_same_target_catalog_as_source() {
+    let scratch = TemporaryDirectory::create("analysis-targets", false).unwrap();
+    let artifact = scratch.path().join("nested.psi");
+    let path = artifact.to_str().unwrap();
+    success(&["--emit-psi", path, NESTED]);
+    let hosted = std::env::var_os("OMEGA_HOSTED_CLI")
+        .map(|path| std::fs::canonicalize(path).expect("resolve OMEGA_HOSTED_CLI"));
+    let inspect = |name: &str| {
+        let arguments = [
+            "source",
+            "analyze",
+            "--artifact",
+            path,
+            "--target",
+            name,
+            "--summary",
+        ];
+        let reference = invoke(&arguments);
+        if let Some(binary) = &hosted {
+            assert_eq!(invoke_with(binary, &arguments), reference, "{name}");
+        }
+        reference
+    };
+    for profile in TargetProfile::ALL {
+        let name = profile.target_name();
+        let output = inspect(name);
+        match profile.platform_family() {
+            TargetPlatformFamily::Linux
+            | TargetPlatformFamily::Macos
+            | TargetPlatformFamily::Windows => {
+                assert!(output.status.success(), "{name}: {output:?}");
+                assert!(
+                    String::from_utf8_lossy(&output.stdout)
+                        .lines()
+                        .next()
+                        .is_some_and(|title| title.ends_with(name)),
+                    "{output:?}"
+                );
+            }
+            _ => {
+                assert_eq!(output.status.code(), Some(1), "{name}");
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr),
+                    format!(
+                        "cannot analyze program: record analysis requires a hosted native target, got {name}\n"
+                    )
+                );
+            }
+        }
+    }
+    for name in [
+        "wasm32",
+        "uefi_arm64",
+        "freestanding_x86_64",
+        "freestanding_arm64",
+        "unknown",
+    ] {
+        let output = inspect(name);
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostic.contains(&format!("unknown target profile `{name}`")),
+            "{diagnostic}"
+        );
+        assert!(diagnostic.contains("linux_riscv64"), "{diagnostic}");
+    }
+}
 
 #[test]
 fn reports_native_field_storage_for_nested_records_and_arrays() {

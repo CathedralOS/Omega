@@ -629,7 +629,7 @@ public machine render_target_refusal(
     let suffix: @[u8] = match wildcard {
         true -> "` is not an exact target profile; name each requested profile explicitly",
         false ->
-            "`; expected linux_arm64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
+            "`; expected linux_arm64, linux_riscv64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
     };
     let start: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], 0, prefix);
     let value: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], start.next_pos, name);
