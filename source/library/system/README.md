@@ -189,12 +189,15 @@ watch armed; zero probes. Call `advance` after a notification and **before**
 rescanning. Continue waiting on the same watch. Close it when done or on
 error. These are namespace notifications, not content tracking or a journal.
 
-Windows and macOS return `Batch::Rescan`. Linux needs at least 272 bytes
-of caller scratch and returns `Entries { count }`. Parse the initialized
-prefix with `entry` starting at zero, passing each `next` offset until
-`count`. Names are byte ranges, not necessarily UTF-8. Rename cookies can
-cross batches. Rescan on overflow; close and rearm on invalidation or bad
-records.
+Give `advance` at least 272 bytes. Smaller buffers return an error without
+clearing the notification. Linux and Windows return `Entries { count }`.
+Parse that prefix with `entry` starting at zero, passing each `next` offset
+until `count`. Linux names are OS bytes; nonzero rename cookies can cross
+batches. Windows names are UTF-8 and rename sides have no cookie. Each
+Windows watch keeps one 16 KiB native request buffer. Overflow, conversion
+failure or a batch too large for caller storage requires a full rescan.
+macOS kqueue always returns `Batch::Rescan`. Close and rearm on invalidation
+or bad records.
 
 The caller needs `DirectoryEnumeration` and `FilesystemMetadataQuery`.
 See the [working example](../../../source-rust/application/tests/fixtures/filesystem/run/directory_changes/main.omg) for the

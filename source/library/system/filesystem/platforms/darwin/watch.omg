@@ -84,7 +84,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
                         let queue: i32 = blocks? Events::queue();
                         match queue >= 0 {
                             true -> {
-                                // EVFILT_VNODE, EV_ADD | EV_ONESHOT, NOTE_DELETE | WRITE | RENAME | REVOKE.
+                                // EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_DELETE | WRITE | RENAME | REVOKE.
                                 let change: Event = Event {
                                     ident: fd as u64,
                                     filter: -4,
@@ -103,6 +103,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
                                         |watch|::ArmResult::Ok {
                                             watch: |watch|::Watch {
                                                 subscription: |watch|::Subscription {
+                                                    request: 0,
                                                     handle: 0,
                                                     notification: queue,
                                                     directory: fd,
@@ -168,7 +169,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
     ) -> |watch|::Batch
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        transition watch.subscription.signalled {
+        transition watch.subscription.signalled && buffer.length >= 272 {
             true -> {
                 watch.subscription.signalled = false;
                 |watch|::Batch::Rescan
