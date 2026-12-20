@@ -151,8 +151,8 @@ impl WitType {
         }
     }
 
-    pub fn wit_syntax(&self) -> &str {
-        match self {
+    pub fn wit_syntax(&self) -> std::borrow::Cow<'_, str> {
+        let syntax = match self {
             Self::Bool => "bool",
             Self::S8 => "s8",
             Self::U8 => "u8",
@@ -167,8 +167,9 @@ impl WitType {
             Self::Char => "char",
             Self::String => "string",
             Self::ListU8 => "list<u8>",
-            Self::Record { name, .. } => name.as_str(),
-        }
+            Self::Record { name, .. } => return wit_identifier(name),
+        };
+        std::borrow::Cow::Borrowed(syntax)
     }
 
     pub fn collect_records<'a>(&'a self, out: &mut FlatMap<String, &'a [WitRecordField]>) {
@@ -1408,6 +1409,21 @@ fn align_u32(v: u32, align: u32) -> u32 {
     (v + a - 1) & !(a - 1)
 }
 
+// WIT explicit identifiers use a leading % in source only. Keep the binary
+// component names and the type names of built-in scalars unchanged.
+fn wit_identifier(name: &str) -> std::borrow::Cow<'_, str> {
+    // Keywords from the WebAssembly Component Model WIT lexical grammar.
+    match name {
+        "use" | "type" | "func" | "u8" | "u16" | "u32" | "u64" | "s8" | "s16" | "s32" | "s64"
+        | "f32" | "f64" | "char" | "resource" | "own" | "borrow" | "record" | "flags"
+        | "variant" | "enum" | "bool" | "string" | "option" | "result" | "future" | "stream"
+        | "error-context" | "list" | "map" | "as" | "from" | "static" | "interface" | "tuple"
+        | "world" | "import" | "export" | "package" | "constructor" | "include" | "with"
+        | "async" => std::borrow::Cow::Owned(format!("%{name}")),
+        _ => std::borrow::Cow::Borrowed(name),
+    }
+}
+
 /// Formats deterministic WIT world text (`package omega:<name>@0.1.0; world <name> { ... }`).
 pub fn render_wit_document(
     package_name: &str,
@@ -1416,7 +1432,8 @@ pub fn render_wit_document(
 ) -> String {
     use core::fmt::Write as _;
 
-    let pkg = to_kebab_ident(package_name, "component");
+    let normalized = to_kebab_ident(package_name, "component");
+    let pkg = wit_identifier(&normalized);
     let mut records = FlatMap::<&str, &[WitRecordField]>::new();
     for exp in wit_exports {
         for param in &exp.params {
@@ -1431,9 +1448,14 @@ pub fn render_wit_document(
     let _ = writeln!(out, "package omega:{pkg}@0.1.0;\n");
     let _ = writeln!(out, "world {pkg} {{");
     for (rec_name, fields) in &records {
-        let _ = writeln!(out, "  record {rec_name} {{");
+        let _ = writeln!(out, "  record {} {{", wit_identifier(rec_name));
         for field in *fields {
-            let _ = writeln!(out, "    {}: {},", field.name, field.ty.wit_syntax());
+            let _ = writeln!(
+                out,
+                "    {}: {},",
+                wit_identifier(&field.name),
+                field.ty.wit_syntax()
+            );
         }
         out.push_str("  }\n");
     }
@@ -1444,12 +1466,17 @@ pub fn render_wit_document(
         out.push_str("  export wasi:cli/run@0.2.0;\n");
     }
     for exp in wit_exports {
-        let _ = write!(out, "  export {}: func(", exp.wit_name);
+        let _ = write!(out, "  export {}: func(", wit_identifier(&exp.wit_name));
         for (param_index, param) in exp.params.iter().enumerate() {
             if param_index > 0 {
                 out.push_str(", ");
             }
-            let _ = write!(out, "{}: {}", param.name, param.ty.wit_syntax());
+            let _ = write!(
+                out,
+                "{}: {}",
+                wit_identifier(&param.name),
+                param.ty.wit_syntax()
+            );
         }
         out.push(')');
         if let Some((ret, _)) = &exp.result {
@@ -1464,6 +1491,39 @@ pub fn render_wit_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wit_keywords_are_escaped_only_in_identifier_positions() {
+        let record = WitType::Record {
+            name: "result".into(),
+            fields: vec![WitRecordField {
+                name: "string".into(),
+                ty: WitType::String,
+                omega_offset: 0,
+            }],
+        };
+        let export = WitExportSpec {
+            raw_export_name: "import".into(),
+            wit_name: "import".into(),
+            core_export_name: "import".into(),
+            core_func_idx: 0,
+            params: vec![WitParamSpec {
+                name: "type".into(),
+                ty: record.clone(),
+                is_structural: true,
+                structural_type: None,
+                group_index: 0,
+            }],
+            result: Some((record, true)),
+            needs_memory: true,
+            needs_realloc: true,
+            needs_utf8: true,
+        };
+        assert_eq!(
+            render_wit_document("World", false, &[export]),
+            "package omega:%world@0.1.0;\n\nworld %world {\n  record %result {\n    %string: string,\n  }\n\n  export %import: func(%type: %result) -> %result;\n}\n"
+        );
+    }
 
     #[test]
     fn to_kebab_ident_normalizes_camel_snake_digits_and_empty() {
