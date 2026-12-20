@@ -854,3 +854,34 @@ public machine should_retain_proof_law(
         false -> !is_imported_proof_machine && (is_entry_specialization || !is_quotient_proof_machine)
     }
 }
+
+// --- #24136 Abstract trait laws, inherited laws, and theorem value parameters ---
+
+// Mirrors `#24136` Stage 03 `calls.rs`: skip the `TypeKind::Machine` callback
+// binder check when a static parameter is a theorem value parameter (`const Step: TheoremAlias`).
+public machine should_check_static_param_as_callback_binder(
+    is_machine_type: bool,
+    is_value_param: bool
+) -> bool {
+    is_machine_type && !is_value_param
+}
+
+// Mirrors `#24136` Stage 05 `declarations.rs`: exempt indexed theorems and
+// abstract `<T, const Ring: Trait<T>>` trait laws from uninstantiated-generic skips.
+public machine should_lower_uninstantiated_law_item(
+    is_generic: bool,
+    has_specialization: bool,
+    is_indexed_theorem: bool,
+    is_abstract_trait_law: bool
+) -> bool {
+    !is_generic || has_specialization || is_indexed_theorem || is_abstract_trait_law
+}
+
+// Mirrors `#24136` `structural_laws/trait_laws.rs`: inherited trait laws
+// (`satisfies Trait<Carrier>::law`) publish empty authored text so Stage 06
+// formats inheritance diagnostics cleanly while direct laws retain authored text.
+public machine should_clear_authored_text_for_inherited_trait_law(
+    satisfies_trait_law: bool
+) -> bool {
+    satisfies_trait_law
+}

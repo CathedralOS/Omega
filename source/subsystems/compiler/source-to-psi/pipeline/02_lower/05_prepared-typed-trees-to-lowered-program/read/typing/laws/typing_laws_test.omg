@@ -625,4 +625,17 @@ public machine test_evidence_citations_and_strict_pointwise_premises()
     assert_true(!|ti|::should_retain_proof_law(true, false, false, false));
     assert_true(!|ti|::should_retain_proof_law(false, true, false, false));
     assert_true(|ti|::should_retain_proof_law(false, true, true, false));
+
+    // #24136: Theorem value params, abstract/inherited trait law lowering twins.
+    assert_true(|ti|::should_check_static_param_as_callback_binder(true, false));
+    assert_true(!|ti|::should_check_static_param_as_callback_binder(true, true));
+    assert_true(!|ti|::should_check_static_param_as_callback_binder(false, false));
+
+    assert_true(|ti|::should_lower_uninstantiated_law_item(true, false, true, false));
+    assert_true(|ti|::should_lower_uninstantiated_law_item(true, false, false, true));
+    assert_true(!|ti|::should_lower_uninstantiated_law_item(true, false, false, false));
+    assert_true(|ti|::should_lower_uninstantiated_law_item(true, true, false, false));
+
+    assert_true(|ti|::should_clear_authored_text_for_inherited_trait_law(true));
+    assert_true(!|ti|::should_clear_authored_text_for_inherited_trait_law(false));
 }
