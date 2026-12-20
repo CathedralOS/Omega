@@ -441,6 +441,10 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     require_true(|ss|::native_requirement_base_length(@specialized[..]) == 4u64);
     require_true(|ss|::native_requirement_base_length(@specialized[..5u64]) == 5u64);
     require_true(|ss|::native_requirement_base_length(@malformed[..]) == 7u64);
+    require_true(|ss|::native_requirement_matches_method(@specialized[..], "read"));
+    require_true(|ss|::native_requirement_matches_method(@specialized[..], "read#12"));
+    require_true(!|ss|::native_requirement_matches_method(@specialized[..], "read#11"));
+    require_true(!|ss|::native_requirement_matches_method(@malformed[..], "read"));
     require_true(!|ss|::calling_plan_agrees(@plan_a, @plan_a, 2u8));
 
     // Zero promise is rejected by schema validation.

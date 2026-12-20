@@ -772,6 +772,10 @@ public machine test_address_bound_width_and_exact_rational_comparisons()
         |math|::RationalMarkerResult { valid: false, is_rational: false }
     );
     let div_m: |math|::RationalMarkerResult = |math|::combine_anonymous_rational_marker(|math|::RAT_NODE_DIV, int_m, int_m);
+    let substituted: |math|::RationalMarkerResult = |math|::combine_anonymous_rational_marker(|math|::RAT_NODE_BOUND_PARAMETER, div_m, int_m);
+    assert_true(substituted.valid && substituted.is_rational);
+    let unresolved: |math|::RationalMarkerResult = |math|::RationalMarkerResult { valid: false, is_rational: false };
+    assert_true(!|math|::combine_anonymous_rational_marker(|math|::RAT_NODE_BOUND_PARAMETER, unresolved, int_m).valid);
     assert_true(int_m.valid && !int_m.is_rational);
     assert_true(dec_m.valid && dec_m.is_rational);
     assert_true(div_m.valid && div_m.is_rational);

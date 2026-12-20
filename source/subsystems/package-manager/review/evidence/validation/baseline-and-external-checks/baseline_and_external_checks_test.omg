@@ -43,9 +43,9 @@ public machine test_baseline_headers_and_external_supply_two_pointer_coverage()
     };
     require_true(|checks|::validate_baseline_headers(valid_header) == |checks|::BASELINE_OK);
     mutable incompatible: |checks|::BaselineHeaderSummary = valid_header;
-    incompatible.schema_version = 79u16;
+    incompatible.schema_version = 80u16;
     require_true(|checks|::validate_baseline_headers(incompatible) == |checks|::BASELINE_ERROR_UNSUPPORTED_SCHEMA);
-    incompatible.schema_version = 81u16;
+    incompatible.schema_version = 82u16;
     require_true(|checks|::validate_baseline_headers(incompatible) == |checks|::BASELINE_ERROR_UNSUPPORTED_SCHEMA);
     incompatible = valid_header;
     incompatible.providers_package = 12u64;

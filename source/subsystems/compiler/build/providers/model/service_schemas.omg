@@ -788,3 +788,33 @@ public machine native_requirement_base_length(
         }
     }
 }
+
+// At the text-to-ID boundary try the exact ABI identity first. Only the
+// method lookup may use the shorter key. The ABI key remains specialized.
+public machine native_requirement_matches_method(
+    abi_identity: @[u8],
+    method_identity: @[u8]
+) -> bool {
+    match method_identity.length > 0u64 && (method_identity.length == abi_identity.length || method_identity.length == native_requirement_base_length(abi_identity)) {
+        false -> false,
+        true -> prefix_equal(abi_identity, method_identity, 0u64)
+    }
+
+    machine prefix_equal(
+        abi: @[u8],
+        method: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= method.length
+        terminates by method.length - index {
+        transition index < method.length {
+            false -> true,
+            true -> {
+                transition index < abi.length && abi[index] == method[index] {
+                    false -> false,
+                    true -> prefix_equal(abi, method, index + 1u64)
+                }
+            }
+        }
+    }
+}

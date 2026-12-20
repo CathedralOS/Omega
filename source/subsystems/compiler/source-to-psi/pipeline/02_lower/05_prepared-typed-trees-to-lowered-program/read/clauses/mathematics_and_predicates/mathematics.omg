@@ -614,6 +614,7 @@ public const RAT_NODE_ANON_DECIMAL: u8 = 1u8;
 public const RAT_NODE_ADD_SUB_MUL: u8 = 2u8;
 public const RAT_NODE_DIV: u8 = 3u8;
 public const RAT_NODE_OTHER: u8 = 4u8;
+public const RAT_NODE_BOUND_PARAMETER: u8 = 5u8;
 
 public data RationalMarkerResult [copy] {
     valid: bool;
@@ -660,6 +661,9 @@ public machine combine_anonymous_rational_marker(
                 true -> RationalMarkerResult { valid: true, is_rational: true },
                 false -> RationalMarkerResult { valid: false, is_rational: false }
             },
+        // For substituted parameters, left is the actual argument marker
+        // resolved in the caller scope. An unresolved argument stays invalid.
+        5u8 -> left,
         _ -> RationalMarkerResult { valid: false, is_rational: false }
     }
 }
