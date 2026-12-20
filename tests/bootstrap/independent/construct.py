@@ -2687,6 +2687,7 @@ CLI_DEPENDENCIES = {
     'omega_worker_host': ('system',),
     'cli_command_policies': (),
     'cli_rewrite_analysis': (
+        'compiler_foundation',
         'compiler_source_to_psi',
         'syntax_trees_text',
         'compiler_driver_rewrite_analysis',
@@ -2697,7 +2698,7 @@ CLI_DEPENDENCIES = {
         'omega_source_text',
     ),
     'cli_inspection': (),
-    'cli_options': ('backend_target', 'omega_diagnostics', 'omega_source_text', 'wire',),
+    'cli_options': ('backend_target', 'compiler_foundation', 'omega_diagnostics', 'omega_source_text', 'wire',),
     'cli_execution': ('backend_target', 'compiler_foundation', 'host_cpu',),
     'host_cpu': ('compiler_foundation',),
     'alpha_entry': ('standalone_request', 'alpha_native_pipeline', 'compiler_source_to_psi', 'system',),
