@@ -6,8 +6,9 @@ OCREQ V1 request: one application package containing
 [program.omg](../../conformance/omega/program.omg) as a single `.omg` file,
 empty edges, the `alpha_bootstrap_tape` product on the `alpha_bootstrap` profile,
 and a BLAKE3 subject commitment. [main_ocreq.epsilon](../../conformance/omega/main_ocreq.epsilon)
-runs the compiler's `OmegaRequestStructure::check` validation, collects the selected
-sources, compiles them, and outputs the unwrapped tape on
+checks the request structure and recomputes the commitment over the exact subject
+bytes before executing a Build. A mismatch reports the first differing commitment
+byte in request coordinates. The compiler outputs the unwrapped tape on
 `Complete` or a single OCOUT V1 frame for an assigned failure code.
 Unassigned diagnostics, including service ceiling violations, halt
 without emitting bytes.
@@ -228,7 +229,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 19,841 | `2c3f17c93aa6d37c6267e0ac1bb37bccc106de43d7fc45fc1aafa02a0eacdadc` |
+| `main_ocreq.epsilon` | 20,407 | `1003a5bb88a1baca01628a48027947e422101f5c88691998a03df40e763d5edd` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
