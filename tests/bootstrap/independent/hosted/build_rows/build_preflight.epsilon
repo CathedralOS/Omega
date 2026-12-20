@@ -81,14 +81,14 @@ machine Main::bindings(@mutable self, source: @[u8], expected: i32) {
     self.compiler.index_construction_units(source, "a");
     assert self.compiler.construction.active == 1;
     self.compiler.index_product_declarations(source);
-    self.compiler.load_construction_unit(0);
+    self.compiler.load_construction_unit(source, 0, 0);
     assert self.compiler.import_target(source, 0, 0) == expected;
     assert self.compiler.validate_imports(source, -1) == 1;
-    self.compiler.load_construction_unit(1);
+    self.compiler.load_construction_unit(source, 1, 0);
     assert self.compiler.validate_imports(source, -1) == 1;
     assert self.compiler.construction.bound_imports == 2;
     assert self.compiler.import_target(source, 1, 0) == 0;
-    self.compiler.load_construction_unit(0);
+    self.compiler.load_construction_unit(source, 0, 0);
     assert self.compiler.import_target(source, 0, 0) == expected;
     // Put this import at the last retained ordinal, then immediately
     // beyond it. Both must resolve to the original target.

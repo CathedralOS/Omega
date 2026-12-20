@@ -2025,7 +2025,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         // Product replay appends at the file's retained constant offset.
         // Its local root check above is independent of that prefix.
         let retained: i32 = (self.build_type_pool_active == 1) || (self.product_const_pool_active == 1);
-        let limit: i32 = 4096 + retained * 12288;
+        // Build keeps declaration names from all imported files, without
+        // allocating Product evaluation slots for their initializers.
+        let limit: i32 = 4096 + retained * 12288 + self.build_type_pool_active * 49152;
         transition self.const_count < limit {
             true -> constant_kind(is_public, mathematical, boundary_flag)
             _ -> resource_failure(OmegaParserResource::Roots, limit, self.const_count + 1)

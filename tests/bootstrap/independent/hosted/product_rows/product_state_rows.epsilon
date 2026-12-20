@@ -22,7 +22,7 @@ machine Main::main(@mutable self) {
     assert self.compiler.construction.active == 1;
     assert self.compiler.program_state_count() == 32768;
     assert self.compiler.construction.states[32767].name_start == 40;
-    self.compiler.load_construction_unit(0);
+    self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
     assert self.compiler.parser.machine_state_count == 2;
     assert self.compiler.parser.machine_items[0].first_state == 32766;
@@ -56,7 +56,7 @@ machine Main::array_results(@mutable self) {
     self.compiler.construction.total.state_count = 32765;
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 1;
-    self.compiler.load_construction_unit(0);
+    self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
     self.compiler.status = OmegaScalarCompilationStatus::Pending;
     self.compiler.construction.result_shape_count = 16383;

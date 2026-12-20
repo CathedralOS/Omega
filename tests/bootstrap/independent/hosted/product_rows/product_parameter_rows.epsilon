@@ -23,7 +23,7 @@ machine Main::main(@mutable self) {
     assert self.compiler.construction.compact_parameters == 1;
     assert self.compiler.construction.total.root_parameters == 65535;
     assert self.compiler.construction.max_nested_parameters == 1;
-    self.compiler.load_construction_unit(0);
+    self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
     assert self.compiler.parser.machine_parameter_count == 2;
     assert self.compiler.state_first_parameter(0) == 65534;
@@ -78,7 +78,7 @@ machine Main::observation(@mutable self) {
     self.prefix(65535);
     self.compiler.index_construction_units(source, "trailing_zeros_u64");
     assert self.compiler.construction.active == 1;
-    self.compiler.load_construction_unit(0);
+    self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
     assert self.compiler.state_first_parameter(0) == 65535;
     assert self.compiler.parameter_syntax_row(65535) == 0;
