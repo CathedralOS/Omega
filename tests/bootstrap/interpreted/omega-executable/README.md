@@ -27,11 +27,12 @@ lineage and member paths, and exactly one registration. Local Builds with
 Build-purpose edges, service grants or provider selections still return
 Incomplete.
 
-Application and dependency Builds can register fixture-free groups when
-the requirement resolves locally and takes no parameters or result.
-D checks these declarations even in files imported only by the Build.
-Ordinary publication does not run tests. Test providers, private filesystem
-inputs and adapters remain outside this profile. The smoke program
+Application and dependency Builds can register local Unit requirements.
+Mutable fixture parameters require a same-file adapter whose static callback
+matches their types and effects. D checks these declarations even in files
+imported only by the Build. Ordinary publication does not run tests. Test
+providers and private filesystem inputs remain outside this profile.
+The smoke program
 returns [42](../../conformance/omega/expected.txt).
 
 The test [execution driver](execution_driver.delta) frames the Epsilon source

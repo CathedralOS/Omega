@@ -10,7 +10,7 @@ machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
     return (row.static_parameter_count == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
         (self.signature_effects(source, row.first_clause, row.clause_count, supplier_test) >= 0) &&
         (self.signature_result(source, row) > 0) &&
-        (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only) == 1);
+        (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only, supplier_test == 0) == 1);
 }
 
 machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
@@ -254,7 +254,7 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
     item: OmegaMachineSyntax, required: OmegaCallableSignatureSyntax) -> i32 {
     transition (required.static_parameter_count == 0) && (required.callback_count == 0) &&
         (required.predicate_count == 0) && (self.signature_result(source, required) > 0) &&
-        (self.required_signature_parameters(source, required.first_parameter, required.parameter_count, 0) == 1) {
+        (self.required_signature_parameters(source, required.first_parameter, required.parameter_count, 0, 1) == 1) {
         true -> clause(0, 0)
         _ -> unsupported(required.name.start)
     }

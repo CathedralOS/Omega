@@ -1654,7 +1654,7 @@ machine OmegaScalarCompiler::run_imported_build_helper(@mutable self, source: @[
 // A plain concrete requirement names its owning ordinary trait and a member.
 // An adapter names a free checked-body Product machine. -1 means absent,
 // -2 ambiguous, and -3 needs an additional lookup or application profile.
-machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8], operand: i32, requirement: i32, without_adapter: i32) -> i32 {
+machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8], operand: i32, requirement: i32, fixture: i32) -> i32 {
     let row: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[operand];
     let owner: i32 = self.parser.sources.unit_at(row.start);
     transition row.kind {
@@ -1708,7 +1708,7 @@ machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8]
     }
     machine lookup(owner: i32, unit: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         transition requirement {
-            1 -> self.test_trait_requirement(source, owner, unit, name, member, without_adapter,
+            1 -> self.test_trait_requirement(source, owner, unit, name, member, fixture,
                 self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 1))
             _ -> self.test_adapter_machine(source, owner, unit, name,
                 self.file_declaration_boundary(unit, OmegaDeclarationKind::Machine, 1))
@@ -1739,7 +1739,7 @@ machine ConstructionBuildResult::check_group_at_registration(@mutable self, owne
 }
 
 machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8], owner: i32, unit: i32,
-    name: OmegaRelativeSpan, member: OmegaRelativeSpan, without_adapter: i32, limit: i32) -> i32 {
+    name: OmegaRelativeSpan, member: OmegaRelativeSpan, fixture: i32, limit: i32) -> i32 {
     transition true { true -> traits(self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 0), -1) }
     machine traits(index: i32, result: i32) {
         transition index < limit {
@@ -1782,9 +1782,10 @@ machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8]
     }
     machine requirement(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan, file: i32,
         signature: OmegaCallableSignatureSyntax) {
-        transition (without_adapter == 1) && (self.parser.sources.units[file].package == self.parser.sources.units[owner].package) &&
-            (signature.parameter_count == 0) && (signature.has_return_type == 0) &&
-            (self.supported_ordinary_trait(source, self.parser.ordinary_traits[index], 1) == 1) {
+        transition (self.parser.sources.units[file].package == self.parser.sources.units[owner].package) &&
+            (signature.has_return_type == 0) &&
+            (self.supported_ordinary_trait(source, self.parser.ordinary_traits[index], 1) == 1) &&
+            (self.registration_fixture(source, file, signature, fixture) == 1) {
             true -> members(index, row, row + 1, end, generics)
             _ -> retain(index, row, end, generics, keyword)
         }
@@ -1941,24 +1942,27 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
     machine first() { self.build.first_test_formation = call.start; transition true { true -> activate() } }
     machine activate() {
         transition self.build.join_test_operands {
-            1 -> requirement(self.test_group_declaration(source, call.first_machine_argument, 1, call.machine_argument_count == 1))
+            1 -> optional_adapter()
             _ -> reached(-1, -1)
         }
     }
-    machine requirement(signature: i32) {
+    machine optional_adapter() {
+        transition call.machine_argument_count == 2 {
+            true -> join(self.test_group_declaration(source, call.first_machine_argument + 1, 0, -1))
+            _ -> join(-1)
+        }
+    }
+    machine join(fixture: i32) {
+        transition true { true -> requirement(self.test_group_declaration(source, call.first_machine_argument, 1, fixture), fixture) }
+    }
+    machine requirement(signature: i32, fixture: i32) {
         transition signature >= 0 {
-            true -> optional_adapter(signature)
+            true -> adapter(signature, fixture)
             _ -> failed(signature, self.parser.static_machine_arguments[call.first_machine_argument].start)
         }
     }
-    machine optional_adapter(signature: i32) {
-        transition call.machine_argument_count == 2 {
-            true -> adapter(signature, self.test_group_declaration(source, call.first_machine_argument + 1, 0, 0))
-            _ -> reached(signature, -1)
-        }
-    }
     machine adapter(signature: i32, index: i32) {
-        transition index >= 0 {
+        transition (call.machine_argument_count == 1) || (index >= 0) {
             true -> reached(signature, index)
             _ -> failed(index, self.parser.static_machine_arguments[call.first_machine_argument + 1].start)
         }
