@@ -676,11 +676,22 @@ impl<T: Default> PagedArenaSet<T> {
             self.current_generation, frontier.generation,
             "append rewind cannot cross a published page"
         );
-        let length = usize::try_from(frontier.next_arena_index - 1)
+        let length = frontier
+            .next_arena_index
+            .checked_sub(1)
+            .and_then(|value| usize::try_from(value).ok())
             .expect("arena frontier length exceeds usize");
-        let removed = self
-            .current()
-            .map_or(0, Arena::len)
+        let Some(current_page) = self.current() else {
+            assert_eq!(length, 0, "append rewind exceeds page");
+            return;
+        };
+        assert!(
+            current_page.append_epoch().is_some(),
+            "append rewind requires an unretired arena"
+        );
+        let removed = current_page
+            .storage_slice()
+            .len()
             .checked_sub(length)
             .expect("append rewind exceeds page");
         if removed != 0 {
@@ -730,7 +741,9 @@ impl<T: Default> PagedArenaSet<T> {
     }
 
     pub fn page_count(&self) -> usize {
-        1 + usize::try_from(self.current_generation - self.first_generation)
+        usize::try_from(self.current_generation - self.first_generation)
+            .ok()
+            .and_then(|offset| offset.checked_add(1))
             .expect("paged arena page count overflow")
     }
 
@@ -1010,7 +1023,7 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
                 result.additional_pages.first(),
                 result.additional_pages.last(),
             ) {
-                (Some((first, _)), Some((last, _))) => last - first + 1,
+                (Some((first, _)), Some((last, _))) => u64::from(last - first) + 1,
                 _ => 0,
             };
             input.allocate(
