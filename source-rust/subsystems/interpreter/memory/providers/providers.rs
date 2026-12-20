@@ -60,6 +60,8 @@ pub(crate) mod supply;
 #[path = "value_image/value_image.rs"]
 pub(crate) mod value_image;
 pub(crate) mod view;
+#[path = "runs/windowed_sequence.rs"]
+pub(crate) mod windowed_sequence;
 
 use backing::ProviderBytes;
 pub use backing::TerminalProviderBacking;
@@ -85,15 +87,13 @@ pub(crate) enum ResidentStorageSlot {
     Live {
         window: ProviderStorageBinding, // Matches the owning descriptor's binding with `resident = Handle::default()`.
         initialized_by: semantic_vocabulary::BoundaryMachineId,
-        cells: Vec<crate::storage::record::owned_value::StagedOwnedValue>,
+        cells: windowed_sequence::ResidentCellSequence,
         compatibility: access_admission::InitializationResourceCompatibility,
         _lease: Option<EvaluationStorageLease>, // Held for the lifetime of the resident slot; drop releases its cell.
     },
     PlainElements {
         window: ProviderStorageBinding, // Matches the owning descriptor's binding with `resident = Handle::default()`.
-        elements: std::sync::Arc<
-            crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
-        >,
+        elements: windowed_sequence::PlainElementSequence,
     },
 }
 
@@ -353,7 +353,7 @@ impl TerminalExecution<'_> {
     ) -> Result<
         (
             &TerminalAccessLifecyclePlan,
-            &[StagedOwnedValue],
+            &windowed_sequence::ResidentCellSequence,
             &InitializationResourceCompatibility,
         ),
         TerminalInterpretError,
@@ -373,7 +373,7 @@ impl TerminalExecution<'_> {
             .iter()
             .find(|plan| plan.boundary == *initialized_by)
             .ok_or(malformed())?;
-        Ok((initialized, cells.as_slice(), compatibility))
+        Ok((initialized, cells, compatibility))
     }
 
     pub(crate) fn live_resident_custody(
@@ -388,7 +388,7 @@ impl TerminalExecution<'_> {
         TerminalInterpretError,
     > {
         let (initialized, cells, compatibility) = self.live_run_custody(resident)?;
-        let [custody] = cells else {
+        let Some(custody) = cells.single() else {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "single-cell resident operation requires a run of length 1",
             ));

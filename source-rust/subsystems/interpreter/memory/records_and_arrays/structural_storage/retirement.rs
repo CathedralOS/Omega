@@ -1044,10 +1044,8 @@ impl TerminalExecution<'_> {
                                 ..
                             } = self.provider_storage.residents.get(binding.resident)
                         {
-                            for position in 0..elements.len() {
-                                if let Some(element) = elements.element(position) {
-                                    retained.value(element);
-                                }
+                            for element in elements.iter() {
+                                retained.value(element);
                             }
                         }
                     }
@@ -1104,10 +1102,8 @@ impl TerminalExecution<'_> {
                             ..
                         } = self.provider_storage.residents.get(binding.resident)
                     {
-                        for position in 0..elements.len() {
-                            if let Some(element) = elements.element(position) {
-                                retained.value(element);
-                            }
+                        for element in elements.iter() {
+                            retained.value(element);
                         }
                     }
                 }

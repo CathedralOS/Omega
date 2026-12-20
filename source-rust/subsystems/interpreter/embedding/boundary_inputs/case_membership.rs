@@ -282,9 +282,11 @@ impl TerminalExecution<'_> {
                         crate::storage_providers::ResidentStorageSlot::PlainElements {
                             elements,
                             ..
-                        } => elements.as_slice(),
+                        } => elements.iter(),
                         crate::storage_providers::ResidentStorageSlot::Empty
-                        | crate::storage_providers::ResidentStorageSlot::Live { .. } => &[],
+                        | crate::storage_providers::ResidentStorageSlot::Live { .. } => {
+                            crate::storage_providers::windowed_sequence::PlainElementIter::empty()
+                        }
                     }),
             )
         {
