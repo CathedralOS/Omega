@@ -238,7 +238,7 @@ class ConstructionInputTests(unittest.TestCase):
     def test_alpha_request_preserves_scopes_without_an_entry_hint(self):
         # A captured Build can select any Product entry. There is no
         # main.omg or alpha_main.omg in this application.
-        packages = (('app', 'app', 0), ('system', 'system', 2), ('core', 'source/library/core', 1))
+        packages = (('app', 'app', 0), ('system', 'source/library/lib', 2), ('core', 'source/library/core', 1))
         dependencies = {'app': ('system',), ('app', 'build'): ('system',)}
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
@@ -251,7 +251,9 @@ class ConstructionInputTests(unittest.TestCase):
                                    b'builder.product=BuildProduct::Application{name:"app"};'
                                    b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}'),
                 'app/run.omg': b'public machine start() -> u8 { 47 }',
-                'system/api.omg': b'public machine service() {}',
+                'source/library/packages.tsv': b'system\tlib\n',
+                'source/library/lib/api.omg': b'public machine service() {}',
+                'source/library/lib/README': b'installed data',
                 'source/library/core/defaults/build.omg': b'machine build(builder:@mutable BuildPlan) {}',
             }.items():
                 file = repo / path
@@ -260,6 +262,10 @@ class ConstructionInputTests(unittest.TestCase):
             with patch.object(construct, 'CLI_PACKAGES', packages), patch.object(construct, 'CLI_DEPENDENCIES', dependencies):
                 request, _ = construct.compiler_input(True, snapshot=repo, target='alpha_bootstrap', ocreq=True)
                 self.assertEqual(construct.package_graph()[1], [(0, 1, 'system')])
+        start = request.index(b'\x06\0\0\0system') + 10
+        self.assertEqual(struct.unpack_from('<IB', request, start), (40, 5))
+        self.assertEqual(request[start + 37:start + 44], b'\x03\0\0\0lib')
+        self.assertIn(b'installed data', request)
         # Independently read the subject tail. Owner ordinals change with
         # snapshot content. The two scopes must target the same supplier.
         end = 16 + struct.unpack_from('<I', request, 8)[0]
@@ -268,6 +274,53 @@ class ConstructionInputTests(unittest.TestCase):
         self.assertIn(root, (0, 1))
         rows = [struct.pack('<III6sI', root, scope, 6, b'system', 1 - root) for scope in (1, 2)]
         self.assertTrue(request[16:end - 8].endswith(struct.pack('<I', 2) + b''.join(rows)))
+
+    def test_bundled_capture_matches_omega_acquisition(self):
+        # Independent acquisition vector from
+        # source/application/project_build/entry/host/dependency_requests_test.omg.
+        packages = [('app', 'app', 0), ('system', 'source/library/lib', 2), ('core', 'core', 1)]
+        library = {b'lib': None, b'lib/build.omg': (False, b'abc'),
+                   b'packages.tsv': (False, b'system\tlib\n')}
+
+        def resolution(rows):
+            request, _ = construct.alpha_capture(packages, [(0, 1, 'system')], [],
+                                                 [(2, 'defaults/build.omg', b'default')], [], rows)
+            cursor = request.index(b'\x06\0\0\0system') + 10
+            fields = []
+            for _ in range(5):
+                length, = struct.unpack_from('<I', request, cursor)
+                cursor += 4
+                fields.append(request[cursor:cursor + length])
+                cursor += length
+            return fields
+
+        lineage, revision, tree, content, member = resolution(library)
+        digest = bytes.fromhex('13baf908e79cd3eefb552a9d30d36856f26aa9600e4c5992ad1704e18c4e1849')
+        self.assertEqual(lineage, b'\x05' + digest + b'\x03\0\0\0lib')
+        self.assertEqual((revision, member), (b'', b''))
+        self.assertEqual(content.hex(), '472600433ff1fe834a3ef1965256ce049dc98b9d42c4db30f63c246ec2eaabef')
+        changed = resolution({**library, b'other': (False, b'unselected')})
+        self.assertNotEqual(changed[0], lineage)
+        self.assertEqual(changed[2:4], [tree, content])
+        executable = resolution({**library, b'lib/build.omg': (True, b'abc')})
+        self.assertNotEqual(executable[0], lineage)
+        self.assertNotEqual(executable[3], content)
+        for invalid in (b'wrong\tlib\n', b'system\tother\n', b'system\t../lib\n',
+                        b'system\tlib\nalias\tlib\n', b'system\tlib\nsystem\talt\n'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'catalog'):
+                resolution({**library, b'packages.tsv': (False, invalid)})
+
+    def test_library_capture_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            root = repo / 'source/library'
+            root.mkdir(parents=True)
+            try:
+                (root / 'link').symlink_to('target')
+            except OSError as error:
+                self.skipTest(str(error))
+            with self.assertRaisesRegex(ValueError, 'unsupported installed library entry'):
+                construct.installed_library(repo, None)
 
     def test_build_edges_participate_in_owner_selection_and_alias_order(self):
         packages = [('app', 'app', 0), ('core', 'core', 1), ('lib', 'lib', 0)]
