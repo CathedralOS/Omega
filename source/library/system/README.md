@@ -11,7 +11,7 @@ Use the platform directory directly when you need a native API.
 | Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [macOS snapshots](process_list/platforms/darwin/process_list.omg), [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
 | Console | [Standard streams](console/console.omg) and [standard error](console/stderr.omg) | [Darwin bindings](console/platforms/darwin/bindings.omg) |
 | Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
-| Windows and events | Platform APIs | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg), [Linux X11 and XWayland](../window/platforms/linux/x11.omg) |
+| Windows and events | [Portable window package](../window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
 
 The portable [window package](../window/README.md) owns desktop protocols. This package exposes native OS services.
 
