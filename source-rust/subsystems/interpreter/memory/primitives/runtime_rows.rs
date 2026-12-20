@@ -132,9 +132,16 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
                 return Ok(());
             }
         }
+        let mut dedup = BTreeMap::new();
         for (key, value) in batch {
-            self.insert(key, value)?;
+            dedup.insert(key, value);
         }
+        let new_count = dedup
+            .keys()
+            .filter(|key| !self.rows.contains_key(key))
+            .count();
+        reserve_rows(&mut self.lease, self.account.as_ref(), new_count)?;
+        self.rows.extend(dedup);
         Ok(())
     }
 
@@ -271,6 +278,10 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
 
     pub(crate) fn require(&self, key: &Key) -> Result<&Value, TerminalInterpretError> {
         self.get(key).ok_or(malformed())
+    }
+
+    pub(crate) fn account(&self) -> Option<&EvaluationInvocationAccount> {
+        self.account.as_ref()
     }
 
     pub(crate) fn as_map(&self) -> &BTreeMap<Key, Value> {
@@ -521,5 +532,34 @@ mod tests {
         assert_eq!(rows.get(&4), Some(&40));
         drop(rows);
         assert_eq!(sponsor.live_storage_cells(), 0);
+    }
+
+    #[test]
+    fn extend_batch_is_transactional_when_unsorted_or_overlapping_hits_budget() {
+        let sponsor = sponsor(3);
+        let account = sponsor
+            .begin_invocation(sponsor.measurement(), 100)
+            .unwrap();
+        let mut rows = RuntimeRows::from_rows(Some(&account), [(2u32, 20u32)]).unwrap();
+        assert_eq!(sponsor.live_storage_cells(), 1);
+        // Unsorted + overlapping batch requiring 3 new cells (1, 3, 4) exceeds
+        // remaining budget of 2 cells and must leave existing rows unchanged.
+        assert!(
+            rows.extend_batch(vec![(4, 40), (2, 200), (1, 10), (3, 30)])
+                .is_err()
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.get(&2), Some(&20));
+        assert_eq!(sponsor.live_storage_cells(), 1);
+
+        // Overlapping + duplicate-key batch needing only 2 new cells (1, 3)
+        // succeeds with last-write-wins semantics.
+        rows.extend_batch(vec![(3, 30), (2, 200), (1, 10), (2, 201)])
+            .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.get(&1), Some(&10));
+        assert_eq!(rows.get(&2), Some(&201));
+        assert_eq!(rows.get(&3), Some(&30));
+        assert_eq!(sponsor.live_storage_cells(), 3);
     }
 }

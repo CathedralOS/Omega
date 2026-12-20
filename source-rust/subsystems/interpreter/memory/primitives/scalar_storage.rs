@@ -327,9 +327,46 @@ impl<Key: Ord> ScalarStorageRows<Key> {
             self.may_have_residents |= incoming_resident;
             return Ok(());
         }
+        let mut resident_writes: Vec<(Key, TerminalScalarValue)> = Vec::new();
+        let mut local_updates: Vec<(Key, ScalarCell)> = Vec::new();
+        let mut new_entries: BTreeMap<Key, ScalarCell> = BTreeMap::new();
         for (key, cell) in batch {
-            self.insert_cell(key, cell)?;
+            if let Some(existing) = self.rows.get(&key) {
+                if let ScalarCell::Resident { scalar_type, .. } = existing {
+                    let value = cell.read()?;
+                    if value.scalar_type() != *scalar_type
+                        || !terminal_scalar_belongs_to_type(&value)
+                    {
+                        return Err(malformed());
+                    }
+                    resident_writes.push((key, value));
+                } else {
+                    local_updates.push((key, cell));
+                }
+            } else {
+                new_entries.insert(key, cell);
+            }
         }
+        let mut staged_new = RuntimeRows::from_rows(self.rows.account(), new_entries)?;
+        self.rows.validate_append(&staged_new)?;
+        let incoming_resident = local_updates
+            .iter()
+            .any(|(_, cell)| matches!(cell, ScalarCell::Resident { .. }))
+            || staged_new
+                .values()
+                .any(|cell| matches!(cell, ScalarCell::Resident { .. }));
+        self.version = self.version.wrapping_add(1);
+        for (key, value) in resident_writes {
+            self.rows
+                .get_mut(&key)
+                .ok_or_else(malformed)?
+                .write(value)?;
+        }
+        for (key, cell) in local_updates {
+            *self.rows.get_mut(&key).ok_or_else(malformed)? = cell;
+        }
+        self.rows.append(&mut staged_new)?;
+        self.may_have_residents |= incoming_resident;
         Ok(())
     }
     pub(crate) fn prepare_resident_install(
@@ -463,6 +500,9 @@ impl<Key: Ord> ScalarStorageRows<Key> {
                     return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                         "resident replacement needs a codec for its changed scalar declaration",
                     ));
+                }
+                if !terminal_scalar_belongs_to_type(&value) {
+                    return Err(malformed());
                 }
                 writes.push((key.clone(), resident.clone(), value));
             }
@@ -695,5 +735,64 @@ mod tests {
                 .is_err()
         );
         assert_eq!(home.read().unwrap(), word(37));
+    }
+
+    #[test]
+    fn extend_cells_batch_with_residents_is_transactional_on_type_or_budget_error() {
+        use build_model::accounting::BuildEvaluationSponsor;
+        use build_model::contracts::{
+            BuildEvaluationSponsorLimits, EvaluationMeasurementIdentity,
+            TerminalStorageScheduleIdentity,
+        };
+        let measurement = EvaluationMeasurementIdentity::TerminalPsi {
+            work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
+            storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
+        };
+        let sponsor = BuildEvaluationSponsor::new_with_measurement(
+            BuildEvaluationSponsorLimits::new(100, 8, 2, 2, 2, 100, 100, 100).unwrap(),
+            measurement,
+        )
+        .unwrap();
+        let account = sponsor.begin_invocation(measurement, 100).unwrap();
+        let home = backing();
+        let mut rows = ScalarStorageRows::new(Some(&account));
+        rows.insert_cell(1u32, ScalarCell::resident(word(37), home.clone()).unwrap())
+            .unwrap();
+        assert_eq!(sponsor.live_storage_cells(), 1);
+
+        // Budget failure on second new key must not write resident key 1 or insert key 2.
+        assert!(
+            rows.extend_cells_batch(vec![
+                (1u32, ScalarCell::Local(word(99))),
+                (2u32, ScalarCell::Local(word(2))),
+                (3u32, ScalarCell::Local(word(3))),
+            ])
+            .is_err()
+        );
+        assert_eq!(home.read().unwrap(), word(37));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(sponsor.live_storage_cells(), 1);
+
+        // Type mismatch on resident key 1 must not insert key 2 or write resident key 1.
+        assert!(
+            rows.extend_cells_batch(vec![
+                (2u32, ScalarCell::Local(word(2))),
+                (1u32, ScalarCell::Local(TerminalScalarValue::Boolean(true))),
+            ])
+            .is_err()
+        );
+        assert_eq!(home.read().unwrap(), word(37));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(sponsor.live_storage_cells(), 1);
+
+        // Valid batch within budget commits both resident write and new row.
+        rows.extend_cells_batch(vec![
+            (1u32, ScalarCell::Local(word(99))),
+            (2u32, ScalarCell::Local(word(2))),
+        ])
+        .unwrap();
+        assert_eq!(home.read().unwrap(), word(99));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(sponsor.live_storage_cells(), 2);
     }
 }
