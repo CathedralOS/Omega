@@ -912,7 +912,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine main() -> u64 {
     let x: u64 in |numeric_policy|::Wrapping = 32u64 as + |numeric_policy|::Wrapping;
-    |helper|::add_offset(x as u64)
+    |helper|::add_offset(x as - |numeric_policy|::Wrapping)
 }
 ";
     std::fs::write(temp_dir.join("helper.omg"), helper_source).expect("write helper.omg");
@@ -961,6 +961,24 @@ public machine main() -> u64 {
     assert!(
         !artifact.view().module().machines.is_empty(),
         "published imported module must contain at least one machine"
+    );
+
+    let invalid = main_source.replace("as - |numeric_policy|::Wrapping", "as u64");
+    std::fs::write(&main_path, invalid).expect("write invalid carrier cast");
+    let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+        &main_path,
+        &import_roots,
+        &mut crate::CompileTimings::default(),
+    )
+    .expect("load the same sibling and library imports");
+    let Err(errors) = publish_syntax_via_side_tables(request) else {
+        panic!("a carrier cast must not discard Wrapping");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("this cast names a carrier on a domain-qualified value")),
+        "{errors:?}"
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -8135,6 +8153,7 @@ fn run_mut_slice_element_borrow_supports_atomic_records_and_refuses_unsound_twin
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
 
+domain PoolState::Storage;
 data PoolState {
     counter: AtomicU64;
     value: u64;
@@ -8157,8 +8176,8 @@ public machine exercise_direct(
     backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 reaches none {
-    mutable pool_run: |run|::Run<PoolState, PoolState> in |run|::Run::Live<PoolState, PoolState> =
-        |run|::Run::initialize_zeroed::<PoolState, PoolState>(move backing);
+    mutable pool_run: |run|::Run<PoolState in PoolState::Storage, PoolState> in |run|::Run::Live<PoolState in PoolState::Storage, PoolState> =
+        |run|::Run::initialize_zeroed::<PoolState in PoolState::Storage, PoolState>(move backing);
     let pool_slice: @mutable [PoolState] = |run|::Run::as_mut_slice(@mutable pool_run);
     let _direct: u64 = match pool_slice.length >= 1u64 {
         true -> bump(@mutable pool_slice[0u64]),
@@ -8175,11 +8194,23 @@ reaches none {
         |errors| panic!("mutable element borrow of Run<PoolState> slice must publish: {errors:?}"),
     );
 
+    let unqualified = valid_source.replace("PoolState in PoolState::Storage", "PoolState");
+    let Err(errors) = compile_with_library("unqualified", "exercise_direct", &unqualified) else {
+        panic!("a bare record must not be accepted as a placement index");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("placement index `PoolState` must name a domain-qualified type")),
+        "{errors:?}"
+    );
+
     // Negative twin 1: taking `@mutable` from a shared `Run::as_slice` must fail closed.
     let shared_slice_source = r#"
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
 
+domain PoolState::Storage;
 data PoolState {
     counter: AtomicU64;
     value: u64;
@@ -8196,8 +8227,8 @@ public machine exercise_shared_refused(
     backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 reaches none {
-    let pool_run: |run|::Run<PoolState, PoolState> in |run|::Run::Live<PoolState, PoolState> =
-        |run|::Run::initialize_zeroed::<PoolState, PoolState>(move backing);
+    let pool_run: |run|::Run<PoolState in PoolState::Storage, PoolState> in |run|::Run::Live<PoolState in PoolState::Storage, PoolState> =
+        |run|::Run::initialize_zeroed::<PoolState in PoolState::Storage, PoolState>(move backing);
     let pool_slice: @[PoolState] = |run|::Run::as_slice(@pool_run);
     let _direct: u64 = match pool_slice.length >= 1u64 {
         true -> bump(@mutable pool_slice[0u64]),
@@ -8221,6 +8252,7 @@ reaches none {
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
 
+domain PoolState::Storage;
 data PoolState {
     counter: AtomicU64;
     value: u64;
@@ -8237,8 +8269,8 @@ public machine exercise_alias_refused(
     backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 reaches none {
-    mutable pool_run: |run|::Run<PoolState, PoolState> in |run|::Run::Live<PoolState, PoolState> =
-        |run|::Run::initialize_zeroed::<PoolState, PoolState>(move backing);
+    mutable pool_run: |run|::Run<PoolState in PoolState::Storage, PoolState> in |run|::Run::Live<PoolState in PoolState::Storage, PoolState> =
+        |run|::Run::initialize_zeroed::<PoolState in PoolState::Storage, PoolState>(move backing);
     let pool_slice: @mutable [PoolState] = |run|::Run::as_mut_slice(@mutable pool_run);
     let _aliased: u64 = match pool_slice.length >= 1u64 {
         true -> bump_two(@mutable pool_slice[0u64], @mutable pool_slice[0u64]),
