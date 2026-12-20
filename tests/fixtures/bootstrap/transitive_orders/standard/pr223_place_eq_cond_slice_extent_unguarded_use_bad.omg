@@ -1,0 +1,29 @@
+data Span [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine take_tail(buf: @mutable [u64], base: u64, count: u64) -> u64
+    requires base <= buf.length && count <= buf.length - base {
+    base + count
+}
+
+machine bad_unguarded(
+    buf: @mutable [u64],
+    used: u64,
+    prev: Span,
+    incoming_len: u64
+) -> u64
+    requires used <= buf.length
+    requires prev.len == incoming_len || incoming_len <= buf.length - used {
+    take_tail(buf, used, incoming_len)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let sp: Span = Span { start: 0u64, len: 3u64 };
+    match bad_unguarded(@mutable buf[..], 3u64, sp, 4u64) == 7u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

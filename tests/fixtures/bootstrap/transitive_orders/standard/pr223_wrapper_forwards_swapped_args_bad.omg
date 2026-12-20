@@ -1,0 +1,50 @@
+data SpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+data SpanUpdateResult [copy] {
+    span: SpanSlice;
+    arena_len: u64;
+}
+
+machine inner_snapshot(
+    arena: @mutable [u64],
+    arena_len: u64,
+    src: SpanSlice
+) -> SpanUpdateResult
+    requires arena_len <= arena.length
+    requires src.start <= arena_len
+    requires src.len <= arena_len - src.start
+    requires src.len <= arena.length - arena_len
+    ensures result.arena_len == arena_len + src.len
+    ensures result.span.len == src.len {
+    match src.len == 0u64 {
+        true -> SpanUpdateResult {
+            span: SpanSlice { start: 0u64, len: 0u64 },
+            arena_len: arena_len
+        },
+        false -> SpanUpdateResult {
+            span: SpanSlice { start: arena_len, len: src.len },
+            arena_len: arena_len + src.len
+        }
+    }
+}
+
+machine outer_snapshot_bad(
+    arena: @mutable [u64],
+    arena_len: u64,
+    want: SpanSlice,
+    other: SpanSlice
+) -> SpanUpdateResult
+    requires arena_len <= arena.length
+    requires other.start <= arena_len
+    requires other.len <= arena_len - other.start
+    requires other.len <= arena.length - arena_len
+    ensures result.span.len == want.len {
+    inner_snapshot(arena, arena_len, other)
+}
+
+public machine main() -> u8 {
+    0u8
+}

@@ -1,0 +1,80 @@
+data SpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+data SpanUpdateResult [copy] {
+    span: SpanSlice;
+    arena_len: u64;
+    outcome: u64;
+}
+
+machine snapshot_span(
+    arena: @mutable [u64],
+    arena_len: u64,
+    src: SpanSlice
+) -> SpanUpdateResult
+    requires arena_len <= arena.length
+    requires src.start <= arena_len
+    requires src.len <= arena_len - src.start
+    requires src.len <= arena.length - arena_len
+    ensures result.arena_len == arena_len + src.len
+    ensures result.arena_len <= arena.length
+    ensures result.span.len == src.len
+    ensures src.len == 0u64 || result.span.start == arena_len
+    ensures src.len != 0u64 || result.span.start == 0u64 {
+    match src.len == 0u64 {
+        true -> SpanUpdateResult {
+            span: SpanSlice { start: 0u64, len: 0u64 },
+            arena_len: arena_len,
+            outcome: 0u64
+        },
+        false -> SpanUpdateResult {
+            span: SpanSlice { start: arena_len, len: src.len },
+            arena_len: arena_len + src.len,
+            outcome: 2u64
+        }
+    }
+}
+
+machine run_snapshot(
+    arena: @mutable [u64],
+    arena_len: u64,
+    src: SpanSlice
+) -> u64 {
+    match arena_len <= arena.length {
+        true -> match src.start <= arena_len {
+            true -> match src.len <= arena_len - src.start {
+                true -> match src.len <= arena.length - arena_len {
+                    true -> {
+                        let r: SpanUpdateResult = snapshot_span(arena, arena_len, src);
+                        match src.len == 0u64 {
+                            true -> match r.arena_len == arena_len && r.span.start == 0u64 && r.span.len == 0u64 {
+                                true -> 21u64,
+                                false -> 0u64
+                            },
+                            false -> match r.arena_len == arena_len + src.len && r.span.start == arena_len && r.span.len == src.len {
+                                true -> 21u64,
+                                false -> 0u64
+                            }
+                        }
+                    },
+                    false -> 0u64
+                },
+                false -> 0u64
+            },
+            false -> 0u64
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable arena: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let a: u64 = run_snapshot(@mutable arena[..], 3u64, SpanSlice { start: 1u64, len: 0u64 });
+    let b: u64 = run_snapshot(@mutable arena[..], 3u64, SpanSlice { start: 1u64, len: 2u64 });
+    match a == 21u64 && b == 21u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

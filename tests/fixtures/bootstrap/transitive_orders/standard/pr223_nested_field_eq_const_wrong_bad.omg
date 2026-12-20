@@ -1,0 +1,21 @@
+data SpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+data Out [copy] {
+    span: SpanSlice;
+}
+
+machine bad_nested_const(arena_len: u64, src: SpanSlice) -> Out
+    ensures src.len != 0u64 || result.span.start == 0u64 {
+    match src.len == 0u64 {
+        true -> Out { span: SpanSlice { start: 1u64, len: 0u64 } },
+        false -> Out { span: SpanSlice { start: arena_len, len: src.len } }
+    }
+}
+
+public machine main() -> u8 {
+    let r: Out = bad_nested_const(3u64, SpanSlice { start: 0u64, len: 0u64 });
+    match r.span.start == 1u64 { true -> 42u8, false -> 1u8 }
+}

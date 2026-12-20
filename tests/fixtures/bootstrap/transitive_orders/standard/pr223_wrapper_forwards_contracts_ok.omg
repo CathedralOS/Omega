@@ -1,0 +1,120 @@
+data SpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+data SpanUpdateResult [copy] {
+    span: SpanSlice;
+    arena_len: u64;
+}
+
+machine inner_update(
+    arena: @mutable [u64],
+    arena_len: u64,
+    prev: SpanSlice,
+    incoming_len: u64
+) -> u64
+    requires arena_len <= arena.length
+    requires prev.len == incoming_len || incoming_len <= arena.length - arena_len {
+    match prev.len == incoming_len {
+        true -> arena_len,
+        false -> arena_len + incoming_len
+    }
+}
+
+machine outer_update(
+    arena: @mutable [u64],
+    arena_len: u64,
+    prev: SpanSlice,
+    incoming_len: u64
+) -> u64
+    requires arena_len <= arena.length
+    requires prev.len == incoming_len || incoming_len <= arena.length - arena_len {
+    inner_update(arena, arena_len, prev, incoming_len)
+}
+
+machine inner_snapshot(
+    arena: @mutable [u64],
+    arena_len: u64,
+    src: SpanSlice
+) -> SpanUpdateResult
+    requires arena_len <= arena.length
+    requires src.start <= arena_len
+    requires src.len <= arena_len - src.start
+    requires src.len <= arena.length - arena_len
+    ensures result.arena_len == arena_len + src.len
+    ensures result.arena_len <= arena.length
+    ensures result.span.len == src.len
+    ensures src.len == 0u64 || result.span.start == arena_len
+    ensures src.len != 0u64 || result.span.start == 0u64 {
+    match src.len == 0u64 {
+        true -> SpanUpdateResult {
+            span: SpanSlice { start: 0u64, len: 0u64 },
+            arena_len: arena_len
+        },
+        false -> SpanUpdateResult {
+            span: SpanSlice { start: arena_len, len: src.len },
+            arena_len: arena_len + src.len
+        }
+    }
+}
+
+machine outer_snapshot(
+    arena: @mutable [u64],
+    arena_len: u64,
+    src: SpanSlice
+) -> SpanUpdateResult
+    requires arena_len <= arena.length
+    requires src.start <= arena_len
+    requires src.len <= arena_len - src.start
+    requires src.len <= arena.length - arena_len
+    ensures result.arena_len == arena_len + src.len
+    ensures result.arena_len <= arena.length
+    ensures result.span.len == src.len
+    ensures src.len == 0u64 || result.span.start == arena_len
+    ensures src.len != 0u64 || result.span.start == 0u64 {
+    inner_snapshot(arena, arena_len, src)
+}
+
+machine run_outer(
+    arena: @mutable [u64],
+    arena_len: u64,
+    src: SpanSlice
+) -> u64 {
+    match arena_len <= arena.length {
+        true -> match src.start <= arena_len {
+            true -> match src.len <= arena_len - src.start {
+                true -> match src.len <= arena.length - arena_len {
+                    true -> {
+                        let u: u64 = outer_update(arena, arena_len, src, src.len);
+                        let r: SpanUpdateResult = outer_snapshot(arena, arena_len, src);
+                        match src.len == 0u64 {
+                            true -> match u == arena_len && r.arena_len == arena_len && r.span.start == 0u64 && r.span.len == 0u64 {
+                                true -> 21u64,
+                                false -> 0u64
+                            },
+                            false -> match u == arena_len && r.arena_len == arena_len + src.len && r.span.start == arena_len && r.span.len == src.len {
+                                true -> 21u64,
+                                false -> 0u64
+                            }
+                        }
+                    },
+                    false -> 0u64
+                },
+                false -> 0u64
+            },
+            false -> 0u64
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable arena: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let a: u64 = run_outer(@mutable arena[..], 3u64, SpanSlice { start: 1u64, len: 0u64 });
+    let b: u64 = run_outer(@mutable arena[..], 3u64, SpanSlice { start: 1u64, len: 2u64 });
+    match a == 21u64 && b == 21u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1016,16 +1016,8 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
     }
     machine cond_fact(index: i32, bound: OmegaEntryBound, flag_slot: i32, flag_want: i32,
         other: i32, order: OmegaSumRelation, fact_width: i32) {
-        let is_bool: i32 = bound.minimum < 0;
-        let is_ne: i32 = (1 - is_bool) * flag_want;
-        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
-        let gfield: i32 = bound.maximum;
-        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
-        transition (self.preserve_entry_place(state, before, flag_slot, goff) == 1) &&
-            (self.place_cond_guard_discharged(state, before, flag_slot, goff, gfield,
-                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval,
-                self.value_guard.condition, self.value_guard.truth) == 1) {
-            true -> compare(index, bound.root, bound.offset, other, order, fact_width)
+        transition self.cond_slice_extent_guard_discharged(state, before, bound, flag_slot, flag_want) {
+            1 -> compare(index, bound.root, bound.offset, other, order, fact_width)
             _ -> next(index + 1)
         }
     }
@@ -1043,6 +1035,59 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
             (self.extent_const_slack(state, term, other, order, relation, bindings) == 1) {
             true -> 1
             _ -> next(index + 1)
+        }
+    }
+}
+
+// Check whether the guard disjunct of a ConditionalSliceExtent entry bound is
+// falsified in the current branch scope (so the slice-extent disjunct holds).
+// flag_want 0/1: bool or scalar-vs-const guard; flag_want 2: `a == b` guard
+// (discharged when `a != b`); flag_want 3: `a != b` guard (discharged when `a == b`).
+machine OmegaScalarCompiler::cond_slice_extent_guard_discharged(
+    @mutable self, state: i32, before: i32, bound: OmegaEntryBound,
+    flag_slot: i32, flag_want: i32
+) -> i32 {
+    transition flag_want >= 2 {
+        true -> pair_guard()
+        _ -> single_guard()
+    }
+    machine single_guard() {
+        let is_bool: i32 = bound.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
+        let gfield: i32 = bound.maximum;
+        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
+        return (self.preserve_entry_place(state, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval,
+                self.value_guard.condition, self.value_guard.truth) == 1);
+    }
+    machine pair_guard() {
+        let a_off: i32 = (bound.maximum >= 0) * bound.ceiling_high;
+        let b_off: i32 = (bound.right_field >= 0) * bound.right_offset;
+        transition (bound.right >= 0) &&
+            (self.preserve_entry_place(state, before, flag_slot, a_off) == 1) &&
+            (self.preserve_entry_place(state, before, bound.right, b_off) == 1) {
+            true -> pair_check(a_off, b_off)
+            _ -> 0
+        }
+    }
+    machine pair_check(a_off: i32, b_off: i32) {
+        transition flag_want {
+            2 -> ((self.value_guard.condition >= 0) &&
+                  (self.guard_implies(OmegaGuardGoal::CellsNotEqual(flag_slot, a_off, bound.right, b_off),
+                      self.value_guard.condition, self.value_guard.truth) == 1)) ||
+                (self.statement_arm_stable_goal(state, before,
+                    OmegaGuardGoal::CellsNotEqual(flag_slot, a_off, bound.right, b_off)) == 1)
+            _ -> (((self.value_guard.condition >= 0) &&
+                   (self.guard_implies(OmegaGuardGoal::OrderedCells(flag_slot, a_off, bound.right, b_off, 0),
+                       self.value_guard.condition, self.value_guard.truth) == 1) &&
+                   (self.guard_implies(OmegaGuardGoal::OrderedCells(bound.right, b_off, flag_slot, a_off, 0),
+                       self.value_guard.condition, self.value_guard.truth) == 1)) ||
+                  ((self.statement_arm_stable_goal(state, before,
+                       OmegaGuardGoal::OrderedCells(flag_slot, a_off, bound.right, b_off, 0)) == 1) &&
+                   (self.statement_arm_stable_goal(state, before,
+                       OmegaGuardGoal::OrderedCells(bound.right, b_off, flag_slot, a_off, 0)) == 1)))
         }
     }
 }
@@ -1545,16 +1590,8 @@ machine OmegaScalarCompiler::slice_term_proves_order(@mutable self, source: @[u8
     }
     machine cond_fact(value: i32, index: i32, bound: OmegaEntryBound, flag_slot: i32, flag_want: i32,
         term: i32, order: OmegaSumRelation) {
-        let is_bool: i32 = bound.minimum < 0;
-        let is_ne: i32 = (1 - is_bool) * flag_want;
-        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
-        let gfield: i32 = bound.maximum;
-        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
-        transition (self.preserve_entry_place(state, before, flag_slot, goff) == 1) &&
-            (self.place_cond_guard_discharged(state, before, flag_slot, goff, gfield,
-                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval,
-                self.value_guard.condition, self.value_guard.truth) == 1) {
-            true -> endpoint_match(value, index, bound.root, bound.offset, term, order)
+        transition self.cond_slice_extent_guard_discharged(state, before, bound, flag_slot, flag_want) {
+            1 -> endpoint_match(value, index, bound.root, bound.offset, term, order)
             _ -> next(value, index + 1)
         }
     }
@@ -2119,16 +2156,8 @@ machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state
     }
     machine cond_fact(index: i32, bound: OmegaEntryBound, flag_slot: i32, flag_want: i32,
         term: i32, order: OmegaSumRelation, fact_width: i32) {
-        let is_bool: i32 = bound.minimum < 0;
-        let is_ne: i32 = (1 - is_bool) * flag_want;
-        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
-        let gfield: i32 = bound.maximum;
-        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
-        transition (self.preserve_entry_place(state, before, flag_slot, goff) == 1) &&
-            (self.place_cond_guard_discharged(state, before, flag_slot, goff, gfield,
-                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval,
-                self.value_guard.condition, self.value_guard.truth) == 1) {
-            true -> endpoint(index, bound.root, bound.offset, term, order, fact_width)
+        transition self.cond_slice_extent_guard_discharged(state, before, bound, flag_slot, flag_want) {
+            1 -> endpoint(index, bound.root, bound.offset, term, order, fact_width)
             _ -> next(index + 1)
         }
     }
