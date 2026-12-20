@@ -2551,7 +2551,7 @@ machine OmegaScalarCompiler::same_split_delta(@mutable self, state: i32, a: i32,
     let lb: i32 = self.interval_literal(b);
     transition (la >= 0) && (lb >= 0) {
         true -> la == lb
-        _ -> self.same_sum_operand(state, a, b)
+        _ -> self.same_unsigned_unwrapped(state, a, b)
     }
 }
 
@@ -2650,6 +2650,35 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
     }
     machine check_sub_monotone(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition self.sum_pair_proved(source, state, before, add_expr, b_row.left, maximum, cap_high, guard, truth) == 1 {
+            true -> 1
+            _ -> check_sub_nested(add_expr, a, b_row, self.immutable_value_source(b_row.left), retry)
+        }
+    }
+    // Nested checked unsigned subtraction `(x - y) - z <= x - y <= x`, so
+    // `add_expr + x <= cap` implies `add_expr + ((x - y) - z) <= cap`.
+    machine check_sub_nested(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, b2: i32, retry: i32) {
+        transition self.value_kinds[b2] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub_nested_prove(add_expr, a, b_row, b2,
+                self.parser.binary_expressions[self.value_payloads[b2]], retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_sub_nested_word(add_expr, a, b_row, b2,
+                self.parser.binary_expressions[self.parser.expressions[b2].payload0], retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_sub_nested_word(add_expr, a, b_row, b2,
+                self.parser.binary_expressions[self.parser.expressions[b2].payload0], retry)
+            _ -> check_sub_shifted(add_expr, a, b_row, self.expr_const_pos_i32(b_row.right), retry)
+        }
+    }
+    machine check_sub_nested_word(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, b2: i32,
+        b2_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition b2_row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub_nested_prove(add_expr, a, b_row, b2, b2_row, retry)
+            _ -> check_sub_shifted(add_expr, a, b_row, self.expr_const_pos_i32(b_row.right), retry)
+        }
+    }
+    machine check_sub_nested_prove(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, b2: i32,
+        b2_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition ((b2 == b_row.left) ||
+                ((self.stable_predicate(state, b2_row.left) == 1) && (self.stable_predicate(state, b2_row.right) == 1))) &&
+            (self.sum_pair_proved(source, state, before, add_expr, b2_row.left, maximum, cap_high, guard, truth) == 1) {
             true -> 1
             _ -> check_sub_shifted(add_expr, a, b_row, self.expr_const_pos_i32(b_row.right), retry)
         }
@@ -2804,7 +2833,49 @@ machine OmegaScalarCompiler::sum_pair_proved(
         (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::SumCeilingAt(a, 0, -1, b, 0, -1, maximum, cap_high)) == 1) ||
         (self.preserved_sum_ceiling_at(source, state, before, a, 0, -1, b, 0, -1, maximum, cap_high, guard, truth) == 1) ||
         ((self.derived_order_depth < 4) &&
-         (self.prove_sum_guard_monotone(source, state, before, a, b, maximum, cap_high, guard, truth) == 1));
+         (self.prove_sum_guard_monotone(source, state, before, a, b, maximum, cap_high, guard, truth) == 1)) ||
+        ((maximum == -1) && (cap_high == -1) &&
+         (self.prove_sum_pair_from_slice_extent(state, before, a, b) == 1));
+}
+
+// Any preserved SliceExtent `a + b <= slice.length` implies `a + b <= u64::MAX`.
+machine OmegaScalarCompiler::prove_sum_pair_from_slice_extent(
+    @mutable self, state: i32, before: i32, a: i32, b: i32
+) -> i32 {
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> check(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> 0
+        }
+    }
+    machine check(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::SliceExtent{term, relation, width} -> check_term(index, term)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_term(index: i32, term: i32) {
+        transition self.equation_term_preserved(state, before, term, 0) == 1 {
+            true -> check_add(index, self.equation_terms[term])
+            _ -> next(index + 1)
+        }
+    }
+    machine check_add(index: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{ta, tb} -> check_sides(index, ta, tb)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_sides(index: i32, ta: i32, tb: i32) {
+        transition ((self.sum_term_side_matches(state, ta, a, 0) == 1) &&
+                (self.sum_term_side_matches(state, tb, b, 0) == 1)) ||
+            ((self.sum_term_side_matches(state, ta, b, 0) == 1) &&
+                (self.sum_term_side_matches(state, tb, a, 0) == 1)) {
+            true -> 1
+            _ -> next(index + 1)
+        }
+    }
 }
 
 

@@ -43924,6 +43924,354 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+
+
+def pattern_payload_signed_mod_cancel_tail_two_hop_nested_sub_pr193_cases():
+    pos_pattern_and_mod = rb"""
+data Handle [copy] { arena_index: u32; generation: u32; }
+data App [copy] { member: Handle; }
+data PathS [copy] { start: Handle; }
+data Sel [copy] { case Other; case Name(path: PathS, application: App); }
+data Res [copy] { case Bad; case Ok(v: u64); }
+
+machine touch_arena(arena: @mutable [u8], x: u64) -> Res
+    requires arena.length >= 1u64
+{
+    arena[0u64] = 1u8;
+    Res::Ok { v: x }
+}
+
+machine walk_sel(arena: @mutable [u8], sel: Sel, members: @[u64], remaining: u64) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining
+{
+    transition sel {
+        Sel::Name { path, application } -> {
+            let next: u64 = application.member.arena_index as u64;
+            transition {
+                next > members.length || (next > 0u64 && (remaining == 0u64 || application.member.generation != path.start.generation)) -> 0u64,
+                _ -> {
+                    transition touch_arena(arena, remaining) {
+                        Res::Bad -> 0u64,
+                        Res::Ok { v } -> {
+                            transition next == 0u64 {
+                                true -> 10u64,
+                                false -> walk_sel(arena, Sel::Name {
+                                    path: path,
+                                    application: App { member: Handle { arena_index: 0u32, generation: application.member.generation } }
+                                }, members, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine gcd_step(a: i64, b: i64, steps: u64) -> i64
+    requires a >= 0i64
+    requires b >= 0i64
+    ensures result >= 0i64
+    terminates by steps
+{
+    match b == 0i64 || steps == 0u64 {
+        true -> a,
+        false -> {
+            let rem: i64 = a % b;
+            gcd_step(b, rem, steps - 1u64)
+        }
+    }
+}
+
+machine neg_rem(a: i64, b: i64) -> i64
+    requires a <= 0i64
+    requires b >= 1i64
+    ensures result <= 0i64
+{
+    a % b
+}
+
+public machine main() -> u8 {
+    mutable a: [u8; 4];
+    let m: [u64; 2] = [1u64, 2u64];
+    let h: Handle = Handle { arena_index: 1u32, generation: 7u32 };
+    let w: u64 = walk_sel(@mutable a[..], Sel::Name { path: PathS { start: h }, application: App { member: h } }, @m[..], 2u64);
+    let g: i64 = gcd_step(48i64, 18i64, 10u64);
+    let r: i64 = neg_rem(-17i64, 5i64);
+    transition w == 10u64 && g == 6i64 && r == -2i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_pattern_missing = rb"""
+data Handle [copy] { arena_index: u32; generation: u32; }
+data App [copy] { member: Handle; }
+data Sel [copy] { case Other; case Name(application: App); }
+data Res [copy] { case Bad; case Ok(v: u64); }
+
+machine touch_arena(arena: @mutable [u8], x: u64) -> Res
+    requires arena.length >= 1u64
+{
+    arena[0u64] = 1u8;
+    Res::Ok { v: x }
+}
+
+machine bad_walk(arena: @mutable [u8], sel: Sel, remaining: u64) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining
+{
+    transition sel {
+        Sel::Name { application } -> {
+            let next: u64 = application.member.arena_index as u64;
+            transition touch_arena(arena, remaining) {
+                Res::Bad -> 0u64,
+                Res::Ok { v } -> {
+                    transition next == 0u64 {
+                        true -> 1u64,
+                        false -> bad_walk(arena, sel, remaining - 1u64)
+                    }
+                }
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_signed_mod_unbounded = rb"""
+machine need_nonneg(x: i64) -> i64
+    requires x >= 0i64
+{ x }
+
+machine bad_mod(a: i64, b: i64) -> i64
+    requires b >= 1i64
+{
+    let rem: i64 = a % b;
+    need_nonneg(rem)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_cancel_and_tail = rb"""
+machine appended_span(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count as u32
+}
+
+machine finish_range(first: u64, index: u64) -> u32
+    requires first <= index && index <= 4294967295u64
+{
+    appended_span(first as u32, index - first)
+}
+
+machine finish_local_cast(used: u32, end: u64) -> u32 {
+    let start: u64 = used as u64;
+    transition end > start && end <= 4294967295u64 {
+        false -> 0u32,
+        true -> appended_span(used, end - start)
+    }
+}
+
+machine copy_tail(src: @[u64], dst: @mutable [u64], idx: u64)
+    requires idx <= src.length, src.length <= dst.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_tail(src, dst, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine write_guarded_neg(page: @mutable [u64], used: u32, items: @[u64]) -> bool
+    requires (used as u64) <= page.length
+{
+    transition {
+        items.length > page.length - (used as u64) -> false,
+        _ -> {
+            copy_tail(items, @mutable page[(used as u64)..], 0u64);
+            true
+        }
+    }
+}
+
+machine write_guarded_local(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool
+    requires prefix <= page.length
+{
+    let available: u64 = page.length - prefix;
+    match items.length <= available {
+        false -> false,
+        true -> {
+            copy_tail(items, @mutable page[prefix..], 0u64);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let c1: u32 = finish_range(10u64, 42u64);
+    let c2: u32 = finish_local_cast(10u32, 20u64);
+    let src: [u64; 2] = [20u64, 22u64];
+    mutable p1: [u64; 5];
+    mutable p2: [u64; 5];
+    let ok1: bool = write_guarded_neg(@mutable p1[..], 2u32, @src[..]);
+    let ok2: bool = write_guarded_local(@mutable p2[..], 3u64, @src[..]);
+    transition c1 == 32u32 && c2 == 10u32 && ok1 && ok2 && p1[2u64] == 20u64 && p1[3u64] == 22u64 && p2[3u64] == 20u64 && p2[4u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_cancel_unbound = rb"""
+machine appended_span(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count as u32
+}
+
+machine bad_finish(first: u64, index: u64) -> u32
+    requires first <= index && first <= 4294967295u64
+{
+    appended_span(first as u32, index - first)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_tail_wrong_branch = rb"""
+machine copy_tail(src: @[u64], dst: @mutable [u64])
+    requires src.length <= dst.length
+{
+    let _: u64 = dst.length;
+}
+
+machine bad_write(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool
+    requires prefix <= page.length
+{
+    let available: u64 = page.length - prefix;
+    match items.length <= available {
+        true -> true,
+        false -> {
+            copy_tail(items, @mutable page[prefix..]);
+            false
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_two_hop_and_nested_sub = rb"""
+data Edge [copy] { owner_idx: u64; }
+
+machine case_span(num_types: u64, edge: Edge, first_case: @[u64]) -> u64
+    requires edge.owner_idx < num_types && first_case.length > num_types
+{
+    let lo: u64 = first_case[edge.owner_idx];
+    let hi: u64 = first_case[edge.owner_idx + 1u64];
+    transition lo <= hi {
+        true -> hi - lo,
+        false -> 0u64
+    }
+}
+
+machine reverse_copy(
+    i: u64, count: u64, src_start: u64, dst_start: u64,
+    src: @[u64], dst: @mutable [u64]
+)
+    requires i <= count
+    requires src_start <= src.length
+    requires count <= src.length - src_start
+    requires dst_start <= dst.length
+    requires count <= dst.length - dst_start
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            let rev_offset: u64 = (count - 1u64) - i;
+            let src_idx: u64 = src_start + rev_offset;
+            let dst_idx: u64 = dst_start + i;
+            match src_idx < src.length && dst_idx < dst.length {
+                true -> {
+                    dst[dst_idx] = src[src_idx];
+                    reverse_copy(i + 1u64, count, src_start, dst_start, src, dst)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let fc: [u64; 3] = [10u64, 30u64, 50u64];
+    let sp: u64 = case_span(2u64, Edge { owner_idx: 1u64 }, @fc[..]);
+    let src: [u64; 4] = [1u64, 22u64, 99u64, 0u64];
+    mutable dst: [u64; 4];
+    reverse_copy(0u64, 2u64, 1u64, 1u64, @src[..], @mutable dst[..]);
+    transition sp == 20u64 && dst[1u64] == 99u64 && dst[2u64] == 22u64 && sp + dst[2u64] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_two_hop_nonstrict = rb"""
+data Edge [copy] { owner_idx: u64; }
+
+machine bad_case_span(num_types: u64, edge: Edge, first_case: @[u64]) -> u64
+    requires edge.owner_idx < num_types && first_case.length >= num_types
+{
+    first_case[edge.owner_idx + 1u64]
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_nested_sub_overflow = rb"""
+machine bad_reverse(i: u64, count: u64, src_start: u64) -> u64
+    requires i < count
+{
+    let rev_offset: u64 = (count - 1u64) - i;
+    src_start + rev_offset
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_pattern_and_mod)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_cancel_and_tail)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_two_hop_and_nested_sub)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_pattern_missing)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_signed_mod_unbounded)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_cancel_unbound)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_tail_wrong_branch)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_two_hop_nonstrict)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_nested_sub_overflow)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("pattern-payload-imm-and-signed-mod-pr193", p1, 42),
+            ("term-cancel-sub-add-and-guarded-tail-pr193", p2, 42),
+            ("two-hop-plus-one-and-nested-sub-sum-pr193", p3, 42),
+        ],
+        [
+            ("pattern-payload-missing-guard-refused-pr193", n1, (2, n1r[0][1] + neg_pattern_missing.index(b"- 1u64"))),
+            ("signed-mod-unbounded-dividend-refused-pr193", n2, (2, n2r[0][1] + neg_signed_mod_unbounded.index(b"need_nonneg(rem)"))),
+            ("term-cancel-unbound-hi-refused-pr193", n3, (2, n3r[0][1] + neg_cancel_unbound.index(b"appended_span(first as u32"))),
+            ("guarded-tail-wrong-branch-refused-pr193", n4, (2, n4r[0][1] + neg_tail_wrong_branch.index(b"copy_tail(items"))),
+            ("two-hop-nonstrict-plus-one-refused-pr193", n5, (2, n5r[0][1] + neg_two_hop_nonstrict.index(b"first_case[edge.owner_idx + 1u64]"))),
+            ("nested-sub-unbounded-sum-refused-pr193", n6, (2, n6r[0][1] + neg_nested_sub_overflow.index(b"+ rev_offset"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -44512,6 +44860,9 @@ if __name__ == "__main__":
     b2_pr192_pos, b2_pr192_neg = nested_signed_cond_floor_tail_subslice_and_diff_term_pr192_cases()
     programs.extend(b2_pr192_pos)
     refusals.extend(b2_pr192_neg)
+    b3_pr193_pos, b3_pr193_neg = pattern_payload_signed_mod_cancel_tail_two_hop_nested_sub_pr193_cases()
+    programs.extend(b3_pr193_pos)
+    refusals.extend(b3_pr193_neg)
     run_cases(__doc__, programs, refusals)
 
 

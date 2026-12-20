@@ -1145,7 +1145,8 @@ machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, 
         transition (root >= 65536) && (root < 81920) {
             true -> (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
                 (self.parser.local_data_statements[root - 65536].is_mutable == 0)
-            _ -> 0
+            _ -> (root >= 98304) && (self.place_writable[expression] == 0) &&
+                (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000)
         }
     }
 }
@@ -1410,7 +1411,7 @@ machine OmegaScalarCompiler::immutable_record_field_cell(
         transition (root >= 65536) && (root < 81920) {
             true -> (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
                 (self.parser.local_data_statements[root - 65536].is_mutable == 0)
-            _ -> 0
+            _ -> (root >= 98304) && (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000)
         }
     }
 }
