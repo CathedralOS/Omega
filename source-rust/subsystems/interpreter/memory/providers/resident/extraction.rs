@@ -163,7 +163,11 @@ impl TerminalExecution<'_> {
                     "whole resident extraction requires complete Stable read supply",
                 ));
             }
-            covered = (region.offset + region.length).min(required);
+            covered = region
+                .offset
+                .checked_add(region.length)
+                .ok_or(malformed())?
+                .min(required);
         }
         if covered != required {
             return Err(TerminalInterpretError::ContentTransformationMismatch(

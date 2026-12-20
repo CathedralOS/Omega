@@ -19,9 +19,19 @@ fn projection_bits(
 ) -> Result<u128, TerminalInterpretError> {
     let mut bits = 0_u128;
     for fragment in fragments {
+        let source_shift = usize::from(fragment.source_bit_offset);
+        let destination_shift = usize::from(fragment.destination_bit_offset);
+        let length = usize::from(fragment.bit_length);
+        if source_shift.checked_add(length).is_none_or(|end| end > 128)
+            || destination_shift
+                .checked_add(length)
+                .is_none_or(|end| end > 128)
+        {
+            return Err(malformed());
+        }
         let source = encoding::encode(fragment.stored, read(fragment)?)?;
-        let part = (source >> usize::from(fragment.source_bit_offset)) & mask(fragment.bit_length)?;
-        bits |= part << usize::from(fragment.destination_bit_offset);
+        let part = (source >> source_shift) & mask(fragment.bit_length)?;
+        bits |= part << destination_shift;
     }
     Ok(bits)
 }
@@ -172,6 +182,30 @@ impl PrimitiveStorageWrites {
             fragments, stored, ..
         } = &storage.endpoint
         {
+            if let Some(codec) = storage.encoding {
+                let width = reference_storage_byte_width(codec.source).ok_or(malformed())?;
+                let mut bits = 0_u128;
+                for byte_index in 0..usize::from(width) {
+                    let byte_storage = PrimitiveStorage::canonical(
+                        encoding::shifted_byte_endpoint(&storage.endpoint, byte_index)?,
+                    );
+                    let byte = self.pending_storage_value(
+                        execution,
+                        destination,
+                        &byte_storage,
+                        encoding::byte_type()?,
+                    )?;
+                    let TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(byte),
+                        ..
+                    } = byte
+                    else {
+                        return Err(malformed());
+                    };
+                    bits |= byte << (byte_index * 8);
+                }
+                return encoding::decode_observation(codec.view, logical, bits);
+            }
             let bits = projection_bits(fragments, |fragment| {
                 self.pending_storage_value(
                     execution,
@@ -211,6 +245,17 @@ impl PrimitiveStorageWrites {
         for fragment in fragments {
             let stored_bits = encoding::encoded_bit_width(fragment.stored).ok_or(malformed())?;
             let source_shift = usize::from(fragment.source_bit_offset);
+            let destination_shift = usize::from(fragment.destination_bit_offset);
+            let length = usize::from(fragment.bit_length);
+            if source_shift
+                .checked_add(length)
+                .is_none_or(|end| end > usize::from(stored_bits))
+                || destination_shift
+                    .checked_add(length)
+                    .is_none_or(|end| end > 128)
+            {
+                return Err(malformed());
+            }
             let selected_mask = mask(fragment.bit_length)? << source_shift;
             // Skip the read-modify-write when this fragment overwrites every
             // bit of the backing cell.
@@ -230,9 +275,7 @@ impl PrimitiveStorageWrites {
                 )?
             };
             let replacement = (old_bits & !selected_mask)
-                | (((bits >> usize::from(fragment.destination_bit_offset))
-                    & mask(fragment.bit_length)?)
-                    << source_shift);
+                | (((bits >> destination_shift) & mask(fragment.bit_length)?) << source_shift);
             let replacement =
                 encoding::decode_replacement(fragment.stored, fragment.logical, replacement)?;
             self.stage(

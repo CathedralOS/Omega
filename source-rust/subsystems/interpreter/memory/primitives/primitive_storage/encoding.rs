@@ -168,7 +168,7 @@ impl TerminalExecution<'_> {
             }
             let projected = ReferenceByteRegionProjection {
                 region: crate::storage::reference::ReferenceByteRegion {
-                    endpoint: shifted_byte_endpoint(&region.endpoint, offset)?,
+                    endpoint: shifted_byte_region_endpoint(&region.endpoint, offset, length)?,
                     byte_length: length,
                 },
                 scalar: geometry
@@ -302,14 +302,29 @@ impl TerminalExecution<'_> {
                     let selected_start = byte_offset.checked_mul(8).ok_or(malformed())?;
                     phase = "projection bit end overflows";
                     let selected_end = end.checked_mul(8).ok_or(malformed())?;
-                    *fragments = slice_projection_fragments(
+                    let selected = slice_projection_fragments(
                         fragments,
                         selected_start,
                         selected_end,
                         &mut fragment_index,
                         &mut phase,
                     )?;
-                    let _ = logical;
+                    phase = "projection region has incomplete bit coverage";
+                    let expected_bits =
+                        u16::try_from(selected_end - selected_start).map_err(|_| malformed())?;
+                    if projection_fragment_coverage(&selected) != Some(expected_bits) {
+                        return Err(malformed());
+                    }
+                    *fragments = selected;
+                    if expected_bits > 0 {
+                        phase = "projection sliced carrier width is invalid";
+                        let sliced_scalar = ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, expected_bits)
+                                .map_err(|_| malformed())?,
+                        );
+                        *logical = sliced_scalar;
+                        *stored = sliced_scalar;
+                    }
                 }
                 PrimitiveStorageEndpoint::ArrayElement { array, index } => {
                     phase = "array endpoint is not a byte carrier";
@@ -614,35 +629,59 @@ fn slice_projection_fragments(
     Ok(selected)
 }
 
+fn projection_fragment_coverage(fragments: &[super::PrimitiveStorageFragment]) -> Option<u16> {
+    fragments.iter().try_fold(0u16, |covered, fragment| {
+        (u16::from(fragment.destination_bit_offset) == covered)
+            .then(|| covered.checked_add(u16::from(fragment.bit_length)))
+            .flatten()
+    })
+}
+
 pub(crate) fn shifted_byte_endpoint(
     endpoint: &PrimitiveStorageEndpoint,
     byte_offset: usize,
 ) -> Result<PrimitiveStorageEndpoint, TerminalInterpretError> {
+    shifted_byte_region_endpoint(endpoint, byte_offset, 1)
+}
+
+pub(crate) fn shifted_byte_region_endpoint(
+    endpoint: &PrimitiveStorageEndpoint,
+    byte_offset: usize,
+    byte_length: usize,
+) -> Result<PrimitiveStorageEndpoint, TerminalInterpretError> {
     match endpoint {
         PrimitiveStorageEndpoint::Projection {
-            fragments, stored, ..
+            fragments,
+            logical,
+            stored,
         } => {
             let width = usize::from(reference_storage_byte_width(*stored).ok_or(malformed())?);
-            if byte_offset >= width {
+            let end = byte_offset.checked_add(byte_length).ok_or(malformed())?;
+            if end > width {
                 return Err(malformed());
             }
             let byte_start = byte_offset.checked_mul(8).ok_or(malformed())?;
-            let byte_end = byte_start.checked_add(8).ok_or(malformed())?;
+            let byte_end = end.checked_mul(8).ok_or(malformed())?;
             let (mut idx, mut phase) = (None, "");
             let selected =
                 slice_projection_fragments(fragments, byte_start, byte_end, &mut idx, &mut phase)?;
-            let coverage = selected.iter().try_fold(0u16, |covered, fragment| {
-                (u16::from(fragment.destination_bit_offset) == covered)
-                    .then(|| covered.checked_add(u16::from(fragment.bit_length)))
-                    .flatten()
-            });
-            if coverage != Some(8) {
+            let expected_bits = u16::try_from(byte_end - byte_start).map_err(|_| malformed())?;
+            if projection_fragment_coverage(&selected) != Some(expected_bits) {
                 return Err(malformed());
             }
+            let (sliced_logical, sliced_stored) = if expected_bits == 0 {
+                (*logical, *stored)
+            } else {
+                let carrier = ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, expected_bits)
+                        .map_err(|_| malformed())?,
+                );
+                (carrier, carrier)
+            };
             Ok(PrimitiveStorageEndpoint::Projection {
                 fragments: selected,
-                logical: byte_type()?,
-                stored: byte_type()?,
+                logical: sliced_logical,
+                stored: sliced_stored,
             })
         }
         PrimitiveStorageEndpoint::ArrayElement { array, index } => {
@@ -1047,6 +1086,116 @@ mod tests {
             decode(stored, encode(stored, float.clone()).expect("IEEE encode"))
                 .expect("IEEE decode"),
             float
+        );
+    }
+
+    #[test]
+    fn encoded_projection_reads_writes_and_shifts_multi_byte_windows() {
+        use super::super::{PrimitiveStorageFragment, PrimitiveStorageWrites};
+        use super::{
+            PrimitiveStorage, PrimitiveStorageEncoding, PrimitiveStorageEndpoint,
+            shifted_byte_endpoint, shifted_byte_region_endpoint,
+        };
+        use crate::boundary::values::StructuralRuntimePlace;
+        use crate::engine::calls::frames::tests::empty_program;
+        use crate::engine::execution::TerminalExecution;
+
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let u32_type = integer(IntegerSign::Unsigned, 32);
+        let u16_type = integer(IntegerSign::Unsigned, 16);
+        let backing_place = StructuralRuntimePlace {
+            opaque_identity: 1,
+            path: Vec::new(),
+        };
+        execution
+            .structural_primitive_storage
+            .insert(
+                backing_place.clone(),
+                TerminalScalarValue::Integer {
+                    scalar_type: u32_type,
+                    value: IntegerValue::Unsigned(0x1122_3344),
+                },
+            )
+            .unwrap();
+        let full_projection = PrimitiveStorageEndpoint::Projection {
+            fragments: vec![PrimitiveStorageFragment {
+                storage: PrimitiveStorage::canonical(PrimitiveStorageEndpoint::Scalar(
+                    backing_place.clone(),
+                )),
+                logical: ScalarType::Integer(u32_type),
+                stored: ScalarType::Integer(u32_type),
+                source_bit_offset: 0,
+                destination_bit_offset: 0,
+                bit_length: 32,
+                addressable_cell: true,
+            }],
+            logical: ScalarType::Integer(u32_type),
+            stored: ScalarType::Integer(u32_type),
+        };
+        let high_half = shifted_byte_region_endpoint(&full_projection, 2, 2).unwrap();
+        assert!(shifted_byte_region_endpoint(&full_projection, 3, 2).is_err());
+        assert!(shifted_byte_endpoint(&high_half, 2).is_err());
+
+        let encoded_view = PrimitiveStorage {
+            endpoint: high_half,
+            encoding: Some(PrimitiveStorageEncoding {
+                source: ScalarType::Integer(u16_type),
+                view: ScalarType::Integer(u16_type),
+            }),
+        };
+        let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+        assert_eq!(
+            execution
+                .read_primitive_storage(
+                    place,
+                    encoded_view.clone(),
+                    ScalarType::Integer(u16_type),
+                    ScalarType::Integer(u16_type),
+                    false,
+                )
+                .unwrap(),
+            TerminalScalarValue::Integer {
+                scalar_type: u16_type,
+                value: IntegerValue::Unsigned(0x1122),
+            }
+        );
+
+        let mut writes = PrimitiveStorageWrites::default();
+        writes
+            .stage(
+                &execution,
+                place,
+                encoded_view.clone(),
+                ScalarType::Integer(u16_type),
+                TerminalScalarValue::Integer {
+                    scalar_type: u16_type,
+                    value: IntegerValue::Unsigned(0xaabb),
+                },
+            )
+            .unwrap();
+        writes.commit(&mut execution).unwrap();
+
+        assert_eq!(
+            execution
+                .read_primitive_storage(
+                    place,
+                    PrimitiveStorage::canonical(PrimitiveStorageEndpoint::Scalar(backing_place)),
+                    ScalarType::Integer(u32_type),
+                    ScalarType::Integer(u32_type),
+                    false,
+                )
+                .unwrap(),
+            TerminalScalarValue::Integer {
+                scalar_type: u32_type,
+                value: IntegerValue::Unsigned(0xaabb_3344),
+            }
         );
     }
 }

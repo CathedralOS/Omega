@@ -158,6 +158,9 @@ impl ValueImageReader<'_, '_, '_> {
         let width = usize::from(
             terminal_semantics::reference_storage_byte_width(scalar).ok_or(malformed())?,
         );
+        if width > 16 {
+            return Err(malformed());
+        }
         let encoded = match self.byte_order {
             ByteOrder::LittleEndian => bits.to_le_bytes(),
             ByteOrder::BigEndian => bits.to_be_bytes(),

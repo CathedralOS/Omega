@@ -128,7 +128,7 @@ use crate::engine::execution::frame_field_mut;
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
 use terminal_psi::TerminalMachine;
 
-pub(crate) use encoding::{scalar_fits_storage, shifted_byte_endpoint};
+pub(crate) use encoding::{scalar_fits_storage, shifted_byte_region_endpoint};
 
 pub(crate) struct ObservedScalarField<'a> {
     pub(crate) carrier: TerminalStructuralValue,
@@ -378,17 +378,6 @@ impl PrimitiveStorageWrites {
             | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
             | PrimitiveStorageEndpoint::ViewByte { .. } => {}
         }
-        if let PrimitiveStorageEndpoint::Projection {
-            fragments,
-            logical,
-            stored,
-        } = &storage.endpoint
-        {
-            if *logical != scalar_type {
-                return Err(malformed());
-            }
-            return self.stage_projection(execution, destination, fragments, *stored, value);
-        }
         if let Some(encoding) = storage.encoding {
             let value = if encoding.view != encoding.source {
                 encoding.source_value(value, encoding.source)?
@@ -402,6 +391,17 @@ impl PrimitiveStorageWrites {
                 encoding.source,
                 value,
             );
+        }
+        if let PrimitiveStorageEndpoint::Projection {
+            fragments,
+            logical,
+            stored,
+        } = &storage.endpoint
+        {
+            if *logical != scalar_type {
+                return Err(malformed());
+            }
+            return self.stage_projection(execution, destination, fragments, *stored, value);
         }
         match &storage.endpoint {
             PrimitiveStorageEndpoint::OwnedArrayElement { home, index } => {

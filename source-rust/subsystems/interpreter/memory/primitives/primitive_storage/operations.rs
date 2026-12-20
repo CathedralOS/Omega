@@ -349,17 +349,6 @@ impl TerminalExecution<'_> {
         if expected != scalar_type {
             return Err(malformed());
         }
-        if let PrimitiveStorageEndpoint::Projection {
-            fragments,
-            logical,
-            stored,
-        } = &storage.endpoint
-        {
-            if *logical != scalar_type {
-                return Err(malformed());
-            }
-            return self.read_storage_projection(source, fragments, *stored, expected);
-        }
         if let Some(encoding) = storage.encoding {
             if encoding.view != encoding.source {
                 let stored = self.read_encoded_primitive(
@@ -377,6 +366,17 @@ impl TerminalExecution<'_> {
                 encoding.source,
                 expected,
             );
+        }
+        if let PrimitiveStorageEndpoint::Projection {
+            fragments,
+            logical,
+            stored,
+        } = &storage.endpoint
+        {
+            if *logical != scalar_type {
+                return Err(malformed());
+            }
+            return self.read_storage_projection(source, fragments, *stored, expected);
         }
         let scalar = match storage.endpoint {
             PrimitiveStorageEndpoint::CaseTagByte { home, owner, index } => {
@@ -406,7 +406,11 @@ impl TerminalExecution<'_> {
                 } else {
                     u64::from(index)
                 };
-                encoding::unsigned_byte_scalar((tag >> (shift * 8)) as u8)
+                let bit_shift = shift
+                    .checked_mul(8)
+                    .filter(|bits| *bits < 64)
+                    .ok_or(malformed())?;
+                encoding::unsigned_byte_scalar((tag >> bit_shift) as u8)
             }
             PrimitiveStorageEndpoint::RepresentationByte(byte) => {
                 use crate::storage::byte_sequences::read::RepresentationByteReader;
