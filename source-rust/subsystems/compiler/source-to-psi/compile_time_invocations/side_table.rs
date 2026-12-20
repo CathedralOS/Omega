@@ -1,10 +1,8 @@
-// Side-table entry point and dependency-ordered demand settler for
-// `compile_time_invocations/`, coordinating constant evaluation, fixed-layout
-// reflection, domain access-plan decoding, and closed call planning over frozen
-// Stage 02-04 side-tables without touching legacy `TypedTrees`.
+// Settle compile-time requests in dependency order. Every request in one
+// round reads the same prepared snapshot. Publish its constants together
+// before evaluating any requests that depend on them.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use layout_plans::LayoutTargetFacts;
 use prepared_source::side_table::PreparedPayload;
 use prepared_source::side_table::{
     ConstEvalState, ConstValueId, PreparedConstValue, PreparedSideTable, SpecId,
@@ -14,17 +12,9 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use terminal_interpreter::TerminalScalarValue;
 use typed_trees::side_table::TypedSideTable;
 
-use super::calls::side_table::{SideTablePlannedInvocation, plan_calls_from_side_tables};
-use super::constants::side_table::{
-    SideTableEvaluatedConstant, evaluate_constants_from_side_tables,
-};
-use super::domain_access_plans::side_table::{
-    SideTableDomainAccessDemand, SideTableDomainAccessPlan,
-    discover_domain_access_plans_from_side_tables,
-};
+use super::domain_access_plans::side_table::SideTableDomainAccessPlan;
 use super::fixed_layouts::side_table::{
-    LayoutSchema, SideTableEvaluatedLayout, SideTableLayoutDemand,
-    build_schema_argument_from_side_tables, discover_fixed_layouts_from_side_tables,
+    LayoutSchema, SideTableEvaluatedLayout, build_schema_argument_from_side_tables,
 };
 use crate::compile_time_invocations::BuildTimeValue;
 
@@ -53,50 +43,7 @@ pub struct SideTableContext<'a> {
     pub dense_index: &'a DenseSyntaxIndex,
     pub resolved: &'a ResolvedSideTable,
     pub typed: &'a TypedSideTable,
-    pub prepared: &'a PreparedSideTable, // Must be `is_ok()`; `evaluate_demanded_values_from_side_tables` fails closed otherwise.
-}
-
-/// Complete compile-time evaluation inventory produced directly from additive side-tables.
-pub struct SideTableEvaluatedValues {
-    pub constants: Vec<SideTableEvaluatedConstant>,
-    pub fixed_layouts: Vec<SideTableLayoutDemand>,
-    pub domain_access_plans: Vec<SideTableDomainAccessDemand>,
-    pub planned_calls: Vec<SideTablePlannedInvocation>,
-}
-
-/// Evaluates and discovers all compile-time constants, fixed-layout schemas,
-/// domain access-plan demands, and closed call targets directly from additive
-/// side-tables without reading `TypedTrees`.
-pub fn evaluate_demanded_values_from_side_tables(
-    context: &SideTableContext<'_>,
-    target: &LayoutTargetFacts,
-) -> Result<SideTableEvaluatedValues, Vec<Diagnostic>> {
-    if !context.prepared.is_ok() {
-        return Err(context
-            .prepared
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
-                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed)
-            })
-            .collect());
-    }
-
-    let constants = evaluate_constants_from_side_tables(context)?;
-    let fixed_layouts = discover_fixed_layouts_from_side_tables(context, target)?;
-    let domain_access_plans = discover_domain_access_plans_from_side_tables(context);
-    let planned_calls = plan_calls_from_side_tables(context);
-
-    Ok(SideTableEvaluatedValues {
-        constants,
-        fixed_layouts,
-        domain_access_plans,
-        planned_calls,
-    })
+    pub prepared: &'a PreparedSideTable,
 }
 
 /// One pure compile-time execution demand to settle through
@@ -433,9 +380,12 @@ mod tests {
 
     use super::*;
     use crate::compile_time_invocations::BuildTimeValue;
+    use crate::compile_time_invocations::constants::side_table::evaluate_constants_from_side_tables;
+    use crate::compile_time_invocations::domain_access_plans::side_table::discover_domain_access_plans_from_side_tables;
     use crate::compile_time_invocations::domain_access_plans::side_table::{
         SideTableIssuanceRule, decode_returned_access_plan_from_side_tables,
     };
+    use crate::compile_time_invocations::fixed_layouts::side_table::reflect_data_layout_schema_from_side_tables;
     use crate::compile_time_invocations::fixed_layouts::side_table::validate_returned_layout_from_side_tables;
 
     fn test_target_facts() -> LayoutTargetFacts {
@@ -612,25 +562,25 @@ mod tests {
             typed: &typed,
             prepared: &prepared,
         };
-        let evaluated =
-            evaluate_demanded_values_from_side_tables(&context, &test_target_facts()).unwrap();
 
-        // 1. Constants
-        assert_eq!(evaluated.constants.len(), 1);
-        assert_eq!(evaluated.constants[0].name, "COUNT");
-        assert_eq!(evaluated.constants[0].value, PreparedConstValue::Uint(12));
-        assert_eq!(
-            evaluated.constants[0].build_time_value,
-            Some(BuildTimeValue::Int(12))
-        );
+        let constants = evaluate_constants_from_side_tables(&context).unwrap();
+        assert_eq!(constants.len(), 1);
+        assert_eq!(constants[0].name, "COUNT");
+        assert_eq!(constants[0].value, PreparedConstValue::Uint(12));
+        assert_eq!(constants[0].build_time_value, Some(BuildTimeValue::Int(12)));
 
-        // 2. Fixed layouts: reflection + returned LayoutPlan validation
-        assert_eq!(evaluated.fixed_layouts.len(), 1);
-        let packet_demand = &evaluated.fixed_layouts[0];
-        assert_eq!(packet_demand.data_name, "Packet");
-        assert_eq!(packet_demand.schema.fields.len(), 2);
-        assert_eq!(packet_demand.schema.fields[0].byte_size, 4);
-        assert_eq!(packet_demand.schema.fields[1].byte_size, 8);
+        // Reflect just the requested declaration using its resolved handle.
+        let Item::Data(packet) = syntax.items.item(data_item) else {
+            panic!("missing data declaration")
+        };
+        assert_eq!(packet.name.as_str(&syntax), "Packet");
+        let (schema, field_names) =
+            reflect_data_layout_schema_from_side_tables(&context, data_item, &test_target_facts())
+                .unwrap();
+        build_schema_argument_from_side_tables(&schema).expect("encode Packet fields");
+        assert_eq!(schema.fields.len(), 2);
+        assert_eq!(schema.fields[0].byte_size, 4);
+        assert_eq!(schema.fields[1].byte_size, 8);
 
         let mut entries = vec![
             BuildTimeValue::Struct {
@@ -671,20 +621,17 @@ mod tests {
                 ("align".into(), BuildTimeValue::Int(8)),
             ],
         };
-        let validated_layout = validate_returned_layout_from_side_tables(
-            &packet_demand.schema,
-            &packet_demand.field_names,
-            &returned_layout,
-        )
-        .unwrap();
+        let validated_layout =
+            validate_returned_layout_from_side_tables(&schema, &field_names, &returned_layout)
+                .unwrap();
         assert_eq!(validated_layout.byte_size, 16);
         assert_eq!(validated_layout.byte_alignment, 8);
         assert_eq!(validated_layout.entries.len(), 2);
 
-        // 3. Domain access plans: discovery + returned plan decoding
-        assert_eq!(evaluated.domain_access_plans.len(), 1);
-        assert_eq!(evaluated.domain_access_plans[0].domain_name, "Sealed");
-        assert_eq!(evaluated.domain_access_plans[0].policy_name, "SealPolicy");
+        let domains = discover_domain_access_plans_from_side_tables(&context);
+        assert_eq!(domains.len(), 1);
+        assert_eq!(domains[0].domain_name, "Sealed");
+        assert_eq!(domains[0].policy_name, "SealPolicy");
         let returned_access = BuildTimeValue::Struct {
             type_name: "AccessPlan".into(),
             fields: vec![
@@ -721,16 +668,23 @@ mod tests {
             decode_returned_access_plan_from_side_tables(sym_domain.raw(), &unrelated).is_err()
         );
 
-        // 4. Planned calls + source-free invocation lowering
-        assert_eq!(evaluated.planned_calls.len(), 1);
-        assert_eq!(evaluated.planned_calls[0].caller_symbol_id, sym_main.raw());
-        assert!(matches!(
-            evaluated.planned_calls[0].target,
-            PreparedCallTarget::Machine { .. }
-        ));
         let main_spec = prepared
             .find_monomorphic_specialization(sym_main.raw())
             .expect("main specialization registered");
+        let helper_spec = prepared
+            .find_monomorphic_specialization(sym_helper.raw())
+            .expect("helper specialization registered");
+        let [call] = prepared.closed_calls.as_slice() else {
+            panic!("expected one closed call from main to helper");
+        };
+        assert_eq!(call.caller_spec, main_spec);
+        assert_eq!(
+            call.target,
+            PreparedCallTarget::Machine {
+                spec_id: helper_spec
+            }
+        );
+
         let lowered = lower_invocation_from_side_tables(&context, main_spec).unwrap();
         assert!(
             !lowered
@@ -957,19 +911,16 @@ machine compute_extent() -> i64 {
         };
         let target = test_target_facts();
         let (outer_schema, outer_names) =
-            super::super::fixed_layouts::side_table::reflect_data_layout_schema_from_side_tables(
-                &context, outer_item, &target,
-            )
-            .expect("nested record layout reflection should succeed");
+            reflect_data_layout_schema_from_side_tables(&context, outer_item, &target)
+                .expect("nested record layout reflection should succeed");
         assert_eq!(outer_names, vec!["inner", "tail"]);
         assert_eq!(outer_schema.fields[0].byte_size, 16);
         assert_eq!(outer_schema.fields[0].byte_alignment, 8);
         assert_eq!(outer_schema.fields[1].byte_size, 1);
         assert_eq!(outer_schema.fields[1].byte_alignment, 1);
 
-        let rec_err = match super::super::fixed_layouts::side_table::reflect_data_layout_schema_from_side_tables(
-            &context, rec_item, &target,
-        ) {
+        let rec_err = match reflect_data_layout_schema_from_side_tables(&context, rec_item, &target)
+        {
             Ok(_) => panic!("recursive data layout must fail closed"),
             Err(err) => err,
         };
