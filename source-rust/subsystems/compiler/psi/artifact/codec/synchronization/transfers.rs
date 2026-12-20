@@ -135,6 +135,22 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildTransfer], portable: 
                     let Some(requirement) = module.boundary_machine(boundary) else {
                         return false;
                     };
+                    // A sealed numeric primitive has no provider body. Verify the
+                    // complete Core contract and reject any claimed suspension.
+                    if requirement.numeric_intrinsic.is_some() {
+                        if terminal_semantics::numeric_primitives::validate_boundary(
+                            module,
+                            requirement,
+                        )
+                        .is_err()
+                            || !requirement.published_synchronous_entries.is_empty()
+                            || call_may_suspend(module, instruction) != Some(false)
+                            || instruction.suspension_crossing.is_some()
+                        {
+                            return false;
+                        }
+                        continue;
+                    }
                     if !portable
                         && terminal_semantics::descriptor_results::selected_checked_provider_body(
                             module,
