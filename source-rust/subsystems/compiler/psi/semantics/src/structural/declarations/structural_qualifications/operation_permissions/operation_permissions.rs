@@ -1845,10 +1845,9 @@ impl<'a> Permissions<'_, 'a> {
     }
 
     // Check operands against the requirement even when no target selects
-    // a provider for the enclosing implementation. Admit whole
-    // values and mutable element views for the caller-side proof below. A
-    // view still needs one traceable loan of inline data. Raw byte views
-    // and nested loans stay on the public effect path.
+    // a provider for the enclosing implementation. Each admitted view
+    // still needs a traceable loan of inline data at the call. Mutable
+    // byte views and nested loans stay on the public effect path.
     fn provider_operand_call(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
         let Some(header) = self.module.boundary_machine(boundary) else {
             return false;
@@ -1876,29 +1875,43 @@ impl<'a> Permissions<'_, 'a> {
         if header.service_reach_is_installation_bound
             || !header.published_synchronous_entries.is_empty()
             || declaration.source.published_may_suspend
-            || !header.structural_parameters.iter().all(|formal| {
-                if formal.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted {
-                    return false;
-                }
-                if formal.access == terminal_psi::StructuralAccess::MutableBorrow
-                    && types.find(formal.structural_type).is_some_and(|ty| {
-                        matches!(ty.shape, StructuralTypeShape::ElementView { .. })
-                    })
-                {
-                    // ungoverned_boundary_call checks the element type and
-                    // follows the slice to all of its possible backings.
-                    return true;
-                }
-                crate::borrowed_result_leaves(types, formal.structural_type, formal.multiplicity, 0)
-                    .is_ok_and(|leaves| leaves.is_empty())
-            })
         {
             return false;
         }
-        // Only a nonblocking provider with a scalar or unit result can
-        // use the public operand contract without an installation.
-        crate::descriptor_results::boundary_calls::checked_provider_bodies(self.module, header)
-            .is_some_and(|bodies| !requires_installation || !bodies.is_empty())
+        let Some(bodies) =
+            crate::descriptor_results::boundary_calls::checked_provider_bodies(self.module, header)
+        else {
+            return false;
+        };
+        if requires_installation && bodies.is_empty() {
+            return false;
+        }
+        header.structural_parameters.iter().all(|formal| {
+            if formal.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted {
+                return false;
+            }
+            if formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                && types.find(formal.structural_type).is_some_and(|ty| {
+                    matches!(ty.shape, StructuralTypeShape::ByteSequence(carrier)
+                        if carrier.is_shared_readable_view())
+                })
+            {
+                // The actual loan must pass the byte backing check in
+                // ungoverned_boundary_call, including any read policies.
+                return !bodies.is_empty();
+            }
+            if formal.access == terminal_psi::StructuralAccess::MutableBorrow
+                && types
+                    .find(formal.structural_type)
+                    .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::ElementView { .. }))
+            {
+                // ungoverned_boundary_call checks the element type and
+                // follows the slice to all of its possible backings.
+                return true;
+            }
+            crate::borrowed_result_leaves(types, formal.structural_type, formal.multiplicity, 0)
+                .is_ok_and(|leaves| leaves.is_empty())
+        })
     }
 
     fn accesses_through_public_calls(
@@ -2317,9 +2330,17 @@ impl<'a> Permissions<'_, 'a> {
                 may_write,
                 &allowed_domains,
             )? {
-                // An opaque effect still needs the independent proof above.
-                // If a mutable value is protected, report the caller's denied
-                // operation before falling back to an unresolved frame.
+                // Report a denied operation on the caller's storage before
+                // falling back to an unresolved frame.
+                if !allow_boundary_authority && direct_bytes && !may_write {
+                    self.memory_query(
+                        machine,
+                        position,
+                        AccessOperation::Read,
+                        query.clone(),
+                        Some(ByteSequenceAccess::Bytes),
+                    )?;
+                }
                 if !allow_boundary_authority
                     && !direct_bytes
                     && formal.access == terminal_psi::StructuralAccess::MutableBorrow
