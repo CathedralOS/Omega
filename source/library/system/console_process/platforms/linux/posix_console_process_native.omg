@@ -691,6 +691,35 @@ public machine posix_pipe_write_raw<const Io: LinuxPosixConsoleProcessIo>(
     Io::write(fd, bytes)
 }
 
+public machine posix_pipe_set_nonblocking_raw<const Io: LinuxPosixConsoleProcessIo>(
+    fd: i32
+) -> i32
+    reaches none {
+    let flags: i32 = Io::fcntl(fd, 3, 0);
+    transition flags < 0 {
+        true -> flags,
+        false -> {
+            let rc: i32 = Io::fcntl(fd, 4, flags | 2048);
+            transition rc < 0 {
+                true -> rc,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine posix_pipe_write_nonblocking_raw<const Io: LinuxPosixConsoleProcessIo>(
+    fd: i32,
+    bytes: @[u8]
+) -> i64
+    reaches none {
+    let rc: i64 = Io::write(fd, bytes);
+    transition rc == -11 {
+        true -> 0,
+        false -> rc
+    }
+}
+
 public machine posix_pipe_close_raw<const Io: LinuxPosixConsoleProcessIo>(
     fd: i32
 ) -> i32

@@ -47,6 +47,7 @@ public data ExitStatus [copy] {
 // Non-copyable owned handles. Zero means absent or already closed/reaped.
 public data ChildProcess {
     handle: u64;
+    job_handle: u64;
 }
 
 public data PipeReader {
@@ -118,6 +119,11 @@ public boundary trait ConsoleProcessService {
     ) -> WaitPollOutcome
         reaches none;
 
+    machine try_wait_launched(
+        child: ChildProcess
+    ) -> WaitPollOutcome
+        reaches |authority|::ProgramLaunch;
+
     machine wait(
         child: ChildProcess
     ) -> WaitOutcome
@@ -136,6 +142,18 @@ public boundary trait ConsoleProcessService {
     ) -> PipeTransferOutcome
         blocks?
         reaches none;
+
+    machine set_writer_nonblocking(
+        pipe: @PipeWriter
+    ) -> ProcessUnitOutcome
+        reaches none;
+
+    machine write_pipe_nonblocking(
+        pipe: @PipeWriter,
+        bytes: @[u8]
+    ) -> PipeTransferOutcome
+        blocks?
+        reaches |authority|::ProgramLaunch;
 
     machine read_pipe(
         pipe: @PipeReader,

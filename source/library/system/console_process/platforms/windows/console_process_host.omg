@@ -26,6 +26,7 @@ public const WIN_ERR_OP_ABORTED: u32 = 995;
 
 public data WindowsSpawnRaw [copy] {
     process_handle: u64;
+    job_handle: u64;
     stdin_handle: u64;
     stdout_handle: u64;
     stderr_handle: u64;
@@ -52,23 +53,38 @@ public boundary trait WindowsConsoleProcessHost {
         reaches |authority|::ProgramLaunch;
 
     machine wait_nonblocking_raw(
-        process_handle: u64
+        process_handle: u64,
+        job_handle: u64
     ) -> WindowsWaitRaw
         reaches none;
 
     machine wait_blocking_raw(
-        process_handle: u64
+        process_handle: u64,
+        job_handle: u64
     ) -> WindowsWaitRaw
         blocks?
         reaches none;
 
     machine terminate_and_wait_raw(
-        process_handle: u64
+        process_handle: u64,
+        job_handle: u64
     ) -> WindowsWaitRaw
         blocks?
         reaches none;
 
     machine pipe_write_raw(
+        handle: u64,
+        bytes: @[u8]
+    ) -> i64
+        blocks?
+        reaches none;
+
+    machine pipe_set_nonblocking_raw(
+        handle: u64
+    ) -> i32
+        reaches none;
+
+    machine pipe_write_nonblocking_raw(
         handle: u64,
         bytes: @[u8]
     ) -> i64

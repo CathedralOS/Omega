@@ -69,6 +69,18 @@ public boundary trait PosixConsoleProcessHost {
         blocks?
         reaches none;
 
+    machine pipe_set_nonblocking_raw(
+        fd: i32
+    ) -> i32
+        reaches none;
+
+    machine pipe_write_nonblocking_raw(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        blocks?
+        reaches none;
+
     machine pipe_close_raw(
         fd: i32
     ) -> i32
