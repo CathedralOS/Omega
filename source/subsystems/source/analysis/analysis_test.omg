@@ -2567,3 +2567,512 @@ public machine test_source_analysis_64_item_heapsorts_claims_findings_layout()
     // First 16 slots are alignment-8 fields (indices 3, 7, ..., 63); last 16 are alignment-1 (indices 0, 4, ..., 60).
     require_true(out_order[0u64] == 3u32 && out_order[15u64] == 63u32 && out_order[48u64] == 0u32 && out_order[63u64] == 60u32);
 }
+
+machine fill_u8_sentinel_loop(
+    buf: @mutable [u8],
+    value: u8,
+    cursor: u64
+)
+    requires cursor <= buf.length
+    terminates by buf.length - cursor {
+    transition cursor == buf.length {
+        true -> {},
+        false -> {
+            buf[cursor] = value;
+            fill_u8_sentinel_loop(buf, value, cursor + 1u64)
+        }
+    }
+}
+
+machine all_u8_equal_loop(
+    buf: @[u8],
+    value: u8,
+    cursor: u64
+) -> bool
+    requires cursor <= buf.length
+    terminates by buf.length - cursor {
+    transition cursor == buf.length {
+        true -> true,
+        false -> {
+            transition buf[cursor] != value {
+                true -> false,
+                false -> all_u8_equal_loop(buf, value, cursor + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_wire_codec_atomicity_utf8_and_validation_hardening()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable pool: [u8; 256];
+    mutable pool_used: u32 = 0u32;
+    let s_target: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "linux_x86_64");
+    let s_shape: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "Shape");
+    let s_draw: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "draw");
+    let s_render: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "render");
+    let s_red: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "red");
+    let s_width: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "width");
+    let s_path: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "shape.omg");
+    let bad_utf8_bytes: [u8; 2] = [255u8, 254u8];
+    let s_bad_utf8: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, @bad_utf8_bytes[..]);
+    let s_oob: |model|::TextSlice = |model|::TextSlice { offset: 250u32, length: 10u32 };
+
+    mutable pad_fields: [|model|::Field; 2] = [
+        |model|::Field { name: s_red, offset: 0u32, size: 1u32, alignment: 1u32 },
+        |model|::Field { name: s_width, offset: 8u32, size: 8u32, alignment: 8u32 }
+    ];
+    let pad_orders: [u32; 2] = [1u32, 0u32];
+    mutable sparse_fields: [|model|::TextSlice; 1] = [s_width];
+
+    let f_pad: |model|::Finding = |model|::Finding {
+        subject_id: 1u64,
+        subject: s_shape,
+        has_location: true,
+        location: |model|::Location { path: s_path, line: 4u32, column: 2u32 },
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_OPPORTUNITY,
+        rule: |model|::RULE_PADDING,
+        padding: |model|::PaddingEvidence {
+            size: 24u32,
+            alignment: 8u32,
+            storage: 9u32,
+            interior: 7u32,
+            trailing: 8u32,
+            alternative: 16u32,
+            fields_start: 0u32,
+            fields_count: 2u32,
+            order_start: 0u32,
+            order_count: 2u32
+        },
+        sparse: |model|::empty_sparse_evidence(),
+        allocation: |model|::empty_allocation_evidence()
+    };
+    let f_sparse: |model|::Finding = |model|::Finding {
+        subject_id: 2u64,
+        subject: s_draw,
+        has_location: false,
+        location: |model|::empty_location(),
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_HEURISTIC,
+        rule: |model|::RULE_SPARSE,
+        padding: |model|::empty_padding_evidence(),
+        sparse: |model|::SparseEvidence {
+            element: 1u64,
+            name: s_shape,
+            cycle: 3u64,
+            element_size: 24u32,
+            accessed_bytes: 8u32,
+            fields_start: 0u32,
+            fields_count: 1u32
+        },
+        allocation: |model|::empty_allocation_evidence()
+    };
+    let f_alloc: |model|::Finding = |model|::Finding {
+        subject_id: 3u64,
+        subject: s_draw,
+        has_location: false,
+        location: |model|::empty_location(),
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_HEURISTIC,
+        rule: |model|::RULE_ALLOCATION,
+        padding: |model|::empty_padding_evidence(),
+        sparse: |model|::empty_sparse_evidence(),
+        allocation: |model|::AllocationEvidence {
+            has_max_visits: false,
+            max_visits: 0u64,
+            block: 1u64,
+            operation: 2u64,
+            cycle: 3u64,
+            kind: |model|::ALLOCATION_BUMP,
+            has_requested: true,
+            requested: 64u64,
+            has_bound: false,
+            bound: 0u64,
+            has_via: true,
+            via: s_render,
+            lifetime: |model|::LIFETIME_CARRIED
+        }
+    };
+
+    mutable findings: [|model|::Finding; 3] = [f_pad, f_sparse, f_alloc];
+    let report: |model|::ReportHeader = |model|::ReportHeader {
+        target: s_target,
+        config: |model|::config_default(),
+        types: 1u64,
+        machines: 2u64,
+        cycles: 3u64,
+        has_source_lines: true,
+        source_lines: 40u64,
+        duplicates: 0u64,
+        finding_count: 3u32
+    };
+
+    // 1. Invalid allocation kind must fail `valid_allocation_evidence`, `validate_finding`, and `encode_report` atomically.
+    mutable bad_alloc: |model|::AllocationEvidence = f_alloc.allocation;
+    bad_alloc.kind = 99u8;
+    require_true(!|wire|::valid_allocation_evidence(bad_alloc));
+    bad_alloc.kind = 0u8;
+    require_true(!|wire|::valid_allocation_evidence(bad_alloc));
+    bad_alloc.kind = 5u8;
+    require_true(!|wire|::valid_allocation_evidence(bad_alloc));
+
+    mutable enc_strings: [|model|::TextSlice; 32];
+    mutable enc_idents: [|wire|::WireIdentityEntry; 16];
+    mutable out_sentinel: [u8; 512];
+    fill_u8_sentinel_loop(@mutable out_sentinel[..], 165u8, 0u64);
+
+    mutable bad_kind_findings: [|model|::Finding; 3] = findings;
+    bad_kind_findings[2u64].allocation.kind = 99u8;
+    require_true(|wire|::validate_finding(bad_kind_findings[2u64], report.config, @pad_fields[..], @pad_orders[..]) == |wire|::WIRE_ERR_INVALID_EVIDENCE);
+    let r_bad_kind: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+        report,
+        @pool[..],
+        @bad_kind_findings[..],
+        @pad_fields[..],
+        @pad_orders[..],
+        @sparse_fields[..],
+        @mutable enc_strings[..],
+        @mutable enc_idents[..],
+        @mutable out_sentinel[..]
+    );
+    require_true(r_bad_kind.status == |wire|::WIRE_ERR_INVALID_EVIDENCE && r_bad_kind.bytes_written == 0u64);
+    require_true(all_u8_equal_loop(@out_sentinel[..], 165u8, 0u64));
+
+    // 2. Invalid observation/advice tag must fail atomically with `WIRE_ERR_INVALID_TAG` and `bytes_written == 0`.
+    mutable bad_tag_findings: [|model|::Finding; 3] = findings;
+    bad_tag_findings[2u64].observation = 77u8;
+    let r_bad_obs: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+        report,
+        @pool[..],
+        @bad_tag_findings[..],
+        @pad_fields[..],
+        @pad_orders[..],
+        @sparse_fields[..],
+        @mutable enc_strings[..],
+        @mutable enc_idents[..],
+        @mutable out_sentinel[..]
+    );
+    require_true(r_bad_obs.status == |wire|::WIRE_ERR_INVALID_TAG && r_bad_obs.bytes_written == 0u64);
+    require_true(all_u8_equal_loop(@out_sentinel[..], 165u8, 0u64));
+
+    // 3. Invalid UTF-8 and out-of-bounds `TextSlice` must fail with `WIRE_ERR_INVALID_TABLE` and preserve output sentinels.
+    mutable bad_target_report: |model|::ReportHeader = report;
+    bad_target_report.target = s_bad_utf8;
+    let r_bad_utf8_target: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+        bad_target_report,
+        @pool[..],
+        @findings[..],
+        @pad_fields[..],
+        @pad_orders[..],
+        @sparse_fields[..],
+        @mutable enc_strings[..],
+        @mutable enc_idents[..],
+        @mutable out_sentinel[..]
+    );
+    require_true(r_bad_utf8_target.status == |wire|::WIRE_ERR_INVALID_TABLE && r_bad_utf8_target.bytes_written == 0u64);
+    require_true(all_u8_equal_loop(@out_sentinel[..], 165u8, 0u64));
+
+    mutable bad_via_findings: [|model|::Finding; 3] = findings;
+    bad_via_findings[2u64].allocation.via = s_bad_utf8;
+    let r_bad_utf8_via: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+        report,
+        @pool[..],
+        @bad_via_findings[..],
+        @pad_fields[..],
+        @pad_orders[..],
+        @sparse_fields[..],
+        @mutable enc_strings[..],
+        @mutable enc_idents[..],
+        @mutable out_sentinel[..]
+    );
+    require_true(r_bad_utf8_via.status == |wire|::WIRE_ERR_INVALID_TABLE && r_bad_utf8_via.bytes_written == 0u64);
+    require_true(all_u8_equal_loop(@out_sentinel[..], 165u8, 0u64));
+
+    bad_target_report.target = s_oob;
+    let r_oob_target: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+        bad_target_report,
+        @pool[..],
+        @findings[..],
+        @pad_fields[..],
+        @pad_orders[..],
+        @sparse_fields[..],
+        @mutable enc_strings[..],
+        @mutable enc_idents[..],
+        @mutable out_sentinel[..]
+    );
+    require_true(r_oob_target.status == |wire|::WIRE_ERR_INVALID_TABLE && r_oob_target.bytes_written == 0u64);
+    require_true(all_u8_equal_loop(@out_sentinel[..], 165u8, 0u64));
+
+    // 4. Encode exact-fit vs 1-byte-short and mid-header capacity checks preserve all output sentinel bytes.
+    mutable encoded: [u8; 512];
+    let enc_ok: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+        report,
+        @pool[..],
+        @findings[..],
+        @pad_fields[..],
+        @pad_orders[..],
+        @sparse_fields[..],
+        @mutable enc_strings[..],
+        @mutable enc_idents[..],
+        @mutable encoded[..]
+    );
+    require_true(enc_ok.status == |wire|::WIRE_OK);
+    match enc_ok.bytes_written > 16u64 && enc_ok.bytes_written < 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let exact_len: u64 = enc_ok.bytes_written;
+            let short_len: u64 = exact_len - 1u64;
+
+            let r_mid_cap: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                report,
+                @pool[..],
+                @findings[..],
+                @pad_fields[..],
+                @pad_orders[..],
+                @sparse_fields[..],
+                @mutable enc_strings[..],
+                @mutable enc_idents[..],
+                @mutable out_sentinel[0u64..12u64]
+            );
+            require_true(r_mid_cap.status == |wire|::WIRE_ERR_CAPACITY && r_mid_cap.bytes_written == 0u64);
+            require_true(all_u8_equal_loop(@out_sentinel[..], 165u8, 0u64));
+
+            let r_short_cap: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                report,
+                @pool[..],
+                @findings[..],
+                @pad_fields[..],
+                @pad_orders[..],
+                @sparse_fields[..],
+                @mutable enc_strings[..],
+                @mutable enc_idents[..],
+                @mutable out_sentinel[0u64..short_len]
+            );
+            require_true(r_short_cap.status == |wire|::WIRE_ERR_CAPACITY && r_short_cap.bytes_written == 0u64);
+            require_true(all_u8_equal_loop(@out_sentinel[..], 165u8, 0u64));
+
+            let r_exact_cap: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                report,
+                @pool[..],
+                @findings[..],
+                @pad_fields[..],
+                @pad_orders[..],
+                @sparse_fields[..],
+                @mutable enc_strings[..],
+                @mutable enc_idents[..],
+                @mutable out_sentinel[0u64..exact_len]
+            );
+            require_true(r_exact_cap.status == |wire|::WIRE_OK && r_exact_cap.bytes_written == exact_len);
+            require_true(bytes_equal_len(@encoded[..], @out_sentinel[..], 0u64, exact_len));
+            require_true(all_u8_equal_loop(@out_sentinel[exact_len..512u64], 165u8, 0u64));
+
+            // 5. Decode transactional atomicity across all 5 output buffers on EOF trailing byte and tight capacities.
+            mutable dec_strings: [|model|::TextSlice; 32];
+            mutable dec_idents: [|wire|::WireIdentityEntry; 16];
+            mutable dec_pool: [u8; 256];
+            mutable dec_findings: [|model|::Finding; 4];
+            mutable dec_pad_fields: [|model|::Field; 4];
+            mutable dec_pad_orders: [u32; 4];
+            mutable dec_sparse_fields: [|model|::TextSlice; 4];
+            let baseline_dec: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                @encoded[..],
+                exact_len,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            );
+            require_true(baseline_dec.status == |wire|::WIRE_OK);
+            let exact_text_bytes: u64 = baseline_dec.text_pool_used as u64;
+            match exact_text_bytes > 1u64 && exact_text_bytes <= 256u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let sentinel_finding: |model|::Finding = |model|::Finding {
+                        subject_id: 987654321u64,
+                        subject: |model|::TextSlice { offset: 99u32, length: 7u32 },
+                        has_location: false,
+                        location: |model|::empty_location(),
+                        observation: 0u8,
+                        advice: 0u8,
+                        rule: 0u8,
+                        padding: |model|::empty_padding_evidence(),
+                        sparse: |model|::empty_sparse_evidence(),
+                        allocation: |model|::empty_allocation_evidence()
+                    };
+                    let sentinel_field: |model|::Field = |model|::Field {
+                        name: |model|::TextSlice { offset: 88u32, length: 5u32 },
+                        offset: 777u32,
+                        size: 333u32,
+                        alignment: 111u32
+                    };
+                    let sentinel_sparse: |model|::TextSlice = |model|::TextSlice { offset: 66u32, length: 3u32 };
+
+                    fill_u8_sentinel_loop(@mutable dec_pool[..], 90u8, 0u64);
+                    dec_findings[0u64] = sentinel_finding;
+                    dec_findings[1u64] = sentinel_finding;
+                    dec_findings[2u64] = sentinel_finding;
+                    dec_pad_fields[0u64] = sentinel_field;
+                    dec_pad_fields[1u64] = sentinel_field;
+                    dec_pad_orders[0u64] = 99999u32;
+                    dec_pad_orders[1u64] = 99999u32;
+                    dec_sparse_fields[0u64] = sentinel_sparse;
+
+                    // 5a. Trailing byte at EOF must fail with `WIRE_ERR_INVALID_LENGTH` without touching any output buffer.
+                    mutable with_trailing: [u8; 512] = encoded;
+                    with_trailing[exact_len] = 1u8;
+                    let dec_trailing: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @with_trailing[..],
+                        exact_len + 1u64,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[..],
+                        @mutable dec_findings[..],
+                        @mutable dec_pad_fields[..],
+                        @mutable dec_pad_orders[..],
+                        @mutable dec_sparse_fields[..]
+                    );
+                    require_true(dec_trailing.status == |wire|::WIRE_ERR_INVALID_LENGTH && dec_trailing.text_pool_used == 0u32);
+                    require_true(all_u8_equal_loop(@dec_pool[..], 90u8, 0u64));
+                    require_true(dec_findings[0u64].subject_id == 987654321u64 && dec_findings[2u64].subject_id == 987654321u64);
+                    require_true(dec_pad_fields[0u64].offset == 777u32 && dec_pad_orders[0u64] == 99999u32 && dec_sparse_fields[0u64].offset == 66u32);
+
+                    // 5b. 1-byte-short text_pool_out fails with `WIRE_ERR_CAPACITY` and preserves all 5 output buffers.
+                    let short_text_len: u64 = exact_text_bytes - 1u64;
+                    let dec_short_pool: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @encoded[..],
+                        exact_len,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[0u64..short_text_len],
+                        @mutable dec_findings[..],
+                        @mutable dec_pad_fields[..],
+                        @mutable dec_pad_orders[..],
+                        @mutable dec_sparse_fields[..]
+                    );
+                    require_true(dec_short_pool.status == |wire|::WIRE_ERR_CAPACITY && dec_short_pool.text_pool_used == 0u32);
+                    require_true(all_u8_equal_loop(@dec_pool[..], 90u8, 0u64));
+                    require_true(dec_findings[0u64].subject_id == 987654321u64 && dec_pad_fields[0u64].offset == 777u32);
+                    require_true(dec_pad_orders[0u64] == 99999u32 && dec_sparse_fields[0u64].offset == 66u32);
+
+                    // 5c. 1-slot-short padding_fields_out, padding_orders_out, sparse_fields_out, findings_out preserve all 5 output buffers.
+                    let dec_short_pf: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @encoded[..],
+                        exact_len,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[..],
+                        @mutable dec_findings[..],
+                        @mutable dec_pad_fields[0u64..1u64],
+                        @mutable dec_pad_orders[..],
+                        @mutable dec_sparse_fields[..]
+                    );
+                    require_true(dec_short_pf.status == |wire|::WIRE_ERR_CAPACITY);
+                    require_true(all_u8_equal_loop(@dec_pool[..], 90u8, 0u64) && dec_pad_fields[0u64].offset == 777u32);
+
+                    let dec_short_po: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @encoded[..],
+                        exact_len,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[..],
+                        @mutable dec_findings[..],
+                        @mutable dec_pad_fields[..],
+                        @mutable dec_pad_orders[0u64..1u64],
+                        @mutable dec_sparse_fields[..]
+                    );
+                    require_true(dec_short_po.status == |wire|::WIRE_ERR_CAPACITY);
+                    require_true(all_u8_equal_loop(@dec_pool[..], 90u8, 0u64) && dec_pad_orders[0u64] == 99999u32);
+
+                    let dec_short_sf: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @encoded[..],
+                        exact_len,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[..],
+                        @mutable dec_findings[..],
+                        @mutable dec_pad_fields[..],
+                        @mutable dec_pad_orders[..],
+                        @mutable dec_sparse_fields[0u64..0u64]
+                    );
+                    require_true(dec_short_sf.status == |wire|::WIRE_ERR_CAPACITY);
+                    require_true(all_u8_equal_loop(@dec_pool[..], 90u8, 0u64) && dec_findings[0u64].subject_id == 987654321u64);
+                    require_true(dec_pad_fields[0u64].offset == 777u32 && dec_pad_orders[0u64] == 99999u32);
+
+                    let dec_short_f: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @encoded[..],
+                        exact_len,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[..],
+                        @mutable dec_findings[0u64..2u64],
+                        @mutable dec_pad_fields[..],
+                        @mutable dec_pad_orders[..],
+                        @mutable dec_sparse_fields[..]
+                    );
+                    require_true(dec_short_f.status == |wire|::WIRE_ERR_CAPACITY);
+                    require_true(all_u8_equal_loop(@dec_pool[..], 90u8, 0u64) && dec_findings[0u64].subject_id == 987654321u64);
+
+                    // 5d. Exact-fit on all 5 output buffers succeeds cleanly!
+                    let dec_exact: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @encoded[..],
+                        exact_len,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[0u64..exact_text_bytes],
+                        @mutable dec_findings[0u64..3u64],
+                        @mutable dec_pad_fields[0u64..2u64],
+                        @mutable dec_pad_orders[0u64..2u64],
+                        @mutable dec_sparse_fields[0u64..1u64]
+                    );
+                    require_true(dec_exact.status == |wire|::WIRE_OK && dec_exact.report.finding_count == 3u32);
+                    require_true(dec_exact.text_pool_used == baseline_dec.text_pool_used);
+                    require_true(dec_exact.padding_fields_used == 2u32 && dec_exact.padding_orders_used == 2u32 && dec_exact.sparse_fields_used == 1u32);
+                    require_true(|model|::findings_equal(
+                        @dec_pool[..],
+                        @dec_pad_fields[..],
+                        @dec_pad_orders[..],
+                        @dec_sparse_fields[..],
+                        dec_findings[0u64],
+                        @pool[..],
+                        @pad_fields[..],
+                        @pad_orders[..],
+                        @sparse_fields[..],
+                        findings[0u64]
+                    ));
+                    require_true(|model|::findings_equal(
+                        @dec_pool[..],
+                        @dec_pad_fields[..],
+                        @dec_pad_orders[..],
+                        @dec_sparse_fields[..],
+                        dec_findings[1u64],
+                        @pool[..],
+                        @pad_fields[..],
+                        @pad_orders[..],
+                        @sparse_fields[..],
+                        findings[1u64]
+                    ));
+                    require_true(|model|::findings_equal(
+                        @dec_pool[..],
+                        @dec_pad_fields[..],
+                        @dec_pad_orders[..],
+                        @dec_sparse_fields[..],
+                        dec_findings[2u64],
+                        @pool[..],
+                        @pad_fields[..],
+                        @pad_orders[..],
+                        @sparse_fields[..],
+                        findings[2u64]
+                    ));
+                }
+            };
+        }
+    };
+}

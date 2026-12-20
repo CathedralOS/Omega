@@ -393,8 +393,8 @@ public machine utf8_is_valid(
 public machine valid_allocation_evidence(
     row: |model|::AllocationEvidence
 ) -> bool {
-    transition row.cycle == 0u64 || row.block == 0u64 || row.operation == 0u64 || (row.has_requested && row.requested == 0u64) || (row.has_max_visits
-            && row.max_visits == 0u64) {
+    transition !allocation_kind_to_tag(row.kind).ok || row.cycle == 0u64 || row.block == 0u64 || row.operation == 0u64 || (row.has_requested && row.requested == 0u64)
+            || (row.has_max_visits && row.max_visits == 0u64) {
         true -> false,
         false -> {
             transition row.kind != |model|::ALLOCATION_ACTIVATION {
@@ -514,6 +514,15 @@ machine verify_permutation_step(
     }
 }
 
+public machine valid_padding_summary(
+    padding: |model|::PaddingEvidence,
+    scanned_end: u32,
+    scanned_storage: u32
+) -> bool {
+    padding.alignment != 0u32 && padding.alternative >= scanned_storage && padding.alternative < padding.size && padding.storage == scanned_storage
+        && scanned_end >= scanned_storage && padding.interior == scanned_end - scanned_storage && padding.size >= scanned_end && padding.trailing == padding.size - scanned_end
+}
+
 public machine valid_padding_evidence(
     padding: |model|::PaddingEvidence,
     padding_fields: @[|model|::Field],
@@ -533,11 +542,7 @@ public machine valid_padding_evidence(
                 false -> {
                     transition !verify_permutation_step(padding_orders, orders_start, 0u64, order_count) {
                         true -> false,
-                        false -> {
-                            padding.alignment != 0u32 && padding.alternative >= scanned.storage && padding.alternative < padding.size && padding.storage == scanned.storage
-                                && scanned.end_offset >= scanned.storage && padding.interior == scanned.end_offset - scanned.storage && padding.size >= scanned.end_offset
-                                && padding.trailing == padding.size - scanned.end_offset
-                        }
+                        false -> valid_padding_summary(padding, scanned.end_offset, scanned.storage)
                     }
                 }
             }
