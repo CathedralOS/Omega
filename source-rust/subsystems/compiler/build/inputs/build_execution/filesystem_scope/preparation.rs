@@ -7,6 +7,7 @@ use diagnostics::Diagnostic;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+const MAXIMUM_PRIVATE_OUTPUT_ATTEMPTS: usize = 1024;
 static NEXT_PRIVATE_OUTPUT: AtomicU64 = AtomicU64::new(0);
 
 pub fn prepare_filesystem_scope(
@@ -89,7 +90,8 @@ pub fn prepare_filesystem_scope(
         // Without a caller-supplied sponsor, provision a fresh private staging
         // directory and re-bind `admitted_build_dir_key` to its canonical root.
         if build_machine_filesystem_scope.sponsor.is_none() {
-            let sponsor = loop {
+            let mut created_sponsor = None;
+            for _ in 0..MAXIMUM_PRIVATE_OUTPUT_ATTEMPTS {
                 let root = std::env::temp_dir().join(format!(
                     "omega-build-output-{}-{}",
                     std::process::id(),
@@ -99,7 +101,10 @@ pub fn prepare_filesystem_scope(
                     &root,
                     FilesystemSponsorLimits::COMPILER_DEFAULT,
                 ) {
-                    Ok(sponsor) => break sponsor,
+                    Ok(sponsor) => {
+                        created_sponsor = Some(sponsor);
+                        break;
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                     Err(error) => {
                         return Err(vec![
@@ -112,6 +117,14 @@ pub fn prepare_filesystem_scope(
                         ]);
                     }
                 }
+            }
+            let Some(sponsor) = created_sponsor else {
+                return Err(vec![
+                    Diagnostic::error(
+                        "could not create private build output staging: temporary directory name space exhausted",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+                ]);
             };
             let canonical_root = sponsor.session_root().map_err(|error| {
                 vec![

@@ -211,7 +211,7 @@ fn verify_file(
         ));
     }
     let mut options = CapabilityOpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let mut file = message(directory.open_with(name, &options))?;
     let initial = file.metadata().map_err(|error| error.to_string())?;
     require_same(classified, &initial)?;
@@ -393,5 +393,41 @@ mod expected_entry_table_tests {
             })
         );
         assert_eq!(table.first_missing(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_file_rejects_named_pipe_swap_without_blocking() {
+        let scratch =
+            platform_custody::temporary_directory::TemporaryDirectory::create("verify-fifo", false)
+                .unwrap();
+        let file_path = scratch.path().join("artifact.bin");
+        std::fs::write(&file_path, b"hello").unwrap();
+        let dir = CapabilityDirectory::open_ambient_dir(
+            scratch.path(),
+            platform_custody::capability::ambient_authority(),
+        )
+        .unwrap();
+        let classified = dir.symlink_metadata("artifact.bin").unwrap();
+        std::fs::remove_file(&file_path).unwrap();
+        let status = std::process::Command::new("mkfifo")
+            .arg(&file_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mkfifo failed");
+        let mut chunk = [0u8; 64];
+        let error = verify_file(
+            &dir,
+            OsStr::new("artifact.bin"),
+            &classified,
+            b"hello",
+            false,
+            &mut chunk,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("changed during verification") || error.contains("not a regular file"),
+            "unexpected error: {error}"
+        );
     }
 }
