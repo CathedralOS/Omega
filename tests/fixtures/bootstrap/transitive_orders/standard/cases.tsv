@@ -1836,3 +1836,7 @@ pr228_nested_finish_values_ok	exit	42
 pr228_nested_finish_values_missing_cap_bad	refuse	2	0	finish_values(@mutable parser.lists, @parser.pending[..], 0, handles)
 pr228_nested_finish_values_missing_slice_bad	refuse	2	0	finish_values(@mutable parser.lists, @parser.pending[..], 0, @mutable table.handles[..])
 pr228_nested_finish_values_clobbered_bad	refuse	2	0	finish_values(@mutable parser.lists, @parser.pending[..], 0, @mutable table.handles[..])
+pr229_mut_field_reflexive_snapshot_ok	exit	42
+pr229_mut_field_reflexive_clobbered_bad	refuse	2	0	members(start, table)
+pr229_mut_field_reflexive_wrong_record_bad	refuse	2	0	members(start, table)
+pr229_mut_field_reflexive_strict_bad	refuse	2	0	members(start, table)

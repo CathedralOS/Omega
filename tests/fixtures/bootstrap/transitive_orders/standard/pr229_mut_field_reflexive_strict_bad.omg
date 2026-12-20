@@ -1,0 +1,11 @@
+data Table [copy] { used: u64; names: [u32; 8]; }
+machine members(slot: u64, table: @mutable Table) -> u64
+    requires table.used < slot && slot <= table.names.length { slot }
+machine parse_bad(table: @mutable Table) -> u64 {
+    let start: u64 = table.used;
+    transition start <= table.names.length {
+        true -> members(start, table),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 { 42u8 }
