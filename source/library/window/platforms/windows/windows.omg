@@ -4,6 +4,40 @@ use input.omg;
 use window.omg as api;
 use {system}/window/platforms/windows/gui_host.omg as win;
 
+// Use the same window bookkeeping and event stream for clients that need
+// a native class, title, style or initial position.
+public machine open_client(
+    window: @mutable |api|::Window,
+    class_name: @[u8],
+    title: @[u8],
+    style: u32,
+    left: i32,
+    top: i32,
+    width: u32,
+    height: u32
+) -> bool {
+    transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
+        false -> false,
+        true -> {
+            window.handle = |win|::WindowsGuiHost::window_create_client(class_name, title, style, left, top, width as i32, height as i32);
+            transition window.handle != 0 {
+                false -> false,
+                true -> {
+                    window.width = width;
+                    window.height = height;
+                    window.client_width = width;
+                    window.client_height = height;
+                    mutable fresh: |input|::State;
+                    window.input = fresh;
+                    window.win32_dispatched = false;
+                    window.backend = 3;
+                    true
+                }
+            }
+        }
+    }
+}
+
 public Win32WindowHost satisfies |api|::WindowHost {
     machine open(
         window: @mutable |api|::Window,
@@ -11,27 +45,9 @@ public Win32WindowHost satisfies |api|::WindowHost {
         height: u32
     ) -> bool
         terminates? {
-        transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
-            false -> false,
-            true -> {
-                let class_name: [u8; 7] = "#32770\0";
-                let title: [u8; 6] = "Omega\0";
-                window.handle = |win|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], 0x10CF0000, 100, 100, width as i32, height as i32);
-                transition window.handle != 0 {
-                    false -> false,
-                    true -> {
-                        window.width = width;
-                        window.height = height;
-                        window.client_width = width;
-                        window.client_height = height;
-                        mutable fresh: |input|::State;
-                        window.input = fresh;
-                        window.backend = 3;
-                        true
-                    }
-                }
-            }
-        }
+        let class_name: [u8; 7] = "#32770\0";
+        let title: [u8; 6] = "Omega\0";
+        open_client(window, @class_name[..], @title[..], 0x10CF0000, 100, 100, width, height)
     }
 
     machine poll(
@@ -39,31 +55,21 @@ public Win32WindowHost satisfies |api|::WindowHost {
         event: @mutable |api|::Event
     ) -> bool
         terminates? {
-        mutable message: |win|::WindowsMessage;
+        window.win32_dispatched = false;
         event.kind = 0;
         let focused: bool = window.backend == 3 && |native|::UserInput::focused_window() == window.handle;
         transition {
             window.backend != 3 -> false,
+            !|win|::WindowsGuiHost::is_window(window.handle) -> disconnected(event),
             focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
             resized(window, event) -> true,
-            !|native|::pump(@mutable message) -> false,
             _ -> {
-                let kind: u64 = |win|::windows_message_kind(@message);
+                // PeekMessage may dispatch a sent WM_CLOSE even when the queue is empty.
+                window.win32_dispatched = |native|::pump(@mutable window.win32_message);
                 transition {
-                    !|win|::WindowsGuiHost::is_window(window.handle) || kind == 18 -> {
-                        event.kind = |api|::DISCONNECTED;
-                        true
-                    },
-                    |win|::windows_message_window(@message) != window.handle -> false,
-                    kind == 15 -> {
-                        event.kind = |api|::REDRAW;
-                        true
-                    },
-                    kind == 16 -> {
-                        event.kind = |api|::CLOSE_REQUESTED;
-                        true
-                    },
-                    _ -> |events|::decode(window, event, kind, message.words[2], message.words[3])
+                    !|win|::WindowsGuiHost::is_window(window.handle) -> disconnected(event),
+                    !window.win32_dispatched -> false,
+                    _ -> message_event(window, event)
                 }
             }
         }
@@ -83,11 +89,45 @@ public Win32WindowHost satisfies |api|::WindowHost {
         terminates? {
         transition window.backend == 3 {
             true -> {
-                _ = |win|::WindowsGuiHost::window_destroy(window.handle);
+                match |win|::WindowsGuiHost::is_window(window.handle) {
+                    true -> {
+                        _ = |win|::WindowsGuiHost::window_destroy(window.handle);
+                    },
+                    false -> {}
+                };
+                window.handle = 0;
+                window.win32_dispatched = false;
                 window.backend = 0;
             },
             false -> {}
         }
+    }
+}
+
+machine disconnected(
+    event: @mutable |api|::Event
+) -> bool {
+    event.kind = |api|::DISCONNECTED;
+    true
+}
+
+machine message_event(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
+    let kind: u64 = |win|::windows_message_kind(@window.win32_message);
+    transition {
+        kind == 18 -> disconnected(event),
+        |win|::windows_message_window(@window.win32_message) != window.handle -> false,
+        kind == 15 -> {
+            event.kind = |api|::REDRAW;
+            true
+        },
+        kind == 16 -> {
+            event.kind = |api|::CLOSE_REQUESTED;
+            true
+        },
+        _ -> |events|::decode(window, event, kind, window.win32_message.words[2], window.win32_message.words[3])
     }
 }
 

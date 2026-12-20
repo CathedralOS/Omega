@@ -26,6 +26,23 @@ For X11 use `X11WindowHost` from `{window}/platforms/linux/linux.omg`. Select se
 - Pass exactly width × height top-down `u32` pixel words to `present`. Use opaque pixels (`0xFFRRGGBB`). The call borrows your pixels only until it returns. Success means submitted, not displayed. On Wayland, each submission writes into one of two shared buffers. If both are busy, `present` returns false; pump events to process compositor releases before retrying. On X11 the default visual must be depth 24.
 - Call `close` once for each successful open, including after disconnect. The Win32 message pump dispatches thread messages; use a single window on that UI thread. For native control use the [Win32](../system/window/platforms/windows/gui_host.omg) or [AppKit](../system/window/platforms/darwin/gui.omg) APIs in `system`.
 
+### Win32 clients
+
+For a custom class, title, style or initial position, use `open_client` from
+`{window}/platforms/windows/windows.omg` with the Win32 provider. Pass the
+window storage, class and title byte slices, style, left, top, client width
+and client height. Omit `WS_VISIBLE` to finish setup before showing the
+window. Use the usual `WindowHost::poll`, `present` and `close` after success.
+
+Each poll dispatches at most one native message. When `window.win32_dispatched`
+is true, `window.win32_message` holds that thread message until the next poll.
+Check its target before using it. The message preserves numeric parameters
+only. Pointers passed to a callback can expire before poll returns.
+A message can produce no portable event, for example the first half of a surrogate pair. Drain those messages too
+before waiting for more input. Focus and resize notifications can arrive
+without a message. Close the window even if Windows has already destroyed
+the native handle.
+
 ## Window input
 
 Import `{window}/input.omg`. Call `WindowHost::poll` on the UI thread and inspect
