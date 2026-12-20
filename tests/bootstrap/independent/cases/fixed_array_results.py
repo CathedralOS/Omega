@@ -756,6 +756,91 @@ machine main() -> u8 {
 }
 """
 
+signed_neg_add_pos_ok = """
+machine abs_m1_if_neg(v: i64) -> u64 {
+    match v < 0i64 {
+        true -> {
+            let neg_m1: i64 = -(v + 1i64);
+            neg_m1 as u64
+        },
+        false -> v as u64
+    }
+}
+machine main() -> u8 {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let a: u64 = abs_m1_if_neg(min_i64);
+    let b: u64 = abs_m1_if_neg(-5i64);
+    let c: u64 = abs_m1_if_neg(7i64);
+    match a == 9223372036854775807u64 && b == 4u64 && c == 7u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+signed_neg_add_zero_bad = signed_neg_add_pos_ok.replace(
+    "-(v + 1i64)",
+    "-(v + 0i64)",
+)
+signed_neg_wrapping_add_bad = signed_neg_add_pos_ok.replace(
+    "-(v + 1i64)",
+    "-(v +% 1i64)",
+)
+signed_neg_direct_bad = signed_neg_add_pos_ok.replace(
+    "-(v + 1i64)",
+    "-v",
+)
+
+cond_entry_slice_floor_ok = """
+machine hosted_fill(out: @mutable [u64]) -> u64
+    requires out.length >= 4u64
+    ensures result <= 4u64
+{
+    out[0] = 10u64;
+    4u64
+}
+machine fill_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != 1u8 || out.length >= 8u64)
+    ensures result <= out.length
+{
+    transition policy == 1u8 {
+        true -> {
+            out[7] = 42u64;
+            8u64
+        },
+        false -> hosted_fill(out)
+    }
+}
+machine main() -> u8 {
+    mutable buf: [u64; 8];
+    let n: u64 = fill_clobbers(1u8, @mutable buf[..]);
+    let m: u64 = fill_clobbers(0u8, @mutable buf[0u64..4u64]);
+    match n == 8u64 && m == 4u64 && buf[7] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+cond_entry_slice_floor_wrong_branch_bad = cond_entry_slice_floor_ok.replace(
+    "false -> hosted_fill(out)",
+    "false -> 8u64",
+)
+cond_entry_slice_floor_too_large_bad = cond_entry_slice_floor_ok.replace(
+    "out[7] = 42u64;\n            8u64",
+    "out[7] = 42u64;\n            9u64",
+)
+cond_entry_slice_floor_wrong_flag_bad = cond_entry_slice_floor_ok.replace(
+    "transition policy == 1u8 {",
+    "transition policy == 2u8 {",
+)
+cond_entry_slice_floor_strict_bad = cond_entry_slice_floor_ok.replace(
+    "ensures result <= out.length",
+    "ensures result < out.length",
+)
+cond_entry_slice_floor_call_too_large_bad = cond_entry_slice_floor_ok.replace(
+    "ensures result <= 4u64",
+    "ensures result <= 5u64",
+)
+
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
     # The caller and the provider then each have their own syntax-row numbers.
@@ -780,6 +865,8 @@ if __name__ == "__main__":
         ("zero-local-record-arg", zero_local_record_ok, 42),
         ("call-upper-ne-slice-index", call_upper_ne_slice_ok, 42),
         ("equation-increment-shift-rec", equation_inc_shift_ok, 42),
+        ("signed-neg-add-pos", signed_neg_add_pos_ok, 42),
+        ("cond-entry-slice-floor-exit", cond_entry_slice_floor_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
@@ -822,4 +909,12 @@ if __name__ == "__main__":
         ("equation-inc-wrong-step", equation_inc_wrong_step_bad, 2),
         ("equation-inc-wrapping", equation_inc_wrapping_bad, 2),
         ("equation-inc-mutated-lhs", equation_inc_mutated_lhs_bad, 2),
+        ("signed-neg-add-zero", signed_neg_add_zero_bad, 2),
+        ("signed-neg-wrapping-add", signed_neg_wrapping_add_bad, 2),
+        ("signed-neg-direct", signed_neg_direct_bad, 2),
+        ("cond-entry-slice-floor-wrong-branch", cond_entry_slice_floor_wrong_branch_bad, 2),
+        ("cond-entry-slice-floor-too-large", cond_entry_slice_floor_too_large_bad, 2),
+        ("cond-entry-slice-floor-wrong-flag", cond_entry_slice_floor_wrong_flag_bad, 2),
+        ("cond-entry-slice-floor-strict", cond_entry_slice_floor_strict_bad, 2),
+        ("cond-entry-slice-floor-call-too-large", cond_entry_slice_floor_call_too_large_bad, 2),
     ])

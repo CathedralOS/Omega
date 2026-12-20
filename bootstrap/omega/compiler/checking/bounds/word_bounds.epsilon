@@ -2898,17 +2898,85 @@ machine OmegaScalarCompiler::prove_subword_product_fits(
 machine OmegaScalarCompiler::prove_signed_negate_safe(
     @mutable self, source: @[u8], state_index: i32, before: i32, operand: i32, expected: i32
 ) -> i32 {
-    transition expected {
-        9 -> self.prove_signed_range(source, state_index, before, operand, 1, -127, 0, 0,
-            self.value_guard.condition, self.value_guard.truth)
-        17 -> self.prove_signed_range(source, state_index, before, operand, 1, -32767, 0, 0,
-            self.value_guard.condition, self.value_guard.truth)
-        33 -> self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
-            self.value_guard.condition, self.value_guard.truth)
-        65 -> (self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
-            self.value_guard.condition, self.value_guard.truth) == 1) ||
-            (self.place_not_i64_min(state_index, before, operand) == 1)
+    transition self.signed_add_above_min(operand, expected) {
+        1 -> 1
+        _ -> by_width()
+    }
+    machine by_width() {
+        transition expected {
+            9 -> self.prove_signed_range(source, state_index, before, operand, 1, -127, 0, 0,
+                self.value_guard.condition, self.value_guard.truth)
+            17 -> self.prove_signed_range(source, state_index, before, operand, 1, -32767, 0, 0,
+                self.value_guard.condition, self.value_guard.truth)
+            33 -> self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
+                self.value_guard.condition, self.value_guard.truth)
+            65 -> (self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
+                self.value_guard.condition, self.value_guard.truth) == 1) ||
+                (self.place_not_i64_min(state_index, before, operand) == 1)
+            _ -> 0
+        }
+    }
+}
+
+// A checked exact signed addition `a + k` (or `k + a`) with positive literal `k >= 1`
+// cannot overflow `expected`, so `a >= MIN(expected)` implies `a + k >= MIN(expected) + 1 > MIN(expected)`.
+machine OmegaScalarCompiler::signed_add_above_min(
+    @mutable self, operand: i32, expected: i32
+) -> i32 {
+    let src: i32 = self.immutable_value_source(operand);
+    transition (src >= 0) && (self.cell_types[98304 + src] == expected) {
+        true -> kind(src)
         _ -> 0
+    }
+    machine kind(src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::ExactSignedArithmetic -> check_op(self.parser.binary_expressions[self.value_payloads[src]])
+            _ -> 0
+        }
+    }
+    machine check_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_side(row, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine check_side(row: OmegaBinaryExpressionSyntax, expr: i32, retry: i32) {
+        let origin: i32 = self.immutable_value_source(expr);
+        transition (origin >= 0) && (self.signed_i32_literal_ok(origin) == 1) {
+            true -> check_i32_pos(row, self.signed_i32_literal_value(origin), retry)
+            _ -> check_wide(row, origin, retry)
+        }
+    }
+    machine check_i32_pos(row: OmegaBinaryExpressionSyntax, v: i32, retry: i32) {
+        transition v >= 1 {
+            true -> 1
+            _ -> retry_side(row, retry)
+        }
+    }
+    machine check_wide(row: OmegaBinaryExpressionSyntax, origin: i32, retry: i32) {
+        transition (origin >= 0) && (self.cell_types[98304 + origin] == 65) {
+            true -> check_wide_kind(row, origin, retry)
+            _ -> retry_side(row, retry)
+        }
+    }
+    machine check_wide_kind(row: OmegaBinaryExpressionSyntax, origin: i32, retry: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::WideLiteral -> check_wide_pos(row, origin, retry)
+            _ -> retry_side(row, retry)
+        }
+    }
+    machine check_wide_pos(row: OmegaBinaryExpressionSyntax, origin: i32, retry: i32) {
+        transition (self.wide_literal_highs[origin] >= 0) &&
+            ((self.wide_literal_highs[origin] > 0) || (self.value_payloads[origin] != 0)) {
+            true -> 1
+            _ -> retry_side(row, retry)
+        }
+    }
+    machine retry_side(row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition retry {
+            1 -> check_side(row, row.left, 0)
+            _ -> 0
+        }
     }
 }
 

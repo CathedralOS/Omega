@@ -2814,6 +2814,27 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         transition offset < self.result_field_bound_count[target] {
             true -> field_bound_check(outer, field, param_or_max, mode, strict, offset,
                 self.result_field_bounds[self.result_field_bound_first[target] + offset])
+            _ -> field_bound_scalar_const_upper(outer, field, param_or_max, mode, strict)
+        }
+    }
+    machine field_bound_scalar_const_upper(outer: i32, field: i32, slot: i32, mode: i32, strict: i32) {
+        let cap: i32 = self.result_bound_max[target];
+        transition (outer < 0) && (field < 0) && ((mode == 0) || (mode == 1)) &&
+            (self.result_bound_min[target] >= 0) && (cap >= 0) && (cap <= 2147483647 - strict) {
+            true -> ((cap + strict == 0) &&
+                    ((mode == 1) || (omega_unsigned_width(self.parameter_types[slot]) > 0))) ||
+                ((mode == 1) &&
+                    ((self.entry_place_floor(state_index, before, slot, 8, -1, cap + strict) == 1) ||
+                     (self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, cap + strict, -1,
+                         self.value_guard.condition, self.value_guard.truth) == 1) ||
+                     (self.cond_entry_place_floor(state_index, before, slot, 8, cap + strict,
+                         self.value_guard.condition, self.value_guard.truth) == 1))) ||
+                ((mode == 0) && (omega_unsigned_width(self.parameter_types[slot]) > 0) &&
+                    ((self.entry_place_floor(state_index, before, slot, 0, -1, cap + strict) == 1) ||
+                     (self.prove_place_bound(source, state_index, before, slot, 0, -1, self.parameter_types[slot], cap + strict, -1,
+                         self.value_guard.condition, self.value_guard.truth) == 1) ||
+                     (self.cond_entry_place_floor(state_index, before, slot, 0, cap + strict,
+                         self.value_guard.condition, self.value_guard.truth) == 1)))
             _ -> 0
         }
     }
@@ -2859,11 +2880,17 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         transition ((cap + strict == 0) &&
                 ((mode == 1) || (omega_unsigned_width(self.parameter_types[slot]) > 0))) ||
             ((mode == 1) &&
-                (self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, cap + strict, -1,
-                    self.value_guard.condition, self.value_guard.truth) == 1)) ||
+                ((self.entry_place_floor(state_index, before, slot, 8, -1, cap + strict) == 1) ||
+                 (self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, cap + strict, -1,
+                     self.value_guard.condition, self.value_guard.truth) == 1) ||
+                 (self.cond_entry_place_floor(state_index, before, slot, 8, cap + strict,
+                     self.value_guard.condition, self.value_guard.truth) == 1))) ||
             ((mode == 0) && (omega_unsigned_width(self.parameter_types[slot]) > 0) &&
-                (self.prove_place_bound(source, state_index, before, slot, 0, -1, self.parameter_types[slot], cap + strict, -1,
-                    self.value_guard.condition, self.value_guard.truth) == 1)) {
+                ((self.entry_place_floor(state_index, before, slot, 0, -1, cap + strict) == 1) ||
+                 (self.prove_place_bound(source, state_index, before, slot, 0, -1, self.parameter_types[slot], cap + strict, -1,
+                     self.value_guard.condition, self.value_guard.truth) == 1) ||
+                 (self.cond_entry_place_floor(state_index, before, slot, 0, cap + strict,
+                     self.value_guard.condition, self.value_guard.truth) == 1))) {
             true -> 1
             _ -> field_bound_scan(outer, field, slot, mode, strict, offset + 1)
         }
@@ -5922,6 +5949,7 @@ machine OmegaScalarCompiler::prove_result_param_upper(
     machine lit_direct_slice(v: i32) {
         transition (self.entry_place_floor(state_index, before, param, 8, -1, v + strict) == 1) ||
             (self.prove_place_bound(source, state_index, before, param, 8, -1, 64, v + strict, -1, guard, truth) == 1) ||
+            (self.cond_entry_place_floor(state_index, before, param, 8, v + strict, guard, truth) == 1) ||
             ((v == 0) && (strict == 1) && (self.entry_order_path(state_index, -1, 0, param, 8, -1, 1) == 1)) {
             true -> 1
             _ -> lit_guard(v, guard, truth)
@@ -5930,6 +5958,7 @@ machine OmegaScalarCompiler::prove_result_param_upper(
     machine lit_direct_scalar(v: i32) {
         transition (self.entry_place_floor(state_index, before, param, 0, -1, v + strict) == 1) ||
             (self.prove_place_bound(source, state_index, before, param, 0, -1, self.parameter_types[param], v + strict, -1, guard, truth) == 1) ||
+            (self.cond_entry_place_floor(state_index, before, param, 0, v + strict, guard, truth) == 1) ||
             ((v == 0) && (strict == 1) && (self.entry_order_path(state_index, -1, 0, param, 0, -1, 1) == 1)) {
             true -> 1
             _ -> lit_guard(v, guard, truth)
@@ -5990,6 +6019,13 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         transition offset < self.result_field_bound_count[callee] {
             true -> call_slice_bound(callee, row, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> call_const_upper(callee)
+        }
+    }
+    machine call_const_upper(callee: i32) {
+        transition (omega_unsigned_width(self.cell_types[98304 + value]) > 0) &&
+            (self.result_bound_min[callee] >= 0) && (self.result_bound_max[callee] >= 0) {
+            true -> lit(self.result_bound_max[callee])
             _ -> 0
         }
     }
@@ -6173,6 +6209,63 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
+        }
+    }
+}
+
+// Discharge a lower bound `target >= min_val` from a ConditionalOrder (bound_strict == 5)
+// or ConditionalSliceExtent entry bound when the target place and condition guard place
+// are preserved and the guard disjunct is falsified in the current branch scope.
+machine OmegaScalarCompiler::cond_entry_place_floor(
+    @mutable self, state_index: i32, before: i32,
+    target_slot: i32, target_offset: i32, min_val: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (target_slot >= 0) && (min_val >= 0) &&
+        (self.preserve_entry_place(state_index, before, target_slot, target_offset) == 1) {
+        true -> scan(0)
+        _ -> 0
+    }
+    machine scan(idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> check_row(idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine check_row(idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
+                check_order(idx, row, flag_slot, flag_want, bound_strict)
+            OmegaEntryBoundKind::ConditionalSliceExtent{flag_slot, flag_want, term, relation, fact_width} ->
+                check_extent(idx, row, flag_slot, flag_want, term, relation)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine check_order(idx: i32, row: OmegaEntryBound, flag_slot: i32, flag_want: i32, bound_strict: i32) {
+        transition (bound_strict == 5) && (row.root == target_slot) &&
+            (row.offset == target_offset) && (row.field < 0) && (row.right >= min_val) {
+            true -> check_cond(idx, row, flag_slot, flag_want)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine check_extent(idx: i32, row: OmegaEntryBound, flag_slot: i32, flag_want: i32, term: i32, relation: OmegaSumRelation) {
+        let floor_val: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
+        transition (row.root == target_slot) && (row.offset == target_offset) &&
+            (row.field < 0) && (floor_val >= min_val) {
+            true -> check_cond(idx, row, flag_slot, flag_want)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine check_cond(idx: i32, row: OmegaEntryBound, flag_slot: i32, flag_want: i32) {
+        let is_bool: i32 = row.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
+        let gfield: i32 = row.maximum;
+        let goff: i32 = (gfield >= 0) * row.ceiling_high;
+        transition (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
+            true -> 1
+            _ -> scan(idx + 1)
         }
     }
 }
