@@ -157,6 +157,22 @@ def evaluate_deployment(directory, receipt, payload, limit):
         return output
 
 
+def verify_packed_delta(directory, result):
+    """Derive the subject compiler and its adapter from the gate's pinned inputs."""
+    original = sys.path.copy()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    try:
+        from independent.delta.delta_literal_compiler import select_source
+    finally:
+        sys.path[:] = original
+
+    compiler, support = select_source((directory / "delta_compiler.gamma").read_bytes(),
+                                      (directory / "support.bin").read_bytes(), compact_ropes=True)
+    for name, expected in (("packed-delta.gamma", compiler), ("packed-support.bin", support)):
+        if (result / name).read_bytes() != expected:
+            raise SystemExit(f"Compiled route diverged from the deployment selection for {name}")
+
+
 def compiled_observation(directory, customer, stdin, limit):
     """Use the cold mixed route. Only the final observation crosses into the gate."""
     if sys.platform != "linux" or platform.machine() != "x86_64":
@@ -179,6 +195,7 @@ def compiled_observation(directory, customer, stdin, limit):
                               ("epsilon.delta", "epsilon_compiler.delta")):
             if (result / artifact).read_bytes() != (directory / pin).read_bytes():
                 raise SystemExit(f"Compiled route diverged from the gate input for {artifact}")
+        verify_packed_delta(directory, result)
         observation = (result / "guest.eeout").read_bytes()
         report = json.loads((result / "result.json").read_text())
         if (report.get("result") != "observed" or report.get("deployment_input_limit") != 192 << 20

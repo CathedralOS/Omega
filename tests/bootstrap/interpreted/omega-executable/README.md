@@ -342,9 +342,14 @@ On Linux x86-64, add `--compiled` to the fixed-point command to compile D
 through [the mixed route](../../route.py). This starts a cold native build
 with live pairs and the construction profile. The route compiles the same
 customer as source. The 192 MiB input limit now covers only the request and
-installed core. The gate compares the packed Delta compiler, support and
-Epsilon closure with its pinned inputs and checks the route’s source, input
-and observation hashes. The interpreted receipt cache is unused. The gate
+installed core. The standard Delta compiler still builds the Epsilon
+compiler. For the subject alone, the route uses the constructor’s
+[packed literal lowering](../../independent/delta/delta_literal_compiler.py)
+and matching compact support. This keeps the installed snapshot literals
+within the 128 MiB Gamma output limit. The gate checks the original compiler,
+support and Epsilon closure against its pins, derives the packed pair from
+those inputs and compares both files. It also checks the route’s source,
+input and observation hashes. The interpreted receipt cache is unused. The gate
 records `compiled-linux-live` and applies the same two successor checks.
 `OMEGA_EXECUTABLE_OBSERVATION_SECONDS` covers the whole cold route.
 
