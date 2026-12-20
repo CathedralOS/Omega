@@ -79,31 +79,167 @@ pub(super) fn measurement_violations(root: &Path, changes: &[(char, String)]) ->
     violations
 }
 
-/// Strip Rust line comments (`//...`) and string literals (`"..."`, `r#"..."#`)
-/// so attribute checks only trigger on real Rust syntax, never test fixture strings.
-pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
-    let bytes = line.as_bytes();
-    let mut stripped_line = String::with_capacity(line.len());
-    let mut line_byte_index = 0usize;
-    while line_byte_index < bytes.len() {
-        // Line comment outside string.
-        if bytes[line_byte_index] == b'/' && bytes.get(line_byte_index + 1) == Some(&b'/') {
-            break;
-        }
-        // Raw string literal: `r"..."`, `r#"..."#`, `br#"..."#`.
-        if bytes[line_byte_index] == b'r'
-            && (line_byte_index == 0
-                || bytes[line_byte_index - 1] == b'b'
-                || !(bytes[line_byte_index - 1].is_ascii_alphanumeric()
-                    || bytes[line_byte_index - 1] == b'_'))
+fn is_rust_identifier_prefix_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+}
+
+fn push_masked_slice(output: &mut String, slice: &str) {
+    for byte in slice.bytes() {
+        output.push(if byte == b'\n' { '\n' } else { ' ' });
+    }
+}
+
+fn match_char_or_byte_literal_body(
+    source: &str,
+    body_start_index: usize,
+    is_byte_literal: bool,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let first_byte = *bytes.get(body_start_index)?;
+    if first_byte == b'\\' {
+        let escape_byte = *bytes.get(body_start_index + 1)?;
+        if !is_byte_literal && escape_byte == b'u' && bytes.get(body_start_index + 2) == Some(&b'{')
         {
-            let mut raw_string_index = line_byte_index + 1;
+            let mut scan_index = body_start_index + 3;
+            let mut has_hex_digit = false;
+            while scan_index < bytes.len()
+                && (bytes[scan_index].is_ascii_hexdigit() || bytes[scan_index] == b'_')
+            {
+                if bytes[scan_index].is_ascii_hexdigit() {
+                    has_hex_digit = true;
+                }
+                scan_index += 1;
+            }
+            if has_hex_digit
+                && bytes.get(scan_index) == Some(&b'}')
+                && bytes.get(scan_index + 1) == Some(&b'\'')
+            {
+                return Some(scan_index + 2);
+            }
+            return None;
+        }
+        if escape_byte == b'x' {
+            if bytes
+                .get(body_start_index + 2)
+                .is_some_and(u8::is_ascii_hexdigit)
+                && bytes
+                    .get(body_start_index + 3)
+                    .is_some_and(u8::is_ascii_hexdigit)
+                && bytes.get(body_start_index + 4) == Some(&b'\'')
+            {
+                return Some(body_start_index + 5);
+            }
+            return None;
+        }
+        if matches!(
+            escape_byte,
+            b'\'' | b'"' | b'\\' | b'n' | b'r' | b't' | b'0'
+        ) && bytes.get(body_start_index + 2) == Some(&b'\'')
+        {
+            return Some(body_start_index + 3);
+        }
+        return None;
+    }
+
+    if matches!(first_byte, b'\'' | b'\n' | b'\r') {
+        return None;
+    }
+    if is_byte_literal {
+        if first_byte < 0x80 && bytes.get(body_start_index + 1) == Some(&b'\'') {
+            return Some(body_start_index + 2);
+        }
+        return None;
+    }
+    let character = source[body_start_index..].chars().next()?;
+    let closing_quote_index = body_start_index + character.len_utf8();
+    if bytes.get(closing_quote_index) == Some(&b'\'') {
+        Some(closing_quote_index + 1)
+    } else {
+        None
+    }
+}
+
+fn match_char_or_byte_literal(source: &str, start_index: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let has_valid_prefix_boundary =
+        start_index == 0 || !is_rust_identifier_prefix_byte(bytes[start_index - 1]);
+    if bytes[start_index] == b'b'
+        && has_valid_prefix_boundary
+        && bytes.get(start_index + 1) == Some(&b'\'')
+    {
+        return match_char_or_byte_literal_body(source, start_index + 2, true);
+    }
+    if bytes[start_index] == b'\'' {
+        return match_char_or_byte_literal_body(source, start_index + 1, false);
+    }
+    None
+}
+
+/// Replace Rust line comments (`//...`), nested block comments (`/* ... */`),
+/// string literals (`"..."`, `b"..."`, `c"..."`, `r#"..."#`, `br#"..."#`,
+/// `cr#"..."#`), and char/byte literals (`'...'`, `b'...'`) with ASCII spaces
+/// while preserving every `\n` byte and exact byte offsets.
+pub(super) fn mask_rust_comments_and_literals(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut masked_source = String::with_capacity(source.len());
+    let mut byte_index = 0usize;
+    while byte_index < bytes.len() {
+        // Line comment (`//...` through end of line, keeping `\n`).
+        if bytes[byte_index] == b'/' && bytes.get(byte_index + 1) == Some(&b'/') {
+            let mut comment_end_index = byte_index + 2;
+            while comment_end_index < bytes.len() && bytes[comment_end_index] != b'\n' {
+                comment_end_index += 1;
+            }
+            push_masked_slice(&mut masked_source, &source[byte_index..comment_end_index]);
+            byte_index = comment_end_index;
+            continue;
+        }
+        // Nested block comment (`/* ... */`).
+        if bytes[byte_index] == b'/' && bytes.get(byte_index + 1) == Some(&b'*') {
+            let mut comment_end_index = byte_index + 2;
+            let mut nesting_depth = 1usize;
+            while nesting_depth > 0 && comment_end_index < bytes.len() {
+                if bytes[comment_end_index] == b'/'
+                    && bytes.get(comment_end_index + 1) == Some(&b'*')
+                {
+                    nesting_depth += 1;
+                    comment_end_index += 2;
+                } else if bytes[comment_end_index] == b'*'
+                    && bytes.get(comment_end_index + 1) == Some(&b'/')
+                {
+                    nesting_depth -= 1;
+                    comment_end_index += 2;
+                } else {
+                    comment_end_index += 1;
+                }
+            }
+            push_masked_slice(&mut masked_source, &source[byte_index..comment_end_index]);
+            byte_index = comment_end_index;
+            continue;
+        }
+
+        let has_valid_prefix_boundary =
+            byte_index == 0 || !is_rust_identifier_prefix_byte(bytes[byte_index - 1]);
+
+        // Raw string literal: `r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`.
+        let raw_prefix_r_index = if has_valid_prefix_boundary && bytes[byte_index] == b'r' {
+            Some(byte_index)
+        } else if has_valid_prefix_boundary
+            && matches!(bytes[byte_index], b'b' | b'c')
+            && bytes.get(byte_index + 1) == Some(&b'r')
+        {
+            Some(byte_index + 1)
+        } else {
+            None
+        };
+        if let Some(raw_r_index) = raw_prefix_r_index {
+            let mut raw_string_index = raw_r_index + 1;
             let mut delimiter_hash_count = 0usize;
             while raw_string_index < bytes.len() && bytes[raw_string_index] == b'#' {
                 delimiter_hash_count += 1;
                 raw_string_index += 1;
             }
-            if raw_string_index < bytes.len() && bytes[raw_string_index] == b'"' {
+            if bytes.get(raw_string_index) == Some(&b'"') {
                 raw_string_index += 1;
                 while raw_string_index < bytes.len() {
                     if bytes[raw_string_index] == b'"' {
@@ -123,32 +259,66 @@ pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
                     }
                     raw_string_index += 1;
                 }
-                stripped_line.push(' ');
-                line_byte_index = raw_string_index;
+                push_masked_slice(&mut masked_source, &source[byte_index..raw_string_index]);
+                byte_index = raw_string_index;
                 continue;
             }
         }
-        // Regular string literal `"..."`.
-        if bytes[line_byte_index] == b'"' {
-            line_byte_index += 1;
-            while line_byte_index < bytes.len() {
-                if bytes[line_byte_index] == b'\\' {
-                    line_byte_index += 2;
+
+        // Regular, byte, or C string literal: `"..."`, `b"..."`, `c"..."`.
+        let string_quote_index = if bytes[byte_index] == b'"' {
+            Some(byte_index)
+        } else if has_valid_prefix_boundary
+            && matches!(bytes[byte_index], b'b' | b'c')
+            && bytes.get(byte_index + 1) == Some(&b'"')
+        {
+            Some(byte_index + 1)
+        } else {
+            None
+        };
+        if let Some(quote_index) = string_quote_index {
+            let mut string_scan_index = quote_index + 1;
+            while string_scan_index < bytes.len() {
+                if bytes[string_scan_index] == b'\\' {
+                    string_scan_index += 1;
+                    if let Some(escaped_character) = source[string_scan_index..].chars().next() {
+                        string_scan_index += escaped_character.len_utf8();
+                    }
                     continue;
                 }
-                if bytes[line_byte_index] == b'"' {
-                    line_byte_index += 1;
+                if bytes[string_scan_index] == b'"' {
+                    string_scan_index += 1;
                     break;
                 }
-                line_byte_index += 1;
+                string_scan_index += 1;
             }
-            stripped_line.push(' ');
+            push_masked_slice(&mut masked_source, &source[byte_index..string_scan_index]);
+            byte_index = string_scan_index;
             continue;
         }
-        stripped_line.push(bytes[line_byte_index] as char);
-        line_byte_index += 1;
+
+        // Char or byte literal (`'x'`, `'"'`, `'\''`, `'\u{...}'`, `b'"'`),
+        // without consuming lifetimes (`'a`, `'static`, `'_`) or labels.
+        if let Some(literal_end_index) = match_char_or_byte_literal(source, byte_index) {
+            push_masked_slice(&mut masked_source, &source[byte_index..literal_end_index]);
+            byte_index = literal_end_index;
+            continue;
+        }
+
+        let character = source[byte_index..]
+            .chars()
+            .next()
+            .expect("byte_index is always a valid UTF-8 boundary within source");
+        masked_source.push(character);
+        byte_index += character.len_utf8();
     }
-    stripped_line
+    masked_source
+}
+
+/// Strip Rust comments, string literals, and char/byte literals from one line
+/// so attribute and `unsafe` checks only trigger on real Rust syntax.
+pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
+    mask_rust_comments_and_literals(line)
 }
 
 /// Extract normalized attribute payloads (`#[...]` / `#![...]`) from one cleaned line.
@@ -157,10 +327,22 @@ fn rust_attributes_on_line(clean_line: &str) -> Vec<String> {
     let mut attribute_payloads = Vec::new();
     let mut attribute_scan_index = 0usize;
     while attribute_scan_index < bytes.len() {
-        let body_start = if bytes[attribute_scan_index..].starts_with(b"#![") {
-            Some(attribute_scan_index + 3)
-        } else if bytes[attribute_scan_index..].starts_with(b"#[") {
-            Some(attribute_scan_index + 2)
+        let body_start = if bytes[attribute_scan_index] == b'#' {
+            let mut next_index = attribute_scan_index + 1;
+            while next_index < bytes.len() && bytes[next_index].is_ascii_whitespace() {
+                next_index += 1;
+            }
+            if bytes.get(next_index) == Some(&b'!') {
+                next_index += 1;
+                while next_index < bytes.len() && bytes[next_index].is_ascii_whitespace() {
+                    next_index += 1;
+                }
+            }
+            if bytes.get(next_index) == Some(&b'[') {
+                Some(next_index + 1)
+            } else {
+                None
+            }
         } else {
             None
         };
