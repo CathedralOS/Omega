@@ -40,3 +40,9 @@ guard-call-inclusive	exit	42
 guard-call-end	refuse	2	0	bytes[region.offset + position]
 guard-call-wrong-field	refuse	2	0	bytes[region.offset + position]
 guard-call-stale	refuse	2	0	bytes[region.offset + position]
+tail-explicit	exit	42
+tail-open	exit	42
+tail-explicit-empty	refuse	2	0	tail[0u64]
+tail-open-empty	refuse	2	0	tail[0u64]
+tail-short	refuse	2	0	tail[0u64]
+tail-second	refuse	2	0	tail[1u64]

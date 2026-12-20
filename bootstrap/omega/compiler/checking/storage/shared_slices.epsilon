@@ -4976,9 +4976,16 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine local_subrange_kind(init: i32) {
         transition self.value_kinds[init] {
-            OmegaCheckedValueKind::SliceSubrange -> local_subrange_check(
-                self.subrange_exact_length_expr(state_index, self.slice_subranges[init]))
+            OmegaCheckedValueKind::SliceSubrange -> local_tail(init, self.slice_subranges[init])
             _ -> entry_preserved()
+        }
+    }
+    machine local_tail(init: i32, sub: OmegaSliceSubrange) {
+        transition (strict == 1) && (self.interval_literal(index) == 0) &&
+            (self.value_states[init] == state_index) && (self.derived_order_depth < 4) &&
+            (self.nonempty_slice_tail(source, state_index, slot - 65536, sub) == 1) {
+            true -> 1
+            _ -> local_subrange_check(self.subrange_exact_length_expr(state_index, sub))
         }
     }
     machine local_subrange_check(len_expr: i32) {
@@ -8482,5 +8489,32 @@ machine OmegaScalarCompiler::unsigned_add_summand_matches(
             ((row.right >= 0) &&
                 ((self.same_unsigned_unwrapped(state_index, row.right, target) == 1) ||
                  (self.unsigned_add_summand_matches(state_index, row.right, target, depth - 1) == 1)));
+    }
+}
+
+// For a full tail, the first element exists exactly when the start is
+// strictly below the backing length. Both operands must be stable so the
+// proof also holds for immutable copies of the descriptor.
+machine OmegaScalarCompiler::nonempty_slice_tail(
+    @mutable self, source: @[u8], state: i32, local_slot: i32, sub: OmegaSliceSubrange
+) -> i32 {
+    transition sub.backing {
+        OmegaSliceBacking::Descriptor{slot} -> endpoints(slot)
+        _ -> 0
+    }
+    machine endpoints(backing: i32) {
+        transition (sub.start >= 0) && (self.stable_predicate(state, sub.start) == 1) &&
+            (self.immutable_slice_length_cell(state, backing, 8, -1) == 1) &&
+            ((sub.end < 0) || (self.slice_length_operand(sub.end, backing) == 1)) {
+            true -> prove(backing)
+            _ -> 0
+        }
+    }
+    machine prove(backing: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let proved: i32 = self.prove_index_at_length(source, state, self.local_befores[local_slot],
+            sub.start, backing, self.local_guard_conditions[local_slot] - 1, self.local_guard_truths[local_slot], 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return proved;
     }
 }
