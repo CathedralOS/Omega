@@ -1,0 +1,39 @@
+data OutTable {
+    rows: [u64; 16];
+    count: u64;
+}
+
+data Scratch [copy] {
+    bytes: u64;
+}
+
+machine bad_strict(
+    out: @mutable OutTable,
+    st: @mutable Scratch,
+    count: u64
+) -> u64 {
+    let first: u64 = out.count;
+    let args_ok: bool = match count == 0u64 {
+        true -> {
+            st.bytes = 0u64;
+            true
+        },
+        false -> first <= out.rows.length && count <= out.rows.length - first
+    };
+    transition !args_ok {
+        true -> 0u64,
+        false -> {
+            let sum: u64 = first + count;
+            sum + 1u64
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable out: OutTable;
+    mutable st: Scratch = Scratch { bytes: 0u64 };
+    transition bad_strict(@mutable out, @mutable st, 0u64) == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
