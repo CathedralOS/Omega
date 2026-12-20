@@ -215,11 +215,13 @@ pub(crate) fn recover_after_declined_fixed_view_probe(
 
 pub(crate) fn recover_after_active_resident_rematerialization(
     pressure: crate::allocation::StagedOptimizedActiveResidentRematerializationPressure,
+    reuse: FunctionHomeReuse,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     recover_over(
         RuntimeSpillSource::ActiveResidentRematerialization(pressure),
-        FunctionHomeReuse::default(),
-        Default::default(),
+        reuse,
+        search,
     )
 }
 

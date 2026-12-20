@@ -46,6 +46,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
             }
         }
+        if let Some(item) = symbol.and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+            && let syntax_trees::item::Item::Domain(domain) = syntax.items.item(item)
+        {
+            return self
+                .lower_selected_domain_predicate(subject, &path, source, domain)?
+                .ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("unresolved membership predicate"),
+                    )
+                });
+        }
         if let Some(predicate) = self.lower_domain_membership_predicate(subject, &path, source)? {
             return Ok(predicate);
         }
@@ -74,6 +87,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(domain_def) = self.context.domain_definition_by_name(domain_name) else {
             return Ok(None);
         };
+        self.lower_selected_domain_predicate(subject, domain_name, source, domain_def)
+    }
+
+    fn lower_selected_domain_predicate(
+        &mut self,
+        subject: Expression,
+        domain_name: &str,
+        source: SourceOrigin,
+        domain_def: &'ctx syntax_trees::item::DomainDefinition,
+    ) -> Checked<Option<Expression>> {
         if let Some(ValueType::Record(record_id, _, _)) = subject.result {
             let mut carrier_record = match self.context.records.get(record_id).map(|row| &row.shape) {
                 Some(StorageShape::Reference { referent, .. }) => *referent,

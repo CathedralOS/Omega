@@ -35,6 +35,8 @@ specialization closes its parameter and result types like a normal body while
 leaving the declaration bodyless; later stages keep the selected core operation
 without looking for a provider.
 
+The declaration index excludes machines that Stage 03 explicitly marked as Build-only in a shared source file. Missing type information by itself never excludes a product machine.
+
 ## The list today
 
 | Pass | What it writes | Who reads it |

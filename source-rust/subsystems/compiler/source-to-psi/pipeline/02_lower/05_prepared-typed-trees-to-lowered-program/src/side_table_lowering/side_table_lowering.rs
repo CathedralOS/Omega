@@ -3032,13 +3032,15 @@ fn attach_provider_contracts(
                         ),
                         provider_identity: selection.provider_name.to_owned(),
                         source_requirement: method.requirement_name.to_owned(),
+                        // Each closed body has a distinct callable. The source
+                        // candidate identifies the declaration shared by its instances.
                         source_candidate: elaboration
                             .module
                             .machines
                             .iter()
                             .find(|m| m.id == method.candidate_machine)
                             .and_then(|m| m.declaration.as_ref())
-                            .and_then(|decl| identities.text(decl.callable))
+                            .and_then(|decl| identities.text(decl.machine.identity()))
                             .map(str::to_owned)
                             .unwrap_or_else(|| {
                                 format!("{}::{}", selection.provider_name, method.method_name)

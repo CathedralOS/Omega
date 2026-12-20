@@ -1786,7 +1786,10 @@ pub(super) fn promote_scalar_floats(
             let flags_allow_new_clobber = !flags_live_after_here || inst_clobbers_flags;
             let inst_has_obligations = inst.provenance.has_any_obligations();
             let inst_has_work = !inst.provenance.work.is_empty();
-            if !has_fixed_or_tied(&inst) {
+            // A case edge transports a structural observation through its
+            // exact scalar normalization. Liveness verifies that load and
+            // conversion together, including the observed register origin.
+            if !has_fixed_or_tied(&inst) && inst.provenance.edges.is_empty() {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted scalar-float rewrite arms; unmatched instructions fall through to conservative invalidation below.
                 match inst.kind {

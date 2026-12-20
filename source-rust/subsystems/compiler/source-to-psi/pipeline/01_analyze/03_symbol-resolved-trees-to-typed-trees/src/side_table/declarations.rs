@@ -1092,6 +1092,7 @@ impl<'input> SideTableTyper<'input> {
                             )
                             .unwrap_or(TypeId::UNIT);
                         payload_fields.push(VariantPayloadField {
+                            field_type_ref: payload_field.type_reference,
                             field_index: payload_index as u32,
                             field_name: payload_field.name.as_str(self.ast),
                             field_type,
@@ -2274,9 +2275,13 @@ impl<'input> SideTableTyper<'input> {
         symbol: Option<SymbolId>,
         item_slot: Option<u32>,
     ) {
-        if self.is_unscoped_build_plan_machine(machine)
-            || symbol.is_some_and(|sym| self.resolved.deferred_body_symbols.contains(&sym))
-        {
+        if self.is_unscoped_build_plan_machine(machine) {
+            if let Some(slot) = item_slot {
+                self.typed.record_build_only_machine(slot);
+            }
+            return;
+        }
+        if symbol.is_some_and(|sym| self.resolved.deferred_body_symbols.contains(&sym)) {
             return;
         }
         let attached_owner = symbol
@@ -2416,9 +2421,12 @@ impl<'input> SideTableTyper<'input> {
                 .state_parameters(self.ast.items.state(entry).parameters)
         {
             let domains = [left, right].map(|parameter| {
-                self.binding_domain(self.ast.items.state_parameter(parameter).type_reference)
+                let reference = self.ast.items.state_parameter(parameter).type_reference;
+                self.binding_domains(reference)
+                    .unwrap_or_else(|| self.binding_domain(reference).into_iter().collect())
             });
             self.operator_machines.push(OperatorMachine {
+                private_declaration: (!machine.is_public).then(|| machine.name.source_span()),
                 spelling,
                 machine_type,
                 domains,

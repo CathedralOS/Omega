@@ -381,6 +381,9 @@ impl DeclarationIndex {
                 }
             }
             Item::Machine(machine) => {
+                if typed.is_build_only_machine(item_slot) {
+                    return;
+                }
                 let own_params = syntax.items.type_parameters(machine.type_parameters);
                 let generic_param_count = own_params.len();
                 if symbol_id != NONE_SENTINEL {

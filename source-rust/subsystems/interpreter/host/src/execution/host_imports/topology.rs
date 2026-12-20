@@ -703,6 +703,9 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 };
                 // @Volatile: Linux glibc `_SC_NPROCESSORS_ONLN`=84, L1d=188, line=190, L2=191.
                 let value = match *name {
+                    #[cfg(target_os = "linux")]
+                    84 => native_provider_runtime::linux_online_processors(),
+                    #[cfg(not(target_os = "linux"))]
                     84 => host_logical_cpus() as i64,
                     188 => 32768,
                     190 => 64,

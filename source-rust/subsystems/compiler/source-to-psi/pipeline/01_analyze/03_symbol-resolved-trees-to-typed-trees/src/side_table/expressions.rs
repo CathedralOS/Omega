@@ -3,6 +3,52 @@
 use super::*;
 
 impl<'input> SideTableTyper<'input> {
+    fn select_imported_domain(
+        &mut self,
+        handle: ExpressionHandle,
+        members: &[syntax_trees::identifier::Identifier],
+        subject: TypeId,
+    ) -> Option<SymbolId> {
+        let resolved = self.resolved.expression_symbol(self.dense_index, handle)?;
+        let [member] = members else {
+            return Some(resolved);
+        };
+        let Some((_, name)) = member
+            .as_str(self.ast)
+            .strip_prefix('|')
+            .and_then(|path| path.split_once("|::"))
+        else {
+            return Some(resolved);
+        };
+        if name.contains("::") {
+            return Some(resolved);
+        }
+        let carrier = self.typed.type_pool.peel_references(subject);
+        let Some(original) = self.domain_definition(resolved) else {
+            return Some(resolved);
+        };
+        let source = original.name.source_span().source_id;
+        let mut candidates = self.ast.roots.items.iter().filter_map(|&item| {
+            let Item::Domain(domain) = self.ast.items.item(item) else {
+                return None;
+            };
+            let symbol = self.resolved.item_symbol(self.dense_index, item)?;
+            (domain.is_public
+                && domain.name.source_span().source_id == source
+                && self.resolved.domain_named(symbol.raw(), name)
+                && self.domain_carrier_types.get(symbol.raw()) == Some(&carrier))
+            .then_some(symbol)
+        });
+        if let Some(selected) = candidates.next()
+            && candidates.next().is_none()
+            && let Some(slot) = self.dense_index.expression_slot(handle)
+        {
+            self.typed.bind_carrier_domain(slot, selected.raw());
+            return Some(selected);
+        }
+        Some(resolved)
+    }
+
     fn byte_literal_destination(&self, ty: TypeId) -> bool {
         self.is_shared_u8_slice(ty)
             || self.typed.type_pool.row(ty).is_some_and(|row| {
@@ -1571,6 +1617,15 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let _ = self.lower_type_reference(arg, span);
                 }
+                if is_domain_entry_cast && let Some(carrier) = value_type {
+                    self.select_imported_domain(
+                        handle,
+                        self.ast
+                            .expressions
+                            .identifier_path_members(cast.semantic_domain),
+                        carrier,
+                    );
+                }
                 if is_domain_entry_cast
                     && self
                         .resolved
@@ -2091,6 +2146,14 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                     let field_type_ref = owner_symbol.and_then(|owner| {
+                        if let Some(variant_name) = variant_name {
+                            return self
+                                .lookup_variant_by_owner_and_name(owner, variant_name)?
+                                .fields
+                                .iter()
+                                .find(|payload| payload.field_name == field_name)
+                                .map(|payload| payload.field_type_ref);
+                        }
                         self.data_fields.iter().find_map(|entry| {
                             (entry.owner_symbol == owner && entry.field_name == field_name)
                                 .then_some(entry.field_type_ref)
@@ -2102,7 +2165,10 @@ impl<'input> SideTableTyper<'input> {
                     };
                     if let (Some(exp_ty), Some(fref)) = (expected_field_type, field_type_ref) {
                         self.check_binding_domains(exp_ty, fref, field.value, field_destination);
-                        if self.typed.type_pool.kind(exp_ty) == Some(TypeKind::Reference)
+                        // A variant payload may acquire its reference qualification
+                        // from the sum's type arguments at specialization.
+                        if variant_name.is_none()
+                            && self.typed.type_pool.kind(exp_ty) == Some(TypeKind::Reference)
                             && self.binding_domain(fref).is_none()
                             && let ExpressionNode::Cast(cast) =
                                 self.ast.expressions.expression(field.value)
@@ -2351,11 +2417,14 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let _ = self.lower_type_reference(arg, span);
                 }
-                if let (Some(actual_ty), Some(domain_sym)) = (
-                    value_type,
-                    self.resolved.expression_symbol(self.dense_index, handle),
-                ) && let Some(&expected_carrier) =
-                    self.domain_carrier_types.get(domain_sym.raw())
+                let members = self
+                    .ast
+                    .expressions
+                    .identifier_path_members(membership.domain);
+                if let Some(actual_ty) = value_type
+                    && let Some(domain_sym) =
+                        self.select_imported_domain(handle, members, actual_ty)
+                    && let Some(&expected_carrier) = self.domain_carrier_types.get(domain_sym.raw())
                 {
                     let actual_carrier = self.typed.type_pool.peel_references(actual_ty);
                     let actual_carrier = self
@@ -2369,13 +2438,22 @@ impl<'input> SideTableTyper<'input> {
                             .is_none()
                     {
                         let value_span = self.ast.expressions.source_span(membership.value);
-                        let message = self.refusal_message(
+                        let mut message = self.refusal_message(
                             TypeRefusalKind::TypeMismatch,
                             Some(expected_carrier),
                             Some(actual_ty),
                             refusals::Destination::DomainMembership,
                             Some(membership.value),
                         );
+                        if let [member] = members
+                            && member.as_str(self.ast).starts_with('|')
+                            && let Some(actual) = self.type_description(actual_carrier, 0, None)
+                        {
+                            message = format!(
+                                "domain `{}` does not apply to type `{actual}`",
+                                member.as_str(self.ast)
+                            );
+                        }
                         self.record_diagnostic(
                             TypeRefusalKind::TypeMismatch,
                             value_span,

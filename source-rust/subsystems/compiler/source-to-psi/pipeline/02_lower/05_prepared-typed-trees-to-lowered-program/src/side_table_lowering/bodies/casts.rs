@@ -45,8 +45,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         // nominal membership and the predicate attached to the cast.
         let domain_symbol = self
             .context
-            .resolved
-            .expression_symbol(self.context.dense_index, handle)
+            .effective_expression_symbol(self.active_spec, handle)
             .or_else(|| {
                 let [name] = self
                     .context
@@ -798,7 +797,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .then_some(vec![predicate])
                         }
                         (CastEntryKind::Add, ValueType::Scalar(scalar, _)) => {
-                            self.lower_domain_entry_clauses_for_cast(&cast, scalar)?
+                            self.lower_domain_entry_clauses_for_cast(&cast, scalar, None)?
                         }
                         (CastEntryKind::Add, ValueType::Record(_, _, _)) => {
                             let mut structural_clauses = Vec::new();
@@ -883,9 +882,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ValueType::plain(target_scalar),
                     );
                 }
+                let selected = self
+                    .context
+                    .dense_index
+                    .expression_slot(handle)
+                    .and_then(|slot| self.context.typed.carrier_domain(slot))
+                    .and_then(|symbol| self.context.item_for_symbol(symbol))
+                    .and_then(|item| match self.context.syntax.items.item(item) {
+                        syntax_trees::item::Item::Domain(domain) => Some(domain),
+                        _ => None,
+                    });
                 if let Some(scalar_type) = operand.result.and_then(ValueType::scalar)
                     && let Some(clauses) =
-                        self.lower_domain_entry_clauses_for_cast(&cast, scalar_type)?
+                        self.lower_domain_entry_clauses_for_cast(&cast, scalar_type, selected)?
                 {
                     let domain_name = self
                         .context
@@ -917,8 +926,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         operand.result
                     };
-                    let domain_def =
-                        definition.or_else(|| self.context.domain_definition_by_name(domain_name));
+                    let domain_def = selected.or(definition);
                     let carrier_label =
                         super::super::contracts::format_scalar_carrier_name(scalar_type);
                     let const_args = self

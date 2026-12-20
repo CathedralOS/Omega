@@ -1135,6 +1135,9 @@ impl<'a> SideTableContext<'a> {
         expression: ExpressionHandle,
     ) -> Option<SymbolId> {
         let expression_slot = self.dense_index.expression_slot(expression)?;
+        if let Some(domain) = self.typed.carrier_domain(expression_slot) {
+            return SymbolId::new(domain);
+        }
         if let Some(spec_id) = active_spec
             && let Some(local_index) = self
                 .prepared

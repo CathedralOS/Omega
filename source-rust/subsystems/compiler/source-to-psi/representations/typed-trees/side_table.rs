@@ -1665,6 +1665,8 @@ pub struct TypedSideTable {
     pub coercions: Vec<CoercionEntry>,
     pub member_fields: Vec<MemberFieldEntry>,
     pub call_targets: Vec<CallTargetEntry>,
+    carrier_domains: Vec<(u32, u32)>,
+    build_only_machines: Vec<u32>,
     build_methods: Vec<(u32, language_core::build_operations::BuildFacetMethod)>,
     visitor_bindings: Vec<VisitorBinding>,
     trait_method_calls: Vec<TraitMethodCall>,
@@ -1705,6 +1707,8 @@ impl PartialEq for TypedSideTable {
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
             && self.call_targets == other.call_targets
+            && self.carrier_domains == other.carrier_domains
+            && self.build_only_machines == other.build_only_machines
             && self.build_methods == other.build_methods
             && self.visitor_bindings == other.visitor_bindings
             && self.trait_method_calls == other.trait_method_calls
@@ -1737,6 +1741,8 @@ impl TypedSideTable {
             coercions: Vec::new(),
             member_fields: Vec::new(),
             call_targets: Vec::new(),
+            carrier_domains: Vec::new(),
+            build_only_machines: Vec::new(),
             build_methods: Vec::new(),
             visitor_bindings: Vec::new(),
             trait_method_calls: Vec::new(),
@@ -1785,6 +1791,18 @@ impl TypedSideTable {
     #[inline]
     pub fn type_reference_type(&self, type_reference_slot: u32) -> Option<TypeId> {
         self.type_ref_types.get_type(type_reference_slot)
+    }
+
+    /// Record Build declarations deliberately excluded from product typing.
+    /// A missing type alone never authorizes omitting a machine.
+    pub fn record_build_only_machine(&mut self, item_slot: u32) {
+        if let Err(position) = self.build_only_machines.binary_search(&item_slot) {
+            self.build_only_machines.insert(position, item_slot);
+        }
+    }
+
+    pub fn is_build_only_machine(&self, item_slot: u32) -> bool {
+        self.build_only_machines.binary_search(&item_slot).is_ok()
     }
 
     /// Binds dense `item_slot` to `type_id` in `item_types`.
@@ -1915,6 +1933,25 @@ impl TypedSideTable {
                     entry.expression_slot
                 })?;
         Some(self.call_targets[position].target_symbol)
+    }
+
+    /// The subject type disambiguates equally named members of the imported module.
+    pub fn bind_carrier_domain(&mut self, slot: u32, symbol: u32) {
+        match self
+            .carrier_domains
+            .binary_search_by_key(&slot, |entry| entry.0)
+        {
+            Ok(index) => self.carrier_domains[index].1 = symbol,
+            Err(index) => self.carrier_domains.insert(index, (slot, symbol)),
+        }
+    }
+
+    pub fn carrier_domain(&self, slot: u32) -> Option<u32> {
+        let index = self
+            .carrier_domains
+            .binary_search_by_key(&slot, |entry| entry.0)
+            .ok()?;
+        Some(self.carrier_domains[index].1)
     }
 
     pub fn record_build_method(

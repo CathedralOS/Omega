@@ -1390,6 +1390,29 @@ impl SideTableSymbolIndex {
         found
     }
 
+    // A domain owns the qualified member, but its declaring file supplies
+    // the lexical scope for the member's signature and body.
+    fn lexical_parent(&self, record: &SymbolRecord) -> Option<SymbolId> {
+        let parent = record.parent?;
+        if record.kind == SideTableSymbolKind::Machine
+            && self.record(parent)?.kind == SideTableSymbolKind::Domain
+        {
+            return self.source_module(record.source_id);
+        }
+        Some(parent)
+    }
+
+    fn source_module(&self, source_id: SourceId) -> Option<SymbolId> {
+        if source_id.0 < DENSE_SOURCE_MODULE_LIMIT {
+            return SymbolId::new(*self.source_modules_dense.get(source_id.0)?);
+        }
+        let position = self
+            .source_modules
+            .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
+            .ok()?;
+        Some(self.source_modules[position].1)
+    }
+
     pub(crate) fn ensure_source_module(&mut self, source_id: SourceId) -> SymbolId {
         let dense_slot = source_id.0;
         if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
@@ -1549,7 +1572,7 @@ impl SideTableSymbolIndex {
                 }
                 break;
             }
-            current_scope = record.parent;
+            current_scope = self.lexical_parent(record);
         }
         None
     }
@@ -1640,7 +1663,7 @@ impl SideTableSymbolIndex {
             ) {
                 break;
             }
-            current_scope = record.parent;
+            current_scope = self.lexical_parent(record);
         }
         None
     }
@@ -1746,7 +1769,7 @@ impl SideTableSymbolIndex {
                 ) {
                     allow_runtime = false;
                 }
-                current_scope = record.parent;
+                current_scope = self.lexical_parent(record);
             }
         }
 
@@ -1808,7 +1831,7 @@ impl SideTableSymbolIndex {
             ) {
                 crossed_machine = true;
             }
-            current_scope = record.parent;
+            current_scope = self.lexical_parent(record);
         }
         None
     }

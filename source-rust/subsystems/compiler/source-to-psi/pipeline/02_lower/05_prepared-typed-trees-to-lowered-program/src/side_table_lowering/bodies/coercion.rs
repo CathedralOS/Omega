@@ -595,6 +595,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         &self,
         cast: &syntax_trees::expression::TableCastExpression,
         scalar_type: ScalarType,
+        selected: Option<&syntax_trees::item::DomainDefinition>,
     ) -> Checked<Option<Vec<semantic_vocabulary::Proposition>>> {
         let domain_name = self
             .context
@@ -607,7 +608,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(application) = self.cast_application(cast, scalar_type) {
             return Ok(Some(application.clauses.clone()));
         }
-        let Some(domain_def) = self.context.domain_definition_by_name(&domain_name) else {
+        let Some(domain_def) =
+            selected.or_else(|| self.context.domain_for_subject(&domain_name, cast.value))
+        else {
             return Ok(None);
         };
         let mut const_bindings = Vec::new();
@@ -887,7 +890,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             if let Some(new_scalar) = target_ty.scalar()
                                 && old_scalar != Some(new_scalar)
                                 && let Ok(Some(relowered)) =
-                                    self.lower_domain_entry_clauses_for_cast(cast, new_scalar)
+                                    self.lower_domain_entry_clauses_for_cast(cast, new_scalar, None)
                             {
                                 *clauses = relowered;
                             }

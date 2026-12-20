@@ -549,7 +549,10 @@ mod tests {
                 .expect("inapplicable or malformed byte limit");
             assert!(err.contains(reason), "{command}: {err}");
         }
-        match parse_slice(&[
+        let Invocation::InspectTerminal(InspectTerminalArguments::Artifact {
+            max_psi_input_bytes,
+            ..
+        }) = parse_slice(&[
             "psi",
             "inspect",
             "--max-psi-input-bytes",
@@ -558,13 +561,10 @@ mod tests {
             "x.psi",
         ])
         .unwrap()
-        {
-            Invocation::InspectTerminal(InspectTerminalArguments::Artifact {
-                max_psi_input_bytes,
-                ..
-            }) => assert_eq!(max_psi_input_bytes, Some(0)),
-            _ => panic!("expected saved artifact inspection"),
-        }
+        else {
+            panic!("expected saved artifact inspection");
+        };
+        assert_eq!(max_psi_input_bytes, Some(0));
     }
 
     #[test]
@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn source_complexity_parses_flags_and_enforces_measurement_and_binary_pairs() {
-        match parse_slice(&[
+        let Invocation::Complexity(parsed) = parse_slice(&[
             "source",
             "complexity",
             "--compare",
@@ -673,37 +673,34 @@ mod tests {
             "120000",
             "after/build.omg",
         ])
-        .unwrap()
-        {
-            Invocation::Complexity(parsed) => {
-                assert_eq!(
-                    parsed.compare,
-                    Some(std::path::PathBuf::from("before/build.omg"))
-                );
-                assert_eq!(
-                    parsed.measurements,
-                    Some(std::path::PathBuf::from("cases.tsv"))
-                );
-                assert_eq!(
-                    parsed.baseline_binary,
-                    Some(std::path::PathBuf::from("before/app"))
-                );
-                assert_eq!(
-                    parsed.candidate_binary,
-                    Some(std::path::PathBuf::from("after/app"))
-                );
-                assert_eq!(parsed.helper.as_deref(), Some("app::pairs"));
-                assert_eq!(parsed.machine.as_deref(), Some("app::main"));
-                assert_eq!(parsed.target_name.as_deref(), Some("linux_x86_64"));
-                assert_eq!(parsed.budget, Some(5000));
-                assert_eq!(parsed.analysis_limit, Some(120_000));
-                assert_eq!(
-                    parsed.root_path,
-                    std::path::PathBuf::from("after/build.omg")
-                );
-            }
-            _ => panic!("expected Invocation::Complexity"),
-        }
+        .unwrap() else {
+            panic!("expected Invocation::Complexity");
+        };
+        assert_eq!(
+            parsed.compare,
+            Some(std::path::PathBuf::from("before/build.omg"))
+        );
+        assert_eq!(
+            parsed.measurements,
+            Some(std::path::PathBuf::from("cases.tsv"))
+        );
+        assert_eq!(
+            parsed.baseline_binary,
+            Some(std::path::PathBuf::from("before/app"))
+        );
+        assert_eq!(
+            parsed.candidate_binary,
+            Some(std::path::PathBuf::from("after/app"))
+        );
+        assert_eq!(parsed.helper.as_deref(), Some("app::pairs"));
+        assert_eq!(parsed.machine.as_deref(), Some("app::main"));
+        assert_eq!(parsed.target_name.as_deref(), Some("linux_x86_64"));
+        assert_eq!(parsed.budget, Some(5000));
+        assert_eq!(parsed.analysis_limit, Some(120_000));
+        assert_eq!(
+            parsed.root_path,
+            std::path::PathBuf::from("after/build.omg")
+        );
 
         for (invocation, expected_message) in [
             (
@@ -920,70 +917,66 @@ mod tests {
 
     #[test]
     fn spec_spellings_parse() {
-        match parse_slice(&["packages", "install", "lib", "--as", "leaf"]).unwrap() {
-            Invocation::Package { command, .. } => match command {
-                package_manager::PackageCommand::Install { source, alias, .. } => {
-                    assert_eq!(source, "lib");
-                    assert_eq!(alias.as_deref(), Some("leaf"));
-                }
-                _ => panic!("install did not parse as a package install"),
-            },
-            _ => panic!("install did not parse as a package command"),
-        }
-        match parse_slice(&["packages", "update", "leaf", "--to", "abc"]).unwrap() {
-            Invocation::Package { command, .. } => match command {
-                package_manager::PackageCommand::Update { packages, revision } => {
-                    assert_eq!(packages, ["leaf"]);
-                    assert_eq!(revision.as_deref(), Some("abc"));
-                }
-                _ => panic!("update did not parse as a package update"),
-            },
-            _ => panic!("update did not parse as a package command"),
-        }
-        match parse_slice(&["packages", "update", "--resume"]).unwrap() {
-            Invocation::Package { command, .. } => {
-                assert!(matches!(
-                    command,
-                    package_manager::PackageCommand::Resume {
-                        kind: package_manager::PackageCommandKind::Update,
-                    }
-                ));
+        let Invocation::Package {
+            command: package_manager::PackageCommand::Install { source, alias, .. },
+            ..
+        } = parse_slice(&["packages", "install", "lib", "--as", "leaf"]).unwrap()
+        else {
+            panic!("install did not parse as a package install");
+        };
+        assert_eq!(source, "lib");
+        assert_eq!(alias.as_deref(), Some("leaf"));
+        let Invocation::Package {
+            command: package_manager::PackageCommand::Update { packages, revision },
+            ..
+        } = parse_slice(&["packages", "update", "leaf", "--to", "abc"]).unwrap()
+        else {
+            panic!("update did not parse as a package update");
+        };
+        assert_eq!(packages, ["leaf"]);
+        assert_eq!(revision.as_deref(), Some("abc"));
+        let Invocation::Package { command, .. } =
+            parse_slice(&["packages", "update", "--resume"]).unwrap()
+        else {
+            panic!("resume did not parse as a package command");
+        };
+        assert!(matches!(
+            command,
+            package_manager::PackageCommand::Resume {
+                kind: package_manager::PackageCommandKind::Update,
             }
-            _ => panic!("resume did not parse as a package command"),
-        }
-        match parse_slice(&["packages", "audit", "--project", "demo", "--details"]).unwrap() {
-            Invocation::AuditPackages(options) => {
-                assert_eq!(options.project_root, std::path::PathBuf::from("demo"));
-                assert!(options.details);
-            }
-            _ => panic!("project audit did not parse"),
-        }
-        match parse_slice(&["packages", "audit", "--kind", "git", "src", "--rev", "main"]).unwrap()
-        {
-            Invocation::AuditSource(arguments) => {
-                assert_eq!(arguments.source_kind, "git");
-                assert_eq!(arguments.locator, "src");
-                assert_eq!(arguments.rev.as_deref(), Some("main"));
-            }
-            _ => panic!("locator audit did not parse"),
-        }
-        match parse_slice(&["psi", "inspect", "--machine", "main", "root.omg"]).unwrap() {
-            Invocation::InspectTerminal(InspectTerminalArguments::Source {
-                machine,
-                root_path,
-                ..
-            }) => {
-                assert_eq!(machine, "main");
-                assert_eq!(root_path, std::path::PathBuf::from("root.omg"));
-            }
-            _ => panic!("source inspection did not parse"),
-        }
-        match parse_slice(&["psi", "inspect", "--artifact", "program.psi"]).unwrap() {
-            Invocation::InspectTerminal(InspectTerminalArguments::Artifact { path, .. }) => {
-                assert_eq!(path, std::path::PathBuf::from("program.psi"));
-            }
-            _ => panic!("artifact inspection did not parse"),
-        }
+        ));
+        let Invocation::AuditPackages(options) =
+            parse_slice(&["packages", "audit", "--project", "demo", "--details"]).unwrap()
+        else {
+            panic!("project audit did not parse");
+        };
+        assert_eq!(options.project_root, std::path::PathBuf::from("demo"));
+        assert!(options.details);
+        let Invocation::AuditSource(arguments) =
+            parse_slice(&["packages", "audit", "--kind", "git", "src", "--rev", "main"]).unwrap()
+        else {
+            panic!("locator audit did not parse");
+        };
+        assert_eq!(arguments.source_kind, "git");
+        assert_eq!(arguments.locator, "src");
+        assert_eq!(arguments.rev.as_deref(), Some("main"));
+        let Invocation::InspectTerminal(InspectTerminalArguments::Source {
+            machine,
+            root_path,
+            ..
+        }) = parse_slice(&["psi", "inspect", "--machine", "main", "root.omg"]).unwrap()
+        else {
+            panic!("source inspection did not parse");
+        };
+        assert_eq!(machine, "main");
+        assert_eq!(root_path, std::path::PathBuf::from("root.omg"));
+        let Invocation::InspectTerminal(InspectTerminalArguments::Artifact { path, .. }) =
+            parse_slice(&["psi", "inspect", "--artifact", "program.psi"]).unwrap()
+        else {
+            panic!("artifact inspection did not parse");
+        };
+        assert_eq!(path, std::path::PathBuf::from("program.psi"));
         assert!(matches!(
             parse_slice(&["run", "main.omg"]).unwrap(),
             Invocation::Run(_)
@@ -1092,22 +1085,22 @@ mod tests {
 
     #[test]
     fn source_rewrite_accepts_exact_rules_check_and_target_and_rejects_unknown_rules() {
-        match parse_slice(&["source", "rewrite", "redundant-call-markers", "main.omg"]).unwrap() {
-            Invocation::RewriteSource(args) => {
-                assert_eq!(
-                    args.query,
-                    compiler::SourceRewriteQuery {
-                        redundant_call_markers: true,
-                        ..Default::default()
-                    }
-                );
-                assert_eq!(args.root_path, std::path::PathBuf::from("main.omg"));
-                assert_eq!(args.target_name, None);
-                assert!(!args.check);
+        let Invocation::RewriteSource(args) =
+            parse_slice(&["source", "rewrite", "redundant-call-markers", "main.omg"]).unwrap()
+        else {
+            panic!("expected RewriteSource");
+        };
+        assert_eq!(
+            args.query,
+            compiler::SourceRewriteQuery {
+                redundant_call_markers: true,
+                ..Default::default()
             }
-            _ => panic!("expected RewriteSource"),
-        }
-        match parse_slice(&[
+        );
+        assert_eq!(args.root_path, std::path::PathBuf::from("main.omg"));
+        assert_eq!(args.target_name, None);
+        assert!(!args.check);
+        let Invocation::RewriteSource(args) = parse_slice(&[
             "source",
             "rewrite",
             "redundant-terminates",
@@ -1117,23 +1110,20 @@ mod tests {
             "--check",
             "build.omg",
         ])
-        .unwrap()
-        {
-            Invocation::RewriteSource(args) => {
-                assert_eq!(
-                    args.query,
-                    compiler::SourceRewriteQuery {
-                        redundant_terminates: true,
-                        redundant_effect_clauses: true,
-                        ..Default::default()
-                    }
-                );
-                assert_eq!(args.root_path, std::path::PathBuf::from("build.omg"));
-                assert_eq!(args.target_name.as_deref(), Some("linux_x86_64"));
-                assert!(args.check);
+        .unwrap() else {
+            panic!("expected RewriteSource with multiple rules");
+        };
+        assert_eq!(
+            args.query,
+            compiler::SourceRewriteQuery {
+                redundant_terminates: true,
+                redundant_effect_clauses: true,
+                ..Default::default()
             }
-            _ => panic!("expected RewriteSource with multiple rules"),
-        }
+        );
+        assert_eq!(args.root_path, std::path::PathBuf::from("build.omg"));
+        assert_eq!(args.target_name.as_deref(), Some("linux_x86_64"));
+        assert!(args.check);
         let error = parse_slice(&["source", "rewrite", "unknown-rule", "main.omg"])
             .err()
             .unwrap();
@@ -1216,33 +1206,33 @@ mod tests {
 
     #[test]
     fn source_format_accepts_paths_check_and_double_dash() {
-        match parse_slice(&["source", "format", "main.omg"]).unwrap() {
-            Invocation::FormatSource { paths, check } => {
-                assert_eq!(paths, vec![std::path::PathBuf::from("main.omg")]);
-                assert!(!check);
-            }
-            _ => panic!("expected FormatSource"),
-        }
-        match parse_slice(&["source", "format", "--check", "a.omg", "dir"]).unwrap() {
-            Invocation::FormatSource { paths, check } => {
-                assert_eq!(
-                    paths,
-                    vec![
-                        std::path::PathBuf::from("a.omg"),
-                        std::path::PathBuf::from("dir")
-                    ]
-                );
-                assert!(check);
-            }
-            _ => panic!("expected FormatSource with --check"),
-        }
-        match parse_slice(&["source", "format", "--", "-dash.omg"]).unwrap() {
-            Invocation::FormatSource { paths, check } => {
-                assert_eq!(paths, vec![std::path::PathBuf::from("-dash.omg")]);
-                assert!(!check);
-            }
-            _ => panic!("expected FormatSource after --"),
-        }
+        let Invocation::FormatSource { paths, check } =
+            parse_slice(&["source", "format", "main.omg"]).unwrap()
+        else {
+            panic!("expected FormatSource");
+        };
+        assert_eq!(paths, vec![std::path::PathBuf::from("main.omg")]);
+        assert!(!check);
+        let Invocation::FormatSource { paths, check } =
+            parse_slice(&["source", "format", "--check", "a.omg", "dir"]).unwrap()
+        else {
+            panic!("expected FormatSource with --check");
+        };
+        assert_eq!(
+            paths,
+            vec![
+                std::path::PathBuf::from("a.omg"),
+                std::path::PathBuf::from("dir")
+            ]
+        );
+        assert!(check);
+        let Invocation::FormatSource { paths, check } =
+            parse_slice(&["source", "format", "--", "-dash.omg"]).unwrap()
+        else {
+            panic!("expected FormatSource after --");
+        };
+        assert_eq!(paths, vec![std::path::PathBuf::from("-dash.omg")]);
+        assert!(!check);
         assert!(matches!(
             parse_slice(&["source", "format", "--help"]).unwrap(),
             Invocation::Help(_)

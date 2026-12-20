@@ -6,7 +6,21 @@ use super::project;
 // diagnostic must locate that addition in the dependency, not the caller.
 #[test]
 fn a_refusal_inside_a_dependency_names_its_machine_and_file_position() {
-    let (success, stderr) = project::check(
+    let check = |expression: &str| {
+        let dependency = format!(
+            "// Only the fifth predicate requires a value above one.
+
+public machine value() -> i32 {{
+{expression}
+}}
+domain i32::D1 requires self >= 0i32;
+domain i32::D2 requires self >= 0i32;
+domain i32::D3 requires self >= 0i32;
+domain i32::D4 requires self >= 0i32;
+domain i32::D5 requires self >= 2i32;
+"
+        );
+        project::check(
         "dependency-refusal-location",
         &[
             (
@@ -26,27 +40,25 @@ machine build(builder: @mutable BuildPlan) {
 }
 ",
             ),
-            (
-                "dep/main.omg",
-                "// Only the fifth predicate requires a value above one.
-
-public machine value() -> i32 {
-    1i32 as + D1 + D2 + D3 + D4 + D5
-}
-domain i32::D1 requires self >= 0i32;
-domain i32::D2 requires self >= 0i32;
-domain i32::D3 requires self >= 0i32;
-domain i32::D4 requires self >= 0i32;
-domain i32::D5 requires self >= 2i32;
-",
-            ),
+            ("dep/main.omg", &dependency),
             (
                 "dep/build.omg",
                 "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"kernel\" };\n}\n",
             ),
         ],
         &["--check", "--target", "linux_x86_64", "main.omg"],
+    )
+    };
+    let additions = "1i32 as + D1 + D2 + D3 + D4 + D5";
+    let (success, stderr) = check(&format!("    {additions}"));
+    assert!(!success, "{stderr}");
+    assert!(
+        stderr.contains("machine's result declares no domain"),
+        "{stderr}"
     );
+
+    // Explicit erasure lets the checker reach all five additions. Keep D5 at column 33.
+    let (success, stderr) = check(&format!("   ({additions}) as -D1 -D2 -D3 -D4 -D5"));
     assert!(!success, "{stderr}");
     let refusal = stderr
         .lines()

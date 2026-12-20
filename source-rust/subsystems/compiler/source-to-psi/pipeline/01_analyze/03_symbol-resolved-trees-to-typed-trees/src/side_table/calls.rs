@@ -626,7 +626,7 @@ impl<'input> SideTableTyper<'input> {
                         Some(self.ast.items.type_parameters(machine.type_parameters))
                     });
                     if let Some(param) = owner_tparams.and_then(|params| params.get(ordinal))
-                        && param.bounds.multiplicity == language_core::Multiplicity::Unrestricted
+                        && param.bounds.multiplicity != language_core::Multiplicity::Affine
                         && let Some(row) = self.typed.type_pool.row(argument_type)
                         && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                         && let Some(arg_sym) = SymbolId::new(row.data_first)
@@ -642,13 +642,18 @@ impl<'input> SideTableTyper<'input> {
                                 };
                                 Some(data)
                             })
-                        && arg_data.properties.multiplicity
-                            != language_core::Multiplicity::Unrestricted
+                        && arg_data.properties.multiplicity != param.bounds.multiplicity
                     {
-                        let actual_label = match arg_data.properties.multiplicity {
-                            language_core::Multiplicity::Linear => "linear",
-                            language_core::Multiplicity::Affine => "affine",
-                            language_core::Multiplicity::Unrestricted => "copy",
+                        use language_core::Multiplicity;
+                        let actual = match arg_data.properties.multiplicity {
+                            Multiplicity::Linear => "`[linear]`",
+                            Multiplicity::Affine => "neither `[copy]` nor `[linear]`",
+                            Multiplicity::Unrestricted => "`[copy]`",
+                        };
+                        let required = match param.bounds.multiplicity {
+                            Multiplicity::Linear => "linear",
+                            Multiplicity::Unrestricted => "copy",
+                            Multiplicity::Affine => unreachable!("unconstrained binder"),
                         };
                         let arg_name = arg_data.name.as_str(self.ast);
                         let param_name = param.name.as_str(self.ast);
@@ -658,7 +663,7 @@ impl<'input> SideTableTyper<'input> {
                             None,
                             Some(argument_type),
                             format!(
-                                "type argument `{arg_name}` for `{param_name}` has `[{actual_label}]` but the binder requires `[copy]`"
+                                "type argument `{arg_name}` for `{param_name}` has {actual} but the binder requires `[{required}]`"
                             ),
                         );
                     }
@@ -3042,14 +3047,28 @@ impl<'input> SideTableTyper<'input> {
             BinaryOperator::And | BinaryOperator::Or => return None,
         };
         let pool = &self.typed.type_pool;
-        let actual = operands.map(|value| self.known_supplied_domain(value));
+        let source = self.ast.expressions.source_span(operands[0]).source_id;
+        let actual = operands.map(|value| {
+            self.known_supplied_domains(value).or_else(|| {
+                self.known_supplied_domain(value)
+                    .map(|domain| domain.into_iter().collect())
+            })
+        });
         for candidate in &self.operator_machines {
             let machine_type = candidate.machine_type;
             if candidate.spelling != expected_spelling
+                || candidate
+                    .private_declaration
+                    .is_some_and(|span| span.source_id != source)
                 || actual
                     .iter()
-                    .zip(candidate.domains)
-                    .any(|(known, expected)| known.is_some_and(|domain| domain != expected))
+                    .zip(&candidate.domains)
+                    .any(|(known, expected)| {
+                        known.as_ref().is_some_and(|domains| {
+                            domains.len() != expected.len()
+                                || !expected.iter().all(|domain| domains.contains(domain))
+                        })
+                    })
             {
                 continue;
             }
