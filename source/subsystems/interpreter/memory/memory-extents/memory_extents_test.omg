@@ -702,4 +702,73 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
     };
     assert_true(|lc|::validate_begin_external_loan(zero_loan, 600u64, egrant, true, reach) == |lc|::LC_ERR_MISMATCH);
     assert_true(|lc|::validate_complete_external_loan(zero_loan, 600u64, egrant, 800u64, comp) == |lc|::LC_ERR_MISMATCH);
+
+    // 4. External loan completion enforces grant address_space, provenance, and required_rights.
+    let valid_loan: |ext|::ExtentLoan = |ext|::ExtentLoan {
+        base: 4096u64,
+        length: 32u64,
+        polarity: |ext|::POLARITY_SHARED,
+        address_space: 10u64,
+        rights_mask: 5u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 1u64,
+        lineage_root: 1u64
+    };
+    let valid_comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+        loan_id: 600u64,
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        reach_receipt: 800u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        lineage_root: 1u64,
+        rights_mask: 5u64,
+        base: 4096u64,
+        length: 32u64,
+        borrow_released: true,
+        established_mask: 3u64
+    };
+    assert_true(|lc|::validate_complete_external_loan(valid_loan, 600u64, egrant, 800u64, valid_comp) == |lc|::LC_OK);
+
+    mutable wrong_space_loan: |ext|::ExtentLoan = valid_loan;
+    wrong_space_loan.address_space = 99u64;
+    mutable wrong_space_comp: |lc|::ExternalCompletionReceipt = valid_comp;
+    wrong_space_comp.address_space = 99u64;
+    assert_true(|lc|::validate_complete_external_loan(wrong_space_loan, 600u64, egrant, 800u64, wrong_space_comp) == |lc|::LC_ERR_MISMATCH);
+
+    mutable wrong_prov_loan: |ext|::ExtentLoan = valid_loan;
+    wrong_prov_loan.provenance = 88u64;
+    mutable wrong_prov_comp: |lc|::ExternalCompletionReceipt = valid_comp;
+    wrong_prov_comp.provenance = 88u64;
+    assert_true(|lc|::validate_complete_external_loan(wrong_prov_loan, 600u64, egrant, 800u64, wrong_prov_comp) == |lc|::LC_ERR_MISMATCH);
+
+    mutable weak_rights_loan: |ext|::ExtentLoan = valid_loan;
+    weak_rights_loan.rights_mask = 4u64;
+    mutable weak_rights_comp: |lc|::ExternalCompletionReceipt = valid_comp;
+    weak_rights_comp.rights_mask = 4u64;
+    assert_true(|lc|::validate_complete_external_loan(weak_rights_loan, 600u64, egrant, 800u64, weak_rights_comp) == |lc|::LC_ERR_MISMATCH);
+
+    // 5. Claim ledger establish, split, and merge fail closed on regressed next_id without mutating live claims.
+    let empty_claim: |lc|::ActivationClaim = |lc|::ActivationClaim {
+        id: 0u64,
+        site_id: 0u64,
+        branch_id: 0u64,
+        bound: 0u64,
+        alignment: 1u64,
+        committed: 0u64,
+        lineage_root: 0u64,
+        lineage_path: |ext|::empty_split_path()
+    };
+    mutable mono_live: [|lc|::ActivationClaim; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
+    let e1: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable mono_live[..], 0u64, 4u64, 1u64, 0u64, 64u64, 8u64, 40u64);
+    assert_true(e1.status == |lc|::LC_OK && e1.id_a == 5u64 && e1.new_len == 1u64);
+    assert_true(|lc|::ledger_establish(@mutable mono_live[..], e1.new_len, 4u64, 2u64, 0u64, 32u64, 8u64, 16u64).status == |lc|::LC_ERR_MISMATCH);
+    assert_true(|lc|::ledger_split_claim(@mutable mono_live[..], e1.new_len, 4u64, 5u64, 16u64, 24u64).status == |lc|::LC_ERR_MISMATCH);
+    let sp_ok: |lc|::ClaimLedgerOpResult = |lc|::ledger_split_claim(@mutable mono_live[..], e1.new_len, e1.next_id, 5u64, 16u64, 24u64);
+    assert_true(sp_ok.status == |lc|::LC_OK && sp_ok.id_a == 6u64 && sp_ok.id_b == 7u64 && sp_ok.new_len == 2u64);
+    assert_true(|lc|::ledger_merge_claims(@mutable mono_live[..], sp_ok.new_len, 6u64, 6u64, 7u64).status == |lc|::LC_ERR_MISMATCH);
+    let mrg_ok: |lc|::ClaimLedgerOpResult = |lc|::ledger_merge_claims(@mutable mono_live[..], sp_ok.new_len, sp_ok.next_id, 6u64, 7u64);
+    assert_true(mrg_ok.status == |lc|::LC_OK && mrg_ok.id_a == 8u64 && mrg_ok.new_len == 1u64);
 }
