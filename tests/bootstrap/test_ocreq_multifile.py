@@ -59,6 +59,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-app-group-private",
                 "local-build-dep-group-provider",
                 "local-build-app-group-provider",
+                "local-build-dep-group-host",
             ],
         )
         self.assertGreaterEqual(len(refusals), 9)

@@ -329,7 +329,7 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
         }
     }
     machine effects(actual: OmegaCallableSignatureSyntax, wanted: i32, supplied: i32, allowed: i32) {
-        transition (allowed >= 0) && ((wanted & 3) == (supplied & 3)) &&
+        transition (wanted >= 0) && (supplied >= 0) && (allowed >= 0) && ((wanted & 3) == (supplied & 3)) &&
             (omega_callback_fits(wanted, supplied) == 1) && (omega_callback_fits(supplied, allowed) == 1) {
             true -> parameters(actual.first_parameter, 0)
             _ -> 0
