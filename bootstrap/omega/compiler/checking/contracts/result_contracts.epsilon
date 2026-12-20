@@ -4605,7 +4605,25 @@ machine OmegaScalarCompiler::prove_result_predicate(
         transition self.prove_signed_range(source, state_index, before, result_expression, has_min, minimum, has_max, maximum,
             self.value_guard.condition, self.value_guard.truth) {
             1 -> 1
+            _ -> prove_signed_result_i64(has_min, minimum, has_max, maximum)
+        }
+    }
+    machine prove_signed_result_i64(has_min: i32, minimum: i32, has_max: i32, maximum: i32) {
+        transition self.cell_types[98304 + result_expression] == 65 {
+            true -> prove_signed_result_i64_lo(has_min, minimum, has_max, maximum)
             _ -> unsupported()
+        }
+    }
+    machine prove_signed_result_i64_lo(has_min: i32, minimum: i32, has_max: i32, maximum: i32) {
+        transition has_min {
+            1 -> prove_signed_result_i64_hi(minimum, omega_i32_sign_high(minimum), has_max, maximum)
+            _ -> prove_signed_result_i64_hi(0, -2147483648, has_max, maximum)
+        }
+    }
+    machine prove_signed_result_i64_hi(lo_l: i32, lo_h: i32, has_max: i32, maximum: i32) {
+        transition has_max {
+            1 -> prove_wide_signed(lo_l, lo_h, maximum, omega_i32_sign_high(maximum))
+            _ -> prove_wide_signed(lo_l, lo_h, -1, 2147483647)
         }
     }
     machine unsigned_bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,

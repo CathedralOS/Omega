@@ -16,6 +16,54 @@ machine omega_word_at_most(low: i32, high: i32, maximum: i32, cap_high: i32) -> 
 }
 
 // Compare two signed 64-bit two's-complement integers given as (low, high) limbs.
+data OmegaSmallSignedRange {
+    case Unknown;
+    case Bounds(minimum: i32, maximum: i32);
+}
+
+// Unsigned 32-bit half-limb addition without signed i32 overflow.
+machine omega_u32_add_low(a: i32, b: i32) -> i32 {
+    let lo: i32 = (a & 65535) + (b & 65535);
+    let hi: i32 = ((a >> 16) & 65535) + ((b >> 16) & 65535) + (lo >> 16);
+    return (lo & 65535) | ((hi & 65535) << 16);
+}
+
+machine omega_u32_add_carry(a: i32, b: i32) -> i32 {
+    let lo: i32 = (a & 65535) + (b & 65535);
+    let hi: i32 = ((a >> 16) & 65535) + ((b >> 16) & 65535) + (lo >> 16);
+    return hi >> 16;
+}
+
+machine omega_i64_add_low(a_low: i32, b_low: i32) -> i32 {
+    return omega_u32_add_low(a_low, b_low);
+}
+
+machine omega_i64_add_high(a_low: i32, a_high: i32, b_low: i32, b_high: i32) -> i32 {
+    let carry: i32 = omega_u32_add_carry(a_low, b_low);
+    return omega_u32_add_low(omega_u32_add_low(a_high, b_high), carry);
+}
+
+// Returns 1 iff two's-complement signed i64 addition does not overflow.
+machine omega_i64_add_ok(a_low: i32, a_high: i32, b_low: i32, b_high: i32) -> i32 {
+    let sum_high: i32 = omega_i64_add_high(a_low, a_high, b_low, b_high);
+    return ((a_high ^ b_high) < 0) || ((a_high ^ sum_high) >= 0);
+}
+
+machine omega_i64_sub_ok(a_low: i32, a_high: i32, b_low: i32, b_high: i32) -> i32 {
+    transition (b_low == 0) && (b_high == -2147483648) {
+        true -> 0
+        _ -> omega_i64_add_ok(a_low, a_high, omega_negate_limb(b_low), omega_negate_high(b_low, b_high))
+    }
+}
+
+machine omega_i64_sub_low(a_low: i32, b_low: i32) -> i32 {
+    return omega_i64_add_low(a_low, omega_negate_limb(b_low));
+}
+
+machine omega_i64_sub_high(a_low: i32, a_high: i32, b_low: i32, b_high: i32) -> i32 {
+    return omega_i64_add_high(a_low, a_high, omega_negate_limb(b_low), omega_negate_high(b_low, b_high));
+}
+
 machine omega_i64_at_most(low: i32, high: i32, cap_low: i32, cap_high: i32) -> i32 {
     transition high == cap_high {
         true -> (low ^ -2147483648) <= (cap_low ^ -2147483648)
@@ -2250,11 +2298,19 @@ machine OmegaScalarCompiler::prove_signed_i64_window(
         transition ikind {
             64 -> rep_cast_u64(inner)
             33 -> (omega_i64_at_most(lo_low, lo_high, -2147483648, -1) == 1) && (omega_i64_at_most(2147483647, 0, hi_low, hi_high) == 1)
-            32 -> (omega_i64_at_most(lo_low, lo_high, 0, 0) == 1) && (omega_i64_at_most(-1, 0, hi_low, hi_high) == 1)
+            32 -> rep_cast_narrow_u(inner, -1, 0)
             17 -> (omega_i64_at_most(lo_low, lo_high, -32768, -1) == 1) && (omega_i64_at_most(32767, 0, hi_low, hi_high) == 1)
-            16 -> (omega_i64_at_most(lo_low, lo_high, 0, 0) == 1) && (omega_i64_at_most(65535, 0, hi_low, hi_high) == 1)
+            16 -> rep_cast_narrow_u(inner, 65535, 0)
             9 -> (omega_i64_at_most(lo_low, lo_high, -128, -1) == 1) && (omega_i64_at_most(127, 0, hi_low, hi_high) == 1)
-            8 -> (omega_i64_at_most(lo_low, lo_high, 0, 0) == 1) && (omega_i64_at_most(255, 0, hi_low, hi_high) == 1)
+            8 -> rep_cast_narrow_u(inner, 255, 0)
+            _ -> 0
+        }
+    }
+    machine rep_cast_narrow_u(inner: i32, max_low: i32, max_high: i32) {
+        transition (hi_high >= 0) &&
+            ((omega_i64_at_most(max_low, max_high, hi_low, hi_high) == 1) ||
+             (self.prove_word_ceiling(source, state_index, before, inner, hi_low, hi_high, guard, truth) == 1)) {
+            true -> rep_cast_floor(inner)
             _ -> 0
         }
     }
@@ -2274,12 +2330,21 @@ machine OmegaScalarCompiler::prove_signed_i64_window(
     machine arith(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Multiply -> mul_win(row)
-            OmegaBinaryOperatorKind::Add -> add_win(row)
-            OmegaBinaryOperatorKind::Subtract -> add_win(row)
+            OmegaBinaryOperatorKind::Add -> add_win(row, 0)
+            OmegaBinaryOperatorKind::Subtract -> add_win(row, 1)
+            OmegaBinaryOperatorKind::Modulo -> mod_win(row)
             _ -> 0
         }
     }
-    machine add_win(row: OmegaBinaryExpressionSyntax) {
+    machine mod_win(row: OmegaBinaryExpressionSyntax) {
+        transition self.signed_i64_small_range(source, state_index, before, expression, guard, truth, depth - 1) {
+            OmegaSmallSignedRange::Bounds{minimum, maximum} ->
+                (omega_i64_at_most(lo_low, lo_high, minimum, omega_i32_sign_high(minimum)) == 1) &&
+                (omega_i64_at_most(maximum, omega_i32_sign_high(maximum), hi_low, hi_high) == 1)
+            _ -> 0
+        }
+    }
+    machine add_win(row: OmegaBinaryExpressionSyntax, is_sub: i32) {
         transition (omega_i64_at_most(lo_low, lo_high, 1, -1073741824) == 1) &&
             (omega_i64_at_most(-1, 1073741823, hi_low, hi_high) == 1) &&
             (self.prove_signed_i64_window(source, state_index, before, row.left,
@@ -2287,6 +2352,98 @@ machine OmegaScalarCompiler::prove_signed_i64_window(
             (self.prove_signed_i64_window(source, state_index, before, row.right,
                 0, -536870912, -1, 536870911, guard, truth, depth - 1) == 1) {
             true -> 1
+            _ -> add_rhs_small(row, is_sub,
+                self.signed_i64_small_range(source, state_index, before, row.right, guard, truth, depth - 1))
+        }
+    }
+    machine add_rhs_small(row: OmegaBinaryExpressionSyntax, is_sub: i32, rng: OmegaSmallSignedRange) {
+        transition rng {
+            OmegaSmallSignedRange::Bounds{minimum, maximum} -> add_rhs_apply(row.left, is_sub, minimum, maximum)
+            _ -> add_lhs_small(row, is_sub)
+        }
+    }
+    machine add_rhs_apply(lhs: i32, is_sub: i32, rmin: i32, rmax: i32) {
+        let rmin_h: i32 = omega_i32_sign_high(rmin);
+        let rmax_h: i32 = omega_i32_sign_high(rmax);
+        transition is_sub {
+            0 -> add_shift_check(lhs, rmin, rmin_h, rmax, rmax_h, 1)
+            _ -> add_shift_check(lhs, rmax, rmax_h, rmin, rmin_h, 0)
+        }
+    }
+    machine add_shift_check(target: i32, lo_d: i32, lo_dh: i32, hi_d: i32, hi_dh: i32, sub_delta: i32) {
+        transition sub_delta {
+            1 -> add_shift_sub(target, lo_d, lo_dh, hi_d, hi_dh)
+            _ -> add_shift_add(target, lo_d, lo_dh, hi_d, hi_dh)
+        }
+    }
+    machine add_shift_sub(target: i32, lo_d: i32, lo_dh: i32, hi_d: i32, hi_dh: i32) {
+        let lo_min: i32 = (lo_low == 0) && (lo_high == -2147483648);
+        let hi_max: i32 = (hi_low == -1) && (hi_high == 2147483647);
+        transition ((lo_min == 1) || (omega_i64_sub_ok(lo_low, lo_high, lo_d, lo_dh) == 1)) &&
+            ((hi_max == 1) || (omega_i64_sub_ok(hi_low, hi_high, hi_d, hi_dh) == 1)) {
+            true -> add_shift_sub_go(target, lo_d, lo_dh, hi_d, hi_dh, lo_min, hi_max)
+            _ -> 0
+        }
+    }
+    machine add_shift_sub_go(target: i32, lo_d: i32, lo_dh: i32, hi_d: i32, hi_dh: i32, lo_min: i32, hi_max: i32) {
+        let nlo_l: i32 = omega_i64_sub_low(lo_low, lo_d);
+        let nlo_h: i32 = omega_i64_sub_high(lo_low, lo_high, lo_d, lo_dh);
+        let nhi_l: i32 = omega_i64_sub_low(hi_low, hi_d);
+        let nhi_h: i32 = omega_i64_sub_high(hi_low, hi_high, hi_d, hi_dh);
+        transition lo_min {
+            1 -> add_shift_sub_hi(target, 0, -2147483648, nhi_l, nhi_h, hi_max)
+            _ -> add_shift_sub_hi(target, nlo_l, nlo_h, nhi_l, nhi_h, hi_max)
+        }
+    }
+    machine add_shift_sub_hi(target: i32, nlo_l: i32, nlo_h: i32, nhi_l: i32, nhi_h: i32, hi_max: i32) {
+        transition hi_max {
+            1 -> self.prove_signed_i64_window(source, state_index, before, target,
+                nlo_l, nlo_h, -1, 2147483647, guard, truth, depth - 1)
+            _ -> self.prove_signed_i64_window(source, state_index, before, target,
+                nlo_l, nlo_h, nhi_l, nhi_h, guard, truth, depth - 1)
+        }
+    }
+    machine add_shift_add(target: i32, lo_d: i32, lo_dh: i32, hi_d: i32, hi_dh: i32) {
+        let lo_min: i32 = (lo_low == 0) && (lo_high == -2147483648);
+        let hi_max: i32 = (hi_low == -1) && (hi_high == 2147483647);
+        transition ((lo_min == 1) || (omega_i64_add_ok(lo_low, lo_high, lo_d, lo_dh) == 1)) &&
+            ((hi_max == 1) || (omega_i64_add_ok(hi_low, hi_high, hi_d, hi_dh) == 1)) {
+            true -> add_shift_add_go(target, lo_d, lo_dh, hi_d, hi_dh, lo_min, hi_max)
+            _ -> 0
+        }
+    }
+    machine add_shift_add_go(target: i32, lo_d: i32, lo_dh: i32, hi_d: i32, hi_dh: i32, lo_min: i32, hi_max: i32) {
+        let nlo_l: i32 = omega_i64_add_low(lo_low, lo_d);
+        let nlo_h: i32 = omega_i64_add_high(lo_low, lo_high, lo_d, lo_dh);
+        let nhi_l: i32 = omega_i64_add_low(hi_low, hi_d);
+        let nhi_h: i32 = omega_i64_add_high(hi_low, hi_high, hi_d, hi_dh);
+        transition lo_min {
+            1 -> add_shift_sub_hi(target, 0, -2147483648, nhi_l, nhi_h, hi_max)
+            _ -> add_shift_sub_hi(target, nlo_l, nlo_h, nhi_l, nhi_h, hi_max)
+        }
+    }
+    machine add_lhs_small(row: OmegaBinaryExpressionSyntax, is_sub: i32) {
+        transition self.signed_i64_small_range(source, state_index, before, row.left, guard, truth, depth - 1) {
+            OmegaSmallSignedRange::Bounds{minimum, maximum} -> add_lhs_apply(row.right, is_sub, minimum, maximum)
+            _ -> 0
+        }
+    }
+    machine add_lhs_apply(rhs: i32, is_sub: i32, lmin: i32, lmax: i32) {
+        let lmin_h: i32 = omega_i32_sign_high(lmin);
+        let lmax_h: i32 = omega_i32_sign_high(lmax);
+        transition is_sub {
+            0 -> add_shift_check(rhs, lmin, lmin_h, lmax, lmax_h, 1)
+            _ -> sub_from_const(rhs, lmin, lmin_h, lmax, lmax_h)
+        }
+    }
+    machine sub_from_const(rhs: i32, lmin: i32, lmin_h: i32, lmax: i32, lmax_h: i32) {
+        // lmin <= l <= lmax and lo <= l - r <= hi => lmin - hi <= r <= lmax - lo.
+        transition (omega_i64_sub_ok(lmin, lmin_h, hi_low, hi_high) == 1) &&
+            (omega_i64_sub_ok(lmax, lmax_h, lo_low, lo_high) == 1) {
+            true -> self.prove_signed_i64_window(source, state_index, before, rhs,
+                omega_i64_sub_low(lmin, hi_low), omega_i64_sub_high(lmin, lmin_h, hi_low, hi_high),
+                omega_i64_sub_low(lmax, lo_low), omega_i64_sub_high(lmax, lmax_h, lo_low, lo_high),
+                guard, truth, depth - 1)
             _ -> 0
         }
     }
@@ -2365,9 +2522,22 @@ machine OmegaScalarCompiler::prove_signed_i64_window(
     }
     machine init(index: i32, lrow: OmegaLocalDataStatementSyntax) {
         transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) {
-            true -> self.prove_signed_i64_window(source, state_index, self.local_befores[index],
-                lrow.initial_value, lo_low, lo_high, hi_low, hi_high,
-                self.local_guard_conditions[index] - 1, self.local_guard_truths[index], depth - 1)
+            true -> init_check(index, lrow.initial_value)
+            _ -> 0
+        }
+    }
+    machine init_check(index: i32, init_expr: i32) {
+        transition self.prove_signed_i64_window(source, state_index, self.local_befores[index],
+            init_expr, lo_low, lo_high, hi_low, hi_high,
+            self.local_guard_conditions[index] - 1, self.local_guard_truths[index], depth - 1) {
+            1 -> 1
+            _ -> init_retry_active(index, init_expr)
+        }
+    }
+    machine init_retry_active(index: i32, init_expr: i32) {
+        transition self.signed_init_place_unchanged(state_index, self.local_befores[index], before, init_expr) {
+            1 -> self.prove_signed_i64_window(source, state_index, before,
+                init_expr, lo_low, lo_high, hi_low, hi_high, guard, truth, depth - 1)
             _ -> 0
         }
     }
@@ -4870,5 +5040,525 @@ machine OmegaScalarCompiler::sat_sub_literal_upper(@mutable self, expr: i32, dep
             true -> OmegaWordUpper::AtMost(v, 0)
             _ -> OmegaWordUpper::Unbounded
         }
+    }
+}
+
+// Returns 1 iff `init_expr` is a pure cast or signed modulo whose source Place
+// is unchanged between `from_before` and `to_before`, allowing active guards at
+// `to_before` to refine the snapshot's range soundly.
+machine OmegaScalarCompiler::signed_init_place_unchanged(
+    @mutable self, state_index: i32, from_before: i32, to_before: i32, init_expr: i32
+) -> i32 {
+    transition (init_expr >= 0) && (from_before >= 0) && (from_before <= to_before) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::RepresentationCast -> check_place(self.value_payloads[init_expr])
+            OmegaCheckedValueKind::ExactSignedArithmetic -> check_mod(self.parser.binary_expressions[self.value_payloads[init_expr]])
+            _ -> 0
+        }
+    }
+    machine check_mod(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Modulo -> check_mod_rhs(row)
+            _ -> 0
+        }
+    }
+    machine check_mod_rhs(row: OmegaBinaryExpressionSyntax) {
+        let div: i32 = self.immutable_value_source(row.right);
+        transition self.signed_i32_literal_ok(div) {
+            1 -> check_place(row.left)
+            _ -> 0
+        }
+    }
+    machine check_place(target: i32) {
+        transition target >= 0 {
+            true -> place_kind(target)
+            _ -> 0
+        }
+    }
+    machine place_kind(target: i32) {
+        transition self.value_kinds[target] {
+            OmegaCheckedValueKind::Place -> (self.place_roots[target] >= 0) && (self.place_offsets[target] >= 0) &&
+                (self.place_unchanged_between(state_index, from_before, to_before,
+                    self.place_roots[target], self.place_offsets[target], self.place_extent[target]) == 1)
+            _ -> 0
+        }
+    }
+}
+
+// Compute a tight small signed interval within [-536870911, 536870911] (so sums
+// and differences cannot overflow signed i32) for literals, signed remainders by
+// positive constants, their +/- combinations, and unchanged immutable snapshots.
+machine OmegaScalarCompiler::signed_i64_small_range(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expr: i32, guard: i32, truth: i32, depth: i32
+) -> OmegaSmallSignedRange {
+    transition (expr >= 0) && (depth > 0) && (self.cell_types[98304 + expr] == 65) {
+        true -> kind()
+        _ -> OmegaSmallSignedRange::Unknown
+    }
+    machine kind() {
+        let src: i32 = self.immutable_value_source(expr);
+        transition self.signed_i32_literal_ok(src) {
+            1 -> lit_val(self.signed_i32_literal_value(src))
+            _ -> kind_raw()
+        }
+    }
+    machine kind_raw() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Literal -> lit_val(self.value_payloads[expr])
+            OmegaCheckedValueKind::NegativeI32Literal -> lit_val(self.value_payloads[expr])
+            OmegaCheckedValueKind::ExactSignedArithmetic -> arith(self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::Place -> place()
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine lit_val(v: i32) {
+        transition (v >= -536870911) && (v <= 536870911) {
+            true -> OmegaSmallSignedRange::Bounds(v, v)
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine place() {
+        let root: i32 = self.place_roots[expr];
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expr] < 0) && (self.place_offsets[expr] == 0) {
+            true -> local_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine local_init(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+            true -> local_eval(lslot, lrow.initial_value)
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine local_eval(lslot: i32, init_expr: i32) {
+        transition self.signed_init_place_unchanged(state_index, self.local_befores[lslot], before, init_expr) == 1 {
+            true -> local_prefer_active(lslot, init_expr,
+                self.signed_i64_small_range(source, state_index, before, init_expr, guard, truth, depth - 1))
+            _ -> self.signed_i64_small_range(source, state_index, self.local_befores[lslot],
+                init_expr, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], depth - 1)
+        }
+    }
+    machine local_prefer_active(lslot: i32, init_expr: i32, rng: OmegaSmallSignedRange) {
+        transition rng {
+            OmegaSmallSignedRange::Bounds{minimum, maximum} -> rng
+            _ -> self.signed_i64_small_range(source, state_index, self.local_befores[lslot],
+                init_expr, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], depth - 1)
+        }
+    }
+    machine arith(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Modulo -> mod_op(row)
+            OmegaBinaryOperatorKind::Add -> bin_op(row, 0)
+            OmegaBinaryOperatorKind::Subtract -> bin_op(row, 1)
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine mod_op(row: OmegaBinaryExpressionSyntax) {
+        let div: i32 = self.immutable_value_source(row.right);
+        transition self.signed_i32_literal_ok(div) {
+            1 -> mod_div(row.left, self.signed_i32_literal_value(div))
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine mod_div(lhs: i32, d: i32) {
+        transition (d >= 1) && (d <= 536870911) {
+            true -> mod_sign(lhs, d - 1)
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine mod_sign(lhs: i32, span: i32) {
+        transition self.prove_signed_i64_window(source, state_index, before, lhs, 0, 0, -1, 2147483647, guard, truth, depth) {
+            1 -> OmegaSmallSignedRange::Bounds(0, span)
+            _ -> mod_nonpos(lhs, span)
+        }
+    }
+    machine mod_nonpos(lhs: i32, span: i32) {
+        transition self.prove_signed_i64_window(source, state_index, before, lhs, 0, -2147483648, 0, 0, guard, truth, depth) {
+            1 -> OmegaSmallSignedRange::Bounds(0 - span, 0)
+            _ -> OmegaSmallSignedRange::Bounds(0 - span, span)
+        }
+    }
+    machine bin_op(row: OmegaBinaryExpressionSyntax, is_sub: i32) {
+        transition self.signed_i64_small_range(source, state_index, before, row.left, guard, truth, depth - 1) {
+            OmegaSmallSignedRange::Bounds{minimum, maximum} -> bin_right(row.right, is_sub, minimum, maximum)
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine bin_right(rhs: i32, is_sub: i32, lmin: i32, lmax: i32) {
+        transition self.signed_i64_small_range(source, state_index, before, rhs, guard, truth, depth - 1) {
+            OmegaSmallSignedRange::Bounds{minimum, maximum} -> bin_combine(is_sub, lmin, lmax, minimum, maximum)
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+    machine bin_combine(is_sub: i32, lmin: i32, lmax: i32, rmin: i32, rmax: i32) {
+        transition is_sub {
+            0 -> clamp_small(lmin + rmin, lmax + rmax)
+            _ -> clamp_small(lmin - rmax, lmax - rmin)
+        }
+    }
+    machine clamp_small(lo_v: i32, hi_v: i32) {
+        transition (lo_v >= -536870911) && (hi_v <= 536870911) && (lo_v <= hi_v) {
+            true -> OmegaSmallSignedRange::Bounds(lo_v, hi_v)
+            _ -> OmegaSmallSignedRange::Unknown
+        }
+    }
+}
+
+// Prove `lo_u <= hi_u` for unsigned u64 subtraction when both operands unwrap
+// (directly or via unchanged immutable locals) to `i64 as u64` casts with
+// `0 <= lo_i64 <= hi_i64` established by guards/enclosing arms/entry bounds.
+machine OmegaScalarCompiler::prove_nonneg_signed_cast_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    lo_u: i32, hi_u: i32, guard: i32, truth: i32
+) -> i32 {
+    let lo_i: i32 = self.unwrap_i64_to_u64_cast_source(state_index, before, lo_u);
+    let hi_i: i32 = self.unwrap_i64_to_u64_cast_source(state_index, before, hi_u);
+    transition (lo_i >= 0) && (hi_i >= 0) &&
+        (self.prove_signed_i64_window(source, state_index, before, lo_i, 0, 0, -1, 2147483647, guard, truth, 8) == 1) &&
+        (self.guard_proves_signed_i64_order(state_index, before, lo_i, hi_i, guard, truth, 8) == 1) {
+        true -> 1
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::unwrap_i64_to_u64_cast_source(
+    @mutable self, state_index: i32, before: i32, expr: i32
+) -> i32 {
+    transition (expr >= 0) && (self.cell_types[98304 + expr] == 64) {
+        true -> kind()
+        _ -> -1
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::RepresentationCast -> check_cast(self.value_payloads[expr])
+            OmegaCheckedValueKind::Place -> check_local()
+            _ -> -1
+        }
+    }
+    machine check_cast(inner: i32) {
+        transition (inner >= 0) && (self.cell_types[98304 + inner] == 65) {
+            true -> inner
+            _ -> -1
+        }
+    }
+    machine check_local() {
+        let root: i32 = self.place_roots[expr];
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expr] < 0) && (self.place_offsets[expr] == 0) {
+            true -> local_decl(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> -1
+        }
+    }
+    machine local_decl(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            (self.local_befores[lslot] >= 0) && (self.local_befores[lslot] <= before) {
+            true -> local_cast(lslot, lrow.initial_value)
+            _ -> -1
+        }
+    }
+    machine local_cast(lslot: i32, init_expr: i32) {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::RepresentationCast -> local_inner(lslot, self.value_payloads[init_expr])
+            _ -> -1
+        }
+    }
+    machine local_inner(lslot: i32, inner: i32) {
+        transition (inner >= 0) && (self.cell_types[98304 + inner] == 65) &&
+            (self.signed_init_place_unchanged(state_index, self.local_befores[lslot], before, self.parser.local_data_statements[lslot].initial_value) == 1) {
+            true -> inner
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_proves_signed_i64_order(
+    @mutable self, state_index: i32, before: i32, lo_expr: i32, hi_expr: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (lo_expr >= 0) && (hi_expr >= 0) {
+        true -> check_lo_place()
+        _ -> 0
+    }
+    machine check_lo_place() {
+        transition self.value_kinds[lo_expr] {
+            OmegaCheckedValueKind::Place -> check_hi_place()
+            _ -> 0
+        }
+    }
+    machine check_hi_place() {
+        transition self.value_kinds[hi_expr] {
+            OmegaCheckedValueKind::Place -> check_places()
+            _ -> 0
+        }
+    }
+    machine check_places() {
+        transition (self.place_roots[lo_expr] >= 0) && (self.place_offsets[lo_expr] >= 0) &&
+            (self.place_roots[hi_expr] >= 0) && (self.place_offsets[hi_expr] >= 0) {
+            true -> try_guard()
+            _ -> 0
+        }
+    }
+    machine try_guard() {
+        transition (guard >= 0) && (self.expr_proves_signed_place_le(lo_expr, hi_expr, guard, truth, depth) == 1) {
+            true -> 1
+            _ -> enc_init()
+        }
+    }
+    machine enc_init() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(base: i32, edge: i32) {
+        transition edge > 0 {
+            true -> enc_check(base, edge - 1, 1)
+            _ -> enc_neg(base, edge)
+        }
+    }
+    machine enc_neg(base: i32, edge: i32) {
+        transition edge < 0 {
+            true -> enc_check(base, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine enc_check(base: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.place_unchanged_between(state_index, test - base, before,
+                self.place_roots[lo_expr], self.place_offsets[lo_expr], self.place_extent[lo_expr]) == 1) &&
+            (self.place_unchanged_between(state_index, test - base, before,
+                self.place_roots[hi_expr], self.place_offsets[hi_expr], self.place_extent[hi_expr]) == 1) &&
+            (self.expr_proves_signed_place_le(lo_expr, hi_expr, cond, ctruth, depth) == 1) {
+            true -> 1
+            _ -> enc_next(base, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::expr_proves_signed_place_le(
+    @mutable self, lo_expr: i32, hi_expr: i32, cond: i32, ctruth: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::LogicalNot -> self.expr_proves_signed_place_le(
+                lo_expr, hi_expr, self.value_payloads[cond], 1 - ctruth, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> bop(self.parser.binary_expressions[self.value_payloads[cond]])
+            OmegaCheckedValueKind::SignedComparison -> cmp(self.parser.binary_expressions[self.value_payloads[cond]])
+            _ -> 0
+        }
+    }
+    machine bop(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And -> logical(brow, 1)
+            OmegaBinaryOperatorKind::Or -> logical(brow, 0)
+            _ -> cmp(brow)
+        }
+    }
+    machine logical(brow: OmegaBinaryExpressionSyntax, want_truth: i32) {
+        transition ctruth == want_truth {
+            true -> (self.expr_proves_signed_place_le(lo_expr, hi_expr, brow.left, ctruth, depth - 1) == 1) ||
+                (self.expr_proves_signed_place_le(lo_expr, hi_expr, brow.right, ctruth, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine cmp(brow: OmegaBinaryExpressionSyntax) {
+        transition ctruth {
+            1 -> pos_op(brow)
+            _ -> neg_op(brow)
+        }
+    }
+    machine pos_op(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Less -> pair_eq(brow.left, brow.right)
+            OmegaBinaryOperatorKind::LessEqual -> pair_eq(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Equal -> pair_eq(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Greater -> pair_eq(brow.right, brow.left)
+            OmegaBinaryOperatorKind::GreaterEqual -> pair_eq(brow.right, brow.left)
+            _ -> 0
+        }
+    }
+    machine neg_op(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Greater -> pair_eq(brow.left, brow.right)
+            OmegaBinaryOperatorKind::GreaterEqual -> pair_eq(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Less -> pair_eq(brow.right, brow.left)
+            OmegaBinaryOperatorKind::LessEqual -> pair_eq(brow.right, brow.left)
+            _ -> 0
+        }
+    }
+    machine pair_eq(a: i32, b: i32) {
+        return (self.same_signed_place(a, lo_expr) == 1) && (self.same_signed_place(b, hi_expr) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::same_signed_place(@mutable self, a: i32, b: i32) -> i32 {
+    transition (a >= 0) && (b >= 0) && (self.cell_types[98304 + a] == 65) && (self.cell_types[98304 + b] == 65) {
+        true -> check_a()
+        _ -> 0
+    }
+    machine check_a() {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::Place -> check_b()
+            _ -> 0
+        }
+    }
+    machine check_b() {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Place -> (self.place_roots[a] == self.place_roots[b]) &&
+                (self.place_offsets[a] == self.place_offsets[b]) &&
+                (self.place_fields[a] == self.place_fields[b])
+            _ -> 0
+        }
+    }
+}
+
+// Prove signed i64 `target >= 0` when an active guard or enclosing match edge
+// establishes `target >= peer` (or `>`, `==`) for a peer i64 Place already
+// proven `>= 0`, with both Places unchanged between the guard and `before`.
+machine OmegaScalarCompiler::prove_signed_nonneg_via_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (target >= 0) && (self.cell_types[98304 + target] == 65) {
+        true -> check_target()
+        _ -> 0
+    }
+    machine check_target() {
+        transition self.value_kinds[target] {
+            OmegaCheckedValueKind::Place -> check_bounds()
+            _ -> 0
+        }
+    }
+    machine check_bounds() {
+        transition (self.place_roots[target] >= 0) && (self.place_offsets[target] >= 0) {
+            true -> try_guard()
+            _ -> 0
+        }
+    }
+    machine try_guard() {
+        transition (guard >= 0) && (self.expr_nonneg_via_order(source, state_index, before, target, guard, truth, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> enc_init()
+        }
+    }
+    machine enc_init() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(base: i32, edge: i32) {
+        transition edge > 0 {
+            true -> enc_check(base, edge - 1, 1)
+            _ -> enc_neg(base, edge)
+        }
+    }
+    machine enc_neg(base: i32, edge: i32) {
+        transition edge < 0 {
+            true -> enc_check(base, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine enc_check(base: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.place_unchanged_between(state_index, test - base, before,
+                self.place_roots[target], self.place_offsets[target], self.place_extent[target]) == 1) &&
+            (self.expr_nonneg_via_order(source, state_index, before, target, cond, ctruth, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> enc_next(base, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::expr_nonneg_via_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32, target: i32, cond: i32, ctruth: i32, outer_guard: i32, outer_truth: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::LogicalNot -> self.expr_nonneg_via_order(
+                source, state_index, before, target, self.value_payloads[cond], 1 - ctruth, outer_guard, outer_truth, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> bop(self.parser.binary_expressions[self.value_payloads[cond]])
+            OmegaCheckedValueKind::SignedComparison -> cmp(self.parser.binary_expressions[self.value_payloads[cond]])
+            _ -> 0
+        }
+    }
+    machine bop(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And -> logical(brow, 1)
+            OmegaBinaryOperatorKind::Or -> logical(brow, 0)
+            _ -> cmp(brow)
+        }
+    }
+    machine logical(brow: OmegaBinaryExpressionSyntax, want_truth: i32) {
+        transition ctruth == want_truth {
+            true -> (self.expr_nonneg_via_order(source, state_index, before, target, brow.left, ctruth, outer_guard, outer_truth, depth - 1) == 1) ||
+                (self.expr_nonneg_via_order(source, state_index, before, target, brow.right, ctruth, outer_guard, outer_truth, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine cmp(brow: OmegaBinaryExpressionSyntax) {
+        transition ctruth {
+            1 -> pos_op(brow)
+            _ -> neg_op(brow)
+        }
+    }
+    machine pos_op(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Greater -> check_peer(brow.right, brow.left)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_peer(brow.right, brow.left)
+            OmegaBinaryOperatorKind::Less -> check_peer(brow.left, brow.right)
+            OmegaBinaryOperatorKind::LessEqual -> check_peer(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Equal -> check_eq(brow.left, brow.right)
+            _ -> 0
+        }
+    }
+    machine neg_op(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::LessEqual -> check_peer(brow.right, brow.left)
+            OmegaBinaryOperatorKind::Less -> check_peer(brow.right, brow.left)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_peer(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Greater -> check_peer(brow.left, brow.right)
+            _ -> 0
+        }
+    }
+    machine check_eq(a: i32, b: i32) {
+        transition (self.same_signed_place(a, target) == 1) && (b >= 0) && (self.cell_types[98304 + b] == 65) {
+            true -> peer_place(b)
+            _ -> check_peer(a, b)
+        }
+    }
+    machine check_peer(peer: i32, hi: i32) {
+        transition (self.same_signed_place(hi, target) == 1) && (peer >= 0) && (self.cell_types[98304 + peer] == 65) {
+            true -> peer_place(peer)
+            _ -> 0
+        }
+    }
+    machine peer_place(peer: i32) {
+        transition self.value_kinds[peer] {
+            OmegaCheckedValueKind::Place -> peer_nonneg(peer)
+            _ -> 0
+        }
+    }
+    machine peer_nonneg(peer: i32) {
+        // Note: guard/truth are taken from `cond` / `ctruth` at the enclosing edge
+        // (same point as `target >= peer`), avoiding infinite recursion because
+        // `prove_signed_i64_window` does not call `prove_signed_nonneg_via_order`.
+        return (self.place_roots[peer] >= 0) && (self.place_offsets[peer] >= 0) &&
+            (self.prove_signed_i64_window(source, state_index, before, peer,
+                0, 0, -1, 2147483647, outer_guard, outer_truth, 6) == 1);
     }
 }

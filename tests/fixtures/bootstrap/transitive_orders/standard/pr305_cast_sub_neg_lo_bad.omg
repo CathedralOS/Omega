@@ -1,0 +1,15 @@
+machine signed_span(lo: i64, hi: i64) -> u64 {
+    transition hi > lo {
+        true -> {
+            let lo_u: u64 = lo as u64;
+            let hi_u: u64 = hi as u64;
+            hi_u - lo_u
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let _v: u64 = signed_span(-1i64, 1i64);
+    42u8
+}

@@ -1,0 +1,21 @@
+const ALIGN: i64 = 16i64;
+const MAX_ABS: i64 = 1073741824i64;
+
+machine align_up(bytes: i64) -> i64
+    requires bytes >= -MAX_ABS && bytes <= MAX_ABS
+    ensures result >= -MAX_ABS && result <= MAX_ABS + 15i64 {
+    let rem: i64 = bytes % ALIGN;
+    match rem == 0i64 {
+        true -> bytes,
+        false ->
+            match bytes > 0i64 {
+                true -> bytes + (ALIGN - rem),
+                false -> bytes - rem
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let _v: i64 = align_up(17i64);
+    42u8
+}
