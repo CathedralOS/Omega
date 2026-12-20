@@ -961,6 +961,9 @@ public data ExternalImportEntry [copy] {
     param_count: u8;
     param_kinds: [u8; MAX_EXTERNAL_PARAMS];
     is_process_exit: bool;
+    // Linux read is syscall zero, so the number cannot double as a presence flag.
+    is_linux_syscall: bool;
+    syscall_number: u32;
 }
 
 public data ExternalImportTable {

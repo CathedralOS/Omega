@@ -107,6 +107,23 @@ public data EmitPipelineWorkspace {
     state: EmitScratch;
 }
 
+machine imports_match_profile(
+    table: @|publication|::ExternalImportTable,
+    profile: u8,
+    index: u64
+) -> bool
+    requires index <= table.entries.length
+    terminates by table.entries.length - index {
+    transition {
+        index == table.count -> true,
+        index >= table.entries.length -> false,
+        table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 -> false,
+        !table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_WINDOWS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_X64 ->
+            false,
+        _ -> imports_match_profile(table, profile, index + 1u64)
+    }
+}
+
 // A fresh request consumes any pending continuation, even on failure.
 // Keep text and relocations private until every function has an offset.
 public machine emit_batch(
@@ -139,6 +156,7 @@ public machine emit_batch(
     };
     transition {
         !ready -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
+        !imports_match_profile(@workspace.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, first, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0, selected_profile),
         !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
