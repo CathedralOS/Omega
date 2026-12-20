@@ -144,7 +144,7 @@ pub(crate) fn create_git_cache_entry(
     )?;
     #[cfg(unix)]
     {
-        if metadata_custody.mode() & 0o777 != 0o600 {
+        if metadata_custody.mode() & 0o7777 != 0o600 {
             return Err(cache_invalid(
                 &metadata_path,
                 "resolver metadata does not have exact private mode 0600",
