@@ -346,6 +346,56 @@ fn infers_constant_carriers_from_dependencies_and_rejects_cycles() {
 }
 
 #[test]
+fn cyclic_constant_uses_keep_the_inference_diagnostic() {
+    let source = "const first = second; const second: u8 = 3; machine read() -> u8 { first }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for invalid in [
+        source.replace("first = second", "first = first"),
+        source.replace("second: u8 = 3", "second = third; const third = second"),
+    ] {
+        let typed = parse_resolve_and_type(&invalid);
+        assert!(typed.resolved.is_ok(), "{invalid}");
+        assert!(
+            typed
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::MissingAnnotation),
+            "{invalid}: {:?}",
+            typed.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn constant_aliases_apply_domain_casts_from_the_inside_out() {
+    let source = "domain u64::Small;
+        const tagged = 4u64 as +Small;
+        const plain = tagged as -Small;
+        machine read() { let value: u64 = plain; }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let mismatch = parse_resolve_and_type(&source.replace("value: u64", "value: u64 in Small"));
+    assert!(
+        mismatch
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::DomainConstraint),
+        "{:?}",
+        mismatch.typing_diagnostics()
+    );
+    let cycle = parse_resolve_and_type(&source.replace("4u64", "plain"));
+    assert!(
+        cycle
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::MissingAnnotation),
+        "{:?}",
+        cycle.typing_diagnostics()
+    );
+}
+
+#[test]
 fn operation_record_calls_check_the_applied_member_signature() {
     let source = "
         trait Codec<Element> { machine encode(value: Element) -> u32 reaches none; }
