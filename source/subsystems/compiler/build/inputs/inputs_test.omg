@@ -16,8 +16,7 @@ public trait BuildInputsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -27,8 +26,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -87,8 +85,7 @@ machine bytes32_eq_at(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> true,
         true -> {
@@ -102,8 +99,7 @@ machine bytes32_eq_at(
 
 public machine test_snake_case_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_single: [u8; 1] = [97u8];
     let valid_word: [u8; 9] = [102u8, 111u8, 111u8, 95u8, 98u8, 97u8, 114u8, 95u8, 50u8];
     let bad_upper: [u8; 3] = [70u8, 111u8, 111u8];
@@ -124,8 +120,7 @@ public machine test_snake_case_validation()
 
 public machine test_closure_acceptance_and_refusals()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p1: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let p3: |dg|::PackageKeyDigest = make_digest(3u8);
@@ -395,8 +390,7 @@ public machine test_closure_acceptance_and_refusals()
 
 public machine test_input_identity_framing()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p1: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let pkgs: [|dg|::PackageKeyDigest; 2] = [p1, p2];
@@ -506,8 +500,7 @@ public machine test_input_identity_framing()
 
 public machine test_handoff_observation_and_provider_selections()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let package_a: |dg|::PackageKeyDigest = make_digest(10u8);
     let package_b: |dg|::PackageKeyDigest = make_digest(11u8);
     let observation_one: |dg|::PackageKeyDigest = make_digest(21u8);
@@ -573,8 +566,7 @@ public machine test_handoff_observation_and_provider_selections()
 
 public machine test_required_handoff_instances_and_bundle_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_package: |dg|::PackageKeyDigest = make_digest(1u8);
     let dep_product_a: |dg|::PackageKeyDigest = make_digest(2u8);
     let dep_product_b: |dg|::PackageKeyDigest = make_digest(3u8);
@@ -839,8 +831,7 @@ public machine test_required_handoff_instances_and_bundle_validation()
 
 public machine test_compatible_nested_capture_cases()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let file_digest_one: |dg|::PackageKeyDigest = make_digest(41u8);
     let file_digest_two: |dg|::PackageKeyDigest = make_digest(42u8);
     let link_digest: |dg|::PackageKeyDigest = make_digest(43u8);
@@ -1063,8 +1054,7 @@ public machine test_compatible_nested_capture_cases()
 
 public machine test_package_construction_acceptance_and_refusals()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let app_digest: |dg|::PackageKeyDigest = make_digest(1u8);
     let dep_digest: |dg|::PackageKeyDigest = make_digest(2u8);
     let kit_digest: |dg|::PackageKeyDigest = make_digest(3u8);
@@ -1221,6 +1211,9 @@ public machine test_package_construction_acceptance_and_refusals()
         }
     ];
 
+    mutable slots: [u64; 5];
+    mutable visits: [|construct|::PackageVisit; 3];
+    mutable links: [|construct|::DependencyLink; 3];
     // 1. Valid 3-package graph with compatible nested capture and root build dependency accepted.
     require_true(|construct|::validate_package_construction(
         @app_digest,
@@ -1229,7 +1222,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[..],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_OK);
 
     // 2. Workspace root refused.
@@ -1240,7 +1236,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[..],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_INVALID_ROOT_ROLE);
 
     // 3. Non-root canonical metadata refused.
@@ -1269,7 +1268,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[0..1],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_NON_ROOT_METADATA);
 
     // 4. Non-snake_case package name ("Bad") refused.
@@ -1298,7 +1300,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[0..1],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_INVALID_PACKAGE_NAME);
 
     // 5. Relative captured source root ("r/dir") refused.
@@ -1327,7 +1332,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[0..1],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_RELATIVE_CAPTURED_ROOT);
 
     // 6. Preparing acquisition mismatch refused.
@@ -1356,7 +1364,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[1..2],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_PREPARING_ROOT_MISMATCH);
 
     // 7. Conflicting nested capture content refused as CONSTRUCT_ERR_OVERLAPPING_SOURCE_ROOTS.
@@ -1385,7 +1396,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[1..2],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_OVERLAPPING_SOURCE_ROOTS);
 
     // 8. Missing root package refused.
@@ -1396,7 +1410,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[0..0],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_MISSING_ROOT_PACKAGE);
 
     // 9. Non-root Build dependency refused.
@@ -1417,7 +1434,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @non_root_build_edges[..],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY);
 
     // 10. Duplicate alias in same scope refused (both sorted/adjacent and unsorted fallback).
@@ -1438,7 +1458,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @dup_alias_edges[..],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_DUPLICATE_ALIAS);
 
     let unsorted_unique_edges: [|dg|::PackageDependencyEdge; 2] = [valid_edges[1u64], valid_edges[0u64]];
@@ -1449,7 +1472,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @unsorted_unique_edges[..],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_OK);
 
     let unsorted_dup_edges: [|dg|::PackageDependencyEdge; 3] = [
@@ -1470,7 +1496,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @unsorted_dup_edges[..],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(unsorted_dup_res.status == |construct|::CONSTRUCT_ERR_DUPLICATE_ALIAS && unsorted_dup_res.failing_index == 2u64);
 
@@ -1482,7 +1511,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @valid_edges[0..1],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_UNREACHABLE_PACKAGE);
 
     // 12. Dependency cycle (app -> dep -> app) refused.
@@ -1504,7 +1536,10 @@ public machine test_package_construction_acceptance_and_refusals()
         @cycle_edges[..],
         @string_pool[..],
         @capture_entries[..],
-        @capture_paths[..]
+        @capture_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE);
 
     // 13. Toolchain root disjointness positive and negative twins.
@@ -1518,8 +1553,7 @@ public machine test_package_construction_acceptance_and_refusals()
 
 public machine test_fail_closed_inputs_hardening()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p1: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let zero_digest: |dg|::PackageKeyDigest = make_digest(0u8);
@@ -1596,6 +1630,9 @@ public machine test_fail_closed_inputs_hardening()
     let unknown_child: [|construct|::CaptureEntryRow; 1] = [|construct|::CaptureEntryRow { path_offset: 2u64, path_length: 1u64, node_kind: 3u8, executable: false, content_digest: p1 }];
     require_true(!|construct|::compatible_nested_capture(@unknown_parent[..], @cap_pool[..], @cap_pool[0..1], @unknown_child[..], @cap_pool[..]));
 
+    mutable slots: [u64; 5];
+    mutable visits: [|construct|::PackageVisit; 3];
+    mutable links: [|construct|::DependencyLink; 3];
     // 6. validate_package_construction rejects unknown root_role and unknown edge.purpose.
     // 0..3: "app", 3..6: "dep", 6..12: "/w/app", 12..18: "/w/dep"
     let str_pool: [u8; 18] = [
@@ -1656,7 +1693,18 @@ public machine test_fail_closed_inputs_hardening()
     ];
     let ok_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 3u64, alias_len: 3u64 }];
     let bad_purpose_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: 5u8, alias_offset: 3u64, alias_len: 3u64 }];
-    require_true(|construct|::validate_package_construction(@p1, 99u8, @pkg_rows[..], @ok_edge[..], @str_pool[..], @unknown_child[0..0], @cap_pool[..]).status == |construct|::CONSTRUCT_ERR_INVALID_ROOT_ROLE);
+    require_true(|construct|::validate_package_construction(
+        @p1,
+        99u8,
+        @pkg_rows[..],
+        @ok_edge[..],
+        @str_pool[..],
+        @unknown_child[0..0],
+        @cap_pool[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
+    ).status == |construct|::CONSTRUCT_ERR_INVALID_ROOT_ROLE);
     require_true(|construct|::validate_package_construction(
         @p1,
         |dg|::DECL_APPLICATION,
@@ -1664,7 +1712,10 @@ public machine test_fail_closed_inputs_hardening()
         @bad_purpose_edge[..],
         @str_pool[..],
         @unknown_child[0..0],
-        @cap_pool[..]
+        @cap_pool[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY);
 
     // 7. input_identity encoders reject unknown root_role / edge.purpose / OOB spans atomically without mutating encoder state.
@@ -1699,8 +1750,7 @@ public machine test_fail_closed_inputs_hardening()
 
 public machine test_wired_input_trees_entrypoints()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_path: [u8; 12] = "src/main.omg";
     let empty_path: [u8; 0] = [];
     let reserved_path: [u8; 7] = "src/CON";
@@ -1717,8 +1767,7 @@ public machine test_wired_input_trees_entrypoints()
 
 public machine test_wired_all_build_inputs_direct_modules()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. build_handoffs.omg
     require_true(|ie|::inputs_resolve_instance_purpose(|dg|::PURPOSE_PRODUCT, |dg|::PURPOSE_PRODUCT) == |dg|::PURPOSE_PRODUCT);
     require_true(|ie|::inputs_resolve_instance_purpose(|dg|::PURPOSE_PRODUCT, |dg|::PURPOSE_BUILD) == |dg|::PURPOSE_BUILD);
@@ -1750,8 +1799,7 @@ machine fill_unbounded_packages(
 )
     requires count <= packages.length && count <= 48u64 && pool.length >= 576u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let base: u64 = idx * 12u64;
@@ -1801,8 +1849,7 @@ machine fill_unbounded_edges(
 )
     requires count <= edges.length && count <= 64u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let next_idx: u64 = idx + 1u64;
@@ -1821,9 +1868,8 @@ machine fill_unbounded_edges(
 
 public machine test_unbounded_package_construction_graph_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
-    // Build a 48-package linear dependency chain (> MAX_CONSTRUCTION_PACKAGES = 32).
+    crashes? Trap {
+    // Build a 48-package linear dependency chain.
     mutable packages: [|construct|::PackageSourceRow; 48];
     mutable pool: [u8; 576];
     fill_unbounded_packages(@mutable packages[..], @mutable pool[..], 0u64, 48u64);
@@ -1834,8 +1880,10 @@ public machine test_unbounded_package_construction_graph_validation()
     let empty_cap_paths: [u8; 0] = [];
 
     // Positive: 48-package graph passes with 48-element caller scratch.
-    mutable scratch48: [bool; 48];
-    let ok_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+    mutable slots: [u64; 48];
+    mutable visits: [|construct|::PackageVisit; 48];
+    mutable links: [|construct|::DependencyLink; 48];
+    let ok_res: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -1843,23 +1891,14 @@ public machine test_unbounded_package_construction_graph_validation()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch48[..]
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(ok_res.status == |construct|::CONSTRUCT_OK);
 
-    // Negative twin 1: fixed-32 wrapper and undersized scratch both refuse 48 packages.
-    let cap_res: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
-        @root_digest,
-        |dg|::DECL_APPLICATION,
-        @packages[..],
-        @edges[0u64..47u64],
-        @pool[..],
-        @empty_captures[..],
-        @empty_cap_paths[..]
-    );
-    require_true(cap_res.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
-    mutable scratch32: [bool; 32];
-    let short_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+    // A short visit slice refuses the same input before mutation.
+    let short_res: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -1867,12 +1906,14 @@ public machine test_unbounded_package_construction_graph_validation()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch32[..]
+        @mutable slots[..],
+        @mutable visits[0u64..32u64],
+        @mutable links[..]
     );
     require_true(short_res.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
 
     // Negative twin 2: dropping edge 46->47 makes package 47 unreachable.
-    let unreach_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+    let unreach_res: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -1880,7 +1921,9 @@ public machine test_unbounded_package_construction_graph_validation()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch48[..]
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(unreach_res.status == |construct|::CONSTRUCT_ERR_UNREACHABLE_PACKAGE && unreach_res.failing_index == 47u64);
 
@@ -1892,7 +1935,7 @@ public machine test_unbounded_package_construction_graph_validation()
         alias_offset: 40u64 * 12u64,
         alias_len: 4u64
     };
-    let cycle_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+    let cycle_res: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -1900,9 +1943,28 @@ public machine test_unbounded_package_construction_graph_validation()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch48[..]
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
     );
-    require_true(cycle_res.status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE);
+    require_true(cycle_res.status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE && cycle_res.failing_index == 40u64);
+
+    // A reachable self-edge coexists with an unreachable tail. The missing
+    // package wins even when the traversal has already found the cycle.
+    edges[46u64].target = make_digest(47u8);
+    let mixed: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
+        @root_digest,
+        |dg|::DECL_APPLICATION,
+        @packages[..],
+        @edges[0u64..47u64],
+        @pool[..],
+        @empty_captures[..],
+        @empty_cap_paths[..],
+        @mutable slots[..],
+        @mutable visits[..],
+        @mutable links[..]
+    );
+    require_true(mixed.status == |construct|::CONSTRUCT_ERR_UNREACHABLE_PACKAGE && mixed.failing_index == 47u64);
 }
 
 machine fill_unbounded_handoff_fixtures(
@@ -1914,8 +1976,7 @@ machine fill_unbounded_handoff_fixtures(
 )
     requires dep_count <= 60u64 && dep_count + 1u64 <= known.length && dep_count <= edges.length && dep_count <= bundles.length && idx <= dep_count
     reaches none
-    terminates by dep_count - idx
-{
+    terminates by dep_count - idx {
     transition idx < dep_count {
         true -> {
             // Root is digest(1); deps are digest(2)..digest(dep_count+1) in a chain.
@@ -1945,8 +2006,7 @@ machine fill_unbounded_handoff_fixtures(
 
 public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 dependency packages (> MAX_HANDOFF_INSTANCES = 32) in a transitive Product chain from root.
     let root_digest: |dg|::PackageKeyDigest = make_digest(1u8);
     mutable known: [|dg|::PackageKeyDigest; 41];
@@ -2046,8 +2106,7 @@ machine poison_u64_inputs(
 )
     requires idx <= dst.length
     reaches none
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition idx < dst.length {
         true -> {
             dst[idx] = val;
@@ -2065,8 +2124,7 @@ machine fill_unbounded_packages_64(
 )
     requires count <= packages.length && count <= 64u64 && pool.length >= 768u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let base: u64 = idx * 12u64;
@@ -2107,10 +2165,9 @@ machine fill_unbounded_packages_64(
     }
 }
 
-public machine test_indexed_package_construction_o_p_plus_e()
+public machine test_construction_walk_reports_cycle_members_and_reuses_storage()
     satisfies BuildInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 64-package DAG (chain of 63 edges + 1 diamond skip-edge + 1 parallel edge with distinct alias = 65 edges).
     mutable packages: [|construct|::PackageSourceRow; 64];
     mutable pool: [u8; 768];
@@ -2137,26 +2194,17 @@ public machine test_indexed_package_construction_o_p_plus_e()
     let empty_captures: [|construct|::CaptureEntryRow; 0] = [];
     let empty_cap_paths: [u8; 0] = [];
 
-    mutable scratch64: [bool; 64];
     mutable digest_prime: [u64; 89];
     mutable digest_exact: [u64; 64];
-    mutable edge_req: [u64; 66];
-    mutable edge_tgt: [u64; 66];
-    mutable adj_head: [u64; 64];
-    mutable adj_next: [u64; 66];
-    mutable bfs_queue: [u64; 64];
-    mutable out_degree: [u64; 64];
+    mutable visits: [|construct|::PackageVisit; 64];
+    mutable links: [|construct|::DependencyLink; 66];
 
-    // Poison all caller scratch before running with prime (89) digest table.
+    // All graph scratch is caller-owned and may contain old data.
     poison_u64_inputs(@mutable digest_prime[..], 999999u64, 0u64);
-    poison_u64_inputs(@mutable edge_req[..], 888888u64, 0u64);
-    poison_u64_inputs(@mutable edge_tgt[..], 777777u64, 0u64);
-    poison_u64_inputs(@mutable adj_head[..], 666666u64, 0u64);
-    poison_u64_inputs(@mutable adj_next[..], 555555u64, 0u64);
-    poison_u64_inputs(@mutable bfs_queue[..], 444444u64, 0u64);
-    poison_u64_inputs(@mutable out_degree[..], 333333u64, 0u64);
+    visits[0u64] = |construct|::PackageVisit { cursor: 42u64, last: 12u64, parent: 13u64, mark: 255u8 };
+    links[0u64] = |construct|::DependencyLink { target: 40u64, next: 12u64 };
 
-    let ok_prime: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let ok_prime: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -2164,20 +2212,15 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(ok_prime.status == |construct|::CONSTRUCT_OK);
 
     // Exact 100%-load (64 slots for 64 packages) dirty scratch also succeeds.
     poison_u64_inputs(@mutable digest_exact[..], 123456u64, 0u64);
-    let ok_exact: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let ok_exact: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -2185,19 +2228,14 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_exact[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(ok_exact.status == |construct|::CONSTRUCT_OK);
 
     // 2. Unreachable tail package (drop edge 62 -> 63) reports exact failing_index 63.
-    let unreach_idx: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let unreach_idx: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -2205,19 +2243,13 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(unreach_idx.status == |construct|::CONSTRUCT_ERR_UNREACHABLE_PACKAGE && unreach_idx.failing_index == 63u64);
 
-    // 3. Cycle back-edge 63 -> 50 reports CONSTRUCT_ERR_DEPENDENCY_CYCLE with exact lowest cycle member index 0
-    //    (packages 0..63 all depend transitively on the cycle 50..63, so index 0 cannot peel).
+    // Only packages 50..63 participate in the cycle. Report the active target.
     edges[65u64] = |dg|::PackageDependencyEdge {
         requester: make_digest(64u8),
         target: make_digest(51u8),
@@ -2225,7 +2257,7 @@ public machine test_indexed_package_construction_o_p_plus_e()
         alias_offset: 50u64 * 12u64,
         alias_len: 4u64
     };
-    let cycle_idx: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let cycle_idx: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[..],
@@ -2233,19 +2265,14 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
-    require_true(cycle_idx.status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE && cycle_idx.failing_index == 0u64);
+    require_true(cycle_idx.status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE && cycle_idx.failing_index == 50u64);
 
-    // 4. Exact parity on a 12-package graph (valid, unreachable, cycle, duplicate digest, unsorted roots).
-    let ref_ok: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+    // 4. Check unsorted roots and a duplicate digest on a shorter graph.
+    let idx_ok: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[0u64..12u64],
@@ -2253,32 +2280,17 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..]
-    );
-    let idx_ok: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
-        @root_digest,
-        |dg|::DECL_APPLICATION,
-        @packages[0u64..12u64],
-        @edges[0u64..11u64],
-        @pool[..],
-        @empty_captures[..],
-        @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
-    require_true(ref_ok.status == idx_ok.status && idx_ok.status == |construct|::CONSTRUCT_OK);
+    require_true(idx_ok.status == |construct|::CONSTRUCT_OK);
 
     // Swap packages[10] and packages[11] so roots are unsorted -> still valid and exercises unsorted fallback!
     let saved_10: |construct|::PackageSourceRow = packages[10u64];
     packages[10u64] = packages[11u64];
     packages[11u64] = saved_10;
-    let idx_unsorted: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let idx_unsorted: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[0u64..12u64],
@@ -2286,21 +2298,16 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(idx_unsorted.status == |construct|::CONSTRUCT_OK);
 
     // Duplicate package digest on sorted prefix reports CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY at index 5.
     let saved_5_digest: |dg|::PackageKeyDigest = packages[5u64].package_digest;
     packages[5u64].package_digest = packages[2u64].package_digest;
-    let dup_ref: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+    let dup_idx: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[0u64..8u64],
@@ -2308,31 +2315,16 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..]
-    );
-    let dup_idx: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
-        @root_digest,
-        |dg|::DECL_APPLICATION,
-        @packages[0u64..8u64],
-        @edges[0u64..7u64],
-        @pool[..],
-        @empty_captures[..],
-        @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
-    require_true(dup_ref.status == dup_idx.status && dup_idx.status == |construct|::CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY);
-    require_true(dup_ref.failing_index == dup_idx.failing_index && dup_idx.failing_index == 5u64);
+    require_true(dup_idx.status == |construct|::CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY);
+    require_true(dup_idx.failing_index == 5u64);
     packages[5u64].package_digest = saved_5_digest;
 
     // 5. Fail-closed negative twins: undersized scratch slices return CONSTRUCT_ERR_CAPACITY_EXCEEDED.
-    let short_digest: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let short_digest: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[0u64..8u64],
@@ -2340,18 +2332,13 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[0u64..7u64],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[..]
     );
     require_true(short_digest.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
 
-    let short_edges: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let short_edges: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[0u64..8u64],
@@ -2359,18 +2346,13 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[0u64..6u64],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[..]
+        @mutable visits[..],
+        @mutable links[0u64..6u64]
     );
     require_true(short_edges.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
 
-    let short_deg: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_indexed(
+    let short_nodes: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
         @root_digest,
         |dg|::DECL_APPLICATION,
         @packages[0u64..8u64],
@@ -2378,14 +2360,53 @@ public machine test_indexed_package_construction_o_p_plus_e()
         @pool[..],
         @empty_captures[..],
         @empty_cap_paths[..],
-        @mutable scratch64[..],
         @mutable digest_prime[..],
-        @mutable edge_req[..],
-        @mutable edge_tgt[..],
-        @mutable adj_head[..],
-        @mutable adj_next[..],
-        @mutable bfs_queue[..],
-        @mutable out_degree[0u64..7u64]
+        @mutable visits[0u64..7u64],
+        @mutable links[..]
     );
-    require_true(short_deg.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
+    require_true(short_nodes.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
+
+    // Two self-cycles are reachable. The lower product alias p_01 must
+    // be visited first even if the other requester edge appeared first.
+    edges[0u64] = |dg|::PackageDependencyEdge {
+        requester: make_digest(1u8),
+        target: make_digest(3u8),
+        purpose: |dg|::PURPOSE_PRODUCT,
+        alias_offset: 24u64,
+        alias_len: 4u64
+    };
+    edges[1u64] = |dg|::PackageDependencyEdge {
+        requester: make_digest(1u8),
+        target: make_digest(2u8),
+        purpose: |dg|::PURPOSE_PRODUCT,
+        alias_offset: 12u64,
+        alias_len: 4u64
+    };
+    edges[2u64] = |dg|::PackageDependencyEdge {
+        requester: make_digest(3u8),
+        target: make_digest(3u8),
+        purpose: |dg|::PURPOSE_PRODUCT,
+        alias_offset: 12u64,
+        alias_len: 4u64
+    };
+    edges[3u64] = |dg|::PackageDependencyEdge {
+        requester: make_digest(2u8),
+        target: make_digest(2u8),
+        purpose: |dg|::PURPOSE_PRODUCT,
+        alias_offset: 12u64,
+        alias_len: 4u64
+    };
+    let alias_order: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
+        @root_digest,
+        |dg|::DECL_APPLICATION,
+        @packages[0u64..3u64],
+        @edges[0u64..4u64],
+        @pool[..],
+        @empty_captures[..],
+        @empty_cap_paths[..],
+        @mutable digest_prime[..],
+        @mutable visits[..],
+        @mutable links[..]
+    );
+    require_true(alias_order.status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE && alias_order.failing_index == 1u64);
 }
