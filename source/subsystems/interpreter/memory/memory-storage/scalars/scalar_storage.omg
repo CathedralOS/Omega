@@ -350,7 +350,7 @@ public machine scalar_rows_insert_cell(
     key: u64,
     cell: ScalarCellMeta
 ) -> ScalarRowsOpResult {
-    transition (state.count > rows.length) {
+    transition (state.count > rows.length || (cell.kind != CELL_LOCAL && cell.kind != CELL_RESIDENT)) {
         true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
@@ -528,6 +528,34 @@ machine append_rows_loop(
     }
 }
 
+machine count_new_append_keys_loop(
+    dst: @[CellRow],
+    dst_count: u64,
+    src: @[CellRow],
+    src_count: u64,
+    idx: u64,
+    new_keys: u64
+) -> u64
+    requires dst_count <= dst.length
+    requires src_count <= src.length
+    requires idx <= src_count
+    requires new_keys <= idx
+    ensures result <= src_count
+    terminates by src_count - idx {
+    transition (idx >= src_count) {
+        true -> new_keys,
+        false -> {
+            let key: u64 = src[idx].key;
+            let in_dst: bool = find_cell_row_loop(dst, dst_count, key, 0u64) < dst_count;
+            let in_prev_src: bool = find_cell_row_loop(src, idx, key, 0u64) < idx;
+            transition (in_dst || in_prev_src) {
+                true -> count_new_append_keys_loop(dst, dst_count, src, src_count, idx + 1u64, new_keys),
+                false -> count_new_append_keys_loop(dst, dst_count, src, src_count, idx + 1u64, new_keys + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `ScalarStorageRows::append`: propagates `may_have_residents` from
 // `src` into `dst` and clears `src`.
 public machine scalar_rows_append(
@@ -542,27 +570,37 @@ public machine scalar_rows_append(
             transition (src_state.count == 0u64) {
                 true -> ScalarRowsAppendResult { status: ROWS_OK, dst: dst_state, src: src_state },
                 false -> {
-                    let merged: AppendLoopResult = append_rows_loop(dst, dst_state.count, src, src_state.count, 0u64);
-                    transition (!merged.ok) {
+                    let needed_new: u64 = count_new_append_keys_loop(@dst[..], dst_state.count, src, src_state.count, 0u64, 0u64);
+                    transition (needed_new > dst.length - dst_state.count) {
                         true -> ScalarRowsAppendResult {
                                 status: ROWS_CAPACITY_EXCEEDED,
                                 dst: dst_state,
                                 src: src_state
                             },
-                        false ->
-                            ScalarRowsAppendResult {
-                                status: ROWS_OK,
-                                dst: ScalarRowsState {
-                                    count: merged.count,
-                                    may_have_residents: dst_state.may_have_residents || src_state.may_have_residents,
-                                    version: dst_state.version +% 1u64
-                                },
-                                src: ScalarRowsState {
-                                    count: 0u64,
-                                    may_have_residents: false,
-                                    version: src_state.version +% 1u64
-                                }
+                        false -> {
+                            let merged: AppendLoopResult = append_rows_loop(dst, dst_state.count, src, src_state.count, 0u64);
+                            transition (!merged.ok) {
+                                true -> ScalarRowsAppendResult {
+                                        status: ROWS_CAPACITY_EXCEEDED,
+                                        dst: dst_state,
+                                        src: src_state
+                                    },
+                                false ->
+                                    ScalarRowsAppendResult {
+                                        status: ROWS_OK,
+                                        dst: ScalarRowsState {
+                                            count: merged.count,
+                                            may_have_residents: dst_state.may_have_residents || src_state.may_have_residents,
+                                            version: dst_state.version +% 1u64
+                                        },
+                                        src: ScalarRowsState {
+                                            count: 0u64,
+                                            may_have_residents: false,
+                                            version: src_state.version +% 1u64
+                                        }
+                                    }
                             }
+                        }
                     }
                 }
             }

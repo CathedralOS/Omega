@@ -2447,3 +2447,207 @@ public machine test_scalar_array_bindings_unbounded_slices_48_and_coverage_100()
     mutable narrow_words: [u64; 1] = zero_value::<[u64; 1]>();
     assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable narrow_words[..]) == |sab|::SAB_ERR_MALFORMED);
 }
+
+public machine test_storage_atomicity_bounds_and_validation_hardening()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap {
+    // 1. scalar_rows_append must be atomic on ROWS_CAPACITY_EXCEEDED and reject unknown cell kind.
+    mutable dst: [|ss|::CellRow; 2];
+    dst[0u64] = |ss|::CellRow {
+        key: 10u64,
+        cell: |ss|::ScalarCellMeta {
+            kind: |ss|::CELL_LOCAL,
+            scalar_type: 1u64,
+            backing_id: 0u64,
+            value: 111u64
+        }
+    };
+    let dst_st: |ss|::ScalarRowsState = |ss|::ScalarRowsState { count: 1u64, may_have_residents: false, version: 1u64 };
+    let src_fail: [|ss|::CellRow; 3] = [
+        |ss|::CellRow {
+            key: 10u64,
+            cell: |ss|::ScalarCellMeta {
+                kind: |ss|::CELL_LOCAL,
+                scalar_type: 1u64,
+                backing_id: 0u64,
+                value: 999u64
+            }
+        },
+        |ss|::CellRow {
+            key: 20u64,
+            cell: |ss|::ScalarCellMeta {
+                kind: |ss|::CELL_LOCAL,
+                scalar_type: 1u64,
+                backing_id: 0u64,
+                value: 222u64
+            }
+        },
+        |ss|::CellRow {
+            key: 30u64,
+            cell: |ss|::ScalarCellMeta {
+                kind: |ss|::CELL_LOCAL,
+                scalar_type: 1u64,
+                backing_id: 0u64,
+                value: 333u64
+            }
+        }
+    ];
+    let src_fail_st: |ss|::ScalarRowsState = |ss|::ScalarRowsState { count: 3u64, may_have_residents: false, version: 2u64 };
+    let app_fail: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable dst[..], dst_st, @src_fail[..], src_fail_st);
+    assert_true(app_fail.status == |ss|::ROWS_CAPACITY_EXCEEDED && dst[0u64].cell.value == 111u64);
+
+    // Positive twin: src with duplicate new key fits into 1 free slot cleanly.
+    let src_ok: [|ss|::CellRow; 3] = [
+        src_fail[0u64],
+        src_fail[1u64],
+        |ss|::CellRow {
+            key: 20u64,
+            cell: |ss|::ScalarCellMeta {
+                kind: |ss|::CELL_LOCAL,
+                scalar_type: 1u64,
+                backing_id: 0u64,
+                value: 444u64
+            }
+        }
+    ];
+    let app_ok: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable dst[..], dst_st, @src_ok[..], src_fail_st);
+    assert_true(app_ok.status == |ss|::ROWS_OK && app_ok.dst.count == 2u64 && dst[0u64].cell.value == 999u64 && dst[1u64].cell.value == 444u64);
+
+    let bad_cell: |ss|::ScalarCellMeta = |ss|::ScalarCellMeta { kind: 99u8, scalar_type: 1u64, backing_id: 0u64, value: 0u64 };
+    assert_true(|ss|::scalar_rows_insert_cell(@mutable dst[..], app_ok.dst, 10u64, bad_cell).status == |ss|::ROWS_MALFORMED);
+
+    // 2. Overlong SegChain3 (> 3) rejected by seg_chain_eq, seg_chain_starts_with, and relocate_storage_home.
+    let atom: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 1u64 };
+    let overlong_chain: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 4u32, s0: atom, s1: atom, s2: atom };
+    let valid_chain: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 3u32, s0: atom, s1: atom, s2: atom };
+    assert_true(!|sstor|::seg_chain_eq(overlong_chain, overlong_chain));
+    assert_true(!|sstor|::seg_chain_starts_with(overlong_chain, valid_chain));
+    assert_true(|sstor|::seg_chain_eq(valid_chain, valid_chain));
+    let src_home: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 1u64, seg: valid_chain };
+    let dst_home: |sstor|::RefHome = |sstor|::RefHome {
+        opaque_identity: 2u64,
+        seg: |sstor|::SegChain3 { len: 0u32, s0: atom, s1: atom, s2: atom }
+    };
+    let bad_home: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 1u64, seg: overlong_chain };
+    assert_true(!|rcon|::relocate_storage_home(src_home, dst_home, bad_home).ok);
+
+    // 3. bind_constructor_claims_with_scratch is atomic on failure and rejects unknown origin.
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: atom, s1: atom, s2: atom };
+    let trans: [|rcon|::TransportedClaim; 2] = [
+        |rcon|::TransportedClaim { claim_id: 1u64, seg: empty_seg },
+        |rcon|::TransportedClaim { claim_id: 2u64, seg: empty_seg }
+    ];
+    let res_claims: [|rcon|::ResultClaimSpec; 2] = [
+        |rcon|::ResultClaimSpec {
+            claim_id: 1u64,
+            seg: empty_seg,
+            active: true,
+            already_live: false
+        },
+        |rcon|::ResultClaimSpec {
+            claim_id: 2u64,
+            seg: empty_seg,
+            active: true,
+            already_live: false
+        }
+    ];
+    mutable out_small: [|rcon|::BoundClaimRow; 1];
+    out_small[0u64] = |rcon|::BoundClaimRow {
+        claim_id: 777u64,
+        result_slot: 9u64,
+        seg: empty_seg,
+        multiplicity: |bsb|::BSB_MULT_LINEAR
+    };
+    mutable scratch: [bool; 2];
+    let bind_fail: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
+        |rcon|::RC_CLAIM_ORIGIN_CONSTRUCTION,
+        5u64,
+        @trans[..],
+        @res_claims[..],
+        false,
+        0u64,
+        @mutable out_small[..],
+        @mutable scratch[..]
+    );
+    assert_true(bind_fail.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH && out_small[0u64].claim_id == 777u64);
+    mutable out_big: [|rcon|::BoundClaimRow; 2];
+    let bad_origin: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
+        99u32,
+        5u64,
+        @trans[..],
+        @res_claims[..],
+        false,
+        0u64,
+        @mutable out_big[..],
+        @mutable scratch[..]
+    );
+    assert_true(bad_origin.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
+
+    // 4. admit_write_retained_byte bounds for Owner/Field/Representation + enum validation in byte_sequence_ops and element_views_core.
+    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_OWNER, 0u32, 0u64, 4u64, 4u64).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_FIELD, 0u32, 0u64, 4u64, 4u64).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_REPRESENTATION, |bsb|::BSB_ACCESS_MUTABLE_BORROW, 0u64, 4u64, 4u64).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_OWNER, 0u32, 0u64, 4u64, 3u64).status == |bso|::BSO_OK);
+
+    let bad_purpose_spec: |bso|::ByteFieldCarrierSpec = |bso|::ByteFieldCarrierSpec {
+        purpose: 99u32,
+        root_is_claimed: false,
+        segment_empty: true,
+        segment_contains_referent: false,
+        is_parameter_root: false,
+        root_access: |bsb|::BSB_ACCESS_OWNED,
+        op_result_type_matches: true,
+        is_element_view_root: false,
+        element_view_element_matches_backing: false,
+        parent_is_packed_record: false,
+        releasing_field_identity: 0u32,
+        carrier_kind: |bso|::BSO_CARRIER_BOUNDED_OWNED,
+        carrier_access: |bsb|::BSB_ACCESS_OWNED,
+        carrier_capacity: 8u64
+    };
+    let empty_fields: [u32; 0] = [];
+    let empty_claims: [|bso|::LiveClaimSummary; 0] = [];
+    assert_true(|bso|::resolve_byte_field_carrier_admit(bad_purpose_spec, @empty_fields[..], @empty_claims[..]).status == |bso|::BSO_ERR_MALFORMED);
+
+    let imm_view: |evc|::ElementViewDesc = |evc|::ElementViewDesc {
+        backing_kind: |evc|::EVC_BACKING_IMMUTABLE_SEQUENCE,
+        window_start: 0u64,
+        window_end: 4u64,
+        has_home: false,
+        home_storage_id: 0u64,
+        home_segment_hash: 0u64,
+        has_descriptor_home: false,
+        descriptor_home: |evc|::DescriptorHomeSummary {
+            opaque_identity: 0u64,
+            structural_type: 0u64,
+            segment_empty: true,
+            segment_hash: 0u64
+        },
+        access: |bsb|::BSB_ACCESS_SHARED_BORROW,
+        collection_identity: 0u64,
+        collection_type_id: 0u64,
+        collection_segment_hash: 0u64
+    };
+    assert_true(!|evc|::view_owned_multiplicity(imm_view, true, 99u32).valid);
+    assert_true(|evc|::view_owned_multiplicity(imm_view, true, |bsb|::BSB_MULT_AFFINE).valid);
+
+    // 5. resolve_leaf_byte_position rejects pos + width overflow at u64::MAX.
+    let rep_view: |evr|::RepViewDesc = |evr|::RepViewDesc {
+        storage_kind: |evr|::STORAGE_ARRAY,
+        allocation_id: 1u64,
+        storage_offset: 0u64,
+        storage_length: 16u64,
+        start_byte: 18446744073709551614u64,
+        element_length: 1u64,
+        layout_size: 8u64
+    };
+    let u32_leaf: |evr|::RepScalarLeafRow = |evr|::RepScalarLeafRow {
+        scalar_type_id: 1u32,
+        steps_tag: 0u64,
+        steps_empty: true,
+        byte_offset: 0u64,
+        descriptor_retained: true,
+        closed: |evr|::ClosedScalarDesc { kind: |evr|::SCALAR_INT, is_address: false, bits: 32u16 }
+    };
+    assert_true(|evr|::resolve_leaf_byte_position(rep_view, 0u64, 1u64, 0u64, u32_leaf).status == |evr|::EVR_ERR_MALFORMED);
+}

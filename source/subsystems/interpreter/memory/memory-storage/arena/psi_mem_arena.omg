@@ -3,6 +3,7 @@
 // Mirrors Mark 3 M27 (`wiki/drafts/designs/mark3/32_m27_byte_psi_and_full_cli.md` §1).
 
 public const PSI_MEM_INLINE_CAPACITY: u64 = 16384u64;
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
 
 public const MEM_OK: u8 = 0u8;
 public const MEM_ERR_ALIGNMENT: u8 = 1u8;
@@ -126,6 +127,21 @@ machine mark_dirty_end(
     };
 }
 
+data CheckedArenaU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine arena_checked_add(
+    a: u64,
+    b: u64
+) -> CheckedArenaU64 {
+    match a <= U64_MAXIMUM - b {
+        true -> CheckedArenaU64 { ok: true, value: a + b },
+        false -> CheckedArenaU64 { ok: false, value: 0u64 }
+    }
+}
+
 // Allocate `size` bytes aligned to `align` (must be power of 2).
 // Zero-size allocations on an inactive arena do not activate the slab.
 // If `end > PSI_MEM_INLINE_CAPACITY + spill_capacity`, returns `MEM_ERR_NEEDS_GROWTH`
@@ -151,22 +167,24 @@ public machine psi_mem_alloc(
                         required_spill_bytes: 0u64
                     },
                 false -> {
-                    let aligned: u64 = (arena.used_bytes +| mask) & ~mask;
-                    transition aligned < arena.used_bytes {
-                        true -> MemAllocResult {
+                    let used: u64 = arena.used_bytes;
+                    match mask <= U64_MAXIMUM - used {
+                        false -> MemAllocResult {
                                 status: MEM_ERR_OVERFLOW,
                                 address: 0u64,
                                 required_spill_bytes: 0u64
                             },
-                        false -> {
-                            let end: u64 = aligned +| size;
-                            transition end < aligned {
-                                true -> MemAllocResult {
+                        true -> {
+                            let aligned: u64 = (used + mask) & ~mask;
+                            let end_sum: CheckedArenaU64 = arena_checked_add(aligned, size);
+                            match end_sum.ok {
+                                false -> MemAllocResult {
                                         status: MEM_ERR_OVERFLOW,
                                         address: 0u64,
                                         required_spill_bytes: 0u64
                                     },
-                                false -> {
+                                true -> {
+                                    let end: u64 = end_sum.value;
                                     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_capacity;
                                     transition end > total_capacity {
                                         true -> {
@@ -255,12 +273,17 @@ machine check_access_range(
     width: u64
 ) -> u8
     requires width == 1u64 || width == 2u64 || width == 4u64 || width == 8u64 {
-    let end: u64 = address +| width;
     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_len;
     transition {
         (address % width) != 0u64 -> MEM_ERR_ALIGNMENT,
-        end < address || end > arena.used_bytes || end > total_capacity -> MEM_ERR_OUT_OF_BOUNDS,
-        _ -> MEM_OK
+        width > U64_MAXIMUM - address -> MEM_ERR_OUT_OF_BOUNDS,
+        _ -> {
+            let end: u64 = address + width;
+            transition end > arena.used_bytes || end > total_capacity {
+                true -> MEM_ERR_OUT_OF_BOUNDS,
+                false -> MEM_OK
+            }
+        }
     }
 }
 
@@ -427,14 +450,19 @@ public machine psi_mem_write_slice(
     address: u64,
     bytes: @[u8]
 ) -> u8 {
-    let end: u64 = address +| bytes.length;
     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill.length;
-    transition end < address || end > arena.used_bytes || end > total_capacity {
+    transition bytes.length > U64_MAXIMUM - address {
         true -> MEM_ERR_OUT_OF_BOUNDS,
         false -> {
-            copy_in(arena, spill, address, bytes, 0u64);
-            mark_dirty_end(arena, end);
-            MEM_OK
+            let end: u64 = address + bytes.length;
+            transition end > arena.used_bytes || end > total_capacity {
+                true -> MEM_ERR_OUT_OF_BOUNDS,
+                false -> {
+                    copy_in(arena, spill, address, bytes, 0u64);
+                    mark_dirty_end(arena, end);
+                    MEM_OK
+                }
+            }
         }
     }
 
@@ -464,13 +492,18 @@ public machine psi_mem_read_slice(
     address: u64,
     destination: @mutable [u8]
 ) -> u8 {
-    let end: u64 = address +| destination.length;
     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill.length;
-    transition end < address || end > arena.used_bytes || end > total_capacity {
+    transition destination.length > U64_MAXIMUM - address {
         true -> MEM_ERR_OUT_OF_BOUNDS,
         false -> {
-            copy_out(arena, spill, address, destination, 0u64);
-            MEM_OK
+            let end: u64 = address + destination.length;
+            transition end > arena.used_bytes || end > total_capacity {
+                true -> MEM_ERR_OUT_OF_BOUNDS,
+                false -> {
+                    copy_out(arena, spill, address, destination, 0u64);
+                    MEM_OK
+                }
+            }
         }
     }
 
@@ -582,7 +615,7 @@ public machine psi_extent_split_at(
     let empty: PsiExtent = PsiExtent { .. };
     transition {
         !parent.alive -> ExtentSplitResult { status: EXTENT_ERR_DEAD, left: empty, right: empty },
-        offset > parent.len -> ExtentSplitResult { status: EXTENT_ERR_INVALID_SPLIT, left: empty, right: empty },
+        offset > parent.len || parent.len > U64_MAXIMUM - parent.base -> ExtentSplitResult { status: EXTENT_ERR_INVALID_SPLIT, left: empty, right: empty },
         parent.lineage_depth >= 63u8 -> ExtentSplitResult { status: EXTENT_ERR_DEPTH_LIMIT, left: empty, right: empty },
         _ -> {
             let next_depth: u8 = parent.lineage_depth + 1u8;
@@ -597,7 +630,7 @@ public machine psi_extent_split_at(
                 alive: true
             };
             let right: PsiExtent = PsiExtent {
-                base: parent.base +| offset,
+                base: parent.base + offset,
                 len: parent.len - offset,
                 perms: parent.perms,
                 lineage_bits: shifted | 1u64,
@@ -639,7 +672,8 @@ public machine psi_extent_merge(
     right: PsiExtent
 ) -> ExtentOpResult {
     let empty: PsiExtent = PsiExtent { .. };
-    let contiguous: bool = (left.base +| left.len) == right.base;
+    let contiguous: bool = left.len <= U64_MAXIMUM - left.base && right.len <= U64_MAXIMUM - right.base && right.len <= U64_MAXIMUM - left.len
+        && (left.base + left.len) == right.base;
     let same_lineage_parent: bool = left.lineage_depth > 0u8 && left.lineage_depth == right.lineage_depth && (left.lineage_bits & 1u64) == 0u64
         && (right.lineage_bits & 1u64) == 1u64 && (left.lineage_bits >> 1u64) == (right.lineage_bits >> 1u64);
     transition {
@@ -650,7 +684,7 @@ public machine psi_extent_merge(
                 status: EXTENT_OK,
                 extent: PsiExtent {
                     base: left.base,
-                    len: left.len +| right.len,
+                    len: left.len + right.len,
                     perms: left.perms & right.perms,
                     lineage_bits: left.lineage_bits >> 1u64,
                     lineage_depth: left.lineage_depth - 1u8,
@@ -682,8 +716,6 @@ public const MEM_ERR_LOAN_ENDED: u8 = 11u8;
 public const MEM_ERR_LOAN_RANGE_VIOLATION: u8 = 12u8;
 public const MEM_ERR_INVALID_HANDLE: u8 = 13u8;
 public const MEM_ERR_CAPACITY_OVERFLOW: u8 = 14u8;
-
-const U64_MAXIMUM: u64 = 18446744073709551615u64;
 
 public data ArenaExtentSlot [copy] {
     base: u64;
@@ -737,7 +769,18 @@ public machine psi_mem_mark_initialized(
     reaches none {
     match byte_len > U64_MAXIMUM - start_byte {
         true -> MEM_ERR_OVERFLOW,
-        false -> mark_loop(init_bits, start_byte, start_byte + byte_len)
+        false ->
+            match byte_len == 0u64 {
+                true -> MEM_OK,
+                false -> {
+                    let end_byte: u64 = start_byte + byte_len;
+                    let last_word: u64 = (end_byte - 1u64) / 64u64;
+                    match last_word >= init_bits.length {
+                        true -> MEM_ERR_OUT_OF_BOUNDS,
+                        false -> mark_loop(init_bits, start_byte, end_byte)
+                    }
+                }
+            }
     }
 
     machine mark_loop(
@@ -835,10 +878,16 @@ public machine psi_mem_check_extent_access(
                                                 true -> ArenaAccessCheck { status: MEM_ERR_OUT_OF_BOUNDS, abs_address: 0u64 },
                                                 false -> {
                                                     let abs_addr: u64 = ext.base + offset;
-                                                    let misaligned: bool = align > 1u64 && (abs_addr % align) != 0u64;
-                                                    match misaligned {
-                                                        true -> ArenaAccessCheck { status: MEM_ERR_ALIGNMENT, abs_address: 0u64 },
-                                                        false -> ArenaAccessCheck { status: MEM_OK, abs_address: abs_addr }
+                                                    match size > U64_MAXIMUM - abs_addr {
+                                                        true -> ArenaAccessCheck { status: MEM_ERR_OUT_OF_BOUNDS, abs_address: 0u64 },
+                                                        false -> {
+                                                            let invalid_align: bool = align == 0u64 || (align & (align - 1u64)) != 0u64;
+                                                            let misaligned: bool = invalid_align || (align > 1u64 && (abs_addr % align) != 0u64);
+                                                            match misaligned {
+                                                                true -> ArenaAccessCheck { status: MEM_ERR_ALIGNMENT, abs_address: 0u64 },
+                                                                false -> ArenaAccessCheck { status: MEM_OK, abs_address: abs_addr }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -934,7 +983,7 @@ public machine psi_mem_free_extent(
                     match ext.state == EXTENT_STATE_FREED {
                         true -> MEM_ERR_DOUBLE_FREE,
                         false ->
-                            match ext.state == EXTENT_STATE_SPLIT {
+                            match ext.state != EXTENT_STATE_LIVE {
                                 true -> MEM_ERR_USE_AFTER_FREE,
                                 false ->
                                     match (ext.perms & EXTENT_PERM_FREE) == 0u8 {

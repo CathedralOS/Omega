@@ -523,7 +523,7 @@ public machine view_owned_multiplicity(
     let acc: u32 = view.access;
     transition {
         acc == |bsb|::BSB_ACCESS_SHARED_BORROW && view.backing_kind == EVC_BACKING_IMMUTABLE_SEQUENCE && is_unqualified_view_shape ->
-            match declared_owned_mult != |bsb|::BSB_MULT_LINEAR {
+            match declared_owned_mult == |bsb|::BSB_MULT_UNRESTRICTED || declared_owned_mult == |bsb|::BSB_MULT_AFFINE {
                 true -> OwnedMultiplicityOutcome { valid: true, multiplicity: declared_owned_mult },
                 false -> OwnedMultiplicityOutcome { valid: false, multiplicity: 0u32 }
             },

@@ -360,7 +360,11 @@ public machine resolve_leaf_byte_position(
                             },
                         false -> {
                             let pos: CheckedU64 = checked_add_u64(base.val, leaf.byte_offset);
-                            match pos.ok {
+                            let end_pos: CheckedU64 = match pos.ok {
+                                true -> checked_add_u64(pos.val, width),
+                                false -> CheckedU64 { ok: false, val: 0u64 }
+                            };
+                            match pos.ok && end_pos.ok {
                                 true -> LeafLookupOutcome { status: EVR_OK, leaf_index: 0u64, byte_position: pos.val },
                                 false -> LeafLookupOutcome {
                                         status: EVR_ERR_MALFORMED,

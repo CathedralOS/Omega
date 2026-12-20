@@ -189,7 +189,7 @@ public machine seg_chain_eq(
     a: SegChain3,
     b: SegChain3
 ) -> bool {
-    match a.len == b.len {
+    match a.len == b.len && a.len <= 3u32 {
         false -> false,
         true -> (a.len < 1u32 || seg_atom_eq(a.s0, b.s0)) && (a.len < 2u32 || seg_atom_eq(a.s1, b.s1)) && (a.len < 3u32 || seg_atom_eq(a.s2, b.s2))
     }
@@ -199,7 +199,7 @@ public machine seg_chain_starts_with(
     full: SegChain3,
     prefix: SegChain3
 ) -> bool {
-    match prefix.len <= full.len {
+    match prefix.len <= full.len && full.len <= 3u32 {
         false -> false,
         true ->
             (prefix.len < 1u32 || seg_atom_eq(full.s0, prefix.s0)) && (prefix.len < 2u32 || seg_atom_eq(full.s1, prefix.s1)) && (prefix.len < 3u32
@@ -1010,10 +1010,8 @@ machine region_eq(
     b: RetainedRegion
 ) -> bool {
     a.kind == b.kind && a.root.opaque_identity == b.root.opaque_identity && seg_chain_eq(a.root.seg, b.root.seg) && a.window_start == b.window_start
-        && a.window_end == b.window_end && a.step_len == b.step_len && (a.step_len < 1u32 || (a.step0.kind == b.step0.kind && seg_atom_eq(
-        a.step0.exact,
-        b.step0.exact
-    ))) && (a.step_len < 2u32 || (a.step1.kind == b.step1.kind && seg_atom_eq(a.step1.exact, b.step1.exact)))
+        && a.window_end == b.window_end && a.step_len == b.step_len && a.step_len <= 2u32 && (a.step_len < 1u32 || (a.step0.kind == b.step0.kind
+        && seg_atom_eq(a.step0.exact, b.step0.exact))) && (a.step_len < 2u32 || (a.step1.kind == b.step1.kind && seg_atom_eq(a.step1.exact, b.step1.exact)))
 }
 
 machine region_exists_step(
