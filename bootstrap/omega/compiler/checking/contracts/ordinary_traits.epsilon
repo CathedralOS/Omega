@@ -107,8 +107,11 @@ machine OmegaScalarCompiler::collect_requirement_members(@mutable self, source: 
             _ -> 0
         }
     }
+    // A Build can select an ordinary implementation in an installed
+    // package. Its role alone never admits a provider or a host operation.
     machine provider(unit: i32) {
-        transition self.parser.sources.packages[self.parser.sources.units[unit].package].role == 0 {
+        transition (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 0) ||
+            (self.selected_provider_slot(row.name.start, 0) >= 0) {
             true -> target(unit, self.parser.type_references[row.trait_type])
             _ -> 0
         }
