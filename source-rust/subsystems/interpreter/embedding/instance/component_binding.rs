@@ -28,6 +28,7 @@ pub struct TerminalComponentBinding<'host, 'artifact> {
     storage_resolver: Option<std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>>,
     components: ComponentBindings<'host, 'artifact>, // Nested component bindings; moved with `bindings` during a call.
     pending: Option<PendingComponent<'host, 'artifact>>, // At most one active invocation per component binding.
+    synchronization_verified: bool, // Cleared whenever bindings or nested components change.
 }
 
 struct PendingComponent<'host, 'artifact> {
@@ -93,7 +94,66 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
             storage_resolver: None,
             components: BoundarySlots::new(),
             pending: None,
+            synchronization_verified: false,
         })
+    }
+
+    pub fn program(&self) -> &TerminalProgram<'artifact> {
+        &self.program
+    }
+
+    pub fn is_synchronization_verified(&self) -> bool {
+        self.synchronization_verified
+    }
+
+    pub fn mark_synchronization_verified(&mut self) {
+        self.synchronization_verified = true;
+    }
+
+    pub fn uses_local_storage(
+        &self,
+        boundary: BoundaryMachineId,
+        resolver: &dyn crate::TerminalProviderStorageResolver,
+    ) -> bool {
+        self.storage_resolver
+            .as_deref()
+            .is_some_and(|installed| std::ptr::addr_eq(installed, resolver))
+            && !self.supplies.supplies.contains_key(&boundary)
+    }
+
+    pub fn visit_synchronization_bindings(
+        &self,
+        descriptors: &[BoundaryMachineId],
+        numeric: &[BoundaryMachineId],
+        timers: &[BoundaryMachineId],
+        synchronous: &[BoundaryMachineId],
+        record: impl FnMut(
+            Option<&terminal_psi::TerminalMachine>,
+            terminal_codec::SynchronizationRow,
+            u8,
+            Option<semantic_vocabulary::MachineId>,
+        ),
+    ) -> Option<semantic_vocabulary::MachineId> {
+        if self.pending.is_some() || self.unbound_imports().next().is_some() {
+            return None;
+        }
+        let entry = self.selected.candidate();
+        super::classify_synchronization_rows(
+            &self.program,
+            entry,
+            &self.required_imports,
+            &self.bindings,
+            &self.components,
+            |boundary| self.supplies.supplies.get(&boundary).copied(),
+            |_| false,
+            |_| false,
+            descriptors,
+            numeric,
+            timers,
+            synchronous,
+            record,
+        );
+        Some(entry)
     }
 
     pub fn unbound_imports(&self) -> impl Iterator<Item = BoundaryMachineId> + '_ {
@@ -143,6 +203,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
             return Err("component provider storage resolver is active or already bound".into());
         }
         self.storage_resolver = Some(resolver);
+        self.synchronization_verified = false;
         Ok(())
     }
 
@@ -183,6 +244,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
                 adapter: Box::new(adapter),
             },
         );
+        self.synchronization_verified = false;
         Ok(())
     }
 
@@ -202,6 +264,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         }
         binding.require_ready()?;
         self.components.insert(boundary, binding);
+        self.synchronization_verified = false;
         Ok(())
     }
 

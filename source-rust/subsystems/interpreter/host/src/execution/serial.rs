@@ -52,6 +52,7 @@ impl Projection {
         let mut computed = false;
         let mut bindings = Bindings::new();
         let mut exits = Vec::new();
+        let module = instance.program().module();
         let entry = instance.visit_synchronization_bindings(
             cohort,
             &adapters.descriptors,
@@ -59,115 +60,56 @@ impl Projection {
             &adapters.timers,
             &adapters.synchronous,
             |owner, row, fact, provider| {
-                // An absent ordinary import alone (253) never authorizes a
-                // call. Require the authenticated operation and the very
-                // ledger resolver installed by this host before issuing 12.
-                let module = instance.program().module();
-                let fact = match row {
-                    terminal_codec::SynchronizationRow::BoundaryCall(boundary)
-                        if module
-                            .boundary_machine(boundary)
-                            .is_some_and(|declaration| {
-                                TerminalInstance::is_sealed_storage_run(module, declaration)
-                            }) =>
-                    {
-                        if fact != 253
-                            || provider.is_some()
-                            || !instance.uses_local_storage(boundary, adapters.storage())
-                        {
-                            complete = false;
-                            return;
-                        }
-                        12
-                    }
-                    terminal_codec::SynchronizationRow::Other(_)
-                    | terminal_codec::SynchronizationRow::AddressBorrow
-                    | terminal_codec::SynchronizationRow::MutabilityUpgrade
-                    | terminal_codec::SynchronizationRow::MayBlock
-                    | terminal_codec::SynchronizationRow::CallerTransfer
-                    | terminal_codec::SynchronizationRow::Atomic(_)
-                    | terminal_codec::SynchronizationRow::Fence(_)
-                    | terminal_codec::SynchronizationRow::CatalogCall
-                    | terminal_codec::SynchronizationRow::BoundaryCall(_)
-                    | terminal_codec::SynchronizationRow::ProcessExit(_) => fact,
-                };
-                let tag = row.tag();
-                if let terminal_codec::SynchronizationRow::ProcessExit(id) = row {
-                    let Some(required) = row.exit_requirement(instance.program().module()) else {
-                        complete = false;
-                        return;
-                    };
-                    exits.push((id.get(), required.get()));
-                }
-                if let Some(key) = row.boundary_slot() {
-                    let value = (fact, provider.map_or(0, |machine| machine.get()));
-                    if !insert_binding(&mut bindings, key, value) {
-                        complete = false;
-                    }
-                }
-                let Some(machine) = owner else {
-                    // Global obligations have no body and cannot be discharged
-                    // by excluding a dormant machine.
-                    complete = false;
-                    return;
-                };
-                let id = machine.id.get();
-                if bodies.last().is_none_or(|body| body.id != id) {
-                    bodies.push(Body {
-                        id,
-                        calls: machine
-                            .module_invocations()
-                            .map(|call| call.inputs.callee.get())
-                            .collect(),
-                        rows: Vec::new(),
-                        fences: Vec::new(),
-                    });
-                }
-                let body = bodies.last_mut().expect("current machine just established");
-                // A direct call in the same body cannot substitute for
-                // a missing edge from an installed local provider.
-                if matches!((tag, fact), (38, 2 | 3)) != provider.is_some() {
-                    complete = false;
-                }
-                if let Some(target) = provider {
-                    body.calls.push(target.get());
-                }
-                computed |= (tag, fact) == (111, 10);
-                if let terminal_codec::SynchronizationRow::Fence(ordering) = row {
-                    body.fences.push((body.rows.len(), ordering));
-                }
-                body.rows.push((tag, fact));
+                capture_row(
+                    module,
+                    |boundary| instance.uses_local_storage(boundary, adapters.storage()),
+                    owner,
+                    row,
+                    fact,
+                    provider,
+                    &mut complete,
+                    &mut computed,
+                    &mut bindings,
+                    &mut exits,
+                    &mut bodies,
+                );
             },
         )?;
-        // Compare the entire roster in order. Adjacent duplicate IDs
-        // must not look like extra rows of a single machine.
-        let module = instance.program().module();
-        let machines = &module.machines;
-        if !bodies
-            .iter()
-            .map(|body| body.id)
-            .eq(machines.iter().map(|m| m.id.get()))
-        {
-            return None;
-        }
-        let catalog = if computed {
-            module
-                .execution
-                .callables
-                .descriptors
-                .iter()
-                .map(|d| d.machine.get())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        complete.then_some(Self {
-            bindings,
-            exits,
-            catalog,
-            entry: entry.get(),
-            bodies,
-        })
+        finish_capture(module, entry, complete, computed, bindings, exits, bodies)
+    }
+
+    fn capture_component(
+        binding: &terminal_interpreter::TerminalComponentBinding<'_, '_>,
+        adapters: &InstalledAdapters,
+    ) -> Option<Self> {
+        let mut bodies = Vec::<Body>::new();
+        let mut complete = true;
+        let mut computed = false;
+        let mut bindings = Bindings::new();
+        let mut exits = Vec::new();
+        let module = binding.program().module();
+        let entry = binding.visit_synchronization_bindings(
+            &adapters.descriptors,
+            &adapters.numeric,
+            &adapters.timers,
+            &adapters.synchronous,
+            |owner, row, fact, provider| {
+                capture_row(
+                    module,
+                    |boundary| binding.uses_local_storage(boundary, adapters.storage()),
+                    owner,
+                    row,
+                    fact,
+                    provider,
+                    &mut complete,
+                    &mut computed,
+                    &mut bindings,
+                    &mut exits,
+                    &mut bodies,
+                );
+            },
+        )?;
+        finish_capture(module, entry, complete, computed, bindings, exits, bodies)
     }
 
     // Reconstruct each installed body from the separately requested
@@ -465,7 +407,7 @@ impl Projection {
 fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
-        (false, 4 | 6 | 8 | 11 | 12 | 13 | 253) | (true, 5) => target == 0,
+        (false, 4 | 6 | 8 | 11 | 12 | 13 | 18 | 253) | (true, 5) => target == 0,
         _ => false,
     }
 }
@@ -489,12 +431,170 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
         (38, 11) => true,
         (38, 12) => true,
         (38, 13) => true,
+        (38, 18) => true,
         (127, 14) => true,
         (78, 16) => true,
         (77, 17) => !live,
         (38, 253) => !live,
         _ => false,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_row(
+    module: &terminal_psi::TerminalModule,
+    uses_local_storage: impl FnOnce(semantic_vocabulary::BoundaryMachineId) -> bool,
+    owner: Option<&terminal_psi::TerminalMachine>,
+    row: terminal_codec::SynchronizationRow,
+    fact: u8,
+    provider: Option<semantic_vocabulary::MachineId>,
+    complete: &mut bool,
+    computed: &mut bool,
+    bindings: &mut Bindings,
+    exits: &mut Vec<(u64, u64)>,
+    bodies: &mut Vec<Body>,
+) {
+    // An absent ordinary import alone (253) never authorizes a
+    // call. Require the authenticated operation and the very
+    // ledger resolver installed by this host before issuing 12.
+    let fact = match row {
+        terminal_codec::SynchronizationRow::BoundaryCall(boundary)
+            if module
+                .boundary_machine(boundary)
+                .is_some_and(|declaration| {
+                    TerminalInstance::is_sealed_storage_run(module, declaration)
+                }) =>
+        {
+            if fact != 253 || provider.is_some() || !uses_local_storage(boundary) {
+                *complete = false;
+                return;
+            }
+            12
+        }
+        terminal_codec::SynchronizationRow::Other(_)
+        | terminal_codec::SynchronizationRow::AddressBorrow
+        | terminal_codec::SynchronizationRow::MutabilityUpgrade
+        | terminal_codec::SynchronizationRow::MayBlock
+        | terminal_codec::SynchronizationRow::CallerTransfer
+        | terminal_codec::SynchronizationRow::Atomic(_)
+        | terminal_codec::SynchronizationRow::Fence(_)
+        | terminal_codec::SynchronizationRow::CatalogCall
+        | terminal_codec::SynchronizationRow::BoundaryCall(_)
+        | terminal_codec::SynchronizationRow::ProcessExit(_) => fact,
+    };
+    let tag = row.tag();
+    if let terminal_codec::SynchronizationRow::ProcessExit(id) = row {
+        let Some(required) = row.exit_requirement(module) else {
+            *complete = false;
+            return;
+        };
+        exits.push((id.get(), required.get()));
+    }
+    if let Some(key) = row.boundary_slot() {
+        let value = (fact, provider.map_or(0, |machine| machine.get()));
+        if !insert_binding(bindings, key, value) {
+            *complete = false;
+        }
+    }
+    let Some(machine) = owner else {
+        // Global obligations have no body and cannot be discharged
+        // by excluding a dormant machine.
+        *complete = false;
+        return;
+    };
+    let id = machine.id.get();
+    if bodies.last().is_none_or(|body| body.id != id) {
+        bodies.push(Body {
+            id,
+            calls: machine
+                .module_invocations()
+                .map(|call| call.inputs.callee.get())
+                .collect(),
+            rows: Vec::new(),
+            fences: Vec::new(),
+        });
+    }
+    let body = bodies.last_mut().expect("current machine just established");
+    // A direct call in the same body cannot substitute for
+    // a missing edge from an installed local provider.
+    if matches!((tag, fact), (38, 2 | 3)) != provider.is_some() {
+        *complete = false;
+    }
+    if let Some(target) = provider {
+        body.calls.push(target.get());
+    }
+    *computed |= (tag, fact) == (111, 10);
+    if let terminal_codec::SynchronizationRow::Fence(ordering) = row {
+        body.fences.push((body.rows.len(), ordering));
+    }
+    body.rows.push((tag, fact));
+}
+
+fn finish_capture(
+    module: &terminal_psi::TerminalModule,
+    entry: semantic_vocabulary::MachineId,
+    complete: bool,
+    computed: bool,
+    bindings: Bindings,
+    exits: Vec<(u64, u64)>,
+    bodies: Vec<Body>,
+) -> Option<Projection> {
+    // Compare the entire roster in order. Adjacent duplicate IDs
+    // must not look like extra rows of a single machine.
+    let machines = &module.machines;
+    if !bodies
+        .iter()
+        .map(|body| body.id)
+        .eq(machines.iter().map(|m| m.id.get()))
+    {
+        return None;
+    }
+    let catalog = if computed {
+        module
+            .execution
+            .callables
+            .descriptors
+            .iter()
+            .map(|d| d.machine.get())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    complete.then_some(Projection {
+        bindings,
+        exits,
+        catalog,
+        entry: entry.get(),
+        bodies,
+    })
+}
+
+pub(super) fn verify_component(
+    binding: &mut terminal_interpreter::TerminalComponentBinding<'_, '_>,
+    adapters: &InstalledAdapters,
+) -> Result<(), TerminalRuntimeError> {
+    let closed = binding
+        .program()
+        .closed_module()
+        .map_err(TerminalRuntimeError::Requirements)?;
+    if !std::ptr::eq(binding.program().module(), closed.module()) {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "component synchronization admission requires the exact installed program",
+        ));
+    }
+    let projection = Projection::capture_component(binding, adapters).ok_or(
+        TerminalRuntimeError::InvalidProvision(
+            "Psi synchronization admission refused an incomplete component installation",
+        ),
+    )?;
+    projection.check()?;
+    if !projection.matches(closed.module()) {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "Psi synchronization admission requires matching component calls and provider bindings",
+        ));
+    }
+    binding.mark_synchronization_verified();
+    Ok(())
 }
 
 pub(super) struct Invocation<'host, 'artifact> {
@@ -562,7 +662,7 @@ mod tests {
         for fact in u8::MIN..=u8::MAX {
             assert_eq!(
                 resolution(false, fact, 0),
-                matches!(fact, 4 | 6 | 8 | 11 | 12 | 13 | 253)
+                matches!(fact, 4 | 6 | 8 | 11 | 12 | 13 | 18 | 253)
             );
             assert_eq!(resolution(true, fact, 0), fact == 5);
             assert_eq!(resolution(false, fact, u64::MAX), fact == 2);
@@ -693,8 +793,17 @@ mod tests {
     fn arithmetic_timer_and_synchronous_adapters_need_no_guest_callee() {
         let mut graph = sample();
         graph.bodies[0].calls.clear();
-        graph.bodies[0].rows = vec![(38, 6), (38, 8), (38, 11), (38, 12)];
+        graph.bodies[0].rows = vec![(38, 6), (38, 8), (38, 11), (38, 12), (38, 18)];
         graph.check().unwrap();
+        graph.bodies[0].rows = vec![(38, 250)];
+        assert!(matches!(
+            graph.check(),
+            Err(TerminalRuntimeError::UnsupportedSynchronization {
+                tag: 38,
+                fact: 250,
+                ..
+            })
+        ));
         graph.bodies[0].rows = vec![(38, 252)];
         assert!(matches!(
             graph.check(),
