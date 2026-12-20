@@ -26,6 +26,37 @@ fn format_backup_name_stack(backup_index: usize) -> Option<[u8; 18]> {
     Some(name)
 }
 
+// Open `path` only if it is a regular non-symlink file, re-verifying file kind
+// (and device/inode identity on Unix) after opening to catch TOCTOU swaps.
+fn open_regular_file(path: &Path, description: &str) -> std::io::Result<File> {
+    let link_meta = fs::symlink_metadata(path)?;
+    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{description} is not a regular file"),
+        ));
+    }
+    let file = File::open(path)?;
+    let opened_meta = file.metadata()?;
+    if !opened_meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{description} is not a regular file"),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (opened_meta.dev(), opened_meta.ino()) != (link_meta.dev(), link_meta.ino()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{description} changed while opening"),
+            ));
+        }
+    }
+    Ok(file)
+}
+
 // A short read is not EOF. After matching the last expected byte, one more
 // read distinguishes an unchanged file from one that grew during analysis.
 fn matches_original(
@@ -33,20 +64,7 @@ fn matches_original(
     mut remaining: &[u8],
     scratch: &mut [u8; 8192],
 ) -> std::io::Result<bool> {
-    let link_meta = fs::symlink_metadata(path)?;
-    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "rewrite target is not a regular file",
-        ));
-    }
-    let mut file = File::open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "rewrite target is not a regular file",
-        ));
-    }
+    let mut file = open_regular_file(path, "rewrite target")?;
     loop {
         let count = match file.read(scratch) {
             Ok(0) => return Ok(remaining.is_empty()),
@@ -174,6 +192,17 @@ fn resolve_target_within_root(
             })?
         }
         Err(error) if !require_existing_file && error.kind() == std::io::ErrorKind::NotFound => {
+            let raw_text = target_path.to_str().unwrap_or("");
+            if raw_text == "."
+                || raw_text.ends_with(['/', '\\'])
+                || raw_text.ends_with("/.")
+                || raw_text.ends_with("\\.")
+            {
+                return Err(format!(
+                    "rewrite target path {} must end in a normal file name",
+                    target_path.display()
+                ));
+            }
             let Some(Component::Normal(file_name)) = target_path.components().next_back() else {
                 return Err(format!(
                     "rewrite target path {} must end in a normal file name",
@@ -183,7 +212,7 @@ fn resolve_target_within_root(
             let parent = target_path
                 .parent()
                 .filter(|dir| !dir.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
+                .unwrap_or(canonical_root);
             let canonical_parent = fs::canonicalize(parent).map_err(|parent_error| {
                 format!(
                     "cannot resolve parent directory of rewrite target path {}: {parent_error}",
@@ -214,24 +243,20 @@ fn resolve_target_within_root(
 }
 
 fn read_regular_backup(path: &Path) -> Result<Vec<u8>, String> {
-    let metadata = fs::symlink_metadata(path).map_err(|error| {
-        format!(
-            "cannot inspect rewrite recovery backup {}: {error}",
-            path.display()
-        )
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
-        return Err(format!(
-            "rewrite recovery backup {} must be a regular file",
-            path.display()
-        ));
-    }
-    fs::read(path).map_err(|error| {
+    let mut file = open_regular_file(path, "rewrite recovery backup").map_err(|error| {
         format!(
             "cannot read rewrite recovery backup {}: {error}",
             path.display()
         )
-    })
+    })?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|error| {
+        format!(
+            "cannot read rewrite recovery backup {}: {error}",
+            path.display()
+        )
+    })?;
+    Ok(bytes)
 }
 
 /// Roll back an interrupted rewrite transaction from its durable journal,
@@ -256,32 +281,44 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
     }
     let canonical_root = canonicalize_root_dir(root_dir)?;
     let canonical_journal = canonical_root.join(RECOVERY_DIR_NAME);
-    let manifest_path = dir.join(MANIFEST_NAME);
-    let manifest_metadata = fs::symlink_metadata(&manifest_path).map_err(|error| {
+    let canonical_journal_meta = fs::symlink_metadata(&canonical_journal).map_err(|error| {
         format!(
-            "cannot read rewrite recovery manifest {}: {error}",
-            manifest_path.display()
+            "cannot inspect rewrite recovery journal {}: {error}",
+            canonical_journal.display()
         )
     })?;
-    if manifest_metadata.file_type().is_symlink() || !manifest_metadata.file_type().is_file() {
+    if canonical_journal_meta.file_type().is_symlink()
+        || !canonical_journal_meta.file_type().is_dir()
+    {
         return Err(format!(
-            "corrupted rewrite recovery manifest {}: manifest must be a regular file",
-            manifest_path.display()
+            "rewrite recovery journal {} must be a directory and not a symbolic link",
+            canonical_journal.display()
         ));
     }
-    let manifest = fs::read_to_string(&manifest_path).map_err(|error| {
-        format!(
-            "cannot read rewrite recovery manifest {}: {error}",
-            manifest_path.display()
-        )
-    })?;
+    let manifest_path = canonical_journal.join(MANIFEST_NAME);
+    let mut manifest_file = open_regular_file(&manifest_path, "rewrite recovery manifest")
+        .map_err(|error| {
+            format!(
+                "corrupted rewrite recovery manifest {}: {error}",
+                manifest_path.display()
+            )
+        })?;
+    let mut manifest = String::new();
+    manifest_file
+        .read_to_string(&mut manifest)
+        .map_err(|error| {
+            format!(
+                "cannot read rewrite recovery manifest {}: {error}",
+                manifest_path.display()
+            )
+        })?;
 
     // Validate every manifest entry, verify target containment under `root_dir`,
     // and load every backup before modifying any target file on disk.
     let mut planned_restorations: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut seen_targets: HashSet<PathBuf> = HashSet::new();
     let mut seen_backups: HashSet<&str> = HashSet::new();
-    let mut backup_path = dir.clone();
+    let mut backup_path = canonical_journal.clone();
     for line in manifest.lines() {
         if line.is_empty() {
             continue;
@@ -333,10 +370,10 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
     for (canonical_target, original_bytes) in &planned_restorations {
         write_and_sync_atomic(canonical_target, original_bytes)?;
     }
-    fs::remove_dir_all(&dir).map_err(|error| {
+    fs::remove_dir_all(&canonical_journal).map_err(|error| {
         format!(
             "cannot remove completed rewrite recovery directory {}: {error}",
-            dir.display()
+            canonical_journal.display()
         )
     })?;
     Ok(restored)
@@ -404,7 +441,7 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
         validated_targets.push(canonical_target);
     }
 
-    let journal_dir = root_dir.join(RECOVERY_DIR_NAME);
+    let journal_dir = canonical_journal;
     fs::create_dir(&journal_dir).map_err(|error| {
         format!(
             "cannot create rewrite recovery journal {}: {error}",
@@ -483,10 +520,24 @@ fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let existing_permissions = fs::symlink_metadata(path)
-        .ok()
-        .filter(|meta| meta.file_type().is_file())
-        .map(|meta| meta.permissions());
+    let existing_permissions = match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return Err(format!(
+                    "rewrite target path {} must be a regular file and not a symbolic link",
+                    path.display()
+                ));
+            }
+            Some(meta.permissions())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect rewrite target path {}: {error}",
+                path.display()
+            ));
+        }
+    };
     let pid = std::process::id();
 
     let mut temp_path = PathBuf::new();
@@ -516,15 +567,15 @@ fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .ok_or_else(|| format!("cannot allocate unique staging file for {}", path.display()))?;
 
     let write_result = (|| -> Result<(), String> {
+        file.write_all(bytes)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        file.sync_all()
+            .map_err(|error| format!("cannot sync {}: {error}", path.display()))?;
         if let Some(permissions) = existing_permissions {
             file.set_permissions(permissions).map_err(|error| {
                 format!("cannot preserve permissions on {}: {error}", path.display())
             })?;
         }
-        file.write_all(bytes)
-            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-        file.sync_all()
-            .map_err(|error| format!("cannot sync {}: {error}", path.display()))?;
         Ok(())
     })();
 
@@ -535,6 +586,14 @@ fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
 
     if let Err(error) = fs::rename(&temp_path, path) {
+        #[cfg(windows)]
+        #[allow(clippy::permissions_set_readonly_false)]
+        if let Ok(mut permissions) = fs::symlink_metadata(&temp_path).map(|m| m.permissions())
+            && permissions.readonly()
+        {
+            permissions.set_readonly(false);
+            let _ = fs::set_permissions(&temp_path, permissions);
+        }
         let _ = fs::remove_file(&temp_path);
         return Err(format!(
             "cannot atomically replace {}: {error}",
