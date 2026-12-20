@@ -1,6 +1,4 @@
 use super::dependency_reach::close_and_check_target_dependency_reach;
-#[cfg(test)]
-use super::judge_lowered_source;
 use super::provider_binding::{
     collect_supplied_provider_declarations, side_table_provider_to_selection,
 };
@@ -78,7 +76,7 @@ impl SideTableCompiledProduct {
                 &numeric_supports,
                 &self.reach_policy,
                 &self.unsafe_services,
-                Some(&self.summary),
+                &self.summary,
                 false,
             )?;
         }
@@ -228,40 +226,6 @@ pub(super) fn authored_root_grant_from_side_table(
 }
 
 impl CompletedProductSource {
-    pub(crate) fn from_side_table(
-        advisories: lowered_program_to_checked_program::AcceptedAdvisories,
-        stats: crate::driver::frontend_stats::FrontendStageStats,
-    ) -> Self {
-        #[cfg(not(test))]
-        let _ = (advisories, stats);
-        Self {
-            grants: Vec::new(),
-            declarations:
-                crate::compile_product::declarations::AdmittedProductDeclarations::default(),
-            #[cfg(test)]
-            terminal_publication: Arc::new(
-                judge_lowered_source::SourcePublication::from_side_table(advisories, stats),
-            ),
-            explicit_providers: Vec::new(),
-            lowered_requirements: Vec::new(),
-            native_supplies: Vec::new(),
-            supplied_providers: Vec::new(),
-            runtime_declarations: crate::RuntimePermissionDeclarations::from_parts(&[], Vec::new()),
-            exclusions: Vec::new(),
-            deployments: Vec::new(),
-            numeric_supports: Vec::new(),
-            reach_policy: Arc::new(
-                semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
-            ),
-            unsafe_services: Default::default(),
-            review_package: false,
-            requires_dependency_check: false,
-            side_table_explicit_providers: Vec::new(),
-            exports: Vec::new(),
-            summary: None,
-        }
-    }
-
     pub(crate) fn from_side_table_compiled(
         compiled: SideTableCompiledProduct,
         sources: &crate::source_inputs::SourceMap,
@@ -330,8 +294,6 @@ impl CompletedProductSource {
         Ok(Self {
             grants,
             declarations,
-            #[cfg(test)]
-            terminal_publication: Arc::new(compiled.publication),
             explicit_providers,
             lowered_requirements: compiled.lowered_requirements,
             native_supplies,
@@ -346,13 +308,8 @@ impl CompletedProductSource {
             requires_dependency_check,
             side_table_explicit_providers: compiled.prepared.providers,
             exports: compiled.exports,
-            summary: Some(Arc::new(compiled.summary)),
+            summary: Arc::new(compiled.summary),
         })
-    }
-
-    #[cfg(test)]
-    pub fn terminal_publication(&self) -> &Arc<judge_lowered_source::SourcePublication> {
-        &self.terminal_publication
     }
 
     /// Keeps native supplies for `target` owned by `package` or matching a
@@ -375,9 +332,7 @@ impl CompletedProductSource {
         if !self.requires_dependency_check {
             return Ok(());
         }
-        let Some(summary) = self.summary.as_ref() else {
-            return Ok(());
-        };
+        let summary = &self.summary;
         let module = summary.module();
         let identity = terminal_codec::terminal_psi_identity(module).map_err(|error| {
             vec![
@@ -428,15 +383,8 @@ impl CompletedProductSource {
             artifact.view().identity(),
             target,
         )?;
-        let summary = self.summary.as_ref().ok_or_else(|| {
-            vec![
-                Diagnostic::error(format!(
-                    "source compilation did not select deployment `{target}`",
-                ))
-                .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
-            ]
-        })?;
-        summary.publish_target_providers(artifact, target, demand)
+        self.summary
+            .publish_target_providers(artifact, target, demand)
     }
 
     fn prepare_provider_demand_for_module(
@@ -457,11 +405,7 @@ impl CompletedProductSource {
                 .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
             ]);
         }
-        let audit = self.review_package
-            && self
-                .summary
-                .as_ref()
-                .is_none_or(|summary| !summary.is_invocation());
+        let audit = self.review_package && !self.summary.is_invocation();
         let (closed, admitted_paths) = close_and_check_target_dependency_reach(
             module,
             identity,
@@ -472,7 +416,7 @@ impl CompletedProductSource {
             &self.numeric_supports,
             &self.reach_policy,
             &self.unsafe_services,
-            self.summary.as_deref(),
+            &self.summary,
             audit,
         )?;
         let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, String)> = module

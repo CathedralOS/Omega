@@ -1,4 +1,4 @@
-// Settles Stage 04 compile-time constants, fixed-layout policies, and domain-access plans over additive side-tables before lowering.
+// Reports Stage 04 preparation refusals and settles compile-time constants before lowering.
 
 pub(crate) fn preparation_diagnostics(
     prepared: &prepared_source::side_table::PreparedSideTable,
@@ -66,77 +66,11 @@ pub struct SideTablePreparationRequest {
 
 /// Prepared Stage 04 side-table frontier ready for Stage 05 lowering, carrying
 /// zero `TypedTrees` or `FrozenTypedTrees`.
+#[cfg(test)]
 pub struct PreparedSideTableSource {
     pub typed: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub prepared: prepared_source::side_table::PreparedSideTable,
     pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
-}
-
-impl PreparedSideTableSource {
-    /// Reflects, executes, and validates fixed-layout policies for the specified
-    /// `(data_symbol_id, policy_specialization)` bindings directly through
-    /// additive side-tables without reading `TypedTrees`.
-    pub fn settle_fixed_layouts(
-        &mut self,
-        target: &layout_plans::LayoutTargetFacts,
-        policy_bindings: &[(u32, prepared_source::side_table::SpecId)],
-    ) -> Result<usize, Vec<Diagnostic>> {
-        let settled = crate::compile_time_invocations::prepare_fixed_layouts_from_side_tables(
-            &self.typed.ast,
-            &self.typed.dense_index,
-            &self.typed.resolved,
-            &self.typed.typed,
-            &mut self.prepared,
-            target,
-            policy_bindings,
-        )?;
-        Ok(settled.len())
-    }
-
-    /// Executes and decodes domain access-policy plans for the specified
-    /// `(domain_symbol_id, policy_specialization, schema_argument)` bindings
-    /// directly through additive side-tables without reading `TypedTrees`.
-    pub fn settle_domain_access_plans(
-        &mut self,
-        policy_bindings: &[(
-            u32,
-            prepared_source::side_table::SpecId,
-            build_model::values::BuildTimeValue,
-        )],
-    ) -> Result<usize, Vec<Diagnostic>> {
-        let settled =
-            crate::compile_time_invocations::prepare_domain_access_plans_from_side_tables(
-                &self.typed.ast,
-                &self.typed.dense_index,
-                &self.typed.resolved,
-                &self.typed.typed,
-                &mut self.prepared,
-                policy_bindings,
-            )?;
-        Ok(settled.len())
-    }
-
-    /// Lower this prepared side-table frontier across the Stage 05 cliff and
-    /// judge it through Stage 06 without `TypedTrees` or `PreparedTypedTrees`.
-    pub fn judge(
-        self,
-        entry_specialization: Option<prepared_source::side_table::SpecId>,
-        policy: lowered_program_to_checked_program::ProofWorkPolicy,
-        timings: &mut crate::CompileTimings,
-    ) -> Result<
-        (
-            crate::driver::judge_lowered_source::SourcePublication,
-            crate::compile_time_invocations::SourceCompletionAccounting,
-        ),
-        SourcePreparationFailure,
-    > {
-        crate::driver::judge_lowered_source::SourcePublication::judge_prepared_side_table_with_timings(
-            self,
-            entry_specialization,
-            policy,
-            timings,
-        )
-    }
 }
 
 /// Settles explicit compile-time requests and unevaluated `const` helper-machine

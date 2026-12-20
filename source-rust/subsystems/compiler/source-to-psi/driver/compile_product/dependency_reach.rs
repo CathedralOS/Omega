@@ -46,7 +46,7 @@ pub(super) fn close_and_check_target_dependency_reach(
     numeric_supports: &[language_core::float_operations::NumericTargetCapabilities],
     reach_policy: &semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
     unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
-    summary: Option<&checked_program_to_psi::AcceptedTerminalSummary>,
+    summary: &checked_program_to_psi::AcceptedTerminalSummary,
     audit: bool,
 ) -> Result<
     (
@@ -151,9 +151,7 @@ pub(super) fn close_and_check_target_dependency_reach(
     let imported_calls = if reach_policy.edges.is_empty() {
         Default::default()
     } else {
-        summary
-            .map(|summary| summary.dependency_calls())
-            .unwrap_or_default()
+        summary.dependency_calls()
     };
     let source_reach = psi_provider_selections::dependency_reach::SourceReach {
         policy: reach_policy,

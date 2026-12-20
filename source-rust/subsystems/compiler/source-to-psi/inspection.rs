@@ -8,7 +8,7 @@ use source_text::{SourcePosition, SourceSpan};
 
 pub struct SourceInspection {
     artifact: PublishedPsi,
-    summary: Option<std::sync::Arc<checked_program_to_psi::AcceptedTerminalSummary>>,
+    summary: std::sync::Arc<checked_program_to_psi::AcceptedTerminalSummary>,
 }
 
 pub struct InspectionLocation<'source> {
@@ -39,18 +39,14 @@ impl SourceInspection {
         self.artifact.semantic_module()
     }
 
-    fn accepted(&self) -> Option<&checked_program_to_psi::AcceptedTerminalSummary> {
-        self.summary.as_deref()
-    }
-
     fn record_span(&self, id: StructuralTypeId) -> Option<SourceSpan> {
-        let spans = &self.accepted()?.closure().elaboration().record_spans;
+        let spans = &self.summary.closure().elaboration().record_spans;
         let index = spans.binary_search_by_key(&id, |row| row.0).ok()?;
         Some(spans[index].1)
     }
 
     fn location(&self, span: SourceSpan) -> Option<InspectionLocation<'_>> {
-        let sources = self.accepted()?.source_map()?;
+        let sources = self.summary.source_map()?;
         let file = sources.get(span.source_id)?;
         file.source.get(span.span.start..span.span.end)?;
         Some(InspectionLocation {
@@ -60,18 +56,13 @@ impl SourceInspection {
     }
 
     pub fn machine_name(&self, machine: MachineId) -> Option<&str> {
-        let names = self
-            .accepted()?
-            .closure()
-            .elaboration()
-            .names
-            .get(machine)?;
+        let names = self.summary.closure().elaboration().names.get(machine)?;
         (!names.machine.is_empty()).then_some(names.machine.as_str())
     }
 
     pub fn record_name(&self, id: StructuralTypeId) -> Option<&str> {
         let span = self.record_span(id)?;
-        let file = self.accepted()?.source_map()?.get(span.source_id)?;
+        let file = self.summary.source_map()?.get(span.source_id)?;
         file.source.get(span.span.start..span.span.end)
     }
 
@@ -94,12 +85,7 @@ impl SourceInspection {
         machine: MachineId,
         block: BlockId,
     ) -> Option<InspectionLocation<'_>> {
-        let sources = self
-            .accepted()?
-            .closure()
-            .elaboration()
-            .sources
-            .get(machine)?;
+        let sources = self.summary.closure().elaboration().sources.get(machine)?;
         self.location(sources.blocks.get(block)?.authored_span()?)
     }
 
@@ -108,17 +94,12 @@ impl SourceInspection {
         machine: MachineId,
         operation: OperationId,
     ) -> Option<InspectionLocation<'_>> {
-        let sources = self
-            .accepted()?
-            .closure()
-            .elaboration()
-            .sources
-            .get(machine)?;
+        let sources = self.summary.closure().elaboration().sources.get(machine)?;
         self.location(sources.operations.get(operation)?.authored_span()?)
     }
 
     pub fn unique_source_path(&self, path: &str) -> bool {
-        let Some(files) = self.accepted().and_then(|summary| summary.source_map()) else {
+        let Some(files) = self.summary.source_map() else {
             return false;
         };
         files
@@ -130,7 +111,7 @@ impl SourceInspection {
     }
 
     pub fn source_lines(&self) -> Option<u64> {
-        let sources = self.accepted()?.source_map()?;
+        let sources = self.summary.source_map()?;
         sources
             .selected_files()
             .filter(|file| {

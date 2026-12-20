@@ -17,8 +17,8 @@ use super::root_selection::{is_subject_root_file, unselected_test_only_helper_sy
 use super::{
     Arc, Diagnostic, DriverRefusalKind, LoweredExport, PackageDeclarations,
     SideTableChosenDefaultLayout, SideTableCompiledProduct, collect_user_providers, declarations,
-    judge_lowered_source, judge_product_roster, materialize_exported_data_objects_from_side_tables,
-    member_identities, native_binding_declarations, prepare_product_from_side_tables,
+    judge_product_roster, materialize_exported_data_objects_from_side_tables, member_identities,
+    native_binding_declarations, prepare_product_from_side_tables,
     select_program_entry_contract_from_side_tables, stages,
 };
 
@@ -2240,6 +2240,7 @@ pub(super) fn compile_product_for_extent_target(
     let advisories = timings.record_result(stages::ADVISORIES, || {
         Ok::<_, Vec<Diagnostic>>(accepted_advisories.get().to_vec())
     })?;
+    drop(accepted_advisories);
 
     let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
         let mut prepared_pub =
@@ -2312,9 +2313,6 @@ pub(super) fn compile_product_for_extent_target(
 
     let unsafe_services = summary.unsafe_services()?;
     stats.record_baseline(started.elapsed());
-    let publication =
-        judge_lowered_source::SourcePublication::from_side_table(accepted_advisories, stats);
-
     Ok(SideTableCompiledProduct {
         test_entries,
         reach_policy,
@@ -2327,7 +2325,6 @@ pub(super) fn compile_product_for_extent_target(
         behavior_exclusions,
         unsafe_services,
         summary,
-        publication,
         psi,
         advisories,
         stats,
