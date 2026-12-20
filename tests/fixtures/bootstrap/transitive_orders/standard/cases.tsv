@@ -1974,3 +1974,6 @@ pr316_mut_field_clobbered_bad	refuse	2	0	ensures result.entry_count == items.len
 pr317_projected_read_guard_ok	exit	42
 pr317_projected_read_wrong_field_bad	refuse	2	0	ensures result <= entry_count
 pr317_projected_read_nonstrict_bad	refuse	2	0	ensures result < entry_count
+pr318_narrow_cast_and_nested_lower_ok	exit	42
+pr318_narrow_cast_missing_guard_bad	refuse	2	0	pos as u32;
+pr318_nested_lower_wrong_guard_bad	refuse	2	0	step_pair_bad(false, false, head + 1u64, q2, limit, rem - 1u64)

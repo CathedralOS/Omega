@@ -1,0 +1,48 @@
+machine lower_id(id: u32, pos: u64) -> u32 {
+    transition pos > (id as u64) {
+        true -> 0u32,
+        _ -> {
+            let shift: u32 = pos as u32;
+            id - shift
+        }
+    }
+}
+
+machine maybe_step(flag: bool, cur: u64, limit: u64) -> u64
+    requires cur <= limit
+    ensures result >= cur && result <= limit {
+    match flag && cur < limit {
+        true -> cur + 1u64,
+        _ -> cur
+    }
+}
+
+machine step_pair(a: bool, b: bool, head: u64, tail: u64, limit: u64, rem: u64) -> u64
+    requires head <= tail && tail <= limit
+    ensures result >= head && result <= limit
+    terminates by rem {
+    transition head < tail && rem > 0u64 {
+        true -> {
+            let q1: u64 = match a {
+                true -> maybe_step(true, tail, limit),
+                _ -> tail
+            };
+            let q2: u64 = match b {
+                true -> maybe_step(true, q1, limit),
+                _ -> q1
+            };
+            step_pair(false, false, head + 1u64, q2, limit, rem - 1u64)
+        },
+        _ -> head
+    }
+}
+
+public machine main() -> u8 {
+    let diff: u32 = lower_id(50u32, 8u64);
+    let zero: u32 = lower_id(5u32, 8u64);
+    let end: u64 = step_pair(true, true, 0u64, 1u64, 4u64, 3u64);
+    match diff == 42u32 && zero == 0u32 && end == 3u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -2976,6 +2976,22 @@ machine OmegaScalarCompiler::derived_scalar_order(
             (((need_strict == 0) && (self.same_unsigned_value(left, arg) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, left, arg, guard, truth, need_strict) == 1)) {
             true -> 1
+            _ -> right_call_arg_nested(rhs, arg, need_strict)
+        }
+    }
+    machine right_call_arg_nested(rhs: i32, arg: i32, need_strict: i32) {
+        transition ((rhs == right) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (self.derived_order_depth < 4) {
+            true -> right_call_arg_nested_run(arg, need_strict)
+            _ -> shifted_left()
+        }
+    }
+    machine right_call_arg_nested_run(arg: i32, need_strict: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_call_scalar_order(source, state_index, before, left, arg, guard, truth, need_strict, 6);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> shifted_left()
         }
     }

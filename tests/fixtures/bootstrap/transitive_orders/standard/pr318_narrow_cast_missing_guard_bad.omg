@@ -1,0 +1,11 @@
+machine lower_id_bad(id: u32, pos: u64) -> u32 {
+    let shift: u32 = pos as u32;
+    id - shift
+}
+
+public machine main() -> u8 {
+    match lower_id_bad(5u32, 8u64) == 0u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
