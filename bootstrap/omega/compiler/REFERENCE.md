@@ -406,10 +406,12 @@ own empty ranges. The appended Build owns the remaining imports. Qualified
 lookups check visibility and ambiguity within the selected file. Bare test
 operands still search across files. Resetting the parser discards these ranges.
 
-Both [Build lookup](../../../tests/bootstrap/independent/hosted/build_rows/build_constant_rows.epsilon)
-and the [Product directory](../../../tests/bootstrap/independent/hosted/product_rows/product_constant_rows.epsilon)
-retain up to 16,384 constants across files. Constants and mathematical
-`let` declarations share these rows. [Product demand](packages/reachability/declaration_demand.epsilon)
+[Build lookup](../../../tests/bootstrap/independent/hosted/build_rows/build_constant_rows.epsilon)
+retains up to 65,536 constant declarations across imported files. It keeps
+their names for resolution and discards deferred initializer expressions.
+The [Product directory](../../../tests/bootstrap/independent/hosted/product_rows/product_constant_rows.epsilon)
+retains up to 16,384 constants for replay and evaluation. In both tables
+constants and mathematical `let` declarations share rows. [Product demand](packages/reachability/declaration_demand.epsilon)
 stops at the name of a demanded mathematical definition with `Incomplete`.
 Its parameters and term need mathematical checking before use. A boundary
 definition has no initializer to evaluate. Unused dependency definitions
