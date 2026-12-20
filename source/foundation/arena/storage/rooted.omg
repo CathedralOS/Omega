@@ -168,7 +168,7 @@ public machine validate_rooted_span(
         true -> true,
         false -> {
             let raw_start: u64 = span.start.arena_index as u64;
-            match raw_start > 0u64 {
+            match raw_start > 0u64 && span.start.generation > 0u32 {
                 false -> false,
                 true -> {
                     let start: u64 = raw_start - 1u64;

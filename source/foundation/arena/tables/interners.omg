@@ -400,7 +400,7 @@ public machine route_text_slot(
                                 false -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 },
                                 true -> {
                                     let prefix_meta: TextPrefixMeta = prefixes[prefix_index];
-                                    match slot >= prefix_meta.start {
+                                    match slot >= prefix_meta.start && slot < prefix_meta.end {
                                         true -> PrefixSlotResult {
                                                 found: true,
                                                 storage_id: prefix_meta.storage_id,
@@ -435,7 +435,8 @@ machine shared_prefix_loop(
                 true -> {
                     let left_prefix: TextPrefixMeta = left[prefix_index];
                     let right_prefix: TextPrefixMeta = right[prefix_index];
-                    match left_prefix.start == start && right_prefix.start == start && left_prefix.end == right_prefix.end && left_prefix.storage_id == right_prefix.storage_id {
+                    match left_prefix.start == start && right_prefix.start == start && left_prefix.end >= start && left_prefix.end == right_prefix.end
+                            && left_prefix.storage_id != 0u64 && left_prefix.storage_id == right_prefix.storage_id {
                         true -> shared_prefix_loop(left, left_count, right, right_count, prefix_index + 1u64, left_prefix.end),
                         false -> start
                     }
@@ -463,15 +464,11 @@ public machine shared_prefix_skip(
                 false -> 0u64,
                 true -> {
                     let base: u64 = shared_prefix_loop(left, left_count, right, right_count, 0u64, 0u64);
-                    match base == left_prefix_len && left_count < right_count {
+                    let raw_skip: u64 = match base == left_prefix_len && left_count < right_count {
                         true -> {
                             let right_prefix: TextPrefixMeta = right[left_count];
-                            match right_prefix.start == base && right_prefix.storage_id == left_local_id {
-                                true ->
-                                    match right_prefix.end < total_len {
-                                        true -> right_prefix.end,
-                                        false -> total_len
-                                    },
+                            match right_prefix.start == base && right_prefix.end >= base && right_prefix.storage_id != 0u64 && right_prefix.storage_id == left_local_id {
+                                true -> right_prefix.end,
                                 false -> base
                             }
                         },
@@ -479,17 +476,17 @@ public machine shared_prefix_skip(
                             match base == right_prefix_len && right_count < left_count {
                                 true -> {
                                     let left_prefix: TextPrefixMeta = left[right_count];
-                                    match left_prefix.start == base && left_prefix.storage_id == right_local_id {
-                                        true ->
-                                            match left_prefix.end < total_len {
-                                                true -> left_prefix.end,
-                                                false -> total_len
-                                            },
+                                    match left_prefix.start == base && left_prefix.end >= base && left_prefix.storage_id != 0u64 && left_prefix.storage_id == right_local_id {
+                                        true -> left_prefix.end,
                                         false -> base
                                     }
                                 },
                                 false -> base
                             }
+                    };
+                    match raw_skip < total_len {
+                        true -> raw_skip,
+                        false -> total_len
                     }
                 }
             }
