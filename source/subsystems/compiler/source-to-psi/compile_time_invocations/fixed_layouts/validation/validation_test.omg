@@ -1,3 +1,6 @@
+use record_plans.omg as retain;
+use {compiler_compile_time_fixed_layouts_schema}/record_layouts.omg as records;
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
 use validation.omg as fv;
 use {psi_layouts_geometry}/overlay.omg as ov;
 
@@ -512,4 +515,113 @@ public machine test_wide_fragment_coverage_and_physical_order()
             @mutable overlays[..]
         )
     }
+}
+
+public machine test_retain_checked_record_plan()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap {
+    // The numbered Boolean precedes the byte in the schema, but the
+    // declaration has the byte first. The caller supplies dirty scratch.
+    mutable plans: |records|::Plans;
+    let application: |records|::Application = |records|::Application {
+        record_type: 12,
+        schema_type: 11,
+        record_name: 5,
+        policy_name: 6,
+        plan_name: 7
+    };
+    mutable target: |records|::Target = |records|::Target {
+        name: 8,
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true
+    };
+    mutable positions: [u32; 2] = [1, 0];
+    mutable fields: [|checked_schema|::CheckedSchemaField; 2];
+    fields[0] = |checked_schema|::CheckedSchemaField {
+        key: 21,
+        has_identity: true,
+        identity: 2,
+        size: 1,
+        align: 1,
+        layout_source: |checked_schema|::LAYOUT_SOURCE_SCALAR,
+        ..
+    };
+    fields[1] = |checked_schema|::CheckedSchemaField {
+        key: 34,
+        has_identity: true,
+        identity: 3,
+        size: 1,
+        align: 1,
+        layout_source: |checked_schema|::LAYOUT_SOURCE_SCALAR,
+        ..
+    };
+    let schema: [|fv|::RecordSchemaField; 2] = [
+        |fv|::record_schema_field(21, 1, 1, true, 1),
+        |fv|::record_schema_field(34, 1, 1, true, 8)
+    ];
+    let header: |fv|::ReturnedRecordHeader = |fv|::ReturnedRecordHeader { size: 2, align: 1, entry_count: 2 };
+    let entries: [|fv|::ReturnedRecordEntry; 2] = [
+        |fv|::returned_record_at(34, 0),
+        |fv|::returned_record_bits(21, 1, 8, 7, 0, 1)
+    ];
+    mutable retired: [u64; 1];
+    retired[0] = 1;
+    mutable index: [|fv|::KeyIndex; 2];
+    mutable grouped: [bool; 2];
+    mutable groups: [u64; 2];
+    mutable placements: [|fv|::FieldEntryRow; 3];
+    mutable spans: [|ov|::FieldBits; 2];
+    mutable offsets: [u64; 2];
+    mutable keys: [u64; 2];
+    mutable overlays: [u64; 2];
+    placements[2].entry.key = 99;
+    let checked: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
+        header,
+        @entries[..],
+        @schema[..],
+        true,
+        @mutable index[..],
+        @mutable grouped[..],
+        @mutable groups[..],
+        @mutable placements[..],
+        @mutable spans[..],
+        @mutable offsets[..],
+        @mutable keys[..],
+        @mutable overlays[..]
+    );
+    require_true(checked.error == |fv|::VAL_ERR_NONE);
+    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::OK);
+    require_true(plans.count == 1 && plans.field_count == 2 && plans.placement_count == 2);
+    require_true(plans.declaration_order[0] == 1 && plans.declaration_order[1] == 0);
+    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::INVALID);
+    target.name = 9;
+    positions[1] = 1;
+    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::INVALID);
+    positions[1] = 0;
+    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..1]) == |retain|::INVALID);
+    require_true(plans.count == 1 && plans.field_count == 2 && plans.placement_count == 2 && plans.retired_count == 1);
+    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::OK);
+    require_true(plans.entries[1].first_field == 2 && plans.fields[2].first_placement == 2 && plans.entries[1].first_retired == 1);
+    placements[0].entry.destination_lsb = 3;
+    fields[0].key = 88;
+    retired[0] = 7;
+    require_true(plans.fields[0].key == 21 && plans.retired[0] == 1 && plans.entries[0].target.name == 8);
+    require_true(
+        match plans.placements[0] {
+            |records|::Placement::Bits { container, container_width, destination_lsb, source_lsb, width } ->
+                container == 1 && container_width == 8 && destination_lsb == 7 && source_lsb == 0 && width == 1,
+            _ -> false
+        }
+    );
+    require_true(
+        match plans.placements[1] {
+            |records|::Placement::Direct { byte_offset } -> byte_offset == 0,
+            _ -> false
+        }
+    );
+    |records|::reset(@mutable plans);
+    require_true(plans.count == 0 && plans.field_count == 0 && plans.placement_count == 0 && plans.retired_count == 0);
 }

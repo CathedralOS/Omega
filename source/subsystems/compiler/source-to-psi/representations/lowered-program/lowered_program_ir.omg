@@ -3,6 +3,8 @@
 // Shared across Stage 05 (writer) and Stage 06/07 (immutable readers) via the
 // `lowered_program_names` representation package so numbered pipeline stages
 // never import each other (`check-boundary`).
+use {compiler_compile_time_fixed_layouts_schema}/record_layouts.omg;
+
 // Keep dense machine IDs and flat reader slices across bounded pages.
 // Derive the active page from machine_count so direct producers and index
 // rebuilds share the same cursor. Keep the page count a power of two.
@@ -676,6 +678,7 @@ public data LoweredProgram {
     // The ownership rule survives release of the declaring syntax page.
     affine_records: [bool; MAX_RECORD_SYMBOLS];
     records: [SourceRecord; MAX_RECORD_SYMBOLS];
+    record_plans: |record_layouts|::Plans;
     cases: [SourceCase; MAX_RECORD_CASES];
     case_count: u64;
     fields: [SourceField; MAX_RECORD_FIELDS];
@@ -1248,6 +1251,7 @@ public machine init_lowered_program(
     program.initialized = true;
     program.domain_bounds.count = 0;
     program.record_candidate_count = 0;
+    |record_layouts|::reset(@mutable program.record_plans);
     program.requirement_count = 0;
     program.service_closure_count = 0;
     program.literal_count = 0;

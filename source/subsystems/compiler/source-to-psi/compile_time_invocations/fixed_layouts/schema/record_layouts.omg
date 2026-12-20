@@ -1,0 +1,72 @@
+// Retained ABI 4 plans. Type handles identify closed applications. Name
+// handles refer to the resolved name pool, never to a released syntax page.
+public data Application [copy] {
+    record_type: u32;
+    schema_type: u32;
+    record_name: u32;
+    policy_name: u32;
+    plan_name: u32;
+}
+
+public data Target [copy] {
+    name: u32;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
+public data Plan [copy] {
+    application: Application;
+    target: Target;
+    byte_size: u64;
+    byte_alignment: u64;
+    first_field: u64;
+    field_count: u64;
+    first_retired: u64;
+    retired_count: u64;
+}
+
+// Schema order can differ from declaration order for numbered members.
+public data Field [copy] {
+    declaration_position: u32;
+    key: u64;
+    has_identity: bool;
+    identity: u64;
+    byte_size: u64;
+    byte_alignment: u64;
+    kind: u8;
+    layout_source: u8;
+    first_placement: u64;
+    placement_count: u64;
+}
+
+public data Placement [copy] {
+    case Direct(byte_offset: u64);
+    case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64);
+}
+
+// Match the publication pages. Direct placements and bit fragments share
+// one pool here and occupy separate storage and fragment pages in Psi.
+public data Plans {
+    count: u64;
+    entries: [Plan; 512];
+    field_count: u64;
+    fields: [Field; 2048];
+    // At first_field + declaration position, the relative schema index.
+    declaration_order: [u64; 2048];
+    retired_count: u64;
+    retired: [u64; 2048];
+    placement_count: u64;
+    placements: [Placement; 4096];
+}
+
+public machine reset(
+    plans: @mutable Plans
+) {
+    plans.count = 0;
+    plans.field_count = 0;
+    plans.retired_count = 0;
+    plans.placement_count = 0;
+}
