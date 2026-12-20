@@ -110,11 +110,21 @@ impl<'syntax> LayoutDemandIndex<'syntax> {
     }
 }
 
+pub(super) enum LayoutRoots<'a> {
+    Product {
+        entry: Option<SpecId>,
+        symbols: &'a [u32],
+    },
+    Inspection(&'a [u32]),
+    // Package declarations need proof for storage views, but merely
+    // mentioning a layout in a signature or constant demands no geometry.
+    Recasts(&'a [u32]),
+}
+
 pub(super) fn collect_demanded_layout_storage_types_for_scope(
     typed: &TypedSyntaxProgram,
     prepared: &PreparedSideTable,
-    entry_specialization: Option<SpecId>,
-    root_symbols: &[u32],
+    roots: LayoutRoots<'_>,
     scope_providers: &[SideTableProviderSelection],
     prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
     scope_target: Option<&str>,
@@ -130,6 +140,12 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
         return Vec::new();
     }
 
+    let inspecting = !matches!(roots, LayoutRoots::Product { .. });
+    let recasts_only = matches!(roots, LayoutRoots::Recasts(_));
+    let (entry_specialization, root_symbols) = match roots {
+        LayoutRoots::Product { entry, symbols } => (entry, symbols),
+        LayoutRoots::Inspection(symbols) | LayoutRoots::Recasts(symbols) => (None, symbols),
+    };
     let index = LayoutDemandIndex::new(typed, prepared);
     let spec_count = prepared.specs.len();
     let mut visited_specs = vec![false; spec_count];
@@ -153,6 +169,11 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
         if index < visited.len() && !visited[index] {
             visited[index] = true;
             queue.push(type_id);
+        }
+    };
+    let seed_type = |ty, visited: &mut [bool], worklist: &mut Vec<TypeId>| {
+        if !recasts_only {
+            enqueue_type(ty, visited, worklist);
         }
     };
     let enqueue_symbol = |symbol_raw: u32,
@@ -240,6 +261,68 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             }
         }
         conformances
+    };
+
+    // An uncalled helper is still lowered for proof. Follow just the
+    // concrete member it calls, including calls made by that member.
+    // A trait reference alone cannot demand a whole provider, and only
+    // executable roots instantiate generic provider applications.
+    let provider_roots = |symbol: u32| -> Vec<u32> {
+        if !inspecting {
+            return provider_conformances_for_symbol(symbol);
+        }
+        let Some((_, method)) = resolve_trait_member(symbol) else {
+            return Vec::new();
+        };
+        provider_conformances_for_symbol(symbol)
+            .into_iter()
+            .filter_map(|owner| {
+                let LayoutDeclaration::Conformance(provider) = index.declaration(owner)? else {
+                    return None;
+                };
+                if !provider.type_parameters.is_empty() {
+                    return None;
+                }
+                let ordinal = typed
+                    .ast
+                    .items
+                    .conformance_members(provider.members)
+                    .iter()
+                    .position(|member| {
+                        member_machine(member).is_some_and(|machine| {
+                            machine.type_parameters.is_empty()
+                                && machine.name.as_str(&typed.ast) == method
+                        })
+                    })?;
+                typed
+                    .resolved
+                    .conformance_member_symbol(owner, ordinal)
+                    .map(|symbol| symbol.raw())
+            })
+            .collect()
+    };
+
+    let enqueue_reference = |symbol,
+                             visited_syms: &mut [bool],
+                             sym_queue: &mut Vec<usize>,
+                             visited_specs: &mut [bool],
+                             spec_worklist: &mut Vec<SpecId>| {
+        enqueue_symbol(
+            symbol,
+            visited_syms,
+            sym_queue,
+            visited_specs,
+            spec_worklist,
+        );
+        for implementation in provider_roots(symbol) {
+            enqueue_symbol(
+                implementation,
+                visited_syms,
+                sym_queue,
+                visited_specs,
+                spec_worklist,
+            );
+        }
     };
 
     let extract_call_const_u64_args =
@@ -392,6 +475,9 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
 
     let collect_generic_provider_call_layouts =
         |expr_handle: ExpressionHandle, demanded: &mut Vec<DemandedLayoutStorage>| {
+            if recasts_only {
+                return;
+            }
             let ExpressionNode::Call(call) = typed.ast.expressions.expression(expr_handle) else {
                 return;
             };
@@ -418,6 +504,9 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             };
             let callee_sym_raw = callee_sym.raw();
             if let Some((_, method_name)) = resolve_trait_member(callee_sym_raw) {
+                if inspecting {
+                    return;
+                }
                 for conf_raw in provider_conformances_for_symbol(callee_sym_raw) {
                     let Some(LayoutDeclaration::Conformance(conformance)) =
                         index.declaration(conf_raw)
@@ -468,14 +557,14 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                             typed.dense_index.type_reference_slot(param.type_reference)
                             && let Some(ty) = typed.typed.type_reference_type(slot)
                         {
-                            enqueue_type(ty, visited_types, type_worklist);
+                            seed_type(ty, visited_types, type_worklist);
                         }
                     }
                     if state.return_type.is_valid()
                         && let Some(slot) = typed.dense_index.type_reference_slot(state.return_type)
                         && let Some(ty) = typed.typed.type_reference_type(slot)
                     {
-                        enqueue_type(ty, visited_types, type_worklist);
+                        seed_type(ty, visited_types, type_worklist);
                     }
                     for &stmt_handle in typed.ast.items.statements(state.statements) {
                         stmt_stack.push(stmt_handle);
@@ -497,7 +586,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                                     typed.dense_index.type_reference_slot(local.type_reference)
                                 && let Some(ty) = typed.typed.type_reference_type(slot)
                             {
-                                enqueue_type(ty, visited_types, type_worklist);
+                                seed_type(ty, visited_types, type_worklist);
                             }
                             if local.initial_value.is_valid() {
                                 expr_stack.push(local.initial_value);
@@ -572,27 +661,18 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                     }
                     if let Some(expr_slot) = typed.dense_index.expression_slot(expr_handle) {
                         if let Some(ty) = typed.typed.expression_type(expr_slot) {
-                            enqueue_type(ty, visited_types, type_worklist);
+                            seed_type(ty, visited_types, type_worklist);
                         }
                         if let Some(sym_raw) =
                             typed.resolved.expr_syms.get_raw_slot(expr_slot as usize)
                         {
-                            enqueue_symbol(
+                            enqueue_reference(
                                 sym_raw,
                                 visited_syms,
                                 sym_queue,
                                 visited_specs,
                                 spec_worklist,
                             );
-                            for conf_raw in provider_conformances_for_symbol(sym_raw) {
-                                enqueue_symbol(
-                                    conf_raw,
-                                    visited_syms,
-                                    sym_queue,
-                                    visited_specs,
-                                    spec_worklist,
-                                );
-                            }
                         }
                     }
                     match typed.ast.expressions.expression(expr_handle) {
@@ -643,12 +723,23 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                         ExpressionNode::Unary(un) => expr_stack.push(un.operand),
                         ExpressionNode::Cast(cast) => {
                             expr_stack.push(cast.value);
+                            // Only a reached storage recast needs both exact
+                            // representations during declaration inspection.
+                            if recasts_only && cast.form.recast_access().is_some() {
+                                for endpoint in [cast.value, expr_handle] {
+                                    if let Some(slot) = typed.dense_index.expression_slot(endpoint)
+                                        && let Some(ty) = typed.typed.expression_type(slot)
+                                    {
+                                        enqueue_type(ty, visited_types, type_worklist);
+                                    }
+                                }
+                            }
                             if cast.target_type.is_valid()
                                 && let Some(slot) =
                                     typed.dense_index.type_reference_slot(cast.target_type)
                                 && let Some(ty) = typed.typed.type_reference_type(slot)
                             {
-                                enqueue_type(ty, visited_types, type_worklist);
+                                seed_type(ty, visited_types, type_worklist);
                             }
                         }
                         ExpressionNode::Indexed(idx) => {
@@ -682,7 +773,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                                 && let Some(slot) = typed.dense_index.type_reference_slot(*tref)
                                 && let Some(ty) = typed.typed.type_reference_type(slot)
                             {
-                                enqueue_type(ty, visited_types, type_worklist);
+                                seed_type(ty, visited_types, type_worklist);
                             }
                         }
                         ExpressionNode::Name { .. }
@@ -696,26 +787,6 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                 }
             }
         };
-
-    // Checking a package without executable roots still proves storage
-    // recasts. Demand both representations and let the same type walk find
-    // nested layouts. Merely declaring a layout or querying a size in an
-    // unreached constant does not require target geometry.
-    if entry_specialization.is_none() && root_symbols.is_empty() {
-        for (handle, expression) in typed.ast.expressions.iter_expressions() {
-            if let ExpressionNode::Cast(cast) = expression
-                && cast.form.recast_access().is_some()
-            {
-                for endpoint in [cast.value, handle] {
-                    if let Some(slot) = typed.dense_index.expression_slot(endpoint)
-                        && let Some(ty) = typed.typed.expression_type(slot)
-                    {
-                        enqueue_type(ty, &mut visited_types, &mut type_worklist);
-                    }
-                }
-            }
-        }
-    }
 
     if let Some(entry_spec) = entry_specialization {
         enqueue_spec(entry_spec, &mut visited_specs, &mut spec_worklist);
@@ -819,7 +890,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                             .type_reference_slot(const_def.type_reference)
                         && let Some(ty) = typed.typed.type_reference_type(slot)
                     {
-                        enqueue_type(ty, &mut visited_types, &mut type_worklist);
+                        seed_type(ty, &mut visited_types, &mut type_worklist);
                     }
                     let init = const_def.value();
                     if init.is_valid()
@@ -857,7 +928,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             let arg_end = arg_start + entry.type_args.length as usize;
             for &raw_type in &prepared.spec_type_args[arg_start..arg_end] {
                 if let Some(type_id) = TypeId::new(raw_type) {
-                    enqueue_type(type_id, &mut visited_types, &mut type_worklist);
+                    seed_type(type_id, &mut visited_types, &mut type_worklist);
                 }
             }
 
@@ -865,7 +936,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             let type_end = type_start + entry.specialized_types.length as usize;
             for &raw_type in &prepared.spec_expr_types[type_start..type_end] {
                 if let Some(type_id) = TypeId::new(raw_type) {
-                    enqueue_type(type_id, &mut visited_types, &mut type_worklist);
+                    seed_type(type_id, &mut visited_types, &mut type_worklist);
                 }
             }
 
@@ -873,22 +944,13 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             let sym_end = sym_start + entry.specialized_symbols.length as usize;
             for &symbol_raw in &prepared.spec_expr_symbols[sym_start..sym_end] {
                 if symbol_raw != 0 {
-                    enqueue_symbol(
+                    enqueue_reference(
                         symbol_raw,
                         &mut visited_symbols,
                         &mut symbol_worklist,
                         &mut visited_specs,
                         &mut spec_worklist,
                     );
-                    for conf_raw in provider_conformances_for_symbol(symbol_raw) {
-                        enqueue_symbol(
-                            conf_raw,
-                            &mut visited_symbols,
-                            &mut symbol_worklist,
-                            &mut visited_specs,
-                            &mut spec_worklist,
-                        );
-                    }
                 }
             }
 
@@ -896,26 +958,17 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             let expr_end = expr_base.saturating_add(entry.body_expression_count);
             for expr_slot in expr_base..expr_end {
                 if let Some(type_id) = typed.typed.expression_type(expr_slot) {
-                    enqueue_type(type_id, &mut visited_types, &mut type_worklist);
+                    seed_type(type_id, &mut visited_types, &mut type_worklist);
                 }
                 if let Some(symbol_raw) = typed.resolved.expr_syms.get_raw_slot(expr_slot as usize)
                 {
-                    enqueue_symbol(
+                    enqueue_reference(
                         symbol_raw,
                         &mut visited_symbols,
                         &mut symbol_worklist,
                         &mut visited_specs,
                         &mut spec_worklist,
                     );
-                    for conf_raw in provider_conformances_for_symbol(symbol_raw) {
-                        enqueue_symbol(
-                            conf_raw,
-                            &mut visited_symbols,
-                            &mut symbol_worklist,
-                            &mut visited_specs,
-                            &mut spec_worklist,
-                        );
-                    }
                 }
                 if let Some(handle) = typed.dense_index.expressions.handle_at(expr_slot as usize) {
                     collect_generic_provider_call_layouts(handle, &mut demanded);
@@ -940,9 +993,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                                 &mut visited_specs,
                                 &mut spec_worklist,
                             );
-                            for conf_raw in
-                                provider_conformances_for_symbol(binding.requirement_symbol_id)
-                            {
+                            for conf_raw in provider_roots(binding.requirement_symbol_id) {
                                 enqueue_symbol(
                                     conf_raw,
                                     &mut visited_symbols,
@@ -1161,8 +1212,10 @@ fn exported_layout_demand_with_many_boundary_methods_and_repeated_calls() {
         collect_demanded_layout_storage_types_for_scope(
             &typed,
             &prepared,
-            None,
-            &[root],
+            LayoutRoots::Product {
+                entry: None,
+                symbols: &[root],
+            },
             &[],
             &[],
             Some("windows_x86_64"),

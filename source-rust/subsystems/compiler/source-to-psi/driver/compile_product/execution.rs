@@ -3,7 +3,7 @@ use super::calling_locations::{
 };
 use super::declaration_scope_checks::validate_side_table_typed_member_scope;
 use super::dependency_reach::{ceiling_applications, resolve_deferred_services};
-use super::layout_demand::collect_demanded_layout_storage_types_for_scope;
+use super::layout_demand::{LayoutRoots, collect_demanded_layout_storage_types_for_scope};
 use super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
 use super::package_review::in_contract;
 use super::provider_binding::resolve_provider_application_type_args;
@@ -542,7 +542,7 @@ pub(super) fn compile_product_for_extent_target(
     } else {
         terminal_check_tables::RootPurpose::Execution
     };
-    let mut inspected_subject_roots = 0..0;
+    let inspection_start = extra_root_symbols.len();
     if review_all || declaration_only {
         // Ordinary declaration products own roots only in their selected
         // subject. Dependency machines enter through calls and selected providers.
@@ -615,7 +615,6 @@ pub(super) fn compile_product_for_extent_target(
             }
         }
     } else if explicit_entry_machine.is_none() {
-        let inspection_start = extra_root_symbols.len();
         // Check uncalled monomorphic runtime machines authored in the subject
         // package so unreachable proof/domain violations still fail closed.
         let user_product_sources: Vec<source_text::SourceId> = source
@@ -652,8 +651,8 @@ pub(super) fn compile_product_for_extent_target(
                 }
             }
         }
-        inspected_subject_roots = inspection_start..extra_root_symbols.len();
     }
+    let inspected_subject_roots = inspection_start..extra_root_symbols.len();
 
     use prepared_typed_trees_to_lowered_program::side_table_lowering::{
         DeclaredBoundaryMethod, PreparedProviderSelection, SideTableCallingPolicySpec,
@@ -1247,8 +1246,10 @@ pub(super) fn compile_product_for_extent_target(
         let demanded = collect_demanded_layout_storage_types_for_scope(
             &typed,
             &prepared_side_table,
-            entry_specialization,
-            &extra_root_symbols,
+            LayoutRoots::Product {
+                entry: entry_specialization,
+                symbols: &extra_root_symbols,
+            },
             &[],
             &prepared_provider_selections,
             None,
@@ -1265,22 +1266,7 @@ pub(super) fn compile_product_for_extent_target(
             )?;
         }
     } else {
-        // Inspection proves direct uses (including access views) without selecting
-        // providers. Compute this target-independent demand once. Only Build
-        // roots below can instantiate the row-specific provider applications.
-        let inspection_demand = if inspected_subject_roots.is_empty() {
-            Vec::new()
-        } else {
-            collect_demanded_layout_storage_types_for_scope(
-                &typed,
-                &prepared_side_table,
-                None,
-                &extra_root_symbols[inspected_subject_roots],
-                &[],
-                &[],
-                None,
-            )
-        };
+        let inspected = &extra_root_symbols[inspected_subject_roots];
         for scope in &prepared_product.roster.layout_scopes {
             let mut scope_roots: Vec<u32> = scope
                 .entry_declarations
@@ -1310,19 +1296,29 @@ pub(super) fn compile_product_for_extent_target(
             if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
                 continue;
             }
-            let mut demanded = collect_demanded_layout_storage_types_for_scope(
-                &typed,
-                &prepared_side_table,
-                scope_entry_spec,
-                &scope_roots,
-                &scope.providers,
-                &prepared_provider_selections,
-                Some(scope.target.as_str()),
-            );
-            if scope.checks_subject {
-                for demand in &inspection_demand {
-                    if !demanded.contains(demand) {
-                        demanded.push(demand.clone());
+            let collect = |roots| {
+                collect_demanded_layout_storage_types_for_scope(
+                    &typed,
+                    &prepared_side_table,
+                    roots,
+                    &scope.providers,
+                    &prepared_provider_selections,
+                    Some(scope.target.as_str()),
+                )
+            };
+            let mut demanded = collect(LayoutRoots::Product {
+                entry: scope_entry_spec,
+                symbols: &scope_roots,
+            });
+            if scope.checks_subject && !inspected.is_empty() {
+                let roots = if declaration_only {
+                    LayoutRoots::Recasts(inspected)
+                } else {
+                    LayoutRoots::Inspection(inspected)
+                };
+                for demand in collect(roots) {
+                    if !demanded.contains(&demand) {
+                        demanded.push(demand);
                     }
                 }
             }
