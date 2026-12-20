@@ -1877,9 +1877,31 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     machine match_left_kind(src: i32) {
         transition self.value_kinds[src] {
             OmegaCheckedValueKind::MatchExpr -> match_left_stable(src, self.parser.expressions[src])
+            OmegaCheckedValueKind::Place -> field_entry_bridge(src)
             OmegaCheckedValueKind::ExactSubtraction -> sub_complement(src, self.parser.binary_expressions[self.value_payloads[src]])
             OmegaCheckedValueKind::ExactWordArithmetic -> sub_complement_word(src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> sub_complement_word(src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            _ -> small_bridge()
+        }
+    }
+    machine field_entry_bridge(src: i32) {
+        let rcell: i32 = self.ordered_scalar_cell(source, state_index, before, right, 1, 1);
+        transition (self.place_fields[src] >= 0) && (self.place_offsets[src] >= 0) &&
+            (self.index_plans[src].schema == 0) && (rcell >= 0) &&
+            (self.entry_field_to_scalar_order(state_index, before,
+                self.place_roots[src], self.place_offsets[src], self.place_fields[src], rcell, strict) == 1) {
+            true -> 1
+            _ -> field_entry_shifted(src, self.shifted_order_base(right))
+        }
+    }
+    machine field_entry_shifted(src: i32, r_base: i32) {
+        let rcell: i32 = self.ordered_scalar_cell(source, state_index, before, r_base, 1, 1);
+        transition (self.place_fields[src] >= 0) && (self.place_offsets[src] >= 0) &&
+            (self.index_plans[src].schema == 0) && (self.order_shift(right, r_base) == 1) &&
+            (rcell >= 0) &&
+            (self.entry_field_to_scalar_order(state_index, before,
+                self.place_roots[src], self.place_offsets[src], self.place_fields[src], rcell, 0) == 1) {
+            true -> 1
             _ -> small_bridge()
         }
     }

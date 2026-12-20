@@ -8125,6 +8125,41 @@ machine OmegaScalarCompiler::prove_local_slice_index(
     machine ra_check_rhs_kind(cursor: i32, rhs: i32) {
         transition self.value_kinds[rhs] {
             OmegaCheckedValueKind::Call -> ra_call_upper(cursor, self.value_payloads[rhs], self.parser.call_expressions[self.parser.expressions[rhs].payload0])
+            OmegaCheckedValueKind::ExactAddition -> ra_add_one(cursor, self.parser.binary_expressions[self.value_payloads[rhs]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> ra_add_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> ra_add_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            _ -> 0
+        }
+    }
+    machine ra_add_word(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> ra_add_one(cursor, row)
+            _ -> 0
+        }
+    }
+    machine ra_add_one(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (strict == 0) && (self.interval_literal(row.right) == 1) {
+            true -> ra_add_check(cursor, row.left)
+            _ -> ra_add_one_rev(cursor, row)
+        }
+    }
+    machine ra_add_one_rev(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (strict == 0) && (self.interval_literal(row.left) == 1) {
+            true -> ra_add_check(cursor, row.right)
+            _ -> 0
+        }
+    }
+    machine ra_add_check(cursor: i32, prev_expr: i32) {
+        transition self.value_kinds[prev_expr] {
+            OmegaCheckedValueKind::Place -> ra_add_place(cursor, prev_expr)
+            _ -> 0
+        }
+    }
+    machine ra_add_place(cursor: i32, prev_expr: i32) {
+        transition (self.place_roots[prev_expr] == self.place_roots[left]) &&
+            (self.place_offsets[prev_expr] == 0) && (self.place_fields[prev_expr] < 0) &&
+            (self.place_indirect[prev_expr] == 0) && (self.index_plans[prev_expr].schema == 0) {
+            true -> self.prove_call_slice_index(source, state_index, cursor, prev_expr, right, guard, truth, 1, depth - 1)
             _ -> 0
         }
     }

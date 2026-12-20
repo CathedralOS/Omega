@@ -162,6 +162,80 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
     }
 }
 
+// Prove preserved entry-bound order `(lroot@loff:lfld) <=/< (rcell@0)` directly
+// or through one intermediate preserved place/field hop (e.g. `v.start <= v.end <= index`).
+machine OmegaScalarCompiler::entry_field_to_scalar_order(
+    @mutable self, state: i32, before: i32,
+    lroot: i32, loff: i32, lfld: i32, rcell: i32, need_strict: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(state);
+    let end: i32 = first + self.state_parameter_count(state);
+    transition (lroot >= first) && (lroot < end) && (lfld >= 0) && (loff >= 0) &&
+        (rcell >= first) && (rcell < end) &&
+        (self.preserve_entry_place(state, before, lroot, loff) == 1) &&
+        (self.preserve_entry_place(state, before, rcell, 0) == 1) {
+        true -> scan(0)
+        _ -> 0
+    }
+    machine scan(idx: i32) {
+        transition idx < self.bound_count[state] {
+            true -> check(idx, self.entry_bounds[self.bound_first[state] + idx])
+            _ -> 0
+        }
+    }
+    machine check(idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::StrictOrder -> match_first(idx, row, 1)
+            OmegaEntryBoundKind::InclusiveOrder -> match_first(idx, row, 0)
+            OmegaEntryBoundKind::EqualOrder -> match_first(idx, row, 0)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine match_first(idx: i32, row: OmegaEntryBound, s1: i32) {
+        transition (row.root == lroot) && (row.offset == loff) && (row.field == lfld) {
+            true -> match_direct(idx, row, s1)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine match_direct(idx: i32, row: OmegaEntryBound, s1: i32) {
+        transition (row.right == rcell) && (row.right_offset == 0) && (row.right_field < 0) && (s1 >= need_strict) {
+            true -> 1
+            _ -> match_hop(idx, row.right, row.right_offset, row.right_field, s1)
+        }
+    }
+    machine match_hop(idx: i32, mroot: i32, moff: i32, mfld: i32, s1: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        let end: i32 = first + self.state_parameter_count(state);
+        transition (mroot >= first) && (mroot < end) && (moff >= 0) &&
+            (self.preserve_entry_place(state, before, mroot, moff) == 1) {
+            true -> hop_scan(idx, mroot, moff, mfld, need_strict * (1 - s1), 0)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine hop_scan(idx: i32, mroot: i32, moff: i32, mfld: i32, rem_strict: i32, j: i32) {
+        transition j < self.bound_count[state] {
+            true -> hop_check(idx, mroot, moff, mfld, rem_strict, j, self.entry_bounds[self.bound_first[state] + j])
+            _ -> scan(idx + 1)
+        }
+    }
+    machine hop_check(idx: i32, mroot: i32, moff: i32, mfld: i32, rem_strict: i32, j: i32, row2: OmegaEntryBound) {
+        transition row2.kind {
+            OmegaEntryBoundKind::StrictOrder -> hop_match(idx, mroot, moff, mfld, rem_strict, j, row2, 1)
+            OmegaEntryBoundKind::InclusiveOrder -> hop_match(idx, mroot, moff, mfld, rem_strict, j, row2, 0)
+            OmegaEntryBoundKind::EqualOrder -> hop_match(idx, mroot, moff, mfld, rem_strict, j, row2, 0)
+            _ -> hop_scan(idx, mroot, moff, mfld, rem_strict, j + 1)
+        }
+    }
+    machine hop_match(idx: i32, mroot: i32, moff: i32, mfld: i32, rem_strict: i32, j: i32, row2: OmegaEntryBound, s2: i32) {
+        transition (row2.root == mroot) && (row2.offset == moff) && (row2.field == mfld) &&
+            (row2.right == rcell) && (row2.right_offset == 0) && (row2.right_field < 0) &&
+            (s2 >= rem_strict) {
+            true -> 1
+            _ -> hop_scan(idx, mroot, moff, mfld, rem_strict, j + 1)
+        }
+    }
+}
+
 // A scalar equals the unsigned record field at `root@offset` when the latest
 // store to that field on the current path assigned a structurally identical
 // value, the stored operands are unchanged since, and no later statement or

@@ -47605,6 +47605,233 @@ public machine main() -> u8 { 42u8 }
     return encoded_programs, encoded_refusals
 
 
+
+def exit_slice_plus_const_post_inc_call_and_entry_field_chain_pr203_cases():
+    """PR203: slice-length + const exit upper, post-increment slice call bound, entry field-to-scalar order chain."""
+    programs = []
+    refusals = []
+
+    def add_pos(name, src):
+        pkt, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        programs.append((name, pkt, 42))
+
+    def add_neg(name, src, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        rel = src.index(needle)
+        refusals.append((name, pkt, (2, rows[0][1] + rel)))
+
+    # 1. Exit postcondition `ensures result <= slice.length + C` with overflow-safe slice length
+    add_pos("pr203_exit_slice_plus_const_ok", b"""\
+machine bounded_grow(previous: @[u64], extra: u64) -> u64
+    requires previous.length < 4294967295u64
+    ensures result <= previous.length + 1u64 {
+    match extra == 0u64 {
+        true -> previous.length,
+        false -> previous.length + 1u64
+    }
+}
+public machine main() -> u8 {
+    let data: [u64; 3] = [10u64, 20u64, 30u64];
+    let n: u64 = bounded_grow(@data[..], 1u64);
+    match n == 4u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr203_exit_slice_plus_const_no_overflow_guard", b"""\
+machine bounded_grow(previous: @[u64]) -> u64
+    ensures result <= previous.length + 1u64 {
+    previous.length
+}
+public machine main() -> u8 {
+    let data: [u64; 2] = [1u64, 2u64];
+    let _n: u64 = bounded_grow(@data[..]);
+    42u8
+}
+""", b"ensures result <= previous.length + 1u64")
+    add_neg("pr203_exit_slice_plus_const_exceeds", b"""\
+machine bounded_grow(previous: @[u64]) -> u64
+    requires previous.length < 4294967295u64
+    ensures result <= previous.length + 1u64 {
+    previous.length + 2u64
+}
+public machine main() -> u8 {
+    let data: [u64; 2] = [1u64, 2u64];
+    let _n: u64 = bounded_grow(@data[..]);
+    42u8
+}
+""", b"ensures result <= previous.length + 1u64")
+
+    # 2. Call-argument `count <= out.length` after `count = count + 1u64` when `old_count < out.length`
+    add_pos("pr203_post_inc_slice_call_ok", b"""\
+machine accept_count(out: @mutable [u64], count: u64) -> u64
+    requires count <= out.length {
+    count
+}
+machine push_and_call(out: @mutable [u64], start: u64) -> u64 {
+    mutable count: u64 = start;
+    match count < out.length {
+        true -> {
+            out[count] = 42u64;
+            count = count + 1u64;
+            accept_count(out, count)
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    let n: u64 = push_and_call(@mutable buf[..], 1u64);
+    match n == 2u64 && buf[1] == 42u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr203_post_inc_slice_call_strict_need", b"""\
+machine accept_strict(out: @mutable [u64], count: u64) -> u64
+    requires count < out.length {
+    count
+}
+machine push_and_call(out: @mutable [u64], start: u64) -> u64 {
+    mutable count: u64 = start;
+    match count < out.length {
+        true -> {
+            out[count] = 42u64;
+            count = count + 1u64;
+            accept_strict(out, count)
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    let _n: u64 = push_and_call(@mutable buf[..], 1u64);
+    42u8
+}
+""", b"accept_strict(out, count)")
+    add_neg("pr203_post_inc_slice_call_weak_guard", b"""\
+machine accept_count(out: @mutable [u64], count: u64) -> u64
+    requires count <= out.length {
+    count
+}
+machine push_and_call(out: @mutable [u64], start: u64) -> u64 {
+    mutable count: u64 = start;
+    match count <= out.length && count < 100u64 {
+        true -> {
+            count = count + 1u64;
+            accept_count(out, count)
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    let _n: u64 = push_and_call(@mutable buf[..], 1u64);
+    42u8
+}
+""", b"accept_count(out, count)")
+
+    # 3. 1-hop / 2-hop preserved entry field-to-scalar order (`visible.start <= visible.end <= index`)
+    add_pos("pr203_entry_field_chain_match_ok", b"""\
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+machine accept_next(limit: u64, value: u64) -> u64
+    requires value <= limit {
+    value
+}
+machine step_span(visible: Span, index: u64, pick_index: bool) -> u64
+    requires visible.start <= visible.end
+    requires visible.end <= index
+    requires index < 100u64 {
+    let chosen: u64 = match pick_index {
+        true -> index,
+        false -> visible.start
+    };
+    accept_next(index + 1u64, chosen)
+}
+public machine main() -> u8 {
+    let s: Span = Span { start: 40u64, end: 41u64 };
+    let v: u64 = step_span(s, 42u64, true);
+    match v == 42u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr203_entry_field_chain_missing_hop", b"""\
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+machine accept_next(limit: u64, value: u64) -> u64
+    requires value <= limit {
+    value
+}
+machine step_span(visible: Span, index: u64, pick_index: bool) -> u64
+    requires visible.start <= visible.end
+    requires index < 100u64 {
+    let chosen: u64 = match pick_index {
+        true -> index,
+        false -> visible.start
+    };
+    accept_next(index + 1u64, chosen)
+}
+public machine main() -> u8 {
+    let s: Span = Span { start: 40u64, end: 41u64 };
+    let _v: u64 = step_span(s, 42u64, false);
+    42u8
+}
+""", b"accept_next(index + 1u64, chosen)")
+    add_neg("pr203_entry_field_chain_strict_need", b"""\
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+machine accept_strict(limit: u64, value: u64) -> u64
+    requires value < limit {
+    value
+}
+machine step_span(visible: Span, index: u64, pick_index: bool) -> u64
+    requires visible.start <= visible.end
+    requires visible.end <= index
+    requires index < 100u64 {
+    let chosen: u64 = match pick_index {
+        true -> index,
+        false -> visible.start
+    };
+    accept_strict(index, chosen)
+}
+public machine main() -> u8 {
+    let s: Span = Span { start: 40u64, end: 41u64 };
+    let _v: u64 = step_span(s, 42u64, false);
+    42u8
+}
+""", b"accept_strict(index, chosen)")
+    add_neg("pr203_entry_field_chain_mutated_field", b"""\
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+machine accept_next(limit: u64, value: u64) -> u64
+    requires value <= limit {
+    value
+}
+machine step_span(visible: @mutable Span, index: u64, pick_index: bool) -> u64
+    requires visible.start <= visible.end
+    requires visible.end <= index
+    requires index < 100u64 {
+    visible.start = index + 2u64;
+    let chosen: u64 = match pick_index {
+        true -> index,
+        false -> visible.start
+    };
+    accept_next(index + 1u64, chosen)
+}
+public machine main() -> u8 {
+    let s: Span = Span { start: 40u64, end: 41u64 };
+    let _v: u64 = step_span(@mutable s, 42u64, false);
+    42u8
+}
+""", b"accept_next(index + 1u64, chosen)")
+
+    return programs, refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -48223,6 +48450,9 @@ if __name__ == "__main__":
     b9_pr202_pos, b9_pr202_neg = slice_flag_nonzero_assigned_field_and_transfer_slice_upper_pr202_cases()
     programs.extend(b9_pr202_pos)
     refusals.extend(b9_pr202_neg)
+    b10_pr203_pos, b10_pr203_neg = exit_slice_plus_const_post_inc_call_and_entry_field_chain_pr203_cases()
+    programs.extend(b10_pr203_pos)
+    refusals.extend(b10_pr203_neg)
     run_cases(__doc__, programs, refusals)
 
 
