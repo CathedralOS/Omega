@@ -124,7 +124,23 @@ fn capture(
     if let Some(structural_type) = &operand.structural_type {
         selected.structural_type = capture_type(structural_type, graph);
     } else if let Some((value, _)) = operand.const_unsigned {
-        selected.structural_type = capture_type(&LoweredBuildType::ConstUnsigned(value), graph);
+        if let Some(type_name) = &operand.const_unsigned_type {
+            let spelling = value.to_string();
+            let encoding = format!(
+                "integer{}:{type_name}{}:{spelling}",
+                type_name.len(),
+                spelling.len()
+            );
+            selected.structural_type = graph.types.insert(ProductOperandType::CanonicalConst(
+                application_identity::const_value::CanonicalConstValue::new(
+                    type_name.clone(),
+                    encoding,
+                    spelling,
+                ),
+            ));
+        } else {
+            selected.structural_type = capture_type(&LoweredBuildType::ConstUnsigned(value), graph);
+        }
     }
     if let Some(application) = &operand.application {
         let arguments = application

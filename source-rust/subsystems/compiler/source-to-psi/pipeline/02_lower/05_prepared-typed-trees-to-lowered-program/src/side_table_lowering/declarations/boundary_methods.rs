@@ -1385,13 +1385,56 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         _ => None,
                     })
                     .unwrap_or(0);
+                let type_arg_domains: Vec<Vec<u32>> = type_arg_refs
+                    .iter()
+                    .map(|&arg_ref| {
+                        let mut domains = Vec::new();
+                        if arg_ref.is_valid()
+                            && let syntax_trees::types::TypeReferenceNode::Constrained {
+                                constraints,
+                                ..
+                            } = context.syntax.type_references.type_reference(arg_ref)
+                        {
+                            let count = context
+                                .syntax
+                                .type_references
+                                .constraints(*constraints)
+                                .len();
+                            for idx in 0..count {
+                                if let Some(domain_sym) = context.resolved.constraint_domain(
+                                    context.dense_index,
+                                    arg_ref,
+                                    idx,
+                                ) {
+                                    domains.push(domain_sym.raw());
+                                }
+                            }
+                            domains.sort_unstable();
+                            domains.dedup();
+                        }
+                        domains
+                    })
+                    .collect();
                 let service_key = if trait_param_count > 0
                     && type_args.len() >= trait_param_count
                     && type_args[..trait_param_count].iter().all(|&arg| arg != 0)
                 {
                     let canonical_args = type_args[..trait_param_count]
                         .iter()
-                        .map(|&arg| context.canonical_service_arg_from_type_id(arg, 0))
+                        .enumerate()
+                        .map(|(ordinal, &arg)| {
+                            let base = context.canonical_service_arg_from_type_id(arg, 0);
+                            if let Some(domains) = type_arg_domains.get(ordinal)
+                                && !domains.is_empty()
+                            {
+                                super::super::context::ServiceArgKey::Qualified(
+                                    Box::new(base),
+                                    domains.clone(),
+                                )
+                            } else {
+                                base
+                            }
+                        })
                         .collect();
                     super::super::context::ServiceKey::Applied(owner, canonical_args)
                 } else {
@@ -1420,6 +1463,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         boundary_id: id,
                         type_args: type_args.clone(),
                         type_arg_refs: type_arg_refs.clone(),
+                        type_arg_domains,
                         const_overrides: const_overrides.clone(),
                     },
                 );

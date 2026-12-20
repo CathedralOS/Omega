@@ -1055,6 +1055,18 @@ fn lower_single_machine(
                 .push((position, regions));
         }
     }
+    if let Some(idx) = plan.synthetic_spec
+        && let Some(spec) = context.synthetic_conformance_specs.get(idx)
+        && !spec.symbolic_const_params.is_empty()
+    {
+        for (offset, (const_name, _)) in spec.symbolic_const_params.iter().enumerate() {
+            let slot_position = param_handles.len() + offset;
+            scratch.names.formals.push(const_name.clone());
+            scratch
+                .scope
+                .bind_formal(slot_position, None, const_name.clone());
+        }
+    }
     let value_tparams: Vec<String> = context
         .syntax
         .items

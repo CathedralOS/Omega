@@ -1891,6 +1891,7 @@ pub struct PreparedProviderSelection {
     pub provider_application: Option<String>, // Canonical applied provider identity when parameterized.
     pub conformance_symbol_id: u32,           // Stage 02 symbol ID of the provider conformance.
     pub subject_type_args: Vec<u32>, // Resolved Stage 03 TypeIds for applied generic boundary trait arguments.
+    pub subject_type_arg_domains: Vec<Vec<u32>>, // Sorted domain SymbolIds constraining each subject type argument.
     pub provider_type_args: Vec<u32>, // Resolved Stage 03 TypeIds for applied generic conformance arguments.
     pub provider_type_arg_refs: Vec<syntax_trees::types::TypeReferenceHandle>, // Domain-bearing alias targets for provider type arguments.
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package identity, or `None` for toolchain/local items.
@@ -1987,6 +1988,13 @@ fn attach_prepared_providers(
                                         && entry.type_args.len() >= sel.subject_type_args.len()
                                         && entry.type_args[..sel.subject_type_args.len()]
                                             == sel.subject_type_args[..]
+                                        && (sel.subject_type_arg_domains.len()
+                                            != sel.subject_type_args.len()
+                                            || entry.type_arg_domains.len()
+                                                >= sel.subject_type_arg_domains.len()
+                                                && entry.type_arg_domains
+                                                    [..sel.subject_type_arg_domains.len()]
+                                                    == sel.subject_type_arg_domains[..])
                                 })
                                 .map(|entry| entry.boundary_id)
                                 .collect()
@@ -6919,6 +6927,14 @@ fn lower_from_side_tables_internal(
                 .name
                 .as_str(context.syntax);
             let requirement = context.boundary_requirement(conformance_item, method_name);
+            if plan.synthetic_spec.is_some_and(|idx| {
+                context
+                    .synthetic_conformance_specs
+                    .get(idx)
+                    .is_some_and(|spec| !spec.symbolic_const_params.is_empty())
+            }) {
+                return None;
+            }
             let boundary_id = plan.synthetic_spec.and_then(|idx| {
                 context
                     .synthetic_conformance_specs
@@ -6935,8 +6951,28 @@ fn lower_from_side_tables_internal(
         .collect();
 
     for method in &context.selected_provider_methods {
+        let mut added_specialized = false;
+        for plan in &context.machine_plans {
+            if plan.state_index == 0
+                && plan.source == context::MachineSource::Item(method.implementation)
+                && let Some(idx) = plan.synthetic_spec
+                && let Some(spec) = context.synthetic_conformance_specs.get(idx)
+                && spec.symbolic_const_params.is_empty()
+                && let Some(boundary_id) = spec.boundary_id
+            {
+                conformance_members.push(SideTableLoweredConformanceMember {
+                    conformance_symbol_id: method.conformance.raw(),
+                    requirement: Some(method.requirement),
+                    machine_id: plan.machine_id,
+                    boundary_id: Some(boundary_id),
+                });
+                added_specialized = true;
+            }
+        }
         // Unreached defaults have no machine in this Product.
-        if let Some(machine_id) = context.machine_for_item_handle(method.implementation) {
+        if !added_specialized
+            && let Some(machine_id) = context.machine_for_item_handle(method.implementation)
+        {
             conformance_members.push(SideTableLoweredConformanceMember {
                 conformance_symbol_id: method.conformance.raw(),
                 requirement: Some(method.requirement),

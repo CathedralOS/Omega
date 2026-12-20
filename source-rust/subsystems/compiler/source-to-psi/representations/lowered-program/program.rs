@@ -645,6 +645,7 @@ pub struct LoweredBuildOperand {
     pub application: Option<Box<LoweredBuildApplication>>,
     pub structural_type: Option<Box<LoweredBuildType>>,
     pub const_unsigned: Option<(u64, source_text::SourceSpan)>,
+    pub const_unsigned_type: Option<String>,
 }
 
 /// Structural type operand retained for closed Build declaration selections.

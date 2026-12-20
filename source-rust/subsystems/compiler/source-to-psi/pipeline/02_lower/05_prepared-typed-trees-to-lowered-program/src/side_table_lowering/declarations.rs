@@ -1439,6 +1439,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 boundary_id: id,
                 type_args,
                 type_arg_refs: Vec::new(),
+                type_arg_domains: Vec::new(),
                 const_overrides: spec.const_overrides.clone(),
             });
     }
