@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use geometry_test.omg as gtest;
+use materialization_records_test.omg as materialization;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,5 +10,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/supply/module-analyses" }));
+    _ = builder.tests.group::<|materialization|::MaterializationRecordsTests::run>();
     _ = builder.tests.group::<|gtest|::LayoutGeometryTests::run>();
 }

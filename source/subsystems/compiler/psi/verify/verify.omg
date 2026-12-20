@@ -19,11 +19,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_program_identity}/identity.omg as program_identity;
 use {psi_semantics}/psi_semantics_verifiers.omg as semantic_pillars;
-use {psi_semantics_proofs}/psi_semantics_proofs.omg as semantic_proofs;
 use {psi_semantics_module_analyses}/machine_slots.omg as slots;
-use {psi_semantics}/psi_semantics_entrypoints.omg as semantics;
-use {psi_semantics}/psi_semantics_envelope_part1.omg as first;
-use {psi_semantics}/psi_semantics_envelope_part2.omg as second;
 use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
 use {psi_callables_packages_and_content_verifier}/callables_packages_and_content_verifier.omg as cpcv;
 use {psi_callables_packages_and_content_verifier}/pillars/callables_verifier.omg as cpc_callables;
@@ -800,27 +796,7 @@ machine audit_all_machines(
     }
 }
 
-// Public control-graph verifier wrapper for independent CFG unit checks.
 public machine verify_machine_control_graph(
-    sorted_block_ids: @[u64],
-    entry_block_id: u64,
-    successor_masks: @[u64],
-    block_count: u64,
-    machine_id: u64
-) -> |refusals|::AspectVerifyOutcome
-    requires block_count <= 64u64
-    requires block_count <= sorted_block_ids.length
-    requires block_count <= successor_masks.length {
-    let status: u32 = |control_graph|::validate_control_graph(sorted_block_ids, entry_block_id, successor_masks, block_count);
-    transition status == |control_graph|::ERR_OK {
-        true -> |refusals|::AspectVerifyOutcome::Admitted,
-        false -> |refusals|::AspectVerifyOutcome::Refused {
-                reason: |refusals|::VerifyRefusal::ControlGraphInvalid { code: status, machine_id: machine_id }
-            }
-    }
-}
-
-public machine verify_machine_control_graph_csr(
     sorted_block_ids: @[u64],
     entry_block_id: u64,
     target_offsets: @[u64],
@@ -847,10 +823,7 @@ public machine verify_machine_control_graph_csr(
     }
 }
 
-// Fail-closed trust-boundary gate routing the three canonical `psi/semantics/`
-// verifier pillars (84 semantic subpackages: descriptor dataflow/private
-// cells/spin, callables/packages/content, and affine ownership/lock-order/sync)
-// into the live `psi_verify` verification surface.
+// Check the projected dataflow, call and ownership obligations.
 public machine verify_semantic_pillars(
     dataflow_request: @|dcv|::DataflowCellsSpinRequest,
     callable_bundle: @|cpc_callables|::CallableVerificationBundle,
@@ -880,73 +853,6 @@ public machine verify_semantic_pillars(
     }
 }
 
-// Package diagnostics exercise the semantic rules independently of artifact
-// admission. The latter must still verify the caller's actual bundles.
-public machine verify_semantic_packages(
-    spec: |second|::PsiSemanticsPart2ClosureSpec
-) -> bool {
-    let base: |first|::PsiSemanticsEnvelopePart1Result = |semantics|::psi_semantics_validate_part1(true);
-    transition base.status == |first|::SEM_P1_OK && base.checked_subpackages == 102u64 {
-        false -> false,
-        true -> {
-            let closure: |second|::PsiSemanticsEnvelopePart2Result = |second|::admit_psi_semantics_part2_closure(spec);
-            closure.status == |second|::SEM_P2_OK && closure.checked_subpackages == 106u64 && |semantic_proofs|::verify_all_proofs_submodules_wired(
-                3i64,
-                spec.phase3_proofs_f32_bits
-            )
-        }
-    }
-}
-
-// Combined module + semantic-pillars trust-boundary verifier (caller-supplied slots).
-public machine verify_psiart_v4_module_with_slots_and_semantics(
-    artifact_bytes: @[u8],
-    policy: @PsiVerifyPolicy,
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    workspace: @mutable VerificationState,
-    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
-    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
-    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
-    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
-    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
-    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
-) -> |refusals|::ArtifactVerifyOutcome {
-    match verify_psiart_v4_module_with_slots(artifact_bytes, policy, ids, workspace) {
-        |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
-        |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-            match verify_semantic_pillars(dataflow_request, callable_bundle, package_bundle, content_bundle, callable_scratch, ownership_bundle) {
-                |refusals|::AspectVerifyOutcome::Admitted -> |refusals|::ArtifactVerifyOutcome::Verified { summary: summary },
-                |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason }
-            }
-    }
-}
-
-// Combined module + semantic-pillars trust-boundary verifier.
-public machine verify_psiart_v4_module_with_semantics(
-    artifact_bytes: @[u8],
-    policy: @PsiVerifyPolicy,
-    workspace: @mutable PsiVerifyWorkspace,
-    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
-    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
-    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
-    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
-    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
-    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
-) -> |refusals|::ArtifactVerifyOutcome {
-    verify_psiart_v4_module_with_slots_and_semantics(
-        artifact_bytes,
-        policy,
-        @mutable workspace.ids[..],
-        @mutable workspace.state,
-        dataflow_request,
-        callable_bundle,
-        package_bundle,
-        content_bundle,
-        callable_scratch,
-        ownership_bundle
-    )
-}
-
 // Projects a verified `PSIART` v4 module summary into all three canonical
 // `psi/semantics/` verifier pillar bundles (fail-closed on missing publication
 // or empty machine inventory).
@@ -966,9 +872,7 @@ public machine project_verified_module_semantics(
     |osv|::init_module_ownership_and_sync_bundle(summary.entry_machine_id, summary.machine_count, summary.has_publication, @mutable semantics.ownership_bundle);
 }
 
-// Live trust-boundary verifier: verifies the `PSIART` v4 module using caller
-// identity slots, projects its verified summary into the three `psi/semantics/`
-// pillar bundles, and runs all 84 semantic subpackages fail-closed.
+// Derive all verifier inputs from the summary of the artifact just decoded.
 public machine verify_psiart_v4_module_with_slots_and_derived_semantics(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,

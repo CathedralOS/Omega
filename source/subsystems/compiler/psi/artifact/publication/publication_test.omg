@@ -298,6 +298,11 @@ public machine test_published_entry_wire_and_validation(
     let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |pe|::pub_init(@mutable bufs.pub_a, false);
 
+    mutable entry_digest: [u8; 32] = |pe|::zero_digest();
+    require_true(!|pe|::digest_is_nonzero(@entry_digest));
+    entry_digest[31] = 1;
+    require_true(|pe|::digest_is_nonzero(@entry_digest));
+
     // Empty metadata roundtrips cleanly without trailing extension tag.
     |rw|::rw_init(@mutable bufs.writer, lim);
     let wst0: |rlim|::RecordStatus = |pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_a[..]);

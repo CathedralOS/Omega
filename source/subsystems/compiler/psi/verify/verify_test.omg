@@ -36,8 +36,6 @@ use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
 use refusals.omg;
 use aspects.omg;
 use verify.omg;
-use {psi_semantics}/psi_semantics_envelope_part2.omg as semantic_closure;
-use verify_entrypoints.omg as ep;
 
 public data VerifyTestBuffers {
     publish_input: |canonical_publish|::CanonicalPublishInput;
@@ -483,6 +481,7 @@ public machine test_positive_psiart_v4_modules(
         }
     };
     mutable host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    require_true(host_policy.require_published_v4 && host_policy.require_portable_scope && host_policy.require_scalar_closure);
     host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
 
     let host_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
@@ -553,6 +552,7 @@ public machine test_positive_psiart_v4_modules(
     require_true(outcome_refusal_code(missing_contract) == |refusals|::REFUSAL_ENTRY_ROOT);
 
     mutable contained_policy: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
+    require_true(contained_policy.require_published_v4 && contained_policy.require_portable_scope && contained_policy.require_scalar_closure);
     contained_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
     let contained_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
         @buffers.artifact_bytes[0u64..arith_len],
@@ -733,11 +733,41 @@ public machine test_negative_psiart_v4_refusals(
 
     // 9. Control-graph negative twins: unreachable block and missing entry block.
     let block_ids: [u64; 2] = [1u64, 2u64];
-    let unreachable_masks: [u64; 2] = [0u64, 0u64];
-    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(@block_ids[..], 1u64, @unreachable_masks[..], 2u64, 1u64)) == |refusals|::REFUSAL_CONTROL_GRAPH);
-    let valid_masks: [u64; 2] = [2u64, 0u64];
-    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(@block_ids[..], 1u64, @valid_masks[..], 2u64, 1u64)) == 0u8);
-    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(@block_ids[..], 99u64, @valid_masks[..], 2u64, 1u64)) == |refusals|::REFUSAL_CONTROL_GRAPH);
+    let offsets: [u64; 3] = [0, 1, 1];
+    let targets: [u64; 1] = [1];
+    let no_edges: [u64; 3] = [0, 0, 0];
+    mutable reached: [bool; 2];
+    mutable pending: [u64; 2];
+    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(
+        @block_ids[..],
+        1u64,
+        @no_edges[..],
+        @targets[..0],
+        2u64,
+        1u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    )) == |refusals|::REFUSAL_CONTROL_GRAPH);
+    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(
+        @block_ids[..],
+        1u64,
+        @offsets[..],
+        @targets[..],
+        2u64,
+        1u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    )) == 0u8);
+    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(
+        @block_ids[..],
+        99u64,
+        @offsets[..],
+        @targets[..],
+        2u64,
+        1u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    )) == |refusals|::REFUSAL_CONTROL_GRAPH);
 }
 
 // Positive & negative twins for identity table, execution roots, callable reach,
@@ -943,6 +973,8 @@ public machine test_layout_type_and_scalar_twins(
     let candidates: [|folded_constants|::ProviderCandidate; 1] = [|folded_constants|::ProviderCandidate { boundary_id: 3u64, machine_id: 4u64, decl_id: 5u64, requirement_id: 1u64 }];
     let plan_lo: [u64; 1] = [111u64];
     let plan_hi: [u64; 1] = [222u64];
+    mutable expected_lo: [u64; 1];
+    mutable expected_hi: [u64; 1];
 
     // Positive twin.
     require_true(aspect_refusal_code(|aspects|::verify_layout_type_and_scalar_invariants(
@@ -964,7 +996,9 @@ public machine test_layout_type_and_scalar_twins(
         @req_non_empty[..],
         @candidates[..],
         @plan_lo[..],
-        @plan_hi[..]
+        @plan_hi[..],
+        @mutable expected_lo[..],
+        @mutable expected_hi[..]
     )) == 0u8);
 
     // Negative twin 1: misaligned native layout realization (size 15 not multiple of align 8).
@@ -988,7 +1022,9 @@ public machine test_layout_type_and_scalar_twins(
         @req_non_empty[..],
         @candidates[..],
         @plan_lo[..],
-        @plan_hi[..]
+        @plan_hi[..],
+        @mutable expected_lo[..],
+        @mutable expected_hi[..]
     )) == |refusals|::REFUSAL_LAYOUT_NATIVE_TARGET);
 
     // Negative twin 2: conflicting overlay bit values.
@@ -1011,7 +1047,9 @@ public machine test_layout_type_and_scalar_twins(
         @req_non_empty[..],
         @candidates[..],
         @plan_lo[..],
-        @plan_hi[..]
+        @plan_hi[..],
+        @mutable expected_lo[..],
+        @mutable expected_hi[..]
     )) == |refusals|::REFUSAL_LAYOUT_OVERLAY);
 
     // Negative twin 3: unauthorized boundary qualification requirement.
@@ -1034,7 +1072,9 @@ public machine test_layout_type_and_scalar_twins(
         @req_non_empty[..],
         @candidates[..],
         @plan_lo[..],
-        @plan_hi[..]
+        @plan_hi[..],
+        @mutable expected_lo[..],
+        @mutable expected_hi[..]
     )) == |refusals|::REFUSAL_QUALIFICATION);
 
     // Negative twin 4: missing structural parameter place.
@@ -1057,7 +1097,9 @@ public machine test_layout_type_and_scalar_twins(
         @req_non_empty[..],
         @candidates[..],
         @plan_lo[..],
-        @plan_hi[..]
+        @plan_hi[..],
+        @mutable expected_lo[..],
+        @mutable expected_hi[..]
     )) == |refusals|::REFUSAL_SIGNATURE_PARAMETER);
 
     // Negative twin 5: mismatched folded constant commitment digest.
@@ -1081,7 +1123,9 @@ public machine test_layout_type_and_scalar_twins(
         @req_non_empty[..],
         @candidates[..],
         @bad_plan_lo[..],
-        @plan_hi[..]
+        @plan_hi[..],
+        @mutable expected_lo[..],
+        @mutable expected_hi[..]
     )) == |refusals|::REFUSAL_FOLDED_CONSTANT);
 }
 
@@ -1689,44 +1733,55 @@ public machine test_wired_publication_records_aspect_twins(
     )) == |refusals|::REFUSAL_MACHINE_PROVENANCE);
 }
 
-public machine test_wired_all_verify_entrypoints(
+public machine test_minimal_graph_and_missing_verification_inputs(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
     crashes? Trap {
-    mutable spec: |semantic_closure|::PsiSemanticsPart2ClosureSpec = |semantic_closure|::default_psi_semantics_part2_closure_spec();
-    require_true(|ep|::verify_semantic_packages(spec));
-    spec.phase4_carrier_alignment = 0u64;
-    require_true(!|ep|::verify_semantic_packages(spec));
+    require_true(|refusals|::refusal_code(|refusals|::VerifyRefusal::PublicationSectionRequired) == |refusals|::REFUSAL_PUBLICATION_REQUIRED);
+    require_true(|refusals|::refusal_code(|refusals|::VerifyRefusal::PortableScopeRequired) == |refusals|::REFUSAL_PORTABLE_SCOPE);
 
-    // refusals.omg through facade
-    require_true(|ep|::refusal_code(|refusals|::VerifyRefusal::PublicationSectionRequired) == |refusals|::REFUSAL_PUBLICATION_REQUIRED);
-    require_true(|ep|::refusal_code(|refusals|::VerifyRefusal::PortableScopeRequired) == |refusals|::REFUSAL_PORTABLE_SCOPE);
-
-    // verify.omg through facade (positive CFG + fail-closed invalid entry)
     let blocks: [u64; 1] = [0u64];
-    let succs: [u64; 1] = [0u64];
-    let ok_cfg: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph(@blocks[..], 0u64, @succs[..], 1u64, 1u64);
-    let bad_cfg: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph(@blocks[..], 9u64, @succs[..], 1u64, 1u64);
-    require_true(aspect_refusal_code(ok_cfg) == 0u8);
-    require_true(aspect_refusal_code(bad_cfg) == |refusals|::REFUSAL_CONTROL_GRAPH);
+    let offsets: [u64; 2] = [0u64, 0u64];
+    let targets: [u64; 0] = [];
+    mutable reached: [bool; 1];
+    mutable pending: [u64; 1];
+    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(
+        @blocks[..],
+        0u64,
+        @offsets[..],
+        @targets[..],
+        1u64,
+        1u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    )) == 0u8);
+    require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(
+        @blocks[..],
+        9u64,
+        @offsets[..],
+        @targets[..],
+        1u64,
+        1u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    )) == |refusals|::REFUSAL_CONTROL_GRAPH);
 
-    // verify.omg policy + empty artifact fail-closed
-    let host_policy: |verify|::PsiVerifyPolicy = |ep|::default_host_verify_policy();
+    let host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     let empty_artifact: [u8; 0] = [];
-    let empty_res: |refusals|::ArtifactVerifyOutcome = |ep|::verify_psiart_v4_module(@empty_artifact[..], @host_policy, @mutable buffers.workspace);
+    let empty_res: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(@empty_artifact[..], @host_policy, @mutable buffers.workspace);
     let empty_refused: bool = match empty_res {
         |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
         |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
     };
     require_true(empty_refused);
 
-    // aspects.omg through facade (fail-closed empty proof evidence bundle)
+    // Empty proof evidence cannot support a declaration.
     let bad_env: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope { .. };
     let empty_type_params: [u32; 0] = [];
     let empty_nodes: [|proof_evidence|::ProofNode; 0] = [];
     let empty_children: [u64; 0] = [];
-    let aspect_res: |refusals|::AspectVerifyOutcome = |ep|::verify_proof_evidence_bundle(
+    let aspect_res: |refusals|::AspectVerifyOutcome = |aspects|::verify_proof_evidence_bundle(
         bad_env,
         0u64,
         1u32,
@@ -1740,14 +1795,14 @@ public machine test_wired_all_verify_entrypoints(
     );
     require_true(aspect_refusal_code(aspect_res) != 0u8);
 
-    // verify.omg semantic-pillars gate through facade (fail-closed zeroed request)
+    // Empty semantic inputs cannot support a valid module.
     let zero_df: |dcv|::DataflowCellsSpinRequest = |dcv|::DataflowCellsSpinRequest { .. };
     let zero_call: |cpc_callables|::CallableVerificationBundle = |cpc_callables|::CallableVerificationBundle { .. };
     let zero_pkg: |cpc_packages|::PackageAndSupplyVerificationBundle = |cpc_packages|::PackageAndSupplyVerificationBundle { .. };
     let zero_content: |cpc_content|::MembershipAndContentVerificationBundle = |cpc_content|::MembershipAndContentVerificationBundle { .. };
     mutable zero_scratch: |cpc_refusals|::VerifierScratch = |cpc_refusals|::VerifierScratch { .. };
     mutable zero_own: |osv|::OwnershipAndSyncBundle = |osv|::OwnershipAndSyncBundle { .. };
-    let sem_res: |refusals|::AspectVerifyOutcome = |ep|::verify_semantic_pillars(
+    let sem_res: |refusals|::AspectVerifyOutcome = |verify|::verify_semantic_pillars(
         @zero_df,
         @zero_call,
         @zero_pkg,
@@ -1757,25 +1812,7 @@ public machine test_wired_all_verify_entrypoints(
     );
     require_true(aspect_refusal_code(sem_res) == |refusals|::REFUSAL_SEMANTIC_PILLARS);
 
-    let mod_sem_res: |refusals|::ArtifactVerifyOutcome = |ep|::verify_psiart_v4_module_with_semantics(
-        @empty_artifact[..],
-        @host_policy,
-        @mutable buffers.workspace,
-        @zero_df,
-        @zero_call,
-        @zero_pkg,
-        @zero_content,
-        @mutable zero_scratch,
-        @mutable zero_own
-    );
-    let mod_sem_refused: bool = match mod_sem_res {
-        |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
-        |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
-    };
-    require_true(mod_sem_refused);
-
-    // Derived-semantics entrypoint refuses empty artifact fail-closed.
-    let derived_empty_res: |refusals|::ArtifactVerifyOutcome = |ep|::verify_psiart_v4_module_with_derived_semantics(
+    let derived_empty_res: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_derived_semantics(
         @empty_artifact[..],
         @host_policy,
         @mutable buffers.workspace,
@@ -1803,12 +1840,12 @@ public machine test_wired_all_verify_entrypoints(
     require_true(aspect_refusal_code(empty_proj_res) == |refusals|::REFUSAL_SEMANTIC_PILLARS);
 }
 
-public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
+public machine test_large_graph_and_folded_scalar_closure(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
     crashes? Trap {
-    // 1. 80-block CSR control graph (> 64 blocks!) admitted via `verify_machine_control_graph_csr`.
+    // All 80 blocks are reachable along one chain.
     mutable block_ids: [u64; 80];
     mutable offsets: [u64; 81];
     mutable targets: [u64; 80];
@@ -1817,7 +1854,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
     mutable reached: [bool; 80];
     mutable pending: [u64; 80];
 
-    let cfg_ok: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph_csr(
+    let cfg_ok: |refusals|::AspectVerifyOutcome = |verify|::verify_machine_control_graph(
         @block_ids[..],
         100u64,
         @offsets[..],
@@ -1831,7 +1868,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
 
     // Negative twin 1: disconnected 80th block refused with REFUSAL_CONTROL_GRAPH.
     offsets[79u64] = 78u64;
-    let cfg_unreach: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph_csr(
+    let cfg_unreach: |refusals|::AspectVerifyOutcome = |verify|::verify_machine_control_graph(
         @block_ids[..],
         100u64,
         @offsets[..],
@@ -1846,7 +1883,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
 
     // Negative twin 2: out-of-range successor slot refused with REFUSAL_CONTROL_GRAPH.
     targets[79u64] = 80u64;
-    let cfg_oob: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph_csr(
+    let cfg_oob: |refusals|::AspectVerifyOutcome = |verify|::verify_machine_control_graph(
         @block_ids[..],
         100u64,
         @offsets[..],
@@ -1858,7 +1895,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
     );
     require_true(aspect_refusal_code(cfg_oob) == |refusals|::REFUSAL_CONTROL_GRAPH);
 
-    // 2. 40 folded-constant dependencies (> legacy 32-slot cap!) admitted via `verify_layout_type_and_scalar_invariants_into`.
+    // Validate all 40 dependencies, including the last plan entry.
     let record_layout: |native_layouts|::NativeRecordLayout = |native_layouts|::NativeRecordLayout {
         record_id: 1u64,
         data_identity: 1u32,
@@ -1906,33 +1943,9 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
     mutable plan_hi_40: [u64; 40];
     fill_folded_40(@mutable deps_40[..], @mutable plan_lo_40[..], @mutable plan_hi_40[..], 0u64);
 
-    // Legacy 32-entry wrapper refuses 40 dependencies fail-closed.
-    require_true(aspect_refusal_code(|aspects|::verify_layout_type_and_scalar_invariants(
-        record_layout,
-        @valid_realizations[..],
-        7u64,
-        @overlay_fields[..],
-        @agreeing_values[..],
-        domain_decl,
-        @routes[..],
-        30u32,
-        10u32,
-        20u32,
-        @params[..],
-        5u64,
-        true,
-        7u64,
-        @deps_40[..],
-        @req_non_empty[..],
-        @candidates[..],
-        @plan_lo_40[..],
-        @plan_hi_40[..]
-    )) == |refusals|::REFUSAL_FOLDED_CONSTANT);
-
-    // Caller-owned 40-slot scratch admits cleanly.
     mutable exp_lo_40: [u64; 40];
     mutable exp_hi_40: [u64; 40];
-    require_true(aspect_refusal_code(|ep|::verify_layout_type_and_scalar_invariants_into(
+    require_true(aspect_refusal_code(|aspects|::verify_layout_type_and_scalar_invariants(
         record_layout,
         @valid_realizations[..],
         7u64,
@@ -1959,7 +1972,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
     // Negative twin 1: undersized 16-slot scratch refuses fail-closed.
     mutable tiny_lo: [u64; 16];
     mutable tiny_hi: [u64; 16];
-    require_true(aspect_refusal_code(|ep|::verify_layout_type_and_scalar_invariants_into(
+    require_true(aspect_refusal_code(|aspects|::verify_layout_type_and_scalar_invariants(
         record_layout,
         @valid_realizations[..],
         7u64,
@@ -1985,7 +1998,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
 
     // Negative twin 2: tampered 40th plan digest refuses fail-closed.
     plan_lo_40[39u64] = 999999u64;
-    require_true(aspect_refusal_code(|ep|::verify_layout_type_and_scalar_invariants_into(
+    require_true(aspect_refusal_code(|aspects|::verify_layout_type_and_scalar_invariants(
         record_layout,
         @valid_realizations[..],
         7u64,
