@@ -338,7 +338,7 @@ pub(crate) fn validate_macho_container_mapping(
         let entry_align = isa.entry_alignment();
         debug_assert!(entry_align.is_power_of_two());
         if entry < text_file
-            || entry >= end(text_file, final_text.len() as u64)?
+            || end(entry, entry_align)? > end(text_file, final_text.len() as u64)?
             || (entry & (entry_align - 1)) != 0
         {
             return Err(invalid());

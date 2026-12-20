@@ -638,3 +638,146 @@ fn emit_macho_rejects_malformed_symtab_symbols_and_oob_entry_offset() {
         .expect_err("entry symbol offset past .text length must be refused");
     assert!(err.message.contains("exceeds .text length"), "{err:?}");
 }
+
+#[test]
+fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_region() {
+    use super::{
+        emit_macho_executable, emit_macho_program, validate_macho_import_binding_pairing,
+        validate_macho_loader_mapping,
+    };
+
+    // 1. Entry at exact .text end, unaligned ARM64 entry, and straddling ARM64 entry are refused.
+    for (text_len, entry_offset) in [(4usize, 4usize), (8, 2), (6, 4)] {
+        let mut image = storage_image(0, 0, 8);
+        image.memory.text = vec![0x1f; text_len];
+        let entry_handle = image.symbol_table.entry_symbol;
+        image.symbol_table.symbols.get_mut(entry_handle).offset = entry_offset;
+        assert!(
+            emit_macho_executable(image).is_err(),
+            "text_len={text_len}, entry_offset={entry_offset} must be rejected"
+        );
+    }
+    let mut aligned_arm64 = storage_image(0, 0, 8);
+    aligned_arm64.memory.text = vec![0x1f; 8];
+    let entry_handle = aligned_arm64.symbol_table.entry_symbol;
+    aligned_arm64
+        .symbol_table
+        .symbols
+        .get_mut(entry_handle)
+        .offset = 4;
+    assert!(emit_macho_executable(aligned_arm64).is_ok());
+
+    // 2. Unaligned or > i64::MAX LC_MAIN stack sizes are rejected unconditionally during emission.
+    for bad_stack in [1u64, (i64::MAX as u64) + 1] {
+        assert!(
+            emit_macho_program(storage_image(0, 0, 8), None, bad_stack).is_err(),
+            "stack_size={bad_stack} must be rejected"
+        );
+    }
+    assert!(
+        emit_macho_program(
+            storage_image(0, 0, 8),
+            None,
+            target::LOADER_STACK_HEADROOM_BYTES,
+        )
+        .is_ok()
+    );
+
+    // 3. Loader mapping verifier rejects an ARM64 entry that leaves fewer than 4 bytes in __text.
+    let mut six_byte_text = storage_image(0, 0, 8);
+    six_byte_text.memory.text = vec![0x1f; 6];
+    let emitted = emit_macho_executable(six_byte_text).expect("entry at 0 in 6-byte text emits");
+    let mut tampered = emitted.bytes.to_vec();
+    // Locate LC_MAIN (0x8000_0028) and advance entryoff by 4 so only 2 bytes remain in __text.
+    let cmd_count = u32::from_le_bytes(tampered[16..20].try_into().unwrap()) as usize;
+    let mut cursor = 32usize;
+    let mut patched_main = false;
+    for _ in 0..cmd_count {
+        let cmd = u32::from_le_bytes(tampered[cursor..cursor + 4].try_into().unwrap());
+        let size =
+            u32::from_le_bytes(tampered[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
+        if cmd == 0x8000_0028 {
+            let entry = u64::from_le_bytes(tampered[cursor + 8..cursor + 16].try_into().unwrap());
+            tampered[cursor + 8..cursor + 16].copy_from_slice(&(entry + 4).to_le_bytes());
+            patched_main = true;
+            break;
+        }
+        cursor += size;
+    }
+    assert!(patched_main);
+    assert!(
+        validate_macho_loader_mapping(
+            &tampered,
+            emitted.final_image_layout,
+            &emitted.final_text_bytes,
+            &emitted.final_data_bytes,
+            emitted.bss_bytes,
+            target::NativeTarget::macos_arm64(),
+            0,
+        )
+        .is_err()
+    );
+
+    // 4. Import binding pairing rejects a thunk region whose byte_count differs from thunk_size.
+    let mut import_image = storage_image(0, 0, 8);
+    let import_symbol = import_image.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "_exit".into(),
+        section: FinalImageSection::None,
+        offset: 0,
+        size: 0,
+        kind: SymbolKind::Import,
+    });
+    let locator = target::normalize_foreign_locator(
+        target::ForeignLocatorCandidate::MachODylibSymbol {
+            install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+            symbol: b"_exit".to_vec(),
+        },
+        target::TargetProfile::MacosArm64,
+    )
+    .expect("valid libSystem locator");
+    import_image
+        .symbol_table
+        .imports
+        .insert(image::FinalImageImport {
+            symbol_handle: import_symbol,
+            import: image::FinalImageImportPlan::Normalized(locator.into()),
+        });
+    import_image
+        .relocation_table
+        .relocations
+        .insert(FinalImageRelocation {
+            section: FinalImageSection::Text,
+            offset: 0,
+            byte_width: 4,
+            symbol_handle: import_symbol,
+            addend: 0,
+            kind: RelocationKind::Aarch64Branch26,
+        });
+    image::test_support::install_imports(&mut import_image);
+    let import_output = emit_macho_executable(import_image).expect("emit import image");
+    assert!(
+        validate_macho_import_binding_pairing(
+            &import_output.final_text_bytes,
+            &import_output.executable_regions,
+            &import_output.data_regions,
+            target::NativeTarget::macos_arm64(),
+        )
+        .is_ok()
+    );
+    let mut shortened_regions = import_output.executable_regions.clone();
+    let thunk_region = shortened_regions
+        .regions
+        .iter_mut()
+        .find(|region| region.origin == image::FinalExecutableRegionOrigin::ImportThunk)
+        .expect("import thunk region");
+    thunk_region.byte_count -= 4;
+    assert!(
+        validate_macho_import_binding_pairing(
+            &import_output.final_text_bytes,
+            &shortened_regions,
+            &import_output.data_regions,
+            target::NativeTarget::macos_arm64(),
+        )
+        .is_err()
+    );
+}

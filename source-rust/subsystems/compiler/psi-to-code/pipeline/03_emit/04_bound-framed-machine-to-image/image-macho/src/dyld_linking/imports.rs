@@ -466,6 +466,12 @@ fn thunk_bound_pointer_address(
     isa: MachoIsa,
 ) -> Result<u64, Diagnostic> {
     let thunk_size = isa.import_thunk_size();
+    if region.byte_count != thunk_size {
+        return Err(thunk_diagnostic(
+            &region.symbol,
+            "does not match the target import thunk byte width",
+        ));
+    }
     let end = region
         .section_offset
         .checked_add(thunk_size)
