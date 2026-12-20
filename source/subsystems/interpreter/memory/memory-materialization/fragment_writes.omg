@@ -126,9 +126,7 @@ public machine scalar_fragment(
             }
         },
         false -> {
-            let cw: u64 = entry.container_width_bits;
-            let w: u64 = entry.width;
-            transition (cw == 0u64 || cw > 64u64 || cw % 8u64 != 0u64 || w == 0u64 || w > 64u64) {
+            transition (entry.placement_kind != PLACEMENT_BITS) {
                 true ->
                     ScalarFragmentResult {
                         ok: false,
@@ -141,7 +139,9 @@ public machine scalar_fragment(
                         }
                     },
                 false -> {
-                    transition (entry.source_lsb > 64u64 || w > 64u64 - entry.source_lsb || entry.source_lsb + w > source_width_bits) {
+                    let cw: u64 = entry.container_width_bits;
+                    let w: u64 = entry.width;
+                    transition (cw == 0u64 || cw > 64u64 || cw % 8u64 != 0u64 || w == 0u64 || w > 64u64) {
                         true ->
                             ScalarFragmentResult {
                                 ok: false,
@@ -154,7 +154,7 @@ public machine scalar_fragment(
                                 }
                             },
                         false -> {
-                            transition (entry.destination_lsb > cw || w > cw - entry.destination_lsb) {
+                            transition (entry.source_lsb > 64u64 || w > 64u64 - entry.source_lsb || entry.source_lsb + w > source_width_bits) {
                                 true ->
                                     ScalarFragmentResult {
                                         ok: false,
@@ -166,17 +166,32 @@ public machine scalar_fragment(
                                             width: 0u64
                                         }
                                     },
-                                false ->
-                                    ScalarFragmentResult {
-                                        ok: true,
-                                        fragment: ScalarFragment {
-                                            container_byte_offset: entry.offset_or_container,
-                                            container_width_bits: cw,
-                                            destination_lsb: entry.destination_lsb,
-                                            source_lsb: entry.source_lsb,
-                                            width: w
-                                        }
+                                false -> {
+                                    transition (entry.destination_lsb > cw || w > cw - entry.destination_lsb) {
+                                        true ->
+                                            ScalarFragmentResult {
+                                                ok: false,
+                                                fragment: ScalarFragment {
+                                                    container_byte_offset: 0u64,
+                                                    container_width_bits: 0u64,
+                                                    destination_lsb: 0u64,
+                                                    source_lsb: 0u64,
+                                                    width: 0u64
+                                                }
+                                            },
+                                        false ->
+                                            ScalarFragmentResult {
+                                                ok: true,
+                                                fragment: ScalarFragment {
+                                                    container_byte_offset: entry.offset_or_container,
+                                                    container_width_bits: cw,
+                                                    destination_lsb: entry.destination_lsb,
+                                                    source_lsb: entry.source_lsb,
+                                                    width: w
+                                                }
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -361,7 +376,7 @@ public machine apply_fragment(
     fragment: ScalarFragment,
     source_value: u64
 ) -> bool {
-    transition (materialization_len > bytes.length || !validate_fragment(materialization_len, fragment)) {
+    transition (byte_order > BYTE_ORDER_BIG || materialization_len > bytes.length || !validate_fragment(materialization_len, fragment)) {
         true -> false,
         false -> {
             let range: ContainerRange = container_range(fragment.container_byte_offset, fragment.container_width_bits);

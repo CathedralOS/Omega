@@ -55,7 +55,43 @@ machine stage_scalar_field_loop(
     }
 }
 
+machine preflight_stage_scalar_field_loop(
+    entries: @[|fw|::LayoutEntry],
+    entry_count: u64,
+    layout_byte_len: u64,
+    field_key: u64,
+    width_bits: u64,
+    idx: u64,
+    matched: bool
+) -> u8
+    requires entry_count <= entries.length
+    requires idx <= entry_count
+    terminates by entry_count - idx {
+    transition (idx >= entry_count) {
+        true -> {
+            transition (matched) {
+                true -> |mat|::MAT_OK,
+                false -> |mat|::MAT_ERR_ABSENT_FIELD
+            }
+        },
+        false -> {
+            let entry: |fw|::LayoutEntry = entries[idx];
+            transition (entry.field_key != field_key) {
+                true -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, idx + 1u64, matched),
+                false -> {
+                    let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
+                    transition (!frag_res.ok || !|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
+                        true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
+                        false -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, idx + 1u64, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `field_codec::stage_scalar_field`.
+// Pre-validates all matching entries before mutating `destination`.
 public machine stage_scalar_field(
     entries: @[|fw|::LayoutEntry],
     entry_count: u64,
@@ -68,7 +104,35 @@ public machine stage_scalar_field(
 ) -> u8 {
     transition (destination.length < layout_byte_len) {
         true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
-        false -> stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, value, byte_order, destination, 0u64, false)
+        false -> {
+            transition (entry_count > entries.length) {
+                true -> |mat|::MAT_ERR_INVALID_SHAPE,
+                false -> {
+                    transition (byte_order > |fw|::BYTE_ORDER_BIG) {
+                        true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
+                        false -> {
+                            let preflight: u8 = preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, 0u64, false);
+                            transition (preflight != |mat|::MAT_OK) {
+                                true -> preflight,
+                                false ->
+                                    stage_scalar_field_loop(
+                                        entries,
+                                        entry_count,
+                                        layout_byte_len,
+                                        field_key,
+                                        width_bits,
+                                        value,
+                                        byte_order,
+                                        destination,
+                                        0u64,
+                                        false
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -76,6 +140,7 @@ data FieldScanSummary [copy] {
     match_count: u64;
     has_at: bool;
     has_bits: bool;
+    has_invalid_kind: bool;
     max_source_end: u64;
     overflowed: bool;
     single_at_offset: u64;
@@ -107,6 +172,7 @@ machine scan_field_entries_loop(
                                         match_count: next_count,
                                         has_at: true,
                                         has_bits: summary.has_bits,
+                                        has_invalid_kind: summary.has_invalid_kind,
                                         max_source_end: summary.max_source_end,
                                         overflowed: summary.overflowed,
                                         single_at_offset: entry.offset_or_container
@@ -114,28 +180,44 @@ machine scan_field_entries_loop(
                                     scan_field_entries_loop(entries, entry_count, field_key, idx + 1u64, next_sum)
                                 },
                                 false -> {
-                                    transition (entry.source_lsb > |fw|::U64_MAX_VALUE - entry.width) {
+                                    transition (entry.placement_kind != |fw|::PLACEMENT_BITS) {
                                         true ->
                                             FieldScanSummary {
                                                 match_count: next_count,
                                                 has_at: summary.has_at,
-                                                has_bits: true,
+                                                has_bits: summary.has_bits,
+                                                has_invalid_kind: true,
                                                 max_source_end: summary.max_source_end,
-                                                overflowed: true,
+                                                overflowed: summary.overflowed,
                                                 single_at_offset: summary.single_at_offset
                                             },
                                         false -> {
-                                            let end_bit: u64 = entry.source_lsb + entry.width;
-                                            let next_max: u64 = max_u64(summary.max_source_end, end_bit);
-                                            let next_sum: FieldScanSummary = FieldScanSummary {
-                                                match_count: next_count,
-                                                has_at: summary.has_at,
-                                                has_bits: true,
-                                                max_source_end: next_max,
-                                                overflowed: summary.overflowed,
-                                                single_at_offset: summary.single_at_offset
-                                            };
-                                            scan_field_entries_loop(entries, entry_count, field_key, idx + 1u64, next_sum)
+                                            transition (entry.source_lsb > |fw|::U64_MAX_VALUE - entry.width) {
+                                                true ->
+                                                    FieldScanSummary {
+                                                        match_count: next_count,
+                                                        has_at: summary.has_at,
+                                                        has_bits: true,
+                                                        has_invalid_kind: summary.has_invalid_kind,
+                                                        max_source_end: summary.max_source_end,
+                                                        overflowed: true,
+                                                        single_at_offset: summary.single_at_offset
+                                                    },
+                                                false -> {
+                                                    let end_bit: u64 = entry.source_lsb + entry.width;
+                                                    let next_max: u64 = max_u64(summary.max_source_end, end_bit);
+                                                    let next_sum: FieldScanSummary = FieldScanSummary {
+                                                        match_count: next_count,
+                                                        has_at: summary.has_at,
+                                                        has_bits: true,
+                                                        has_invalid_kind: summary.has_invalid_kind,
+                                                        max_source_end: next_max,
+                                                        overflowed: summary.overflowed,
+                                                        single_at_offset: summary.single_at_offset
+                                                    };
+                                                    scan_field_entries_loop(entries, entry_count, field_key, idx + 1u64, next_sum)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -222,6 +304,28 @@ machine gather_chunks_loop(
     }
 }
 
+machine preflight_gather_chunks_loop(
+    layout_byte_len: u64,
+    offsets: @[u64],
+    offset_count: u64,
+    chunk_size: u64,
+    idx: u64
+) -> bool
+    requires offset_count <= offsets.length
+    requires idx <= offset_count
+    terminates by offset_count - idx {
+    transition (idx >= offset_count) {
+        true -> true,
+        false -> {
+            let off: u64 = offsets[idx];
+            transition (off > |fw|::U64_MAX_VALUE - chunk_size || off + chunk_size > layout_byte_len) {
+                true -> false,
+                false -> preflight_gather_chunks_loop(layout_byte_len, offsets, offset_count, chunk_size, idx + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `field_codec::decode_aggregate_field_into` with zero-alloc single-At
 // and direct Bits fast paths.
 public machine decode_aggregate_field_into(
@@ -237,21 +341,43 @@ public machine decode_aggregate_field_into(
     transition (source.length < layout_byte_len) {
         true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
         false -> {
-            let init: FieldScanSummary = FieldScanSummary {
-                match_count: 0u64,
-                has_at: false,
-                has_bits: false,
-                max_source_end: 0u64,
-                overflowed: false,
-                single_at_offset: 0u64
-            };
-            let summary: FieldScanSummary = scan_field_entries_loop(entries, entry_count, field.field_key, 0u64, init);
-            transition (summary.match_count == 0u64) {
-                true -> |mat|::MAT_ERR_ABSENT_FIELD,
+            transition (entry_count > entries.length || byte_order > |fw|::BYTE_ORDER_BIG) {
+                true -> |mat|::MAT_ERR_INVALID_SHAPE,
                 false -> {
-                    transition (summary.has_bits) {
-                        true -> decode_bits_aggregate_field(entries, entry_count, layout_byte_len, field, byte_order, source, destination, summary),
-                        false -> decode_at_aggregate_field(entries, entry_count, layout_byte_len, field, source, destination, scratch_offsets, summary)
+                    let init: FieldScanSummary = FieldScanSummary {
+                        match_count: 0u64,
+                        has_at: false,
+                        has_bits: false,
+                        has_invalid_kind: false,
+                        max_source_end: 0u64,
+                        overflowed: false,
+                        single_at_offset: 0u64
+                    };
+                    let summary: FieldScanSummary = scan_field_entries_loop(entries, entry_count, field.field_key, 0u64, init);
+                    transition (summary.match_count == 0u64) {
+                        true -> |mat|::MAT_ERR_ABSENT_FIELD,
+                        false -> {
+                            transition (summary.has_invalid_kind) {
+                                true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
+                                false -> {
+                                    transition (summary.has_bits) {
+                                        true ->
+                                            decode_bits_aggregate_field(entries, entry_count, layout_byte_len, field, byte_order, source, destination, summary),
+                                        false ->
+                                            decode_at_aggregate_field(
+                                                entries,
+                                                entry_count,
+                                                layout_byte_len,
+                                                field,
+                                                source,
+                                                destination,
+                                                scratch_offsets,
+                                                summary
+                                            )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -349,8 +475,34 @@ machine decode_at_aggregate_field(
                                     field.element_count
                                 )) {
                                 true -> |mat|::MAT_ERR_STRIDE_OR_ALIGN,
-                                false ->
-                                    gather_chunks_loop(source, layout_byte_len, scratch_offsets, collected, field.element_byte_size, destination, 0u64, 0u64)
+                                false -> {
+                                    let extent_matches: bool = collected > 0u64 && field.byte_size % collected == 0u64 && field.byte_size / collected == field.element_byte_size;
+                                    transition (!extent_matches) {
+                                        true -> |mat|::MAT_ERR_INVALID_SHAPE,
+                                        false -> {
+                                            transition (!preflight_gather_chunks_loop(
+                                                    layout_byte_len,
+                                                    @scratch_offsets[..],
+                                                    collected,
+                                                    field.element_byte_size,
+                                                    0u64
+                                                )) {
+                                                true -> |mat|::MAT_ERR_OUT_OF_BOUNDS,
+                                                false ->
+                                                    gather_chunks_loop(
+                                                        source,
+                                                        layout_byte_len,
+                                                        scratch_offsets,
+                                                        collected,
+                                                        field.element_byte_size,
+                                                        destination,
+                                                        0u64,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
