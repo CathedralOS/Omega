@@ -19,7 +19,7 @@ use source_compiler::CoreArtifactBackend;
 // `write_handoff_policy` changes wire layout so old cache entries cannot decode
 // against a new schema.
 const LANE: &str = "handoff";
-const KEY: &[u8] = b"omega-admitted-handoff-v4";
+const KEY: &[u8] = b"omega-admitted-handoff-v5";
 const PAYLOAD: &[u8] = b"omega-admitted-handoff-payload-v2";
 
 thread_local! {
@@ -48,6 +48,17 @@ pub(super) struct Entry<'store> {
     key: [u8; 32], // Domain hash binding source key, initial handoff, and Build handoff policy.
 }
 
+fn entry_key(backend: &dyn CoreArtifactBackend, source: [u8; 32], bytes: &[u8]) -> [u8; 32] {
+    backend.hash_domain(
+        KEY,
+        &[
+            backend.compiler_binary_identity().as_bytes(),
+            &source,
+            bytes,
+        ],
+    )
+}
+
 impl<'store> Entry<'store> {
     pub(super) fn new(
         backend: &'store dyn CoreArtifactBackend,
@@ -61,7 +72,7 @@ impl<'store> Entry<'store> {
         write_build_handoff(initial, &mut writer).ok()?;
         write_handoff_policy(build, &mut writer).ok()?;
         let bytes = writer.finish();
-        let key = backend.hash_domain(KEY, &[&source, &bytes]);
+        let key = entry_key(backend, source, &bytes);
         recycle(bytes);
         Some(Self { backend, key })
     }
@@ -116,4 +127,55 @@ fn package_writers_isolate_nested_records_and_reuse_capacity() {
     let bytes = next.finish();
     assert_eq!(bytes.as_ptr(), pointer);
     assert_eq!(bytes, [9]);
+}
+
+#[test]
+fn handoff_cache_key_changes_with_compiler_binary_identity() {
+    struct StubBackend(&'static str);
+
+    impl CoreArtifactBackend for StubBackend {
+        fn compiler_binary_identity(&self) -> &str {
+            self.0
+        }
+
+        fn toolchain_identity(&self) -> Option<String> {
+            None
+        }
+
+        fn is_writable(&self) -> bool {
+            false
+        }
+
+        fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
+            let mut digest = [0u8; 32];
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for part in std::iter::once(domain).chain(segments.iter().copied()) {
+                for byte in (part.len() as u64).to_le_bytes() {
+                    hash ^= u64::from(byte);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                for &byte in part {
+                    hash ^= u64::from(byte);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+            digest[..8].copy_from_slice(&hash.to_le_bytes());
+            digest
+        }
+
+        fn read_entry(&self, _: &str, _: &str, _: usize) -> Option<Vec<u8>> {
+            None
+        }
+
+        fn write_entry(&self, _: &str, _: &str, _: &[u8]) {}
+    }
+
+    let first = StubBackend("compiler-a");
+    let second = StubBackend("compiler-b");
+    let key_a = entry_key(&first, [3; 32], b"handoff");
+    let key_b = entry_key(&second, [3; 32], b"handoff");
+    assert_ne!(key_a, key_b);
+    assert_eq!(key_a, entry_key(&first, [3; 32], b"handoff"));
+    assert_ne!(key_a, entry_key(&first, [4; 32], b"handoff"));
+    assert_ne!(key_a, entry_key(&first, [3; 32], b"other"));
 }
