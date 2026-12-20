@@ -874,6 +874,27 @@ def ocreq_multifile_cases():
     def ws_lineage(member: bytes, workspace=digest) -> bytes:
         return b"\x03" + workspace + struct.pack("<I", len(member)) + member
 
+    # The indexed linker relocates field and case ordinals independently.
+    # Each file stays below the per-unit parser budget. The four files
+    # together fill both directories, then one extra row must fail closed.
+    fields = b"".join(b"field%d:u8;" % index for index in range(128))
+    cases = b"".join(b"case Item%d;" % index for index in range(128))
+    declarations = b"".join(b"data Record%d{" % index + fields + b"}data Sum%d{" % index + cases + b"}"
+                            for index in range(32))
+    imports = b"".join(b"use {pkg}/part%d.omg;" % index for index in range(4))
+    for label, extra, expected in (
+        ("indexed-field-case-limits", b"", 42),
+        ("refuse-indexed-field-overflow", b"data Extra{field:u8;}", None),
+        ("refuse-indexed-case-overflow", b"data Extra{case Item;}", None),
+    ):
+        units = [(2, b"part%d.omg" % index, (0, declarations + (extra if index == 3 else b"")))
+                 for index in range(4)]
+        request, _ = ocreq_multi_package_request([
+            dict(name=b"pkg", lineage_payload=ws_lineage(b"pkg"), role=1, snapshots=units),
+            dict(owner=2, role=2, snapshots=[(2, b"main.omg", (0, imports + b"machine main()->u8{42}"))]),
+        ], edges=[(1, 1, b"pkg", 0)], root_package=1)
+        yield label, request, expected
+
     # The Build sorts between two same-named entries. Change only the
     # executed Alpha binding while keeping the Linux binding fixed.
     alpha = b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);"

@@ -18,6 +18,7 @@ class OcreqMultifileTests(unittest.TestCase):
         self.assertEqual(
             positives,
             [
+                "indexed-field-case-limits",
                 "local-build-riscv-entry",
                 "local-build-first",
                 "local-build-second",
