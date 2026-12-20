@@ -169,16 +169,21 @@ fn record_subject_indexed(
         invariants: Vec::new(),
     };
     let mut prefix = Vec::new();
-    record_subject_into(type_index, record, &mut prefix, &mut subject)?;
+    let mut visiting = Vec::new();
+    record_subject_into(type_index, record, &mut visiting, &mut prefix, &mut subject)?;
     Ok(subject)
 }
 
 fn record_subject_into(
     type_index: &StructuralTypeIndex<'_>,
     record: StructuralTypeId,
+    visiting: &mut Vec<StructuralTypeId>,
     prefix: &mut Vec<CanonicalStructuralPathSegment>,
     subject: &mut RecordSubject,
 ) -> Result<(), &'static str> {
+    if visiting.contains(&record) {
+        return Err("logical data subject has a cyclic record declaration");
+    }
     let declaration = type_index
         .find(record)
         .ok_or("logical data subject has no structural declaration")?;
@@ -188,11 +193,13 @@ fn record_subject_into(
     if declaration.quotient_carrier.is_some() || declaration.scalar_restriction.is_some() {
         return Err("logical data subject is a quotient or a restricted scalar");
     }
+    visiting.push(record);
     for clause in &declaration.requires {
         subject.invariants.push((prefix.clone(), clause.clone()));
     }
     for field in fields {
         if field.relevance.is_erased() {
+            visiting.pop();
             return Err("logical data subject has a field that is not a plain scalar");
         }
         prefix.push(CanonicalStructuralPathSegment::Field(field.id));
@@ -201,12 +208,23 @@ fn record_subject_into(
             // A field that is itself a plain record contributes its own
             // scalar fields and invariants in place, under this field's path.
             StructuralFieldType::Structural(child) => {
-                record_subject_into(type_index, child, prefix, subject)?;
+                if let Err(error) =
+                    record_subject_into(type_index, child, visiting, prefix, subject)
+                {
+                    prefix.pop();
+                    visiting.pop();
+                    return Err(error);
+                }
             }
-            _ => return Err("logical data subject has a field that is not a plain scalar"),
+            _ => {
+                prefix.pop();
+                visiting.pop();
+                return Err("logical data subject has a field that is not a plain scalar");
+            }
         }
         prefix.pop();
     }
+    visiting.pop();
     Ok(())
 }
 
@@ -290,6 +308,9 @@ pub(crate) fn machine_subjects(
                 let formal = records
                     .next()
                     .ok_or("machine runtime parameter order does not cover its signature")?;
+                if formal.access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
+                    return Err("logical data subject is write-only");
+                }
                 if !formal.qualifications.is_empty()
                     || !formal.projected_qualifications.is_empty()
                     || !formal.additional_input_qualifications.is_empty()
@@ -640,6 +661,93 @@ mod tests {
         assert_eq!(
             flatten(&with_sum(), &[is_one(1)], &[]).err(),
             Some("logical clause tests a case of a data subject that is not a sum")
+        );
+    }
+
+    fn test_record_declaration(
+        record_id: StructuralTypeId,
+        field_type: StructuralFieldType,
+    ) -> terminal_psi::StructuralTypeDeclaration {
+        use terminal_psi::{
+            BindingRelevance, StructuralFieldDeclaration, StructuralMultiplicity,
+            StructuralTypeDeclaration, TerminalIdentityIndex,
+        };
+        StructuralTypeDeclaration {
+            id: record_id,
+            identity: TerminalIdentityIndex(1),
+            declaration_identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(2),
+                    declaration_identity: TerminalIdentityIndex(2),
+                    inline_carrier: None,
+                    field_type,
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                }],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn record_subject_rejects_cyclic_record_declarations() {
+        let record_id = StructuralTypeId::new(1).unwrap();
+        let mut module = TerminalModule::declarations();
+        module.types.structural_types.push(test_record_declaration(
+            record_id,
+            StructuralFieldType::Structural(record_id),
+        ));
+        assert_eq!(
+            record_subject(&module, record_id),
+            Err("logical data subject has a cyclic record declaration")
+        );
+    }
+
+    #[test]
+    fn machine_subjects_rejects_write_only_borrow_structural_formal() {
+        use semantic_vocabulary::ContractId;
+        use terminal_psi::{
+            StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
+        };
+
+        let record_id = StructuralTypeId::new(1).unwrap();
+        let mut module = TerminalModule::declarations();
+        module.types.structural_types.push(test_record_declaration(
+            record_id,
+            StructuralFieldType::Scalar(ScalarType::Integer(byte())),
+        ));
+
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract.parameter_order = vec![BoundaryParameterKind::Structural];
+        contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                position: 0,
+                place: PlaceId::new(1).unwrap(),
+                structural_type: record_id,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        assert_eq!(machine_subjects(&module, &contract).unwrap().len(), 1);
+
+        contract.structural_parameters[0].access = StructuralAccess::WriteOnlyBorrow;
+        assert_eq!(
+            machine_subjects(&module, &contract),
+            Err("logical data subject is write-only")
         );
     }
 }
