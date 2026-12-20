@@ -1,0 +1,158 @@
+use audio/audio.omg;
+
+boundary trait AppKit {
+    machine load(
+    ) -> i8
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine pool(
+    ) -> u64
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine pop(
+        pool: u64
+    )
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine data(
+        allocator: u64,
+        source: u64,
+        count: u64
+    ) -> u64
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine release_data(
+        data: u64
+    )
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine find_class(
+        name: @[u8; 8]
+    ) -> u64
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine selector(
+        name: u64
+    ) -> u64
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine allocate(
+        class_id: u64,
+        selector: u64
+    ) -> u64
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine init(
+        receiver: u64,
+        selector: u64,
+        data: u64
+    ) -> u64
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine state(
+        receiver: u64,
+        selector: u64
+    ) -> i8
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine release(
+        receiver: u64
+    )
+        blocks?
+        reaches |audio|::AudioOutput;
+
+    machine pause(
+        duration: u32
+    ) -> i32
+        blocks?
+        reaches |audio|::AudioOutput;
+}
+
+// NSSound retains its own data for playback. No callback into caller code.
+Playback satisfies |audio|::NativeWave {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |audio|::AudioOutput {
+        transition image.length > 0 && |audio|::valid_wave(image) {
+            true -> {
+                let pool: u64 = blocks? AppKit::pool();
+                _ = blocks? AppKit::load();
+                let data: u64 = blocks? AppKit::data (0, address_of(@image[0]) as u64, image.length);
+                let status: i32 = match
+                data != 0 {
+                    true -> {
+                        let played: i32 = blocks? play_data(data);
+                        blocks? AppKit::release_data(data);
+                        played
+                    }, false -> -1
+                }
+                ;
+                blocks? AppKit::pop(pool);
+                status
+            },
+            false -> -1
+        }
+    }
+}
+
+machine play_data(
+    data: u64
+) -> i32
+    blocks?
+    terminates?
+    reaches |audio|::AudioOutput {
+    let name: [u8; 8] = "NSSound\0";
+    let alloc_name: [u8; 6] = "alloc\0";
+    let init_name: [u8; 14] = "initWithData:\0";
+    let play_name: [u8; 5] = "play\0";
+    let state_name: [u8; 10] = "isPlaying\0";
+    let class_id: u64 = blocks? AppKit::find_class(@name);
+    let alloc: u64 = blocks? AppKit::selector(address_of(@alloc_name[0]) as u64);
+    let init: u64 = blocks? AppKit::selector(address_of(@init_name[0]) as u64);
+    let play: u64 = blocks? AppKit::selector(address_of(@play_name[0]) as u64);
+    let playing: u64 = blocks? AppKit::selector(address_of(@state_name[0]) as u64);
+    let receiver: u64 = blocks? AppKit::allocate(class_id, alloc);
+    let sound: u64 = blocks? AppKit::init(receiver, init, data);
+    transition sound != 0 {
+        true -> {
+            let started: i8 = blocks? AppKit::state (sound, play);
+            let status: i32 = match started != 0 {
+                true -> blocks? wait_for_completion(sound, playing),
+                false -> -1
+            };
+            blocks? AppKit::release(sound);
+            status
+        },
+        false -> -1
+    }
+
+    machine wait_for_completion(
+        sound: u64,
+        playing: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |audio|::AudioOutput {
+        let active: i8 = blocks? AppKit::state (sound, playing);
+        transition active != 0 {
+            true -> {
+                _ = blocks? AppKit::pause(5000);
+                blocks? wait_for_completion(sound, playing)
+            },
+            false -> 0
+        }
+    }
+}

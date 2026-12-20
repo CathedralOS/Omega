@@ -1,4 +1,5 @@
-use {audio_playback}/audio_playback/audio_playback.omg;
+use {audio}/audio.omg as speaker;
+use {system}/audio/audio.omg as sound;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -39,7 +40,7 @@ machine render(
 )
     terminates?
     blocks?
-    reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
+    reaches |process_authority|::StandardOutput + |output|::WavOutput + |sound|::AudioOutput + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
     |console|::Console::write_line("sine_tone: 440 Hz sine wave, 8-bit unsigned mono PCM at 8000 Hz, 1 s");
 
     // Canonical 44-byte WAV header, little-endian fields.
@@ -172,7 +173,7 @@ machine render(
     )
         terminates?
         blocks? {
-        main.rc = blocks? |audio_playback|::AudioPlayback::play(@main.buffer[0], 8044, @main.buffer[44], 8000);
+        main.rc = blocks? |speaker|::AudioPlayback::play(@main.buffer[..]);
         transition main.rc == 0 {
             true -> good(main),
             _ -> play_failed(main)
@@ -259,7 +260,7 @@ machine render(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
+    reaches |process_authority|::StandardOutput + |output|::WavOutput + |sound|::AudioOutput + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
     mutable entry_storage: Main;
     blocks? render(@mutable entry_storage);
 }

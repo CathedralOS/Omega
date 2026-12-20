@@ -4,6 +4,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../wav_output" }));
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../audio_playback" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "audio" }));
     builder.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
 }

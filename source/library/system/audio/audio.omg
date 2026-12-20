@@ -1,0 +1,50 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public boundary trait AudioOutput {}
+
+// Synchronous in-memory WAVE playback on targets with a native service.
+public boundary trait NativeWave {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches AudioOutput;
+}
+
+// Canonical PCM WAVE: one 16-byte fmt chunk and one nonempty data chunk.
+// Check all lengths before handing memory to native decoders like PlaySoundW
+// that take a pointer with no corresponding size.
+public machine valid_wave(
+    image: @[u8]
+) -> bool {
+    transition image.length > 44 && image.length <= 2147483647 {
+        true -> header(image),
+        false -> false
+    }
+
+    machine header(
+        image: @[u8]
+    ) -> bool
+        requires image.length > 44 && image.length <= 2147483647 {
+        let riff: u32 = |bytes|::load_u32_le(image, 0);
+        let wave: u32 = |bytes|::load_u32_le(image, 8);
+        let format: u32 = |bytes|::load_u32_le(image, 12);
+        let data: u32 = |bytes|::load_u32_le(image, 36);
+        let rate: u64 = |bytes|::load_u32_le(image, 24) as u64;
+        let alignment: u64 = image[32] as u64;
+        let bits: u64 = image[34] as u64;
+        let channels: u64 = image[22] as u64;
+        let payload: u64 = image.length - 44;
+        transition alignment > 0 {
+            true ->
+                riff == 1179011410 && wave == 1163280727 && format == 544501094 && data == 1635017060 && (|bytes|::load_u32_le(image, 4) as u64) == image.length - 8
+                    && |bytes|::load_u32_le(image, 16) == 16 && image[20] == 1 && image[21] == 0 && image[23] == 0 && (channels == 1 || channels == 2)
+                    && image[35] == 0 && (bits == 8 || bits == 16) && image[33] == 0 && alignment * 8 == channels * bits && rate > 0 && (|bytes|::load_u32_le(
+                    image,
+                    28
+                ) as u64) == rate * alignment && (|bytes|::load_u32_le(image, 40) as u64) == payload && payload % alignment == 0 && payload % 2 == 0,
+            false -> false
+        }
+    }
+}

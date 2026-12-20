@@ -1,3 +1,4 @@
+use audio/bindings.omg as audio_bindings;
 use window/desktop_bindings.omg as desktop_services;
 use loader/bindings.omg as image_loader;
 use filesystem/mapping_bindings.omg as file_mappings;
@@ -75,6 +76,7 @@ machine build<'selection>(
 
     |os_random|::configure(builder);
     |socket_poll|::configure(builder);
+    |audio_bindings|::configure(builder);
     |desktop_services|::configure(builder);
     |image_loader|::configure(builder);
     |file_mappings|::configure(builder);

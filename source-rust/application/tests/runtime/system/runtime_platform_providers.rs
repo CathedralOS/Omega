@@ -98,6 +98,19 @@ fn desktop_queries_keep_clipboard_permission_separate() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn audio_validates_complete_frames_and_rejects_oversized_data() {
+    let build = include_str!("../../fixtures/audio/run/canonical_wave/build.omg");
+    let main = include_str!("../../fixtures/audio/run/canonical_wave/main.omg");
+    let directory = program::project::stage(
+        "canonical-wave",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+    let result = program::project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn directory_change_wakes_after_idle_probe_and_stays_signalled() {
     let build = include_str!("../../fixtures/filesystem/run/directory_changes/build.omg");
     let main = include_str!("../../fixtures/filesystem/run/directory_changes/main.omg");

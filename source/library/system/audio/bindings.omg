@@ -1,0 +1,267 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use audio/audio.omg;
+use audio/platforms/windows/audio.omg as windows;
+use audio/platforms/darwin/audio.omg as darwin;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|audio|::NativeWave, |windows|::Playback>(builder, windows_x86_64);
+    Build::select_provider::<|audio|::NativeWave, |darwin|::Playback>(builder, macos_x86_64);
+    Build::bind_native::<|windows|::Winmm::play_sound>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "PlaySoundW" }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::load>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AppKit.framework/AppKit",
+                symbol: "_NSApplicationLoad"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::pool>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPush"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::pop>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPop"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::data>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataCreate"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::release_data>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFRelease"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::find_class>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_getClass"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::selector>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_sel_registerName"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::allocate>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::init>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::state>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::release>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_release"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::pause>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_usleep"
+            }
+        }
+    );
+    Build::select_provider::<|audio|::NativeWave, |windows|::Playback>(builder, windows_arm64);
+    Build::select_provider::<|audio|::NativeWave, |darwin|::Playback>(builder, macos_arm64);
+    Build::bind_native::<|windows|::Winmm::play_sound>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "PlaySoundW" }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::load>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AppKit.framework/AppKit",
+                symbol: "_NSApplicationLoad"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::pool>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPush"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::pop>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPop"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::data>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataCreate"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::release_data>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFRelease"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::find_class>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_getClass"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::selector>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_sel_registerName"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::allocate>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::init>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::state>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::release>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_release"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::AppKit::pause>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_usleep"
+            }
+        }
+    );
+}

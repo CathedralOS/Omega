@@ -9,25 +9,23 @@ the current directory. `WavOutput` is satisfied per target over the raw
 filesystem family: `PosixFilesystemHost` on linux/macOS,
 `WindowsFilesystemHost` (CreateFileW) on windows_x86_64.
 
-After the WAV is written the program plays it on the host speaker through
-the portable `AudioPlayback` binding in `../audio_playback`, which blocks
-until playback finishes: winmm `PlaySoundW` (`SND_MEMORY|SND_NODEFAULT`) on
-windows_x86_64, ALSA (`snd_pcm_*` via `libasound.so.2`) on linux_x86_64 and
-linux_arm64, and AudioToolbox `AudioQueue*` on macos_arm64.
+After writing the file, the program passes its complete WAV buffer to the
+bundled [audio package](../../../../source/library/audio/README.md) for blocking
+playback on Windows, Linux (ALSA), or macOS.
 
 Run from this directory on Windows, Linux, or macOS:
 
 ```sh
 omega packages update --project .   # then complete the review it requests
-omega --build-dir build main.omg
+omega build --build-dir build build.omg
 ```
 
 Launch the published executable from this directory to write the WAV and hear it
 on the host speaker. To cross-compile, use
-`omega --target linux_x86_64 --build-dir build main.omg` and launch the ELF on Linux.
+`omega build --target linux_x86_64 --build-dir build build.omg` and launch the ELF on Linux.
 
 Expected exit: `0` after printing `played scale_melody.wav`; `1` on a write
-error, `2` on a playback failure (the WAV is still written). Verify with `python ../verify_wav.py scale_melody.wav --expect scale_melody --blocks=2000`
-— expect `channels=1 sampwidth=1 rate=8000 frames=16000` and eight
+error, `2` on a playback failure (the WAV is still written).
+Expect `channels=1 sampwidth=1 rate=8000 frames=16000` and eight
 estimates near 8000/31, 8000/27, 8000/24, 8000/23, 8000/20, 8000/18,
 8000/16, 8000/15 Hz. Any media player opens the WAV directly.

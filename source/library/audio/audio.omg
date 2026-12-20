@@ -1,0 +1,22 @@
+use {system}/audio/audio.omg as output;
+
+// Play one complete canonical PCM WAVE image. Zero means completed.
+public boundary trait AudioPlayback {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput;
+}
+
+NativePlayback satisfies AudioPlayback {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput {
+        blocks? |output|::NativeWave::play(image)
+    }
+}

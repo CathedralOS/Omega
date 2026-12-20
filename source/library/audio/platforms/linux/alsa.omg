@@ -1,0 +1,129 @@
+use {system}/audio/audio.omg as output;
+use audio.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+boundary trait Alsa {
+    machine open(
+        handle: @mutable u64,
+        name: @[u8; 8],
+        stream: i32,
+        mode: i32
+    ) -> i32
+        requires stream == 0 && mode == 0 && name[7] == 0
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine configure(
+        handle: u64,
+        format: i32,
+        access: i32,
+        channels: u32,
+        rate: u32,
+        resample: i32,
+        latency: u32
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine write(
+        handle: u64,
+        source: u64,
+        frames: u64
+    ) -> i64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine drain(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+}
+
+Playback satisfies |audio|::AudioPlayback {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput {
+        transition image.length > 44 && image.length <= 2147483647 && |output|::valid_wave(image) {
+            true -> {
+                let name: [u8; 8] = "default\0";
+                mutable handle: u64;
+                let opened: i32 = blocks? Alsa::open(@mutable handle, @name, 0, 0);
+                transition opened >= 0 {
+                    true -> {
+                        let status: i32 = blocks? play_image(handle, image);
+                        let closed: i32 = blocks? Alsa::close(handle);
+                        match status == 0 {
+                            true -> closed,
+                            false -> status
+                        }
+                    },
+                    false -> opened
+                }
+            },
+            false -> -1
+        }
+    }
+}
+
+machine play_image(
+    handle: u64,
+    image: @[u8]
+) -> i32
+    requires image.length > 44 && image.length <= 2147483647
+    blocks?
+    terminates?
+    reaches |output|::AudioOutput {
+    let rate: u32 = |bytes|::load_u32_le(image, 24);
+    let alignment: u64 = image[32] as u64;
+    let channels: u32 = image[22] as u32;
+    // SND_PCM_FORMAT_U8 or S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED.
+    let format: i32 = match image[34] == 8 {
+        true -> 1,
+        false -> 2
+    };
+    let status: i32 = blocks? Alsa::configure(handle, format, 3, channels, rate, 1, 100000);
+    transition {
+        status < 0 -> status,
+        alignment > 0 && alignment <= 4 -> blocks? write_frames(handle, image, 44, alignment),
+        _ -> -1
+    }
+}
+
+machine write_frames(
+    handle: u64,
+    image: @[u8],
+    offset: u64,
+    alignment: u64
+) -> i32
+    requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+    blocks?
+    terminates?
+    reaches |output|::AudioOutput {
+    transition offset < image.length {
+        true -> {
+            let frames: u64 = (image.length - offset) / alignment;
+            let written: i64 = blocks? Alsa::write(handle, address_of(@image[offset]) as u64, frames);
+            transition written > 0 && written <= 2147483647 {
+                true -> {
+                    let count: u64 = (written as u64) * alignment;
+                    transition count > 0 && count <= image.length - offset {
+                        true -> blocks? write_frames(handle, image, offset + count, alignment),
+                        false -> -1
+                    }
+                },
+                false -> -1
+            }
+        },
+        false -> blocks? Alsa::drain(handle)
+    }
+}
