@@ -90,8 +90,6 @@ machine put_ocreq_header(
 }
 
 // Build a canonical single-package GitLab request and return total byte length.
-// Offsets:
-// - package_role at 55 (16 + 4 + 5 + 12 + 4 + 4 + 4 + 4 = 53? Let's compute dynamically!)
 machine build_minimal_gitlab_request(
     buffer: @mutable [u8]
 ) -> u64
@@ -275,7 +273,7 @@ machine test_ocreq_structure_and_vectors()
 
     // Valid minimal request passes phases 0, 1, 2, and 6.
     let valid: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
-    require_true(valid.complete);
+    require_true(valid.subject_complete && valid.complete);
     require_true(valid.package_count == 1u32 && valid.packages_start == 20u64 && valid.packages_end == 101u64);
     require_true(valid.edges_start == 105u64 && valid.edges_end == valid.edges_start);
     require_true(valid.edge_count == 0u32);
@@ -295,7 +293,7 @@ machine test_ocreq_structure_and_vectors()
 
     // Phase 0: empty, short valid prefix, short invalid prefix, bad magic, trailing byte.
     let empty_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..0u64]);
-    require_true(!empty_res.complete && empty_res.outcome_code == 1u32 && empty_res.outcome_coordinate == 0u64);
+    require_true(!empty_res.subject_complete && !empty_res.complete && empty_res.outcome_code == 1u32 && empty_res.outcome_coordinate == 0u64);
 
     require_true(empty_res.packages_start == 0u64 && empty_res.packages_end == 0u64 && empty_res.edges_start == 0u64 && empty_res.edges_end == 0u64);
     let short_ok_prefix: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..4u64]);
@@ -370,8 +368,16 @@ machine test_ocreq_structure_and_vectors()
     require_true(product_offset <= 252u64);
     poke_u32(@mutable buffer[..], product_offset, 5u32);
     let bad_product: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
+    require_true(bad_product.subject_complete && bad_product.subject_end == product_offset && bad_product.packages_start == valid.packages_start
+        && bad_product.edges_end == valid.edges_end);
+    require_true(bad_product.commitment_start == 0u64 && bad_product.target_start == 0u64 && bad_product.target_end == 0u64);
     require_true(!bad_product.complete && bad_product.outcome_tag == 1u8 && bad_product.outcome_code == 1u32 && bad_product.outcome_coordinate == product_offset);
-    poke_u32(@mutable buffer[..], product_offset, |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
+
+    // A phase 2 fault takes precedence over the still-invalid product.
+    poke_u32(@mutable buffer[..], header.role_offset, 3u32);
+    let bad_subject: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[..total_length]);
+    require_true(!bad_subject.subject_complete && !bad_subject.complete && bad_subject.outcome_coordinate == header.role_offset);
+    require_true(bad_subject.subject_end == 0u64 && bad_subject.packages_end == 0u64 && bad_subject.edges_end == 0u64);
 }
 
 public machine run_tables_and_arithmetic()
@@ -673,7 +679,7 @@ machine install_digest(
     transition index < digest.length && index < bytes.length {
         true -> {
             bytes[index] = digest[index];
-            install_digest(bytes, digest, index + 1);
+            install_digest(bytes, digest, index + 1)
         },
         false -> {}
     }
