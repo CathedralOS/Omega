@@ -69,8 +69,19 @@ pub fn check_integer_cast_chain_witness(
     let Some(root_type) = witness.root.scalar_type().as_integer() else {
         return Err(IntegerCastChainWitnessError::RootNotInteger);
     };
-    let Some((mut interval_min, mut interval_max)) = cast_chain_interval(root_type) else {
+    let Some(root_interval) = cast_chain_interval(root_type) else {
         return Err(IntegerCastChainWitnessError::UnsupportedCarrier(root_type));
+    };
+    // Only declared values and structural reads inherit their carrier's
+    // `[min, max]` interval without an explicit `root_bound`; an expression
+    // root (such as an exact subtraction) can denote outside `root_type`.
+    let (mut interval_min, mut interval_max) = if matches!(
+        witness.root,
+        ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+    ) {
+        root_interval
+    } else {
+        (None, None)
     };
     if witness.definition_axioms.is_empty() {
         return Err(IntegerCastChainWitnessError::EmptyCastChain);

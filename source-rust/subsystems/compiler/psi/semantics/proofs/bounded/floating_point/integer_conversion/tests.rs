@@ -633,3 +633,65 @@ fn integer_float_exact_uses_checked_integer_equality_and_refuses_wrong_sources()
     };
     assert!(wrong.validate().is_err());
 }
+
+#[test]
+fn integer_float_exact_refuses_unguarded_exact_arithmetic_on_narrow_carriers() {
+    let u16_ty = integer(IntegerSign::Unsigned, 16);
+    let fifty_k = ScalarTerm::integer(u16_ty, IntegerValue::Unsigned(50_000)).unwrap();
+    let one = ScalarTerm::integer(u16_ty, IntegerValue::Unsigned(1)).unwrap();
+    // `50_000 * 50_000 + 1 = 2_500_000_001` has `scalar_type() == u16`, but is
+    // outside `u16` and NOT exact in `Binary32` (requires 32 significand bits).
+    let product = ScalarTerm::exact_integer_multiply(u16_ty, fifty_k.clone(), fifty_k).unwrap();
+    let non_exact_expr = ScalarTerm::exact_integer_add(u16_ty, product, one).unwrap();
+    let unsound = Proposition::IntegerIeeeFloatExact {
+        source: non_exact_expr,
+        target: IeeeFloatFormat::Binary32,
+    };
+    let proof = ProofNode {
+        conclusion: unsound.clone(),
+        rule: ProofRule::IntegerFloatExact,
+    };
+    assert!(check_integer_float_exact(&PropositionContext::default(), &unsound).is_err());
+    assert!(
+        accept_proof_evidence(&PropositionContext::default(), &unsound, &[], &[], &proof).is_err()
+    );
+
+    // Positive twins: declared `u16` values and closed `u16` literals remain accepted.
+    let val = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u16_ty));
+    let ctx = PropositionContext::from_value_types([(ValueId::new(1).unwrap(), val.scalar_type())])
+        .unwrap();
+    let sound_val = Proposition::IntegerIeeeFloatExact {
+        source: val,
+        target: IeeeFloatFormat::Binary32,
+    };
+    accept_proof_evidence(
+        &ctx,
+        &sound_val,
+        &[],
+        &[],
+        &ProofNode {
+            conclusion: sound_val.clone(),
+            rule: ProofRule::IntegerFloatExact,
+        },
+    )
+    .expect("declared u16 value embeds exactly in Binary32");
+
+    let literal_50k = ScalarTerm::integer(u16_ty, IntegerValue::Unsigned(50_000)).unwrap();
+    let sound_lit = Proposition::IntegerIeeeFloatExact {
+        source: literal_50k,
+        target: IeeeFloatFormat::Binary32,
+    };
+    let accepted = accept_proof_evidence(
+        &PropositionContext::default(),
+        &sound_lit,
+        &[],
+        &[],
+        &ProofNode {
+            conclusion: sound_lit.clone(),
+            rule: ProofRule::IntegerFloatExact,
+        },
+    )
+    .expect("closed u16 literal embeds exactly in Binary32");
+    let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
+    assert_eq!(receipt.assumption_closure, 0);
+}

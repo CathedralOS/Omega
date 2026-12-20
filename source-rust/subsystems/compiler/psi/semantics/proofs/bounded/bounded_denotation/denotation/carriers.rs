@@ -2128,6 +2128,14 @@ impl Denotation {
         lower: bool,
         ity: &IntegerType,
     ) -> Result<(ScalarTerm, TermHandle), BoundedDenotationError> {
+        if !matches!(
+            op,
+            ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+        ) {
+            return Err(BoundedDenotationError::Unsupported(
+                "carrier bounds apply only to declared values and structural reads",
+            ));
+        }
         let ep = if let Some(val) = if lower {
             ity.minimum_value()
         } else {

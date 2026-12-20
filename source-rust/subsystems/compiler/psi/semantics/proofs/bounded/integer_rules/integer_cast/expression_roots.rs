@@ -270,3 +270,88 @@ fn expression_root_rejects_cast_targets_nested_in_the_root() {
         "the first cast cannot define a value nested inside the root either"
     );
 }
+
+#[test]
+fn expression_root_does_not_inherit_source_carrier_truth_bounds() {
+    let source_type = unsigned_type(8);
+    let target_type = IntegerType::new(IntegerSign::Signed, 16).unwrap();
+    let root = ScalarTerm::exact_integer_subtract(
+        source_type,
+        literal(source_type, 0),
+        literal(source_type, 1),
+    )
+    .unwrap();
+    let target = value(1, target_type);
+    let context = PropositionContext::from_value_types([(
+        ValueId::new(1).unwrap(),
+        ScalarType::Integer(target_type),
+    )])
+    .unwrap();
+    let definition = Proposition::Equal(
+        target.clone(),
+        ScalarTerm::integer_widen(source_type, target_type, root.clone()).unwrap(),
+    );
+    let witness = IntegerCastChainWitness {
+        root,
+        target: target.clone(),
+        definition_axioms: vec![0],
+    };
+    let chain = check!(&context => std::slice::from_ref(&definition) => &witness)
+        .expect("widening an expression root into a declared value forms a checked chain");
+    // Only the declared target `i16` contributes carrier bounds, not the
+    // unguarded `u8` expression root (which denotes `-1`).
+    assert_eq!(
+        chain.surviving_root_interval(),
+        Some((i128::from(i16::MIN), i128::from(i16::MAX)))
+    );
+
+    let truth = std::sync::Arc::new(ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
+    });
+    let zero_i16 = ScalarTerm::integer(target_type, IntegerValue::Signed(0)).unwrap();
+    let max_u8_as_i16 = ScalarTerm::integer(target_type, IntegerValue::Signed(255)).unwrap();
+    for unsound_goal in [
+        Proposition::LessOrEqual(zero_i16, target.clone()),
+        Proposition::LessOrEqual(target.clone(), max_u8_as_i16),
+    ] {
+        let proof = ProofNode {
+            conclusion: unsound_goal.clone(),
+            rule: ProofRule::IntegerCastBound {
+                root_bound: std::sync::Arc::clone(&truth),
+                witness: Box::new(witness.clone()),
+            },
+        };
+        assert!(
+            accept_proof_evidence(
+                &context,
+                &unsound_goal,
+                &[],
+                std::slice::from_ref(&definition),
+                &proof,
+            )
+            .is_err(),
+            "expression root must not assume source carrier truth bound {unsound_goal:?}"
+        );
+    }
+
+    // Positive twin: the target value's own `i16` carrier bounds still verify.
+    let min_i16 =
+        ScalarTerm::integer(target_type, IntegerValue::Signed(i128::from(i16::MIN))).unwrap();
+    let sound_goal = Proposition::LessOrEqual(min_i16, target);
+    let sound_proof = ProofNode {
+        conclusion: sound_goal.clone(),
+        rule: ProofRule::IntegerCastBound {
+            root_bound: truth,
+            witness: Box::new(witness),
+        },
+    };
+    accept_proof_evidence(
+        &context,
+        &sound_goal,
+        &[],
+        std::slice::from_ref(&definition),
+        &sound_proof,
+    )
+    .expect("target value carrier bound remains derivable");
+}
