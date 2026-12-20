@@ -1718,3 +1718,11 @@ pr215_signed_order_wrong_polarity_bad	refuse	2	0	need_le(lo, hi)
 pr215_wide128_cast_too_wide_i32_bad	refuse	2	0	v as i32
 pr215_wide128_cast_u64_to_i64_bad	refuse	2	0	v as i64
 pr215_wide128_cast_missing_lower_bad	refuse	2	0	v as i64
+pr216_mut_slice_noncopy_record_borrow_ok	exit	42
+pr216_field_var_sum_upper_add_ok	exit	42
+pr216_mut_slice_noncopy_record_oob_bad	refuse	2	0	items[index]
+pr216_mut_slice_noncopy_record_shared_slice_bad	refuse	1	0	items[index]
+pr216_mut_slice_noncopy_record_off_by_one_bad	refuse	2	0	items[index]
+pr216_field_var_sum_upper_missing_i_lt_len_bad	refuse	2	0	+ i
+pr216_field_var_sum_upper_missing_diff_bound_bad	refuse	2	0	+ i
+pr216_field_var_sum_upper_i_gt_len_bad	refuse	2	0	+ 1u64

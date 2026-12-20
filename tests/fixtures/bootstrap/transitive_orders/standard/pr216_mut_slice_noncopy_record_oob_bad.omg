@@ -1,0 +1,12 @@
+data NonCopySlot {
+    value: u64;
+}
+machine set_slot(slot: @mutable NonCopySlot, next_value: u64) {
+    slot.value = next_value;
+}
+machine bad_oob(items: @mutable [NonCopySlot], index: u64) {
+    set_slot(@mutable items[index], 42u64);
+}
+public machine main() -> u8 {
+    42u8
+}
