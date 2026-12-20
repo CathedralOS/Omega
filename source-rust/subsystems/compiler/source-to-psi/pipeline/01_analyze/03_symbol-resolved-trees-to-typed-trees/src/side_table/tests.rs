@@ -3849,6 +3849,45 @@ fn derived_const_extent_respects_package_bindings() {
 }
 
 #[test]
+fn callback_static_arity_belongs_to_the_declared_signature() {
+    let source = "
+        data Plain = machine(value: u64) -> u64;
+        data Indexed = machine<const Limit: u64>(value: u64) -> u64;
+        machine apply<const Direct: Plain, const WithLimit: Indexed>(value: u64) -> u64 {
+            WithLimit::<4>(Direct(value))
+        }
+        machine identity(value: u64) -> u64 { value }
+        machine bounded<const Limit: u64>(value: u64) -> u64 { value }
+        machine read() -> u64 { apply::<identity, bounded>(42) }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for invalid in [
+        source.replace("Direct(value)", "Direct::<4>(value)"),
+        source.replace("WithLimit::<4>", "WithLimit"),
+    ] {
+        let typed = parse_resolve_and_type(&invalid);
+        assert!(
+            typed
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::ArityMismatch),
+            "{invalid}: {:?}",
+            typed.typing_diagnostics()
+        );
+    }
+    let swapped = parse_resolve_and_type(&source.replace("identity, bounded", "bounded, identity"));
+    assert!(
+        swapped
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "{:?}",
+        swapped.typing_diagnostics()
+    );
+}
+
+#[test]
 fn const_generic_machine_call_and_contract_diagnostics_twins() {
     // 1. Const-generic machine call reading a local buffer's fixed-array `.length`:
     //    positive (`Buffer<outer()>` where `outer()` reads `Buffer<leaf()>.slots.length`) passes,
