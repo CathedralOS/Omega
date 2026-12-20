@@ -190,6 +190,12 @@ impl Bound {
     }
 
     pub fn capped(&self, limit: u64) -> Self {
+        if self.expr.is_none() {
+            return Self::units(self.offset.min(limit));
+        }
+        if self.maximum.is_some_and(|current| current <= limit) {
+            return self.clone();
+        }
         Self {
             expr: Some(Expr::Cap {
                 inner: Box::new(self.clone()),
@@ -464,5 +470,61 @@ mod tests {
                 InputOrigin::EntryViewLength { view_index: 2 },
             ]
         );
+    }
+
+    #[test]
+    fn capped_preserves_tighter_maxima_folds_constants_and_keeps_unresolved_provenance() {
+        let machine = MachineId::new(1).expect("machine id");
+
+        // Pure constants fold directly without creating symbolic `Cap` nodes.
+        let lowered = Bound::units(200).capped(100);
+        assert_eq!(lowered, Bound::units(100));
+        assert!(lowered.is_constant());
+        assert_eq!(lowered.node_count(), 0);
+
+        let unchanged_const = Bound::units(3).capped(100);
+        assert_eq!(unchanged_const, Bound::units(3));
+        assert!(unchanged_const.is_constant());
+
+        // A looser or equal cap never weakens a tighter proven maximum or inflates nodes.
+        let bounded_scalar = Bound::input(
+            InputOrigin::EntryScalar {
+                machine,
+                argument_index: 1,
+            },
+            Some(16),
+        );
+        assert_eq!(bounded_scalar.capped(100), bounded_scalar);
+        assert_eq!(bounded_scalar.capped(16), bounded_scalar);
+        let tighter = bounded_scalar.capped(8);
+        assert_eq!(tighter.maximum, Some(8));
+        assert_eq!(tighter.to_string(), "min(m1.arg1,8)");
+        assert_eq!(tighter.node_count(), 2);
+
+        // An unbounded symbolic input acquires the cap as its maximum.
+        let unbounded = Bound::input(
+            InputOrigin::EntryScalar {
+                machine,
+                argument_index: 2,
+            },
+            None,
+        );
+        let capped_unbounded = unbounded.capped(64);
+        assert_eq!(capped_unbounded.maximum, Some(64));
+        assert_eq!(capped_unbounded.to_string(), "min(m1.arg2,64)");
+
+        // Unresolved bounds preserve `resolved == false` and their origin even when capped to 0.
+        let unresolved_origin = InputOrigin::UnresolvedCalleeScalar {
+            machine,
+            argument_index: 3,
+        };
+        let unresolved = Bound::unresolved(unresolved_origin, Some(10));
+        assert_eq!(unresolved.capped(100), unresolved);
+        let zero_capped = unresolved.capped(0);
+        assert!(!zero_capped.resolved);
+        assert_eq!(zero_capped.maximum, Some(0));
+        let mut origins = Vec::new();
+        zero_capped.collect_origins(&mut origins);
+        assert_eq!(origins, vec![unresolved_origin]);
     }
 }
