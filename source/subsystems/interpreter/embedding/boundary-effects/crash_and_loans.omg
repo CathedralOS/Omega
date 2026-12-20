@@ -88,9 +88,10 @@ machine validate_bucket_alternatives_single_pass_loop(
         false -> true,
         true -> {
             let alternative: CrashRouteAlternative = alternatives[alternative_index];
+            let kind_ok: bool = alternative.guard_outcome_kind <= CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
             let order_ok: bool = !has_previous_key || previous_key < alternative.canonical_order_key;
             let truth_solo_ok: bool = alternative.guard_outcome_kind != CRASH_GUARD_TRUTH || alternative_count == 1u64;
-            match order_ok && truth_solo_ok && alternative.proposition_is_valid {
+            match kind_ok && order_ok && truth_solo_ok && alternative.proposition_is_valid {
                 false -> false,
                 true ->
                     validate_bucket_alternatives_single_pass_loop(
@@ -370,7 +371,8 @@ public machine validate_byte_buffer_writeback(
     actual_scope: u8,
     buffer_byte_length: u64
 ) -> u8 {
-    match expected_argument_index != actual_argument_index || expected_capacity != actual_capacity || expected_scope != actual_scope || current_source_capacity != expected_capacity {
+    match expected_argument_index != actual_argument_index || expected_capacity != actual_capacity || expected_scope != actual_scope || current_source_capacity != expected_capacity
+            || expected_scope > BYTE_WRITE_SCOPE_OWNER {
         true -> WRITEBACK_STATUS_METADATA_MISMATCH,
         false ->
             match buffer_byte_length > expected_capacity {
@@ -520,7 +522,8 @@ public machine validate_scalar_loan_writeback_batch(
                     false -> bind.original_value_hash
                 };
                 let live_ok: bool = (!bind.direct_original || buf.has_original_storage) && bind.current_storage_value_hash == expected_hash;
-                let pair_ok: bool = buf.identity_token == bind.identity_token && buf.argument_index == bind.argument_index && buf.field_path_hash == bind.field_path_hash
+                let access_ok: bool = bind.access == ACCESS_SHARED_BORROW || bind.access == ACCESS_MUTABLE_BORROW;
+                let pair_ok: bool = access_ok && buf.identity_token == bind.identity_token && buf.argument_index == bind.argument_index && buf.field_path_hash == bind.field_path_hash
                     && buf.access == bind.access && buf.scalar_type_id == bind.scalar_type_id && buf.belongs_to_type && stored_scalar_eq && encoding_eq
                     && fits_ok && shared_unchanged && buf.satisfies_source_restriction && live_ok;
                 match pair_ok {
@@ -616,7 +619,10 @@ public machine validate_projected_scalar_fragments_restrictions(
     fragments: @[ProjectedFragmentRestriction],
     access: u8
 ) -> u8 {
-    scan_fragments(fragments, access, 0u64)
+    match access != ACCESS_SHARED_BORROW && access != ACCESS_MUTABLE_BORROW {
+        true -> SCALAR_LOAN_ERR_MALFORMED,
+        false -> scan_fragments(fragments, access, 0u64)
+    }
 
     machine scan_fragments(
         fragments: @[ProjectedFragmentRestriction],
@@ -629,10 +635,15 @@ public machine validate_projected_scalar_fragments_restrictions(
             false -> SCALAR_LOAN_OK,
             true -> {
                 let frag: ProjectedFragmentRestriction = fragments[index];
-                let unrestricted: bool = frag.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || frag.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
-                match frag.has_restriction && access != ACCESS_SHARED_BORROW && !unrestricted {
-                    true -> SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED,
-                    false -> scan_fragments(fragments, access, index + 1u64)
+                match frag.has_restriction && frag.restriction_kind > FIELD_RESTRICTION_NON_SCALAR {
+                    true -> SCALAR_LOAN_ERR_MALFORMED,
+                    false -> {
+                        let unrestricted: bool = frag.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || frag.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
+                        match frag.has_restriction && access != ACCESS_SHARED_BORROW && !unrestricted {
+                            true -> SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED,
+                            false -> scan_fragments(fragments, access, index + 1u64)
+                        }
+                    }
                 }
             }
         }
@@ -647,8 +658,9 @@ public machine validate_scalar_field_restriction_lookup(
         true -> input.active_case_type_matches && input.active_case_found,
         false -> input.is_record_or_mixed_shape
     };
+    let access_ok: bool = input.access == ACCESS_SHARED_BORROW || input.access == ACCESS_MUTABLE_BORROW;
     let atomic_access_ok: bool = input.field_restriction_kind != FIELD_RESTRICTION_ATOMIC || input.access == ACCESS_MUTABLE_BORROW;
-    match shape_ok && input.matched_field_count == 1u64 && !input.field_is_erased && input.field_restriction_kind != FIELD_RESTRICTION_NON_SCALAR
+    match shape_ok && access_ok && input.matched_field_count == 1u64 && !input.field_is_erased && input.field_restriction_kind < FIELD_RESTRICTION_NON_SCALAR
             && atomic_access_ok {
         true -> SCALAR_LOAN_OK,
         false -> SCALAR_LOAN_ERR_MALFORMED
@@ -714,31 +726,41 @@ public machine select_captured_scalar_restoration_owner(
     presentation_path_hash: u64,
     owner_path_starts_with_presentation: bool
 ) -> RestorationOwnerOutcome {
-    let owner: QualificationOwnerEntry = resolve_scalar_qualification_owner(endpoint_kind, direct_owner, fragment_owners);
-    match !owner.has_owner && endpoint_kind == SCALAR_ENDPOINT_PROJECTION {
-        true ->
-            RestorationOwnerOutcome {
-                status: SCALAR_LOAN_ERR_PROJECTION_MISSING_SINGLE_OWNER,
+    match endpoint_kind > SCALAR_ENDPOINT_VIEW_BYTE {
+        true -> RestorationOwnerOutcome {
+                status: SCALAR_LOAN_ERR_MALFORMED,
                 uses_qualification_owner: false,
                 opaque_identity: 0u64,
                 path_hash: 0u64
             },
-        false ->
-            match owner.has_owner && (owner.opaque_identity != presentation_opaque_identity || !owner_path_starts_with_presentation) {
+        false -> {
+            let owner: QualificationOwnerEntry = resolve_scalar_qualification_owner(endpoint_kind, direct_owner, fragment_owners);
+            match !owner.has_owner && endpoint_kind == SCALAR_ENDPOINT_PROJECTION {
                 true ->
                     RestorationOwnerOutcome {
-                        status: SCALAR_LOAN_OK,
-                        uses_qualification_owner: true,
-                        opaque_identity: owner.opaque_identity,
-                        path_hash: owner.path_hash
+                        status: SCALAR_LOAN_ERR_PROJECTION_MISSING_SINGLE_OWNER,
+                        uses_qualification_owner: false,
+                        opaque_identity: 0u64,
+                        path_hash: 0u64
                     },
                 false ->
-                    RestorationOwnerOutcome {
-                        status: SCALAR_LOAN_OK,
-                        uses_qualification_owner: false,
-                        opaque_identity: presentation_opaque_identity,
-                        path_hash: presentation_path_hash
+                    match owner.has_owner && (owner.opaque_identity != presentation_opaque_identity || !owner_path_starts_with_presentation) {
+                        true ->
+                            RestorationOwnerOutcome {
+                                status: SCALAR_LOAN_OK,
+                                uses_qualification_owner: true,
+                                opaque_identity: owner.opaque_identity,
+                                path_hash: owner.path_hash
+                            },
+                        false ->
+                            RestorationOwnerOutcome {
+                                status: SCALAR_LOAN_OK,
+                                uses_qualification_owner: false,
+                                opaque_identity: presentation_opaque_identity,
+                                path_hash: presentation_path_hash
+                            }
                     }
             }
+        }
     }
 }
