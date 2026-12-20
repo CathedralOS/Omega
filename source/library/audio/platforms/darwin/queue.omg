@@ -1,0 +1,584 @@
+use pcm.omg;
+use {system}/audio/audio.omg as sound;
+
+// Queue callbacks carry only a retained dispatch group. Neither the
+// source nor the destination sample pointer leaves the synchronous call.
+boundary trait Completion {
+    machine create(
+    ) -> u64
+        reaches none;
+
+    machine enter(
+        group: u64
+    )
+        reaches none;
+
+    machine leave(
+        group: u64
+    )
+        reaches none;
+
+    machine wait(
+        group: u64,
+        timeout: u64
+    ) -> i64
+        blocks?
+        reaches none;
+
+    machine release(
+        group: u64
+    )
+        reaches none;
+}
+
+boundary trait OutputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64
+    )
+        reaches none;
+}
+
+OutputCompletion satisfies OutputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64
+    )
+        reaches none {
+        Completion::leave(context);
+    }
+}
+
+boundary trait InputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64,
+        timestamp: u64,
+        packets: u32,
+        descriptions: u64
+    )
+        reaches none;
+}
+
+InputCompletion satisfies InputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64,
+        timestamp: u64,
+        packets: u32,
+        descriptions: u64
+    )
+        reaches none {
+        Completion::leave(context);
+    }
+}
+
+// AudioStreamBasicDescription: one packed signed little-endian PCM
+// frame per packet. macOS x86-64 and arm64 share this ABI.
+data Description {
+    rate: f64;
+    encoding: u32;
+    flags: u32;
+    packet_bytes: u32;
+    packet_frames: u32;
+    frame_bytes: u32;
+    channels: u32;
+    bits: u32;
+    reserved: u32;
+}
+
+machine describe(
+    format: |pcm|::Format
+) -> Description
+    requires format.channels <= 2 {
+    Description {
+        rate: format.rate as f64,
+        encoding: 1819304813,
+        flags: 12,
+        packet_bytes: format.channels * 2,
+        packet_frames: 1,
+        frame_bytes: format.channels * 2,
+        channels: format.channels,
+        bits: 16,
+        reserved: 0
+    }
+}
+
+boundary trait QueueOutput {
+    machine create<const Entry: OutputCallback::ready>(
+        description: @Description,
+        native callback callback_entry from Entry,
+        context: u64,
+        run_loop: u64,
+        mode: u64,
+        flags: u32,
+        queue: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine allocate(
+        queue: u64,
+        bytes: u32,
+        buffer: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine enqueue(
+        queue: u64,
+        buffer: u64,
+        packets: u32,
+        descriptions: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine start(
+        queue: u64,
+        time: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine free(
+        queue: u64,
+        buffer: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine dispose(
+        queue: u64,
+        immediately: u8
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine stop(
+        queue: u64,
+        immediately: u8
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine property(
+        queue: u64,
+        key: u32,
+        value: @mutable u32,
+        bytes: @mutable u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine pause(
+        duration: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+}
+
+// Only AudioQueue-owned buffers and the current borrowed sample range.
+boundary trait OutputSamples {
+    machine header(
+        destination: @mutable [u64; 3],
+        source: u64,
+        bytes: u64
+    ) -> u64
+        requires bytes == 24
+        reaches |sound|::AudioOutput;
+
+    machine copy(
+        destination: u64,
+        source: u64,
+        bytes: u64
+    ) -> u64
+        reaches |sound|::AudioOutput;
+}
+
+PcmOutput satisfies |pcm|::NativeOutput {
+    machine open(
+        device: |pcm|::Device,
+        format: |pcm|::Format
+    ) -> |pcm|::Opened
+        blocks?
+        reaches |sound|::AudioOutput {
+        let available: bool = match device {
+            |pcm|::Device::Default -> true,
+            _ -> false
+        };
+        transition available && |pcm|::valid(format) && format.channels <= 2 {
+            true -> {
+                let description: Description = describe(format);
+                let event: u64 = Completion::create();
+                transition event != 0 {
+                    true -> {
+                        mutable queue: u64;
+                        let status: i32 = blocks? QueueOutput::create::<OutputCompletion::ready>(@description, event, 0, 0, 0, @mutable queue);
+                        match status == 0 {
+                            true -> |pcm|::Opened::Ok { handle: queue, completion: event },
+                            false -> {
+                                Completion::release(event);
+                                |pcm|::Opened::Error { status: -1 }
+                            }
+                        }
+                    },
+                    false -> |pcm|::Opened::Error { status: -1 }
+                }
+            },
+            false -> |pcm|::Opened::Error { status: -22 }
+        }
+    }
+
+    machine write(
+        handle: u64,
+        completion: u64,
+        channels_count: u32,
+        pointer: u64,
+        frames: u64
+    ) -> i64
+        blocks?
+        reaches |sound|::AudioOutput {
+        let channels: u64 = channels_count as u64;
+        let pending: i64 = blocks? Completion::wait(completion, 0);
+        transition pending == 0 && channels >= 1 && channels <= 2 && frames <= 1073741823 {
+            true -> {
+                let bytes: u64 = frames * channels * 2;
+                mutable buffer: u64;
+                let status: i32 = blocks? QueueOutput::allocate(handle, bytes as u32, @mutable buffer);
+                transition status == 0 && buffer > 0 && buffer <= 18446744073709551599 {
+                    true -> {
+                        let transferred: i64 = blocks? transfer(handle, completion, pointer, buffer, bytes, channels);
+                        let released: i32 = blocks? QueueOutput::free(handle, buffer);
+                        match released == 0 {
+                            true -> transferred,
+                            false -> -1
+                        }
+                    },
+                    false -> -1
+                }
+            },
+            false -> -22
+        }
+
+        machine transfer(
+            queue: u64,
+            event: u64,
+            pointer: u64,
+            buffer: u64,
+            bytes: u64,
+            channels: u64
+        ) -> i64
+            requires buffer > 0 && buffer <= 18446744073709551599 && channels >= 1 && channels <= 2 && bytes <= 4294967295
+            blocks?
+            reaches |sound|::AudioOutput {
+            // AudioQueueBuffer begins with capacity, sample pointer and
+            // valid byte count at offsets 0, 8 and 16 respectively.
+            mutable header: [u64; 3];
+            _ = OutputSamples::header(@mutable header, buffer, 24);
+            _ = OutputSamples::copy(header[1], pointer, bytes);
+            let count: u32 = bytes as u32;
+            _ = OutputSamples::copy(buffer + 16, address_of(@count) as u64, 4);
+            // Enroll before submission: completion can race the return.
+            // Failed submissions produce no callback, so undo enrollment here.
+            Completion::enter(event);
+            let submitted: i32 = blocks? QueueOutput::enqueue(queue, buffer, 0, 0);
+            transition submitted == 0 {
+                true -> {
+                    let started: i32 = blocks? QueueOutput::start(queue, 0);
+                    transition started == 0 {
+                        true -> {
+                            let waited: i64 = blocks? Completion::wait(event, 18446744073709551615);
+                            match waited == 0 {
+                                true -> (bytes / (channels * 2)) as i64,
+                                false -> -1
+                            }
+                        },
+                        false -> -1
+                    }
+                },
+                false -> {
+                    Completion::leave(event);
+                    -1
+                }
+            }
+        }
+    }
+
+    machine drain(
+        handle: u64,
+        completion: u64,
+        channels_count: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput {
+        let status: i32 = blocks? QueueOutput::stop(handle, 0);
+        transition status == 0 {
+            true -> blocks? await_stop(handle, 30000),
+            false -> -1
+        }
+
+        machine await_stop(
+            queue: u64,
+            attempts: u32
+        ) -> i32
+            blocks?
+            reaches |sound|::AudioOutput
+            terminates by attempts {
+            mutable running: u32;
+            mutable size: u32 = 4;
+            let status: i32 = blocks? QueueOutput::property(queue, 1634824814, @mutable running, @mutable size);
+            transition {
+                status != 0 -> -1,
+                running == 0 -> 0,
+                attempts > 0 -> {
+                    _ = blocks? QueueOutput::pause(1000);
+                    blocks? await_stop(queue, attempts - 1)
+                },
+                _ -> -1
+            }
+        }
+    }
+
+    machine close(
+        handle: u64,
+        completion: u64,
+        channels_count: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput {
+        let status: i32 = blocks? QueueOutput::dispose(handle, 1);
+        match status == 0 {
+            true -> {
+                // Dispose may cancel a submitted buffer without a callback.
+                // No callbacks survive synchronous disposal; retire the one
+                // outstanding enrollment before releasing its group.
+                let pending: i64 = blocks? Completion::wait(completion, 0);
+                let outcome: i32 = match pending != 0 {
+                    true -> {
+                        Completion::leave(completion);
+                        -1
+                    },
+                    false -> 0
+                };
+                Completion::release(completion);
+                outcome
+            },
+            false -> -1
+        }
+    }
+}
+
+boundary trait QueueInput {
+    machine create<const Entry: InputCallback::ready>(
+        description: @Description,
+        native callback callback_entry from Entry,
+        context: u64,
+        run_loop: u64,
+        mode: u64,
+        flags: u32,
+        queue: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine allocate(
+        queue: u64,
+        bytes: u32,
+        buffer: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine enqueue(
+        queue: u64,
+        buffer: u64,
+        packets: u32,
+        descriptions: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine start(
+        queue: u64,
+        time: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine free(
+        queue: u64,
+        buffer: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine dispose(
+        queue: u64,
+        immediately: u8
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+}
+
+// Only AudioQueue-owned buffers and the current borrowed sample range.
+boundary trait InputSamples {
+    machine header(
+        destination: @mutable [u64; 3],
+        source: u64,
+        bytes: u64
+    ) -> u64
+        requires bytes == 24
+        reaches |sound|::AudioInput;
+
+    machine copy(
+        destination: u64,
+        source: u64,
+        bytes: u64
+    ) -> u64
+        reaches |sound|::AudioInput;
+}
+
+PcmInput satisfies |pcm|::NativeInput {
+    machine open(
+        device: |pcm|::Device,
+        format: |pcm|::Format
+    ) -> |pcm|::Opened
+        blocks?
+        reaches |sound|::AudioInput {
+        let available: bool = match device {
+            |pcm|::Device::Default -> true,
+            _ -> false
+        };
+        transition available && |pcm|::valid(format) && format.channels <= 2 {
+            true -> {
+                let description: Description = describe(format);
+                let event: u64 = Completion::create();
+                transition event != 0 {
+                    true -> {
+                        mutable queue: u64;
+                        let status: i32 = blocks? QueueInput::create::<InputCompletion::ready>(@description, event, 0, 0, 0, @mutable queue);
+                        match status == 0 {
+                            true -> |pcm|::Opened::Ok { handle: queue, completion: event },
+                            false -> {
+                                Completion::release(event);
+                                |pcm|::Opened::Error { status: -1 }
+                            }
+                        }
+                    },
+                    false -> |pcm|::Opened::Error { status: -1 }
+                }
+            },
+            false -> |pcm|::Opened::Error { status: -22 }
+        }
+    }
+
+    machine read(
+        handle: u64,
+        completion: u64,
+        channels_count: u32,
+        pointer: u64,
+        frames: u64
+    ) -> i64
+        blocks?
+        reaches |sound|::AudioInput {
+        let channels: u64 = channels_count as u64;
+        let pending: i64 = blocks? Completion::wait(completion, 0);
+        transition pending == 0 && channels >= 1 && channels <= 2 && frames <= 1073741823 {
+            true -> {
+                let bytes: u64 = frames * channels * 2;
+                mutable buffer: u64;
+                let status: i32 = blocks? QueueInput::allocate(handle, bytes as u32, @mutable buffer);
+                transition status == 0 && buffer > 0 && buffer <= 18446744073709551599 {
+                    true -> {
+                        let transferred: i64 = blocks? transfer(handle, completion, pointer, buffer, bytes, channels);
+                        let released: i32 = blocks? QueueInput::free(handle, buffer);
+                        match released == 0 {
+                            true -> transferred,
+                            false -> -1
+                        }
+                    },
+                    false -> -1
+                }
+            },
+            false -> -22
+        }
+
+        machine transfer(
+            queue: u64,
+            event: u64,
+            pointer: u64,
+            buffer: u64,
+            bytes: u64,
+            channels: u64
+        ) -> i64
+            requires buffer > 0 && buffer <= 18446744073709551599 && channels >= 1 && channels <= 2 && bytes <= 4294967295
+            blocks?
+            reaches |sound|::AudioInput {
+            // AudioQueueBuffer begins with capacity, sample pointer and
+            // valid byte count at offsets 0, 8 and 16 respectively.
+            mutable header: [u64; 3];
+
+            // Enroll before submission: completion can race the return.
+            // Failed submissions produce no callback, so undo enrollment here.
+            Completion::enter(event);
+            let submitted: i32 = blocks? QueueInput::enqueue(queue, buffer, 0, 0);
+            transition submitted == 0 {
+                true -> {
+                    let started: i32 = blocks? QueueInput::start(queue, 0);
+                    transition started == 0 {
+                        true -> {
+                            let waited: i64 = blocks? Completion::wait(event, 18446744073709551615);
+                            _ = InputSamples::header(@mutable header, buffer, 24);
+                            let recorded: u64 = header[2] & 4294967295;
+                            match waited == 0 && recorded <= bytes && recorded % (channels * 2) == 0 {
+                                true -> {
+                                    _ = InputSamples::copy(pointer, header[1], recorded);
+                                    (recorded / (channels * 2)) as i64
+                                },
+                                false -> -1
+                            }
+                        },
+                        false -> -1
+                    }
+                },
+                false -> {
+                    Completion::leave(event);
+                    -1
+                }
+            }
+        }
+    }
+
+    machine close(
+        handle: u64,
+        completion: u64,
+        channels_count: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput {
+        let status: i32 = blocks? QueueInput::dispose(handle, 1);
+        match status == 0 {
+            true -> {
+                // Dispose may cancel a submitted buffer without a callback.
+                // No callbacks survive synchronous disposal; retire the one
+                // outstanding enrollment before releasing its group.
+                let pending: i64 = blocks? Completion::wait(completion, 0);
+                let outcome: i32 = match pending != 0 {
+                    true -> {
+                        Completion::leave(completion);
+                        -1
+                    },
+                    false -> 0
+                };
+                Completion::release(completion);
+                outcome
+            },
+            false -> -1
+        }
+    }
+}

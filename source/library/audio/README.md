@@ -27,13 +27,22 @@ Windows uses synchronous PlaySoundW. On macOS call on the main thread;
 NSSound uses a copy of the image. Linux uses the default ALSA PCM through
 `libasound.so.2`. The ALSA provider handles partial writes before draining.
 
-## PCM streams on Linux
+## PCM streams
 
-[PCM](pcm.omg) opens the default ALSA device or its null sink/source.
-Specify mono or stereo, sample rate in Hz and requested latency in microseconds.
+[PCM](pcm.omg) opens the default device. Only ALSA supports `Device::Null`;
+other providers reject it without accessing hardware.
+Specify mono or stereo, sample rate in Hz and a positive latency hint in microseconds (used by ALSA).
 Use `open_output`, `write`, `drain` and `close_output` for playback.
 Capture uses `open_input`, `read`, `close_input` and separate `AudioInput`
 permission. Pass interleaved signed 16-bit samples. Transfers block and
 return a frame count or negative error; retry the remaining whole frames
 after a short transfer. No worker retains the buffer. See the
-[null-device test](../../source-rust/application/tests/fixtures/audio/run/stream/main.omg).
+[stream example](../../../source-rust/application/tests/fixtures/audio/run/stream/main.omg).
+
+Windows uses WinMM with a completion event and one outstanding borrowed
+block. A write finishes playback before returning. macOS uses Audio Queue
+Services with a queue-owned buffer per transfer. The callback signals
+completion without retaining any caller memory. Use drain before closing to
+play out pending sound. Capture requires permission from the host OS as well
+as the application's declared reach. These are blocking transfers, not a
+gapless or low-latency scheduling guarantee.

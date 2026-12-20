@@ -192,7 +192,7 @@ PcmOutput satisfies |pcm|::NativeOutput {
                     true -> {
                         let status: i32 = blocks? Alsa::configure(handle, 2, 3, format.channels, format.rate, 1, format.latency_us);
                         match status >= 0 {
-                            true -> |pcm|::Opened::Ok { handle: handle },
+                            true -> |pcm|::Opened::Ok { handle: handle, completion: 0 },
                             false -> {
                                 _ = blocks? Alsa::close(handle);
                                 |pcm|::Opened::Error { status: status }
@@ -208,6 +208,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
 
     machine write(
         handle: u64,
+        completion: u64,
+        channels_count: u32,
         pointer: u64,
         frames: u64
     ) -> i64
@@ -217,7 +219,9 @@ PcmOutput satisfies |pcm|::NativeOutput {
     }
 
     machine drain(
-        handle: u64
+        handle: u64,
+        completion: u64,
+        channels_count: u32
     ) -> i32
         blocks?
         reaches |output|::AudioOutput {
@@ -225,7 +229,9 @@ PcmOutput satisfies |pcm|::NativeOutput {
     }
 
     machine close(
-        handle: u64
+        handle: u64,
+        completion: u64,
+        channels_count: u32
     ) -> i32
         blocks?
         reaches |output|::AudioOutput {
@@ -249,7 +255,7 @@ PcmInput satisfies |pcm|::NativeInput {
                     true -> {
                         let status: i32 = blocks? AlsaCapture::configure(handle, 2, 3, format.channels, format.rate, 1, format.latency_us);
                         match status >= 0 {
-                            true -> |pcm|::Opened::Ok { handle: handle },
+                            true -> |pcm|::Opened::Ok { handle: handle, completion: 0 },
                             false -> {
                                 _ = blocks? AlsaCapture::close(handle);
                                 |pcm|::Opened::Error { status: status }
@@ -265,6 +271,8 @@ PcmInput satisfies |pcm|::NativeInput {
 
     machine read(
         handle: u64,
+        completion: u64,
+        channels_count: u32,
         pointer: u64,
         frames: u64
     ) -> i64
@@ -274,7 +282,9 @@ PcmInput satisfies |pcm|::NativeInput {
     }
 
     machine close(
-        handle: u64
+        handle: u64,
+        completion: u64,
+        channels_count: u32
     ) -> i32
         blocks?
         reaches |output|::AudioInput {
