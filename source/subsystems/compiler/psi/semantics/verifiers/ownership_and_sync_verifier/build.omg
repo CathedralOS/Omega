@@ -13,7 +13,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain_affine/walk-and-frontiers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/partial-affine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/owned-shape-transfers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/owned-structure-claims" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/nominal-cleanup-and-carriers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain_affine/affine-schedule-and-prepared-owner" }));
     // Lock-order deadlock-freedom.

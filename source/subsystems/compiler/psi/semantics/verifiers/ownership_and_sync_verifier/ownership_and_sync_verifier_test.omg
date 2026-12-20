@@ -4,8 +4,8 @@ use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as
 use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
 use {partial_affine}/partial_affine.omg as partial_core;
 use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
-use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as claim_catalog;
-use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as flat_claims;
+use {partial_affine}/return_claims.omg as claim_catalog;
+use {partial_affine}/claim_catalogue.omg as flat_claims;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
 use {lock_order_types}/lock_order_types.omg;
 use {lock_order_checks}/lock_order_checks.omg;
@@ -153,7 +153,7 @@ public machine test_negative_affine_ownership_and_cleanup_twins(
 
     // 8. Overlapping owned claim catalog (duplicate path in flat claim catalog).
     init_valid_bundle(bundle);
-    bundle.affine.claim_segments[1u64] = 1u64;
+    bundle.affine.claim_segments[1u64] = bundle.affine.claim_segments[0u64];
     require_true(|affine_cases|::catalogue(@bundle.affine) == |refusals|::REFUSAL_OWNED_CLAIM_CATALOG);
 
     // 9. Nominal cleanup invalid (recursive cleanup cycle: cleanup_helper calls cleanup_entry).
@@ -2232,67 +2232,82 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
     bundle: @VerificationFixture
 )
     crashes? Trap {
-    // Stage 8: 6 CSR claim paths of length 6 (> 4 legacy claim cap AND > 4 ClaimPath4 segment cap).
-    let pool: [u64; 36] = [
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        6u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        2u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        4u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        5u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        3u64
+    // Six paths share a five-field prefix. The last field determines their order.
+    let one: |partial_core|::PathSeg = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 };
+    let pool: [|partial_core|::PathSeg; 36] = [
+        one,
+        one,
+        one,
+        one,
+        one,
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 6u64 },
+        one,
+        one,
+        one,
+        one,
+        one,
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 2u64 },
+        one,
+        one,
+        one,
+        one,
+        one,
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 4u64 },
+        one,
+        one,
+        one,
+        one,
+        one,
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 },
+        one,
+        one,
+        one,
+        one,
+        one,
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 5u64 },
+        one,
+        one,
+        one,
+        one,
+        one,
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 3u64 }
     ];
-    mutable spans: [|flat_claims|::ClaimPathSpan; 6] = [
-        |flat_claims|::ClaimPathSpan { start: 0u64, len: 6u64, has_case: false },
-        |flat_claims|::ClaimPathSpan { start: 6u64, len: 6u64, has_case: false },
-        |flat_claims|::ClaimPathSpan { start: 12u64, len: 6u64, has_case: false },
-        |flat_claims|::ClaimPathSpan { start: 18u64, len: 6u64, has_case: false },
-        |flat_claims|::ClaimPathSpan { start: 24u64, len: 6u64, has_case: false },
-        |flat_claims|::ClaimPathSpan { start: 30u64, len: 6u64, has_case: false }
+    mutable spans: [|partial_core|::PathSlice; 6] = [
+        |partial_core|::PathSlice { start: 0u64, len: 6u64 },
+        |partial_core|::PathSlice { start: 6u64, len: 6u64 },
+        |partial_core|::PathSlice { start: 12u64, len: 6u64 },
+        |partial_core|::PathSlice { start: 18u64, len: 6u64 },
+        |partial_core|::PathSlice { start: 24u64, len: 6u64 },
+        |partial_core|::PathSlice { start: 30u64, len: 6u64 }
     ];
-    let catalog_entries: [|claim_catalog|::CatalogEntry; 1] = [bundle.affine.claim_catalog_entries[0u64]];
-    let ret_bindings: [|claim_catalog|::ReturnBinding; 1] = [bundle.affine.return_bindings[0u64]];
-    mutable catalog_seen: [u8; 4];
+    let ret_bindings: [|claim_catalog|::ReturnBinding; 6] = [
+        |claim_catalog|::ReturnBinding { claim_id: 1u64, path: spans[3u64] },
+        |claim_catalog|::ReturnBinding { claim_id: 2u64, path: spans[1u64] },
+        |claim_catalog|::ReturnBinding { claim_id: 3u64, path: spans[5u64] },
+        |claim_catalog|::ReturnBinding { claim_id: 4u64, path: spans[2u64] },
+        |claim_catalog|::ReturnBinding { claim_id: 5u64, path: spans[4u64] },
+        |claim_catalog|::ReturnBinding { claim_id: 6u64, path: spans[0u64] }
+    ];
+    mutable catalog_seen: [u8; 6];
     let claim_cfg: |affine_verifier|::AffineClaimCatalogScalarConfig = |affine_verifier|::AffineClaimCatalogScalarConfig { claim_path_limit: 8u64 };
 
     let claims_ok: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_claim_catalog_slices(
         @claim_cfg,
         @pool[..],
         @mutable spans[..],
-        @catalog_entries[..],
         @ret_bindings[..],
         @mutable catalog_seen[..]
     );
     require_true(|refusals|::pillar_refusal_code(claims_ok) == 0u8);
+
+    let missing: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_claim_catalog_slices(
+        @claim_cfg,
+        @pool[..],
+        @mutable spans[..],
+        @ret_bindings[..1u64],
+        @mutable catalog_seen[..]
+    );
+    require_catalog_status(missing, |flat_claims|::CAT_ERR_RETURN);
 
     // Negative twin: claim_path_limit = 4 refuses 6 paths fail-closed.
     let small_limit_cfg: |affine_verifier|::AffineClaimCatalogScalarConfig = |affine_verifier|::AffineClaimCatalogScalarConfig { claim_path_limit: 4u64 };
@@ -2300,11 +2315,10 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
         @small_limit_cfg,
         @pool[..],
         @mutable spans[..],
-        @catalog_entries[..],
         @ret_bindings[..],
         @mutable catalog_seen[..]
     );
-    require_true(|refusals|::pillar_refusal_code(claims_over) == |refusals|::REFUSAL_OWNED_CLAIM_CATALOG);
+    require_catalog_status(claims_over, |flat_claims|::CAT_ERR_LIMIT);
 
     // Negative twin: prefix-overlapping 5-segment ancestor path is rejected.
     spans[5u64].len = 5u64;
@@ -2312,11 +2326,10 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
         @claim_cfg,
         @pool[..],
         @mutable spans[..],
-        @catalog_entries[..],
         @ret_bindings[..],
         @mutable catalog_seen[..]
     );
-    require_true(|refusals|::pillar_refusal_code(claims_overlap) == |refusals|::REFUSAL_OWNED_CLAIM_CATALOG);
+    require_catalog_status(claims_overlap, |flat_claims|::CAT_ERR_OVERLAP);
 
     // Stages 9–10: 20 cleanup schedule actions (> 16 legacy cap).
     mutable actions: [|affine_schedule|::CleanupActionRow; 20];
@@ -2352,6 +2365,25 @@ public machine test_unbounded_affine_verifier_slices_and_fail_closed_bounds(
     test_affine_stage3_5_moves_access_slices(@$bundle);
     test_affine_stage6_7_partial_shapes_slices();
     test_affine_stage8_10_claims_and_schedule_slices(@$bundle);
+}
+
+machine require_catalog_status(
+    outcome: |refusals|::PillarVerifyOutcome,
+    expected: u8
+)
+    crashes? Trap {
+    match outcome {
+        |refusals|::PillarVerifyOutcome::Refused { reason } ->
+            match reason {
+                |refusals|::SemanticVerifyRefusal::OwnedClaimCatalogInvalid { status } -> require_true(status == expected),
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    }
 }
 
 machine require_kernel_status(

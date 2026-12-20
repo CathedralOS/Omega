@@ -1,0 +1,168 @@
+use return_claims.omg as ctc;
+use claim_catalogue.omg as fcc;
+use partial_affine.omg as partial_core;
+
+public trait ReturnClaimTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap {
+    transition (cond) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine field(
+    id: u64
+) -> |partial_core|::PathSeg {
+    |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: id }
+}
+
+machine path(
+    start: u64,
+    len: u64
+) -> |partial_core|::PathSlice {
+    |partial_core|::PathSlice { start: start, len: len }
+}
+
+machine binding(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |ctc|::ReturnBinding {
+    |ctc|::ReturnBinding { claim_id: id, path: path(start, len) }
+}
+
+public machine test_ordered_and_reordered_return_claims()
+    satisfies ReturnClaimTests::run
+    crashes? Trap {
+    let pool: [|partial_core|::PathSeg; 5] = [
+        field(9u64),
+        field(2u64),
+        field(9u64),
+        field(2u64),
+        field(1u64)
+    ];
+    mutable paths: [|partial_core|::PathSlice; 2] = [path(0u64, 1u64), path(1u64, 1u64)];
+    mutable bindings: [|ctc|::ReturnBinding; 2] = [binding(1u64, 3u64, 1u64), binding(2u64, 2u64, 1u64)];
+    mutable seen: [u8; 2];
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[..], @mutable seen[..0u64]) == |fcc|::CAT_OK);
+    assert_true(paths[0u64].start == 1u64);
+    bindings[0u64].path = path(2u64, 1u64);
+    bindings[1u64].path = path(3u64, 1u64);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_OK);
+    bindings[1u64].claim_id = 1u64;
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+    bindings[1u64] = binding(2u64, 0u64, 1u64);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+    bindings[1u64] = binding(2u64, 4u64, 1u64);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+    bindings[1u64] = binding(2u64, 5u64, 1u64);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+}
+
+public machine test_only_paths_through_cases_are_optional()
+    satisfies ReturnClaimTests::run
+    crashes? Trap {
+    let pool: [|partial_core|::PathSeg; 4] = [
+        field(4u64),
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_CASE, id: 5u64 },
+        field(4u64),
+        field(5u64)
+    ];
+    mutable paths: [|partial_core|::PathSlice; 2] = [path(2u64, 2u64), path(0u64, 2u64)];
+    let bindings: [|ctc|::ReturnBinding; 2] = [binding(1u64, 2u64, 2u64), binding(2u64, 0u64, 2u64)];
+    mutable seen: [u8; 2];
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[..1u64], @mutable seen[..]) == |fcc|::CAT_OK);
+    assert_true(paths[0u64].start == 0u64);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 2u64, @bindings[1u64..], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+}
+
+public machine test_root_claim_and_invalid_spans()
+    satisfies ReturnClaimTests::run
+    crashes? Trap {
+    let pool: [|partial_core|::PathSeg; 1] = [|partial_core|::PathSeg { kind: |partial_core|::SEG_OTHER, id: 1u64 }];
+    mutable paths: [|partial_core|::PathSlice; 1] = [path(1u64, 0u64)];
+    let bindings: [|ctc|::ReturnBinding; 1] = [binding(1u64, 0u64, 0u64)];
+    mutable seen: [u8; 1];
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 1u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_OK);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 1u64, @bindings[..0u64], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+    paths[0u64] = path(0u64, 1u64);
+    assert_true(|fcc|::canonicalize_claim_catalogue(@pool[..], @mutable paths[..], 1u64) == |fcc|::CAT_ERR_PATH);
+    paths[0u64] = path(1u64, 1u64);
+    assert_true(|fcc|::canonicalize_claim_catalogue(@pool[..], @mutable paths[..], 1u64) == |fcc|::CAT_ERR_PATH);
+    paths[0u64] = path(2u64, 0u64);
+    assert_true(|fcc|::canonicalize_claim_catalogue(@pool[..], @mutable paths[..], 1u64) == |fcc|::CAT_ERR_PATH);
+}
+
+public machine test_deep_prefix_and_duplicate_claims()
+    satisfies ReturnClaimTests::run
+    crashes? Trap {
+    let pool: [|partial_core|::PathSeg; 11] = [
+        field(0u64),
+        field(1u64),
+        field(2u64),
+        field(3u64),
+        field(4u64),
+        field(5u64),
+        field(6u64),
+        field(7u64),
+        field(8u64),
+        field(9u64),
+        field(10u64)
+    ];
+    mutable paths: [|partial_core|::PathSlice; 3] = [path(1u64, 10u64), path(0u64, 10u64), path(0u64, 9u64)];
+    assert_true(|fcc|::canonicalize_claim_catalogue(@pool[..], @mutable paths[..2u64], 2u64) == |fcc|::CAT_OK);
+    assert_true(paths[0u64].start == 0u64 && paths[2u64].len == 9u64);
+    assert_true(|fcc|::catalogue_slot(@pool[..], @paths[..2u64], paths[2u64]) == 2u64);
+    assert_true(|fcc|::canonicalize_claim_catalogue(@pool[..], @mutable paths[..], 2u64) == |fcc|::CAT_ERR_LIMIT);
+    assert_true(|fcc|::canonicalize_claim_catalogue(@pool[..], @mutable paths[..], 3u64) == |fcc|::CAT_ERR_OVERLAP);
+    paths[0u64] = path(0u64, 10u64);
+    assert_true(|fcc|::canonicalize_claim_catalogue(@pool[..], @mutable paths[..], 3u64) == |fcc|::CAT_ERR_DUPLICATE);
+}
+
+machine fill_claims(
+    pool: @mutable [|partial_core|::PathSeg],
+    paths: @mutable [|partial_core|::PathSlice],
+    bindings: @mutable [|ctc|::ReturnBinding],
+    index: u64
+)
+    requires pool.length == paths.length && pool.length == bindings.length
+    requires index <= pool.length
+    terminates by pool.length - index {
+    transition index < pool.length {
+        true -> {
+            pool[index] = field(index);
+            paths[index] = path(index, 1u64);
+            bindings[index] = binding(index, index, 1u64);
+            fill_claims(pool, paths, bindings, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_high_slots_are_distinct_and_required()
+    satisfies ReturnClaimTests::run
+    crashes? Trap {
+    mutable pool: [|partial_core|::PathSeg; 80];
+    mutable paths: [|partial_core|::PathSlice; 80];
+    mutable bindings: [|ctc|::ReturnBinding; 80];
+    mutable seen: [u8; 80];
+    fill_claims(@mutable pool[..], @mutable paths[..], @mutable bindings[..], 0u64);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 80u64, @bindings[..], @mutable seen[..0u64]) == |fcc|::CAT_OK);
+    bindings[0u64].path.start = 79u64;
+    bindings[79u64].path.start = 0u64;
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 80u64, @bindings[..], @mutable seen[..64u64]) == |fcc|::CAT_ERR_LIMIT);
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 80u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_OK);
+    bindings[64u64].path.start = 79u64;
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 80u64, @bindings[..], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+    bindings[64u64].path.start = 64u64;
+    assert_true(|ctc|::verify_return_claims(@pool[..], @mutable paths[..], 80u64, @bindings[1u64..], @mutable seen[..]) == |fcc|::CAT_ERR_RETURN);
+}

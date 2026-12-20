@@ -11,8 +11,7 @@ use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as fen
 use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
 use {plain_affine}/permissions.omg as affine_permissions;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
-use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as claim_catalog;
-use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as flat_claims;
+use {partial_affine}/return_claims.omg as claim_catalog;
 use {psi_semantics_returned_addresses}/returned_addresses.omg;
 use {psi_semantics_shared_mutation}/inline_carriers.omg;
 use {psi_semantics_shared_mutation}/shared_mutation.omg;
@@ -87,20 +86,12 @@ public machine verifier_verify_affine_partial_and_shapes_slices(
 
 public machine verifier_verify_affine_claim_catalog_slices(
     config: @|affine_verifier|::AffineClaimCatalogScalarConfig,
-    claim_path_pool: @[u64],
-    claim_path_spans: @mutable [|flat_claims|::ClaimPathSpan],
-    claim_catalog_entries: @[|claim_catalog|::CatalogEntry],
+    claim_path_pool: @[|partial_core|::PathSeg],
+    claim_path_spans: @mutable [|partial_core|::PathSlice],
     return_bindings: @[|claim_catalog|::ReturnBinding],
     catalog_seen_scratch: @mutable [u8]
 ) -> |refusals|::PillarVerifyOutcome {
-    |affine_verifier|::verify_affine_claim_catalog_slices(
-        config,
-        claim_path_pool,
-        claim_path_spans,
-        claim_catalog_entries,
-        return_bindings,
-        catalog_seen_scratch
-    )
+    |affine_verifier|::verify_affine_claim_catalog_slices(config, claim_path_pool, claim_path_spans, return_bindings, catalog_seen_scratch)
 }
 
 public machine verifier_verify_affine_cleanup_and_schedule_slices(

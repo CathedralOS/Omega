@@ -10,8 +10,8 @@ use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
 use {partial_affine}/partial_affine.omg as partial_core;
 use {partial_affine}/sum_and_vacancy.omg as partial_vacancy;
 use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
-use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as claim_catalog;
-use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as flat_claims;
+use {partial_affine}/return_claims.omg as claim_catalog;
+use {partial_affine}/claim_catalogue.omg as flat_claims;
 use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
 use refusals.omg;
@@ -280,24 +280,15 @@ public machine verify_affine_partial_and_shapes_slices(
 // prefix-overlap detection, and return-binding catalog matching.
 public machine verify_affine_claim_catalog_slices(
     config: @AffineClaimCatalogScalarConfig,
-    claim_path_pool: @[u64],
-    claim_path_spans: @mutable [|flat_claims|::ClaimPathSpan],
-    claim_catalog_entries: @[|claim_catalog|::CatalogEntry],
+    claim_path_pool: @[|partial_core|::PathSeg],
+    claim_path_spans: @mutable [|partial_core|::PathSlice],
     return_bindings: @[|claim_catalog|::ReturnBinding],
     catalog_seen_scratch: @mutable [u8]
 ) -> |refusals|::PillarVerifyOutcome {
-    let canonical_result: |flat_claims|::CanonicalCatalogueResult = |flat_claims|::canonicalize_claim_catalogue_csr(
-        claim_path_pool,
-        claim_path_spans,
-        claim_path_spans.length,
-        config.claim_path_limit
-    );
-    let has_overlap: bool = |flat_claims|::sorted_catalogue_has_overlap_csr(claim_path_pool, @claim_path_spans[..], claim_path_spans.length);
-    let return_matches: bool = |claim_catalog|::return_matches_catalog_slice(claim_catalog_entries, return_bindings, catalog_seen_scratch);
-    transition canonical_result.status != |flat_claims|::CAT_OK || has_overlap || !return_matches {
-        true ->
-            |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::OwnedClaimCatalogInvalid { status: canonical_result.status }
+    let status: u8 = |claim_catalog|::verify_return_claims(claim_path_pool, claim_path_spans, config.claim_path_limit, return_bindings, catalog_seen_scratch);
+    transition status != |flat_claims|::CAT_OK {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::OwnedClaimCatalogInvalid { status: status }
             },
         false -> |refusals|::PillarVerifyOutcome::Admitted
     }

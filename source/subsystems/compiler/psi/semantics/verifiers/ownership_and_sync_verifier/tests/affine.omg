@@ -5,8 +5,7 @@ use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as
 use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
 use {partial_affine}/partial_affine.omg as partial_core;
 use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
-use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as claim_catalog;
-use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as flat_claims;
+use {partial_affine}/return_claims.omg as claim_catalog;
 use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
 use pillars/affine_verifier.omg;
@@ -40,8 +39,7 @@ public data Fixture {
     claimed_domains: [u64; 1];
     supplied_domains: [u64; 1];
 
-    claim_segments: [u64; 2];
-    claim_catalog_entries: [|claim_catalog|::CatalogEntry; 1];
+    claim_segments: [|partial_core|::PathSeg; 2];
     return_bindings: [|claim_catalog|::ReturnBinding; 1];
 
     schedule_action_count: u64;
@@ -226,9 +224,14 @@ public machine reset(
     affine.supplied_domains[0u64] = 10u64;
 
     // 8. Disjoint canonical owned claim catalog matching return bindings.
-    affine.claim_segments = [1u64, 2u64];
-    affine.claim_catalog_entries[0u64] = |claim_catalog|::CatalogEntry { path_id: 1u64, unconditional: true };
-    affine.return_bindings[0u64] = |claim_catalog|::ReturnBinding { claim_id: 7u64, path_id: 1u64 };
+    affine.claim_segments = [
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 },
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_CASE, id: 2u64 }
+    ];
+    affine.return_bindings[0u64] = |claim_catalog|::ReturnBinding {
+        claim_id: 7u64,
+        path: |partial_core|::PathSlice { start: 0u64, len: 1u64 }
+    };
 
     // 9. Valid nominal cleanup selection and acyclic normal-return completion.
     let safe_contract: |nominal_cleanup|::MachineContractSummary = |nominal_cleanup|::MachineContractSummary {
@@ -391,16 +394,15 @@ public machine catalogue(
 ) -> u8
     crashes? Trap {
     mutable catalog_seen: [u8; 2];
-    mutable spans: [|flat_claims|::ClaimPathSpan; 2] = [
-        |flat_claims|::ClaimPathSpan { start: 0u64, len: 1u64, has_case: false },
-        |flat_claims|::ClaimPathSpan { start: 1u64, len: 1u64, has_case: false }
+    mutable spans: [|partial_core|::PathSlice; 2] = [
+        |partial_core|::PathSlice { start: 0u64, len: 1u64 },
+        |partial_core|::PathSlice { start: 1u64, len: 1u64 }
     ];
     let config: |affine_verifier|::AffineClaimCatalogScalarConfig = |affine_verifier|::AffineClaimCatalogScalarConfig { claim_path_limit: spans.length };
     |refusals|::pillar_refusal_code(|verifier|::verifier_verify_affine_claim_catalog_slices(
         @config,
         @input.claim_segments[..],
         @mutable spans[..],
-        @input.claim_catalog_entries[..],
         @input.return_bindings[..],
         @mutable catalog_seen[..]
     ))
