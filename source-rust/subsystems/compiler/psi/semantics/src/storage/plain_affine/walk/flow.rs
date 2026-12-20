@@ -1102,8 +1102,10 @@ impl<'a> Analysis<'a> {
                     // A named destructor is itself a use at scope exit. Explicit retirements,
                     // consumed regions and join frontiers still end the home earlier.
                     let read_there = pinned
-                        || (root.lexical_cleanup && target.is_some())
-                        || needed.is_some_and(|needed| needed.contains(place));
+                        || needed.is_some_and(|needed| needed.contains(place))
+                        || (root.lexical_cleanup
+                            && target.is_some()
+                            && !self.empty_sum_payload(place, structural_type, region)?);
                     let there = owned_there.map(|there| there.regions[raw].as_ref());
                     let still_owed = !read_there
                         && target.is_some()

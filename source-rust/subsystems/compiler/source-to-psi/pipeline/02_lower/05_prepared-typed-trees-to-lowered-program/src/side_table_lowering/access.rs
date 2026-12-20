@@ -766,14 +766,22 @@ pub(super) fn domain_policy_plan(
     }
 }
 
+// A predicate needs a stored qualification for initialization and restoration.
+// A plain contract on that predicate requires its clauses, without an issuer.
 pub(super) fn needs_membership(
+    context: &SideTableContext<'_>,
+    definition: &DomainDefinition,
+) -> bool {
+    needs_routed_membership(context, definition) || predicated_data_domain(context, definition)
+}
+
+pub(super) fn needs_routed_membership(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
 ) -> bool {
     definition.access_policy.is_some()
         || float_marker(context, definition)
         || super::contracts::content::has_projection(context, definition)
-        || predicated_data_domain(context, definition)
 }
 
 pub(super) fn generic_type_domain_matches(
@@ -1545,33 +1553,16 @@ pub(super) fn declared_domains_with_arguments(
                 ancestor = refinement_parent(context, machine, current)?;
             }
         }
-    } else {
-        if needs_membership(context, definition) {
-            set = set
-                .with(instance_with_arguments(
-                    context,
-                    definition,
-                    machine,
-                    arguments,
-                    spec_type_args,
-                )?)
-                .ok_or_else(|| unsupported(machine))?;
-        }
-        let mut ancestor = refinement_parent(context, machine, definition)?;
-        while let Some(current) = ancestor {
-            if needs_membership(context, current) {
-                set = set
-                    .with(instance_with_arguments(
-                        context,
-                        current,
-                        machine,
-                        arena::HandleSpan::empty(),
-                        &[],
-                    )?)
-                    .ok_or_else(|| unsupported(machine))?;
-            }
-            ancestor = refinement_parent(context, machine, current)?;
-        }
+    } else if needs_membership(context, definition) {
+        set = set
+            .with(instance_with_arguments(
+                context,
+                definition,
+                machine,
+                arguments,
+                spec_type_args,
+            )?)
+            .ok_or_else(|| unsupported(machine))?;
     }
     Ok(set)
 }
@@ -1643,6 +1634,8 @@ pub(super) fn application_for_definition(
 ) -> Checked<crate::body::DomainSet> {
     let mut set =
         declared_domains_with_arguments(context, machine, definition, arguments, spec_type_args)?;
+    // Removing a refinement removes only the named qualification. Adding it
+    // also establishes each ancestor, including routed parent domains.
     if include_ancestors {
         let mut current = definition;
         while let Some(parent) = refinement_parent(context, machine, current)? {
