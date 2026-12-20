@@ -194,7 +194,6 @@ data CollectFragmentsState [copy] {
 machine collect_geometry_fragments_slice_loop(
     geometry_fragments: @[AggregateGeometryFragment],
     geometry_count: u64,
-    logical_scalar_type: u8,
     first_bit: u64,
     end_bit: u64,
     writing: bool,
@@ -233,7 +232,6 @@ machine collect_geometry_fragments_slice_loop(
                             collect_geometry_fragments_slice_loop(
                                 geometry_fragments,
                                 geometry_count,
-                                logical_scalar_type,
                                 first_bit,
                                 end_bit,
                                 writing,
@@ -253,7 +251,9 @@ machine collect_geometry_fragments_slice_loop(
                                         covered_bits: covered_bits
                                     },
                                 false ->
-                                    match !geometry.is_tag_byte && geometry.logical_scalar_type != logical_scalar_type {
+                                    // Each fragment describes its own backing field. Its type can differ
+                                    // from that of the assembled projection.
+                                    match !geometry.is_tag_byte && !|ps|::scalar_view_compatible(geometry.stored_scalar_type, geometry.logical_scalar_type) {
                                         true ->
                                             CollectFragmentsState {
                                                 status: PROJECTION_SCALAR_MISMATCH,
@@ -309,7 +309,6 @@ machine collect_geometry_fragments_slice_loop(
                                                                     collect_geometry_fragments_slice_loop(
                                                                         geometry_fragments,
                                                                         geometry_count,
-                                                                        logical_scalar_type,
                                                                         first_bit,
                                                                         end_bit,
                                                                         writing,
@@ -351,10 +350,14 @@ public machine aggregate_projection_storage_into(
     requires geometry_count <= geometry_fragments.length
     ensures result.fragment_count <= out_fragments.length {
     let expected_bytes: u64 = |ps|::reference_storage_byte_width(stored_scalar_type);
-    match expected_bytes == 0u64 || expected_bytes != byte_length {
+    let wrong_width: bool = expected_bytes == 0u64 || expected_bytes != byte_length;
+    match wrong_width || !|ps|::scalar_view_compatible(stored_scalar_type, logical_scalar_type) {
         true ->
             SliceProjectionPlanOutcome {
-                status: PROJECTION_BYTE_WIDTH_MISMATCH,
+                status: match wrong_width {
+                    true -> PROJECTION_BYTE_WIDTH_MISMATCH,
+                    false -> PROJECTION_SCALAR_MISMATCH
+                },
                 stored_scalar_type: stored_scalar_type,
                 logical_scalar_type: logical_scalar_type,
                 shared: false,
@@ -387,7 +390,6 @@ public machine aggregate_projection_storage_into(
                             let built_state: CollectFragmentsState = collect_geometry_fragments_slice_loop(
                                 geometry_fragments,
                                 geometry_count,
-                                logical_scalar_type,
                                 first_bit,
                                 end_bit,
                                 writing,
@@ -529,11 +531,13 @@ public machine read_storage_projection_slices(
     let bits_outcome: ProjectionBitsOutcome = read_and_assemble_fragments_slice_loop(fragments, fragment_count, cells, cell_count, 0u64, 0u64);
     match bits_outcome.status != PROJECTION_OK {
         true -> ProjectionReadOutcome { status: bits_outcome.status, raw_bits: 0u64 },
-        false ->
-            match !|ps|::scalar_raw_bits_valid(stored_scalar_type, bits_outcome.bits) || !|ps|::scalar_raw_bits_valid(expected_scalar_type, bits_outcome.bits) {
-                true -> ProjectionReadOutcome { status: PROJECTION_SCALAR_MISMATCH, raw_bits: 0u64 },
-                false -> ProjectionReadOutcome { status: PROJECTION_OK, raw_bits: bits_outcome.bits }
+        false -> {
+            let decoded: |ps|::ScalarConvertOutcome = |ps|::decode_scalar_observation(stored_scalar_type, expected_scalar_type, bits_outcome.bits);
+            match decoded.status == |ps|::STORAGE_OK {
+                true -> ProjectionReadOutcome { status: PROJECTION_OK, raw_bits: decoded.raw_bits },
+                false -> ProjectionReadOutcome { status: PROJECTION_SCALAR_MISMATCH, raw_bits: 0u64 }
             }
+        }
     }
 }
 
@@ -784,7 +788,7 @@ public machine stage_projection_slices(
     match value_scalar_type != logical_scalar_type {
         true -> SliceStageOutcome { status: PROJECTION_SCALAR_MISMATCH, write_count: write_count },
         false ->
-            match !|ps|::scalar_raw_bits_valid(stored_scalar_type, value_bits) {
+            match !|ps|::scalar_raw_bits_valid(stored_scalar_type, value_bits) || !|ps|::scalar_raw_bits_valid(logical_scalar_type, value_bits) {
                 true -> SliceStageOutcome { status: PROJECTION_SCALAR_MISMATCH, write_count: write_count },
                 false ->
                     match fragment_count > writes.length - write_count {

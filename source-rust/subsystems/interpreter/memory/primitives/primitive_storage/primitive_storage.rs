@@ -312,7 +312,7 @@ impl PrimitiveStorageEncoding {
         source: ScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
         let bits = encoding::encode(self.view, value)?;
-        encoding::convert_scalar(encoding::decode(self.source, bits)?, source)
+        encoding::decode_replacement(self.source, source, bits)
     }
 }
 

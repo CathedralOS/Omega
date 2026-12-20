@@ -459,15 +459,14 @@ impl TerminalExecution<'_> {
         stored_scalar: ScalarType,
         logical_scalar: ScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
-        let stored = match endpoint {
+        let bits = match endpoint {
             PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_) => {
                 let scalar = self.endpoint_scalar(source, endpoint)?;
-                let bits = if scalar.scalar_type() == byte_type()? {
+                if scalar.scalar_type() == byte_type()? {
                     encode(byte_type()?, scalar)?
                 } else {
                     encode(stored_scalar, scalar)?
-                };
-                decode(stored_scalar, bits)?
+                }
             }
             PrimitiveStorageEndpoint::CaseTagByte { .. }
             | PrimitiveStorageEndpoint::RepresentationByte(_)
@@ -495,13 +494,13 @@ impl TerminalExecution<'_> {
                     };
                     bits |= byte << (byte_index * 8);
                 }
-                decode(stored_scalar, bits)?
+                bits
             }
         };
         if !reference_storage_view_is_compatible(stored_scalar, logical_scalar) {
             return Err(malformed());
         }
-        convert_scalar(stored, logical_scalar)
+        decode_observation(stored_scalar, logical_scalar, bits)
     }
 
     pub(crate) fn prepare_encoded_primitive(
@@ -522,7 +521,7 @@ impl TerminalExecution<'_> {
                 let replacement = if original.scalar_type() == byte_type()? {
                     decode(byte_type()?, bits)?
                 } else {
-                    convert_scalar(decode(stored_scalar, bits)?, original.scalar_type())?
+                    decode_replacement(stored_scalar, original.scalar_type(), bits)?
                 };
                 writes.stage(
                     self,
@@ -807,6 +806,35 @@ pub(crate) fn encode(
     Ok(bits & mask)
 }
 
+// A byte may carry a Boolean either as its explicit representation view or
+// as the logical type of a byte-sized storage slot.
+pub(super) fn decode_observation(
+    view: ScalarType,
+    logical: ScalarType,
+    bits: u128,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    if matches!(
+        terminal_semantics::ScalarRepresentationViewPair::classify(view, logical),
+        Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. })
+    ) {
+        return decode(ScalarType::Boolean, bits);
+    }
+    convert_scalar(decode(view, bits)?, logical)
+}
+
+// A typed Boolean cell can only retain 0 or 1. Reject a byte replacement
+// that would change its bits when the backing scalar is re-encoded.
+pub(super) fn decode_replacement(
+    stored: ScalarType,
+    logical: ScalarType,
+    bits: u128,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    if stored == ScalarType::Boolean && bits > 1 {
+        return Err(malformed());
+    }
+    convert_scalar(decode(stored, bits)?, logical)
+}
+
 pub(crate) fn decode(
     stored: ScalarType,
     bits: u128,
@@ -820,7 +848,9 @@ pub(crate) fn decode(
             )
             .ok_or_else(malformed)?,
         },
-        ScalarType::Boolean => boolean_bits(bits)?,
+        ScalarType::Boolean => {
+            TerminalScalarValue::Boolean(u8::try_from(bits).map_err(|_| malformed())? != 0)
+        }
         ScalarType::Integer(integer) => {
             let value = match integer.sign() {
                 IntegerSign::Unsigned => IntegerValue::Unsigned(bits),
@@ -849,14 +879,6 @@ pub(crate) fn decode(
     terminal_scalar_belongs_to_type(&result)
         .then_some(result)
         .ok_or(malformed())
-}
-
-pub(crate) fn boolean_bits(bits: u128) -> Result<TerminalScalarValue, TerminalInterpretError> {
-    Ok(match bits {
-        0 => TerminalScalarValue::Boolean(false),
-        1 => TerminalScalarValue::Boolean(true),
-        _ => return Err(malformed()),
-    })
 }
 
 #[cfg(test)]
@@ -958,9 +980,19 @@ mod tests {
             let bits = u128::from(byte);
             let value = decode(boolean, bits).expect("Boolean byte");
             assert_eq!(value, TerminalScalarValue::Boolean(byte != 0));
+            for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
+                let view = ScalarType::Integer(integer(sign, 8));
+                assert_eq!(
+                    super::decode_observation(view, boolean, bits).unwrap(),
+                    value
+                );
+                assert_eq!(encode(view, value.clone()).unwrap(), u128::from(byte != 0));
+            }
             assert_eq!(encode(boolean, value).unwrap(), u128::from(byte != 0));
         }
         assert!(decode(boolean, 256).is_err());
+        let wide = ScalarType::Integer(integer(IntegerSign::Unsigned, 16));
+        assert!(super::decode_observation(wide, boolean, 2).is_err());
     }
 
     #[test]

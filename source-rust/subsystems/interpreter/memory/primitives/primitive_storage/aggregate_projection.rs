@@ -153,7 +153,7 @@ impl TerminalExecution<'_> {
                 false,
             )
         })?;
-        encoding::convert_scalar(encoding::decode(stored, bits)?, expected)
+        encoding::decode_observation(stored, expected, bits)
     }
 }
 
@@ -180,7 +180,7 @@ impl PrimitiveStorageWrites {
                     fragment.logical,
                 )
             })?;
-            return encoding::convert_scalar(encoding::decode(*stored, bits)?, logical);
+            return encoding::decode_observation(*stored, logical, bits);
         }
         if let Some(write) = self
             .remaining_writes
@@ -191,7 +191,7 @@ impl PrimitiveStorageWrites {
         {
             return if let Some(codec) = storage.encoding {
                 let bits = encoding::encode(codec.source, write.value.clone())?;
-                encoding::convert_scalar(encoding::decode(codec.view, bits)?, logical)
+                encoding::decode_observation(codec.view, logical, bits)
             } else {
                 encoding::convert_scalar(write.value.clone(), logical)
             };
@@ -233,10 +233,8 @@ impl PrimitiveStorageWrites {
                 | (((bits >> usize::from(fragment.destination_bit_offset))
                     & mask(fragment.bit_length)?)
                     << source_shift);
-            let replacement = encoding::convert_scalar(
-                encoding::decode(fragment.stored, replacement)?,
-                fragment.logical,
-            )?;
+            let replacement =
+                encoding::decode_replacement(fragment.stored, fragment.logical, replacement)?;
             self.stage(
                 execution,
                 destination,
