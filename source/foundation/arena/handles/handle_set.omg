@@ -330,7 +330,35 @@ public machine hset_difference(
 ) -> HandleCountResult {
     match left.len <= HSET_MAX_ITEMS && right.len <= HSET_MAX_ITEMS {
         false -> HandleCountResult { ok: false, count: 0u64 },
-        true -> scan(left, right, out, 0u64, left.len, 0u64)
+        true -> {
+            let needed: u64 = count_diff(left, right, 0u64, left.len, 0u64);
+            match needed <= out.length {
+                false -> HandleCountResult { ok: false, count: 0u64 },
+                true -> scan(left, right, out, 0u64, left.len, 0u64)
+            }
+        }
+    }
+
+    machine count_diff(
+        left: @HandleSet,
+        right: @HandleSet,
+        item_index: u64,
+        item_count: u64,
+        diff_count: u64
+    ) -> u64
+        requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && diff_count <= item_index
+        terminates by item_count - item_index {
+        transition item_index < item_count {
+            true -> {
+                let candidate: |h|::Handle = left.items[item_index];
+                let next_count: u64 = match !hset_contains(right, candidate) {
+                    true -> diff_count + 1u64,
+                    _ -> diff_count
+                };
+                count_diff(left, right, item_index + 1u64, item_count, next_count)
+            },
+            _ -> diff_count
+        }
     }
 
     machine scan(
@@ -451,7 +479,7 @@ public machine hset_is_sorted_canonical(
 }
 
 // Bulk-inserts `incoming`, pre-spilling once upfront when `len + incoming.length > HSET_INLINE_LIMIT`.
-// Fails closed on capacity overflow or corrupted set length. Mirrors `HandleSet::extend`.
+// Fails atomically without mutating `set` on capacity overflow or corrupted set length. Mirrors `HandleSet::extend`.
 public machine hset_extend_slice(
     set: @mutable HandleSet,
     incoming: @[|h|::Handle]
@@ -459,14 +487,67 @@ public machine hset_extend_slice(
     match set.len > HSET_MAX_ITEMS {
         true -> HandleCountResult { ok: false, count: 0u64 },
         _ -> {
-            let spill_ok: bool = match !set.spilled && incoming.length > 0u64 && set.len <= HSET_INLINE_LIMIT && incoming.length > HSET_INLINE_LIMIT - set.len {
-                true -> spill_set(set),
-                _ -> true
+            let remaining: u64 = HSET_MAX_ITEMS - set.len;
+            let fits: bool = match incoming.length <= remaining {
+                true -> true,
+                _ -> new_handles_fit(set, incoming, 0u64, 0u64, remaining)
             };
-            match spill_ok {
-                true -> feed_all(set, incoming, 0u64, 0u64),
-                _ -> HandleCountResult { ok: false, count: 0u64 }
+            match fits {
+                false -> HandleCountResult { ok: false, count: 0u64 },
+                true -> {
+                    let spill_ok: bool = match !set.spilled && incoming.length > 0u64 && set.len <= HSET_INLINE_LIMIT && incoming.length > HSET_INLINE_LIMIT - set.len {
+                        true -> spill_set(set),
+                        _ -> true
+                    };
+                    match spill_ok {
+                        true -> feed_all(set, incoming, 0u64, 0u64),
+                        _ -> HandleCountResult { ok: false, count: 0u64 }
+                    }
+                }
             }
+        }
+    }
+
+    machine seen_earlier(
+        handles: @[|h|::Handle],
+        target: |h|::Handle,
+        scan_index: u64,
+        limit: u64
+    ) -> bool
+        requires scan_index <= limit && limit <= handles.length
+        terminates by limit - scan_index {
+        transition scan_index < limit {
+            true ->
+                match |h|::handle_eq(handles[scan_index], target) {
+                    true -> true,
+                    _ -> seen_earlier(handles, target, scan_index + 1u64, limit)
+                },
+            _ -> false
+        }
+    }
+
+    machine new_handles_fit(
+        set: @HandleSet,
+        handles: @[|h|::Handle],
+        handle_index: u64,
+        new_count: u64,
+        remaining: u64
+    ) -> bool
+        requires handle_index <= handles.length && new_count <= remaining
+        terminates by handles.length - handle_index {
+        transition handle_index < handles.length {
+            true -> {
+                let candidate: |h|::Handle = handles[handle_index];
+                match hset_contains(set, candidate) || seen_earlier(handles, candidate, 0u64, handle_index) {
+                    true -> new_handles_fit(set, handles, handle_index + 1u64, new_count, remaining),
+                    _ ->
+                        match new_count < remaining {
+                            true -> new_handles_fit(set, handles, handle_index + 1u64, new_count + 1u64, remaining),
+                            _ -> false
+                        }
+                }
+            },
+            _ -> true
         }
     }
 
@@ -896,7 +977,9 @@ public machine hset_view_grow(
     new_buckets: @mutable [u32]
 ) -> bool {
     let new_pow2: bool = new_buckets.length >= 2u64 && ((new_buckets.length & (new_buckets.length - 1u64)) == 0u64);
-    transition view.len <= old_items.length && view.len <= new_items.length && new_items.length >= view.item_cap && new_pow2 && new_buckets.length >= view.bucket_cap {
+    let rehash_fits: bool = !view.spilled || (view.len < new_buckets.length && view.len <= 4294967295u64);
+    transition view.len <= old_items.length && view.len <= new_items.length && new_items.length >= view.item_cap && new_pow2 && new_buckets.length >= view.bucket_cap
+            && rehash_fits {
         false -> false,
         true -> {
             copy_items(old_items, new_items, 0u64, view.len);

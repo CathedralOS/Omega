@@ -325,6 +325,21 @@ public machine test_flat_fnv_bytes_separates_scopes_and_borrows_lookups(
     );
     require_true(bad_span.status == |fnv|::FNV_INSERT_INVALID_TEXT_SPAN && header.entry_count == 3u64);
 
+    // Negative twin: flat_fnv_bytes_rehash fails atomically on corrupt entry span without clearing destination buckets.
+    mutable sentinel_buckets: [u32; 16];
+    sentinel_buckets[0u64] = 0xDEAD_BEEFu32;
+    sentinel_buckets[15u64] = 0xCAFE_BABEu32;
+    let saved_entry2: |fnv|::FlatFnvBytesEntry = bufs.bytes_entries[2u64];
+    bufs.bytes_entries[2u64] = |fnv|::FlatFnvBytesEntry {
+        scope: saved_entry2.scope,
+        text_start: 999u64,
+        text_len: 4u64,
+        value: saved_entry2.value
+    };
+    require_true(|fnv|::flat_fnv_bytes_rehash(@header, @bufs.bytes_entries[..], text_pool, @mutable sentinel_buckets[..]) == |fnv|::FNV_INSERT_INVALID_TEXT_SPAN);
+    require_true(sentinel_buckets[0u64] == 0xDEAD_BEEFu32 && sentinel_buckets[15u64] == 0xCAFE_BABEu32);
+    bufs.bytes_entries[2u64] = saved_entry2;
+
     // Clear removes all entries.
     |fnv|::flat_fnv_bytes_clear(@mutable header, @mutable bufs.medium_buckets[..]);
     require_true(header.entry_count == 0u64);
