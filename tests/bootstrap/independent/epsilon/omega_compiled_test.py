@@ -71,12 +71,12 @@ def installed_controls(closure, evaluator):
             b'public First satisfies Clock{machine reset() reaches none{}machine now()->u8 reaches none{43}}'
             b'public machine read()->u8 reaches none{Clock::now()}')
         supplier = library / "system/build.omg"
+        # Only the provider imports the core primitive. The Build selects
+        # its implementation without pulling in that private dependency.
         supplier.write_bytes(
             b'use clock.omg;'
             b'use {omega}/language/core/process/process_exit.omg as slot;'
             b'use process_exit/process_exit.omg as native;'
-            b'use {omega}/language/core/types/never.omg;'
-            b'use {omega}/language/core/process/process_exit_native.omg as primitive;'
             b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"system"};'
             b'Build::select_provider::<|clock|::Clock,|clock|::First>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|slot|::ProcessExit,|native|::NativeProcessExit>(builder,alpha_bootstrap);}')
