@@ -411,6 +411,25 @@ public machine roots_test(
     let req_bad_kind: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: 99u8, declaration: portable };
     let ret_bad_kind: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_bad_kind, @bufs.machines[..], 3u64);
     require_true(ret_bad_kind.status == |rt|::RETAINED_UNAVAILABLE && ret_bad_kind.machine_id == 0u32);
+    require_true(|rt|::prepare_terminal_root_request(req_bad_kind).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+
+    // Direct retained_root_resolve without prepare_terminal_root_request must still reject invocation-local owners.
+    let req_unprepared_local: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d0 };
+    let ret_unprepared_local: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_unprepared_local, @bufs.machines[..], 3u64);
+    require_true(ret_unprepared_local.status == |rt|::RETAINED_UNAVAILABLE && ret_unprepared_local.machine_id == 0u32);
+
+    let req_unprepared_tpl_local: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d5 };
+    let ret_unprepared_tpl_local: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_unprepared_tpl_local, @bufs.machines[..], 3u64);
+    require_true(ret_unprepared_tpl_local.status == |rt|::RETAINED_UNAVAILABLE && ret_unprepared_tpl_local.machine_id == 0u32);
+
+    // Zero full_identity_hash must fail closed as missing even if a machine carries hash 0.
+    mutable zero_decl: |rt|::CheckedMachineDeclaration = portable;
+    zero_decl.full_identity_hash = 0u64;
+    let zero_machines: [|rt|::ModuleMachineEntry; 1] = [|rt|::ModuleMachineEntry { machine_id: 77u32, has_declaration: true, declaration: zero_decl }];
+    let req_zero_hash: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: zero_decl };
+    require_true(|rt|::prepare_terminal_root_request(req_zero_hash).decl_kind == |rt|::ROOT_DECL_MISSING);
+    let ret_zero_hash: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_zero_hash, @zero_machines[..], 1u64);
+    require_true(ret_zero_hash.status == |rt|::RETAINED_MISSING_DECL && ret_zero_hash.machine_id == 0u32);
 }
 
 machine fill_u32_range(
