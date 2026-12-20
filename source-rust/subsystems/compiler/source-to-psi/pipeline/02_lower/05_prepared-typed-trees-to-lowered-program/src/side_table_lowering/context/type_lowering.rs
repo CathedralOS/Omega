@@ -613,7 +613,11 @@ impl<'a> SideTableContext<'a> {
                                 changed = true;
                                 changed_keys.push((tp_idx, *qual_ty));
                             } else if has_constrained_arg
-                                && self.type_reference_has_constrained_descendant(type_ref)
+                                && (self.type_reference_has_constrained_descendant(type_ref)
+                                    || self.type_reference_has_spec_param_descendant(
+                                        type_ref,
+                                        &def_tparams,
+                                    ))
                                 && let Some(field_ty_id) = self.type_reference_type(type_ref)
                             {
                                 let prev_tparams = self.active_type_parameters;
@@ -670,7 +674,11 @@ impl<'a> SideTableContext<'a> {
                             changed = true;
                             changed_keys.push((tp_idx, *qual_ty));
                         } else if has_constrained_arg
-                            && self.type_reference_has_constrained_descendant(type_ref)
+                            && (self.type_reference_has_constrained_descendant(type_ref)
+                                || self.type_reference_has_spec_param_descendant(
+                                    type_ref,
+                                    &def_tparams,
+                                ))
                             && let Some(field_ty_id) = self.type_reference_type(type_ref)
                         {
                             let prev_tparams = self.active_type_parameters;
@@ -1136,6 +1144,22 @@ impl<'a> SideTableContext<'a> {
             let arguments = self
                 .literal_arguments(constraint.arguments)
                 .ok_or_else(unsupported)?;
+            // A predicate-free marker has identity but no entry clauses. Use the
+            // same checked declaration and carrier as an explicit scalar cast.
+            if arguments.is_empty()
+                && definition.predicate_presence == language_core::DomainPredicatePresence::Absent
+                && let Some(instance) = self.scalar_nominal_instance(
+                    machine,
+                    scalar,
+                    SymbolId::new(symbol).ok_or_else(unsupported)?,
+                )?
+            {
+                qualification.domains = qualification
+                    .domains
+                    .with(instance)
+                    .ok_or_else(unsupported)?;
+                continue;
+            }
             let declaration = symbols::SymbolHandle::from_arena_index(symbol - 1);
             let instance = if let Some(application) =
                 self.scalar_applications.iter().find(|application| {
@@ -1472,6 +1496,38 @@ impl<'a> SideTableContext<'a> {
         {
             let qualification =
                 self.resident_qualification(machine_id, scalar, resident, spec_type_args)?;
+            // Nominal markers belong only to fields which use the type parameter.
+            // Re-lower those field references, including nested array elements,
+            // instead of tagging every field of the same scalar width.
+            if let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                *self.syntax.type_references.type_reference(resident)
+                && self
+                    .syntax
+                    .type_references
+                    .constraints(constraints)
+                    .iter()
+                    .enumerate()
+                    .all(|(ordinal, _)| {
+                        self.constraint_definition(resident, ordinal)
+                            .is_some_and(|domain| {
+                                domain.predicate_presence
+                                    == language_core::DomainPredicatePresence::Absent
+                                    && domain.access_policy.is_none()
+                            })
+                    })
+                && let Some(item) = self.item_for_symbol(row.data_first)
+                && let Item::Data(definition) = self.syntax.items.item(item).clone()
+            {
+                let qualified_id = self.qualify_generic_data_record(
+                    machine_id,
+                    base_id,
+                    &definition,
+                    &[resident],
+                    &[inner.raw()],
+                    spec_type_args,
+                )?;
+                return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
+            }
             let qualified_id =
                 self.qualified_scalar_carrier_record(machine_id, base_id, scalar, qualification)?;
             return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
@@ -1934,6 +1990,9 @@ impl<'a> SideTableContext<'a> {
                 ref length,
             } = *self.syntax.type_references.type_reference(type_reference)
             && (self.type_reference_has_nested_constraint(element_type)
+                || self
+                    .active_spec_arg_ref_for_type_reference(element_type)
+                    .is_some()
                 || matches!(
                     length,
                     syntax_trees::types::FixedArrayLength::ConstParameter(_)
