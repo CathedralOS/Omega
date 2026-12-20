@@ -86,40 +86,6 @@ data EdgeCollectResult [copy] {
     error_offset: u64;
 }
 
-machine read_le_u32(
-    bytes: @[u8],
-    offset: u64
-) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none {
-    let byte0: u32 = bytes[offset] as u32;
-    let byte1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
-    let byte2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
-    let byte3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
-    byte0 | byte1 | byte2 | byte3
-}
-
-machine skip_length_prefixed_bytes(
-    bytes: @[u8],
-    cursor: u64,
-    limit: u64
-) -> u64
-    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
-    ensures result <= limit
-    reaches none {
-    transition limit >= 4u64 && cursor <= limit - 4u64 {
-        false -> limit,
-        true -> {
-            let field_length: u64 = read_le_u32(bytes, cursor) as u64;
-            let payload_start: u64 = cursor + 4u64;
-            transition field_length <= limit - payload_start {
-                true -> payload_start + field_length,
-                false -> limit
-            }
-        }
-    }
-}
-
 machine bytes_equal(
     left: @[u8],
     right: @[u8],
@@ -189,9 +155,7 @@ machine is_omega_source_path(
     transition length >= 5u64 {
         false -> false,
         true -> {
-            let has_suffix: bool = path_bytes[length - 4u64] == 46u8 && path_bytes[length - 3u64] == 111u8 && path_bytes[length - 2u64] == 109u8
-                && path_bytes[length - 1u64] == 103u8;
-            has_suffix && !is_build_manifest_path(path_bytes)
+            path_bytes[length - 4u64] == 46u8 && path_bytes[length - 3u64] == 111u8 && path_bytes[length - 2u64] == 109u8 && path_bytes[length - 1u64] == 103u8
         }
     }
 }
@@ -264,255 +228,54 @@ machine collect_package_snapshots(
     bytes: @[u8],
     package_index: u32,
     is_root_package: bool,
-    cursor: u64,
     limit: u64,
     remaining_rows: u64,
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
-    file_count: u64,
-    root_file_count: u64,
-    first_root_file: u64,
-    has_root_main: bool,
-    root_main_file: u64
+    current: SnapshotCollectResult
 ) -> SnapshotCollectResult
-    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
-    requires file_count <= catalog_files.length
+    requires limit <= bytes.length && current.cursor <= limit
+    requires current.file_count <= catalog_files.length
     ensures result.cursor <= limit && result.file_count <= catalog_files.length
     reaches none
     terminates by remaining_rows {
     transition remaining_rows == 0u64 {
-        true ->
-            SnapshotCollectResult {
-                status: EXTRACT_OK,
-                cursor: cursor,
-                file_count: file_count,
-                root_file_count: root_file_count,
-                first_root_file: first_root_file,
-                has_root_main: has_root_main,
-                root_main_file: root_main_file,
-                error_offset: 0u64
-            },
+        true -> current,
         false -> {
-            transition limit >= 8u64 && cursor <= limit - 8u64 {
-                false ->
-                    SnapshotCollectResult {
-                        status: EXTRACT_MALFORMED,
-                        cursor: cursor,
-                        file_count: file_count,
-                        root_file_count: root_file_count,
-                        first_root_file: first_root_file,
-                        has_root_main: has_root_main,
-                        root_main_file: root_main_file,
-                        error_offset: cursor
-                    },
-                true -> {
-                    let row_kind: u32 = read_le_u32(bytes, cursor);
-                    let path_length: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
-                    let path_start: u64 = cursor + 8u64;
-                    transition path_length <= limit - path_start {
-                        false ->
-                            SnapshotCollectResult {
-                                status: EXTRACT_MALFORMED,
-                                cursor: cursor,
-                                file_count: file_count,
-                                root_file_count: root_file_count,
-                                first_root_file: first_root_file,
-                                has_root_main: has_root_main,
-                                root_main_file: root_main_file,
-                                error_offset: cursor + 4u64
-                            },
-                        true -> {
-                            let path_end: u64 = path_start + path_length;
-                            match row_kind {
-                                1u32 ->
-                                    collect_package_snapshots(
-                                        bytes,
-                                        package_index,
-                                        is_root_package,
-                                        path_end,
-                                        limit,
-                                        remaining_rows - 1u64,
-                                        catalog_files,
-                                        file_count,
-                                        root_file_count,
-                                        first_root_file,
-                                        has_root_main,
-                                        root_main_file
-                                    ),
-                                2u32 -> {
-                                    transition limit >= 8u64 && path_end <= limit - 8u64 {
-                                        false ->
-                                            SnapshotCollectResult {
-                                                status: EXTRACT_MALFORMED,
-                                                cursor: path_end,
-                                                file_count: file_count,
-                                                root_file_count: root_file_count,
-                                                first_root_file: first_root_file,
-                                                has_root_main: has_root_main,
-                                                root_main_file: root_main_file,
-                                                error_offset: path_end
-                                            },
-                                        true -> {
-                                            let exec_flag: u32 = read_le_u32(bytes, path_end);
-                                            let content_length_offset: u64 = path_end + 4u64;
-                                            transition bytes.length >= 4u64 && content_length_offset <= bytes.length - 4u64 {
-                                                false ->
-                                                    SnapshotCollectResult {
-                                                        status: EXTRACT_MALFORMED,
-                                                        cursor: path_end,
-                                                        file_count: file_count,
-                                                        root_file_count: root_file_count,
-                                                        first_root_file: first_root_file,
-                                                        has_root_main: has_root_main,
-                                                        root_main_file: root_main_file,
-                                                        error_offset: path_end
-                                                    },
-                                                true -> {
-                                                    let content_length: u64 = read_le_u32(bytes, content_length_offset) as u64;
-                                                    let content_start: u64 = path_end + 8u64;
-                                                    transition content_length <= limit - content_start {
-                                                        false ->
-                                                            SnapshotCollectResult {
-                                                                status: EXTRACT_MALFORMED,
-                                                                cursor: content_start,
-                                                                file_count: file_count,
-                                                                root_file_count: root_file_count,
-                                                                first_root_file: first_root_file,
-                                                                has_root_main: has_root_main,
-                                                                root_main_file: root_main_file,
-                                                                error_offset: path_end + 4u64
-                                                            },
-                                                        true -> {
-                                                            let content_end: u64 = content_start + content_length;
-                                                            let path_slice: @[u8] = @bytes[path_start..path_end];
-                                                            transition {
-                                                                is_build_manifest_path(path_slice) ->
-                                                                    SnapshotCollectResult {
-                                                                        status: EXTRACT_UNSUPPORTED_SEMANTICS,
-                                                                        cursor: content_end,
-                                                                        file_count: file_count,
-                                                                        root_file_count: root_file_count,
-                                                                        first_root_file: first_root_file,
-                                                                        has_root_main: has_root_main,
-                                                                        root_main_file: root_main_file,
-                                                                        error_offset: path_start
-                                                                    },
-                                                                is_omega_source_path(path_slice) -> {
-                                                                    transition {
-                                                                        exec_flag != 0u32 ->
-                                                                            SnapshotCollectResult {
-                                                                                status: EXTRACT_REJECT_SUBJECT,
-                                                                                cursor: content_end,
-                                                                                file_count: file_count,
-                                                                                root_file_count: root_file_count,
-                                                                                first_root_file: first_root_file,
-                                                                                has_root_main: has_root_main,
-                                                                                root_main_file: root_main_file,
-                                                                                error_offset: path_end
-                                                                            },
-                                                                        file_count >= catalog_files.length ->
-                                                                            SnapshotCollectResult {
-                                                                                status: EXTRACT_UNSUPPORTED_SEMANTICS,
-                                                                                cursor: content_end,
-                                                                                file_count: file_count,
-                                                                                root_file_count: root_file_count,
-                                                                                first_root_file: first_root_file,
-                                                                                has_root_main: has_root_main,
-                                                                                root_main_file: root_main_file,
-                                                                                error_offset: path_start
-                                                                            },
-                                                                        _ -> {
-                                                                            catalog_files[file_count] = |multi_file|::MultiFileEntry {
-                                                                                package_index: package_index,
-                                                                                path_start: path_start,
-                                                                                path_len: path_length,
-                                                                                source_start: content_start,
-                                                                                source_len: content_length
-                                                                            };
-                                                                            let next_root_count: u64 = match is_root_package {
-                                                                                true -> root_file_count +| 1u64,
-                                                                                false -> root_file_count
-                                                                            };
-                                                                            let next_first_root: u64 = match is_root_package && root_file_count == 0u64 {
-                                                                                true -> file_count,
-                                                                                false -> first_root_file
-                                                                            };
-                                                                            let is_root_main: bool = is_root_package && is_main_omg_path(path_slice);
-                                                                            let next_has_main: bool = has_root_main || is_root_main;
-                                                                            let next_main_file: u64 = match is_root_main {
-                                                                                true -> file_count,
-                                                                                false -> root_main_file
-                                                                            };
-                                                                            collect_package_snapshots(
-                                                                                bytes,
-                                                                                package_index,
-                                                                                is_root_package,
-                                                                                content_end,
-                                                                                limit,
-                                                                                remaining_rows - 1u64,
-                                                                                catalog_files,
-                                                                                file_count + 1u64,
-                                                                                next_root_count,
-                                                                                next_first_root,
-                                                                                next_has_main,
-                                                                                next_main_file
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                },
-                                                                _ ->
-                                                                    collect_package_snapshots(
-                                                                        bytes,
-                                                                        package_index,
-                                                                        is_root_package,
-                                                                        content_end,
-                                                                        limit,
-                                                                        remaining_rows - 1u64,
-                                                                        catalog_files,
-                                                                        file_count,
-                                                                        root_file_count,
-                                                                        first_root_file,
-                                                                        has_root_main,
-                                                                        root_main_file
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                3u32 -> {
-                                    let after_target: u64 = skip_length_prefixed_bytes(bytes, path_end, limit);
-                                    collect_package_snapshots(
-                                        bytes,
-                                        package_index,
-                                        is_root_package,
-                                        after_target,
-                                        limit,
-                                        remaining_rows - 1u64,
-                                        catalog_files,
-                                        file_count,
-                                        root_file_count,
-                                        first_root_file,
-                                        has_root_main,
-                                        root_main_file
-                                    )
-                                },
-                                _ ->
-                                    SnapshotCollectResult {
-                                        status: EXTRACT_MALFORMED,
-                                        cursor: cursor,
-                                        file_count: file_count,
-                                        root_file_count: root_file_count,
-                                        first_root_file: first_root_file,
-                                        has_root_main: has_root_main,
-                                        root_main_file: root_main_file,
-                                        error_offset: cursor
-                                    }
-                            }
-                        }
-                    }
+            let row: |standalone|::SnapshotRow = |standalone|::read_snapshot_row(bytes, current.cursor, limit);
+            let path: @[u8] = @bytes[row.path_start..row.path_end];
+            mutable advanced: SnapshotCollectResult = current;
+            advanced.cursor = row.next;
+            transition {
+                !row.complete -> snapshot_failure(current, EXTRACT_MALFORMED, row.malformed_offset),
+                is_build_manifest_path(path) -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
+                row.kind != |standalone|::SNAPSHOT_REGULAR_FILE || !is_omega_source_path(path) ->
+                    collect_package_snapshots(bytes, package_index, is_root_package, limit, remaining_rows - 1u64, catalog_files, advanced),
+                row.executable != 0u32 -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, row.path_end),
+                current.file_count >= catalog_files.length -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
+                _ -> {
+                    catalog_files[current.file_count] = |multi_file|::MultiFileEntry {
+                        package_index: package_index,
+                        path_start: row.path_start,
+                        path_len: row.path_end - row.path_start,
+                        source_start: row.payload_start,
+                        source_len: row.next - row.payload_start
+                    };
+                    advanced.file_count = current.file_count + 1u64;
+                    advanced.root_file_count = match is_root_package {
+                        true -> current.root_file_count +| 1u64,
+                        false -> current.root_file_count
+                    };
+                    advanced.first_root_file = match is_root_package && current.root_file_count == 0u64 {
+                        true -> current.file_count,
+                        false -> current.first_root_file
+                    };
+                    let is_main: bool = is_root_package && is_main_omg_path(path);
+                    advanced.has_root_main = current.has_root_main || is_main;
+                    advanced.root_main_file = match is_main {
+                        true -> current.file_count,
+                        false -> current.root_main_file
+                    };
+                    collect_package_snapshots(bytes, package_index, is_root_package, limit, remaining_rows - 1u64, catalog_files, advanced)
                 }
             }
         }
@@ -525,167 +288,63 @@ machine collect_all_packages(
     package_count: u32,
     root_package: u32,
     expected_root_role: u32,
-    cursor: u64,
     limit: u64,
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
-    file_count: u64,
-    root_file_count: u64,
-    first_root_file: u64,
-    has_root_main: bool,
-    root_main_file: u64
+    current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires package_index <= package_count
-    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
-    requires file_count <= catalog_files.length
+    requires limit <= bytes.length && current.cursor <= limit
+    requires current.file_count <= catalog_files.length
     ensures result.cursor <= limit && result.file_count <= catalog_files.length
     reaches none
     terminates by package_count - package_index {
     transition package_index == package_count {
-        true ->
-            SnapshotCollectResult {
-                status: EXTRACT_OK,
-                cursor: cursor,
-                file_count: file_count,
-                root_file_count: root_file_count,
-                first_root_file: first_root_file,
-                has_root_main: has_root_main,
-                root_main_file: root_main_file,
-                error_offset: 0u64
-            },
+        true -> current,
         false -> {
-            transition limit >= 8u64 && cursor <= limit - 8u64 {
-                false ->
-                    SnapshotCollectResult {
-                        status: EXTRACT_MALFORMED,
-                        cursor: cursor,
-                        file_count: file_count,
-                        root_file_count: root_file_count,
-                        first_root_file: first_root_file,
-                        has_root_main: has_root_main,
-                        root_main_file: root_main_file,
-                        error_offset: cursor
-                    },
-                true -> {
-                    let owner_kind: u32 = read_le_u32(bytes, cursor);
-                    let build_kind: u32 = read_le_u32(bytes, cursor + 4u64);
-                    let after_build: u64 = cursor + 8u64;
-                    transition build_kind != |standalone|::BUILD_DEFAULT {
+            let header: |standalone|::PackageHeader = |standalone|::read_package_header(bytes, current.cursor, limit);
+            let is_root: bool = package_index == root_package;
+            let expected_role: u32 = match is_root {
+                true -> expected_root_role,
+                false -> |standalone|::ROLE_PACKAGE
+            };
+            transition {
+                !header.complete -> snapshot_failure(current, EXTRACT_MALFORMED, header.malformed_offset),
+                header.build_kind != |standalone|::BUILD_DEFAULT -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, header.build_offset),
+                header.role != expected_role -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, header.role_offset),
+                _ -> {
+                    mutable initial: SnapshotCollectResult = current;
+                    initial.cursor = header.snapshots_start;
+                    let collected: SnapshotCollectResult = collect_package_snapshots(
+                        bytes,
+                        package_index,
+                        is_root,
+                        limit,
+                        header.snapshot_count as u64,
+                        catalog_files,
+                        initial
+                    );
+                    transition collected.status == EXTRACT_OK {
+                        false -> collected,
                         true ->
-                            SnapshotCollectResult {
-                                status: EXTRACT_UNSUPPORTED_SEMANTICS,
-                                cursor: after_build,
-                                file_count: file_count,
-                                root_file_count: root_file_count,
-                                first_root_file: first_root_file,
-                                has_root_main: has_root_main,
-                                root_main_file: root_main_file,
-                                error_offset: cursor + 4u64
-                            },
-                        false -> {
-                            let fixed_revision_bytes: u64 = 64u64;
-                            transition fixed_revision_bytes <= limit && after_build <= limit - fixed_revision_bytes {
-                                false ->
-                                    SnapshotCollectResult {
-                                        status: EXTRACT_MALFORMED,
-                                        cursor: after_build,
-                                        file_count: file_count,
-                                        root_file_count: root_file_count,
-                                        first_root_file: first_root_file,
-                                        has_root_main: has_root_main,
-                                        root_main_file: root_main_file,
-                                        error_offset: after_build
-                                    },
-                                true -> {
-                                    let after_revisions: u64 = after_build + fixed_revision_bytes;
-                                    let after_identity: u64 = match owner_kind == |standalone|::OWNER_NAMED {
-                                        true -> {
-                                            let after_name: u64 = skip_length_prefixed_bytes(bytes, after_revisions, limit);
-                                            let after_lineage: u64 = skip_length_prefixed_bytes(bytes, after_name, limit);
-                                            let after_revision: u64 = skip_length_prefixed_bytes(bytes, after_lineage, limit);
-                                            let after_tree: u64 = skip_length_prefixed_bytes(bytes, after_revision, limit);
-                                            let after_content: u64 = skip_length_prefixed_bytes(bytes, after_tree, limit);
-                                            skip_length_prefixed_bytes(bytes, after_content, limit)
-                                        },
-                                        false -> after_revisions
-                                    };
-                                    transition limit >= 8u64 && after_identity <= limit - 8u64 {
-                                        false ->
-                                            SnapshotCollectResult {
-                                                status: EXTRACT_MALFORMED,
-                                                cursor: after_identity,
-                                                file_count: file_count,
-                                                root_file_count: root_file_count,
-                                                first_root_file: first_root_file,
-                                                has_root_main: has_root_main,
-                                                root_main_file: root_main_file,
-                                                error_offset: after_identity
-                                            },
-                                        true -> {
-                                            let package_role: u32 = read_le_u32(bytes, after_identity);
-                                            let is_root: bool = package_index == root_package;
-                                            let expected_role: u32 = match is_root {
-                                                true -> expected_root_role,
-                                                false -> |standalone|::ROLE_PACKAGE
-                                            };
-                                            transition package_role != expected_role {
-                                                true ->
-                                                    SnapshotCollectResult {
-                                                        status: EXTRACT_REJECT_SUBJECT,
-                                                        cursor: after_identity,
-                                                        file_count: file_count,
-                                                        root_file_count: root_file_count,
-                                                        first_root_file: first_root_file,
-                                                        has_root_main: has_root_main,
-                                                        root_main_file: root_main_file,
-                                                        error_offset: after_identity
-                                                    },
-                                                false -> {
-                                                    let snapshot_count: u64 = read_le_u32(bytes, after_identity + 4u64) as u64;
-                                                    let snap_res: SnapshotCollectResult = collect_package_snapshots(
-                                                        bytes,
-                                                        package_index,
-                                                        is_root,
-                                                        after_identity + 8u64,
-                                                        limit,
-                                                        snapshot_count,
-                                                        catalog_files,
-                                                        file_count,
-                                                        root_file_count,
-                                                        first_root_file,
-                                                        has_root_main,
-                                                        root_main_file
-                                                    );
-                                                    transition snap_res.status != EXTRACT_OK {
-                                                        true -> snap_res,
-                                                        false ->
-                                                            collect_all_packages(
-                                                                bytes,
-                                                                package_index + 1u32,
-                                                                package_count,
-                                                                root_package,
-                                                                expected_root_role,
-                                                                snap_res.cursor,
-                                                                limit,
-                                                                catalog_files,
-                                                                snap_res.file_count,
-                                                                snap_res.root_file_count,
-                                                                snap_res.first_root_file,
-                                                                snap_res.has_root_main,
-                                                                snap_res.root_main_file
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                            collect_all_packages(bytes, package_index + 1u32, package_count, root_package, expected_root_role, limit, catalog_files, collected)
                     }
                 }
             }
         }
     }
+}
+
+machine snapshot_failure(
+    current: SnapshotCollectResult,
+    status: u8,
+    offset: u64
+) -> SnapshotCollectResult
+    ensures result.cursor == current.cursor && result.file_count == current.file_count
+    reaches none {
+    mutable failed: SnapshotCollectResult = current;
+    failed.status = status;
+    failed.error_offset = offset;
+    failed
 }
 
 machine collect_product_edges(
@@ -710,88 +369,46 @@ machine collect_product_edges(
                 error_offset: 0u64
             },
         false -> {
-            transition limit >= 12u64 && cursor <= limit - 12u64 {
-                false -> EdgeCollectResult {
+            let edge: |standalone|::DependencyEdge = |standalone|::read_dependency_edge(bytes, cursor, limit);
+            let alias_slice: @[u8] = @bytes[edge.alias_start..edge.alias_end];
+            transition {
+                !edge.complete -> EdgeCollectResult {
                         status: EXTRACT_MALFORMED,
                         cursor: cursor,
                         edge_count: edge_count,
+                        error_offset: edge.malformed_offset
+                    },
+                edge.requester >= package_count || edge.target >= package_count || edge.requester == edge.target ->
+                    EdgeCollectResult {
+                        status: EXTRACT_REJECT_SUBJECT,
+                        cursor: edge.next,
+                        edge_count: edge_count,
                         error_offset: cursor
                     },
-                true -> {
-                    let requester: u32 = read_le_u32(bytes, cursor);
-                    let edge_scope: u32 = read_le_u32(bytes, cursor + 4u64);
-                    let alias_length: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
-                    let alias_start: u64 = cursor + 12u64;
-                    transition alias_length <= limit - alias_start {
-                        false -> EdgeCollectResult {
-                                status: EXTRACT_MALFORMED,
-                                cursor: cursor,
-                                edge_count: edge_count,
-                                error_offset: cursor + 8u64
-                            },
-                        true -> {
-                            let alias_end: u64 = alias_start + alias_length;
-                            transition limit >= 4u64 && alias_end <= limit - 4u64 {
-                                false -> EdgeCollectResult {
-                                        status: EXTRACT_MALFORMED,
-                                        cursor: alias_end,
-                                        edge_count: edge_count,
-                                        error_offset: alias_end
-                                    },
-                                true -> {
-                                    let target: u32 = read_le_u32(bytes, alias_end);
-                                    let next_cursor: u64 = alias_end + 4u64;
-                                    transition {
-                                        requester >= package_count || target >= package_count || requester == target ->
-                                            EdgeCollectResult {
-                                                status: EXTRACT_REJECT_SUBJECT,
-                                                cursor: next_cursor,
-                                                edge_count: edge_count,
-                                                error_offset: cursor
-                                            },
-                                        edge_scope != |standalone|::EDGE_SCOPE_PRODUCT ->
-                                            collect_product_edges(bytes, package_count, next_cursor, limit, remaining_edges - 1u64, product_edges, edge_count),
-                                        _ -> {
-                                            let alias_slice: @[u8] = @bytes[alias_start..alias_end];
-                                            transition {
-                                                !is_valid_omega_identifier(alias_slice) || has_duplicate_product_alias(bytes, @product_edges[..], edge_count, requester, alias_slice, 0u64) ->
-                                                    EdgeCollectResult {
-                                                        status: EXTRACT_REJECT_SUBJECT,
-                                                        cursor: next_cursor,
-                                                        edge_count: edge_count,
-                                                        error_offset: alias_start
-                                                    },
-                                                edge_count >= product_edges.length ->
-                                                    EdgeCollectResult {
-                                                        status: EXTRACT_UNSUPPORTED_SEMANTICS,
-                                                        cursor: next_cursor,
-                                                        edge_count: edge_count,
-                                                        error_offset: alias_start
-                                                    },
-                                                _ -> {
-                                                    product_edges[edge_count] = |multi_file|::MultiFileProductEdge {
-                                                        requester_package: requester,
-                                                        alias_start: alias_start,
-                                                        alias_len: alias_length,
-                                                        target_package: target
-                                                    };
-                                                    collect_product_edges(
-                                                        bytes,
-                                                        package_count,
-                                                        next_cursor,
-                                                        limit,
-                                                        remaining_edges - 1u64,
-                                                        product_edges,
-                                                        edge_count + 1u64
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                edge.scope == |standalone|::EDGE_SCOPE_BUILD ->
+                    collect_product_edges(bytes, package_count, edge.next, limit, remaining_edges - 1u64, product_edges, edge_count),
+                !is_valid_omega_identifier(alias_slice) || has_duplicate_product_alias(bytes, @product_edges[..], edge_count, edge.requester, alias_slice, 0u64) ->
+                    EdgeCollectResult {
+                        status: EXTRACT_REJECT_SUBJECT,
+                        cursor: edge.next,
+                        edge_count: edge_count,
+                        error_offset: edge.alias_start
+                    },
+                edge_count >= product_edges.length ->
+                    EdgeCollectResult {
+                        status: EXTRACT_UNSUPPORTED_SEMANTICS,
+                        cursor: edge.next,
+                        edge_count: edge_count,
+                        error_offset: edge.alias_start
+                    },
+                _ -> {
+                    product_edges[edge_count] = |multi_file|::MultiFileProductEdge {
+                        requester_package: edge.requester,
+                        alias_start: edge.alias_start,
+                        alias_len: edge.alias_end - edge.alias_start,
+                        target_package: edge.target
+                    };
+                    collect_product_edges(bytes, package_count, edge.next, limit, remaining_edges - 1u64, product_edges, edge_count + 1u64)
                 }
             }
         }
@@ -826,14 +443,18 @@ machine extract_ocreq_subject(
                 structure.package_count,
                 structure.root_package,
                 structure.root_role,
-                subject_start + 4u64,
                 subject_limit,
                 catalog_files,
-                0u64,
-                0u64,
-                0u64,
-                false,
-                0u64
+                SnapshotCollectResult {
+                    status: EXTRACT_OK,
+                    cursor: subject_start + 4u64,
+                    file_count: 0u64,
+                    root_file_count: 0u64,
+                    first_root_file: 0u64,
+                    has_root_main: false,
+                    root_main_file: 0u64,
+                    error_offset: 0u64
+                }
             );
             transition pkg_res.status != EXTRACT_OK {
                 true ->
@@ -855,13 +476,12 @@ machine extract_ocreq_subject(
                                 error_offset: pkg_res.cursor
                             },
                         true -> {
-                            let declared_edges: u64 = read_le_u32(request_bytes, pkg_res.cursor) as u64;
                             let edge_res: EdgeCollectResult = collect_product_edges(
                                 request_bytes,
                                 structure.package_count,
                                 pkg_res.cursor + 4u64,
                                 subject_limit,
-                                declared_edges,
+                                structure.edge_count as u64,
                                 product_edges,
                                 0u64
                             );

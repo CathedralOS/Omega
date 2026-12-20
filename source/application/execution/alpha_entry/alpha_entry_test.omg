@@ -222,8 +222,9 @@ machine build_single_file_ocreq(
     put_ocreq_header_and_invocation(buffer, subject_end, target_name)
 }
 
-machine build_two_file_single_pkg_ocreq(
+machine build_two_snapshot_ocreq(
     buffer: @mutable [u8],
+    first_kind: u32,
     path_one: @[u8],
     source_one: @[u8],
     path_two: @[u8],
@@ -240,7 +241,21 @@ machine build_two_file_single_pkg_ocreq(
     let after_default_rev: u64 = put_zeroes_checked(buffer, after_core, 32u64);
     let after_role: u64 = put_u32_checked(buffer, after_default_rev, |standalone|::ROLE_APPLICATION);
     let after_snap_count: u64 = put_u32_checked(buffer, after_role, 2u32);
-    let after_file_one: u64 = put_regular_file_snapshot(buffer, after_snap_count, path_one, 0u32, source_one);
+    let after_file_one: u64 = match first_kind {
+        1u32 -> {
+            let after_kind: u64 = put_u32_checked(buffer, after_snap_count, first_kind);
+            put_len_bytes(buffer, after_kind, path_one)
+        },
+        2u32 -> put_regular_file_snapshot(buffer, after_snap_count, path_one, 0u32, source_one),
+        3u32 -> {
+            let after_kind: u64 = put_u32_checked(buffer, after_snap_count, first_kind);
+            let after_path: u64 = put_len_bytes(buffer, after_kind, path_one);
+            put_len_bytes(buffer, after_path, source_one)
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
     let after_file_two: u64 = put_regular_file_snapshot(buffer, after_file_one, path_two, 0u32, source_two);
     let after_edges: u64 = put_u32_checked(buffer, after_file_two, 0u32);
     let after_root_pkg: u64 = put_u32_checked(buffer, after_edges, 0u32);
@@ -491,8 +506,9 @@ machine check_multi_file_same_package(
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
     crashes? Trap {
     // 8. Positive multi-file same-package twin: `main.omg` imports `helper.omg` and emits an Alpha tape.
-    let mf_len: u64 = build_two_file_single_pkg_ocreq(
+    let mf_len: u64 = build_two_snapshot_ocreq(
         request_buffer,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
         "helper.omg",
         "machine answer() -> u8 { 40u8 }",
         "main.omg",
@@ -503,7 +519,14 @@ machine check_multi_file_same_package(
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[mf_out.response_length - 1u64] == 20u8);
 
     // 9. Negative twin: multi-file root package without `main.omg` fails closed (Reject, exit 1).
-    let no_main_len: u64 = build_two_file_single_pkg_ocreq(request_buffer, "a.omg", "machine a() -> u8 { 42u8 }", "b.omg", "machine main() -> u8 { 42u8 }");
+    let no_main_len: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "a.omg",
+        "machine a() -> u8 { 42u8 }",
+        "b.omg",
+        "machine main() -> u8 { 42u8 }"
+    );
     let no_main_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..no_main_len],
         false,
@@ -511,6 +534,34 @@ machine check_multi_file_same_package(
         response
     );
     require_ok(no_main_out.encoded && no_main_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+
+    // Any root build.omg precludes default execution, including a
+    // directory or a link in front of an otherwise runnable main.
+    let directory: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::SNAPSHOT_DIRECTORY,
+        "build.omg",
+        "",
+        "main.omg",
+        "machine main() -> u8 { 42u8 }"
+    );
+    let dir_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..directory],
+        false,
+        workspace,
+        response
+    );
+    require_ok(dir_out.encoded && dir_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
+    let link: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::SNAPSHOT_SYMBOLIC_LINK,
+        "build.omg",
+        "main.omg",
+        "main.omg",
+        "machine main() -> u8 { 42u8 }"
+    );
+    let link_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..link], false, workspace, response);
+    require_ok(link_out.encoded && link_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
 }
 
 machine check_cross_package_and_refusals(
