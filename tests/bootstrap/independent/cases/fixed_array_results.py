@@ -284,6 +284,153 @@ machine main() -> u8 {
 }
 """
 
+projected_read_ceiling_ok = """
+data Body [copy] { def_count: u64; }
+machine consume_body(body: @Body, dc: u64) -> u64 requires dc <= 16u64 { dc + dc }
+machine check_body(bodies: @[Body], slot: u64) -> u64 requires slot < bodies.length {
+    match bodies[slot].def_count > 16u64 {
+        true -> 0u64,
+        _ -> consume_body(@bodies[slot], bodies[slot].def_count)
+    }
+}
+machine main() -> u8 {
+    let arr: [Body; 2] = [Body { def_count: 21u64 }, Body { def_count: 10u64 }];
+    match check_body(@arr[..], 1u64) == 20u64 && check_body(@arr[..], 0u64) == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+projected_read_wrong_slice_bad = """
+data Body [copy] { def_count: u64; }
+machine consume_body(dc: u64) -> u64 requires dc <= 16u64 { dc }
+machine check_body(bodies: @[Body], other: @[Body], slot: u64) -> u64
+    requires slot < bodies.length && slot < other.length
+{
+    match other[slot].def_count > 16u64 {
+        true -> 0u64,
+        _ -> consume_body(bodies[slot].def_count)
+    }
+}
+machine main() -> u8 {
+    let a: [Body; 1] = [Body { def_count: 99u64 }];
+    let b: [Body; 1] = [Body { def_count: 4u64 }];
+    match check_body(@a[..], @b[..], 0u64) == 99u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+projected_read_mutated_index_bad = """
+data Body [copy] { def_count: u64; }
+machine consume_body(dc: u64) -> u64 requires dc <= 16u64 { dc }
+machine check_body(bodies: @[Body]) -> u64 requires bodies.length >= 2u64 {
+    mutable slot: u64 = 0u64;
+    match bodies[slot].def_count > 16u64 {
+        true -> 0u64,
+        _ -> {
+            slot = 1u64;
+            consume_body(bodies[slot].def_count)
+        }
+    }
+}
+machine main() -> u8 {
+    let a: [Body; 2] = [Body { def_count: 4u64 }, Body { def_count: 99u64 }];
+    match check_body(@a[..]) == 99u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+projected_read_mutated_slice_bad = """
+data Body [copy] { def_count: u64; }
+machine consume_body(dc: u64) -> u64 requires dc <= 16u64 { dc }
+machine check_body(bodies: @mutable [Body], slot: u64) -> u64 requires slot < bodies.length {
+    match bodies[slot].def_count > 16u64 {
+        true -> 0u64,
+        _ -> {
+            bodies[slot].def_count = 99u64;
+            consume_body(bodies[slot].def_count)
+        }
+    }
+}
+machine main() -> u8 {
+    mutable a: [Body; 1] = [Body { def_count: 4u64 }];
+    match check_body(@mutable a[..], 0u64) == 99u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+projected_read_loose_guard_bad = projected_read_ceiling_ok.replace(
+    "bodies[slot].def_count > 16u64",
+    "bodies[slot].def_count > 17u64",
+)
+
+sat_sub_match_ceiling_ok = """
+machine accept_params(shapes: @[u64]) -> u64 requires shapes.length <= 536870919u64 { shapes.length }
+machine check_bool_match(params: @[u64]) -> u64 {
+    let n: u64 = params.length;
+    let stack_slots: u64 = match n > 8u64 {
+        true -> n - 8u64,
+        false -> 0u64
+    };
+    transition {
+        stack_slots > 536870911u64 -> 0u64,
+        _ -> accept_params(params)
+    }
+}
+machine check_guarded_match(params: @[u64]) -> u64 {
+    let n: u64 = params.length;
+    let stack_slots: u64 = match {
+        n > 8u64 -> n - 8u64,
+        _ -> 0u64
+    };
+    transition {
+        stack_slots > 536870911u64 -> 0u64,
+        _ -> accept_params(params)
+    }
+}
+machine main() -> u8 {
+    let a: [u64; 3] = [1u64, 2u64, 3u64];
+    match check_bool_match(@a[..]) == 3u64 && check_guarded_match(@a[..]) == 3u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+sat_sub_match_tight_cap_bad = sat_sub_match_ceiling_ok.replace(
+    "requires shapes.length <= 536870919u64",
+    "requires shapes.length <= 536870918u64",
+)
+sat_sub_match_unguarded_fallback_bad = """
+machine accept_params(shapes: @[u64]) -> u64 requires shapes.length <= 536870919u64 { shapes.length }
+machine check_bad(params: @[u64], flag: bool) -> u64 {
+    let n: u64 = params.length;
+    let stack_slots: u64 = match flag && n > 8u64 {
+        true -> n - 8u64,
+        false -> 0u64
+    };
+    transition {
+        stack_slots > 536870911u64 -> 0u64,
+        _ -> accept_params(params)
+    }
+}
+machine main() -> u8 {
+    let a: [u64; 3] = [1u64, 2u64, 3u64];
+    match check_bad(@a[..], false) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+sat_sub_match_mutated_bad = """
+machine accept_u64(v: u64) -> u64 requires v <= 20u64 { v }
+machine check_bad(init: u64) -> u64 {
+    mutable x: u64 = init;
+    let s: u64 = match x > 8u64 {
+        true -> x - 8u64,
+        false -> 0u64
+    };
+    x = 100u64;
+    transition {
+        s > 12u64 -> 0u64,
+        _ -> accept_u64(x)
+    }
+}
+machine main() -> u8 {
+    match check_bad(5u64) == 100u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
     # The caller and the provider then each have their own syntax-row numbers.
@@ -300,6 +447,8 @@ if __name__ == "__main__":
         ("mixed-field-u8-sum-ceiling", mixed_u8_sum_ok, 42),
         ("assigned-place-double-increment", assigned_place_ok, 42),
         ("guard-arith-monotone-order", guard_arith_monotone_ok, 42),
+        ("projected-read-ceiling", projected_read_ceiling_ok, 42),
+        ("sat-sub-match-ceiling", sat_sub_match_ceiling_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
@@ -316,4 +465,11 @@ if __name__ == "__main__":
         ("guard-arith-nonstrict-for-strict", guard_arith_nonstrict_bad, 2),
         ("guard-arith-wrapping-add", guard_arith_wrapping_add_bad, 2),
         ("guard-arith-mutated-before-sub", guard_arith_mutated_bad, 2),
+        ("projected-read-wrong-slice", projected_read_wrong_slice_bad, 2),
+        ("projected-read-mutated-index", projected_read_mutated_index_bad, 2),
+        ("projected-read-mutated-slice", projected_read_mutated_slice_bad, 2),
+        ("projected-read-loose-guard", projected_read_loose_guard_bad, 2),
+        ("sat-sub-match-tight-cap", sat_sub_match_tight_cap_bad, 2),
+        ("sat-sub-match-unguarded-fallback", sat_sub_match_unguarded_fallback_bad, 2),
+        ("sat-sub-match-mutated-var", sat_sub_match_mutated_bad, 2),
     ])
