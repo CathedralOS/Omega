@@ -4204,7 +4204,7 @@ public machine prepare_application(
                 true ->
                     |packages|::finish_application(
                         @mutable child.query.inputs.packages,
-                        root,
+                        |packages|::Issuer::Local { directory: root },
                         @execution.dependencies.host,
                         @child.candidates,
                         @mutable product.planning.validated

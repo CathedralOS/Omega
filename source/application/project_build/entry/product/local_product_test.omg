@@ -299,7 +299,7 @@ machine check_provider_package(
     |fixture|::check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "demo"));
     plan.normalized_pool_len = 4;
     |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsPackages);
-    |fixture|::check(|packages|::finish_application(@mutable graph, "/project", host, @work, @mutable plan) in |packages|::Status::Closed);
+    |fixture|::check(|packages|::finish_application(@mutable graph, |packages|::Issuer::Local { directory: "/project" }, host, @work, @mutable plan) in |packages|::Status::Closed);
     |fixture|::check(graph.pending_providers == 1 && !graph.requires_admission);
     mutable build: |custody|::SourceFile;
     mutable entry: |custody|::SourceFile;

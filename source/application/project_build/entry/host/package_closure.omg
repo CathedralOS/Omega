@@ -25,11 +25,18 @@ public data Status [copy] {
     case Closed;
 }
 
-// The text is the canonical directory for Path and the declared package
-// name for Bundled. A catalog row is valid only in the acquired snapshot.
+// Local issuers resolve from a canonical directory. A request already
+// carries verified PM keys and member-relative inventory ranges.
+public data Issuer<'input> [copy] {
+    case Local(directory: @'input [u8]);
+    case Request(bytes: @'input [u8], count: u64, member: |children|::Member);
+}
+
+// Snapshot text is a package root in the request. It is never a host path.
 public data Root [copy] {
     case Path;
     case Bundled(directory: u64);
+    case Snapshot(first: u64, end: u64);
 }
 
 public data Location [copy] {
@@ -294,6 +301,11 @@ machine same_root(
 ) -> bool {
     match prior {
         Root::Path -> incoming in Root::Path,
+        Root::Snapshot { first, end } ->
+            match incoming {
+                Root::Snapshot { first as start, end as limit } -> first == start && end == limit,
+                _ -> false
+            },
         Root::Bundled { directory } ->
             match incoming {
                 Root::Bundled { directory as next } -> directory == next,
@@ -417,8 +429,82 @@ machine connect(
     }
 }
 
-machine bind(
+data Package<'input> [copy] {
+    case Unavailable;
+    case Invalid;
+    case Found(key: |graph|::PackageKeyDigest, root: Root, text: @'input [u8]);
+}
+
+machine snapshot<'input>(
+    bytes: @'input [u8],
+    count: u64,
+    member: |children|::Member
+) -> Package<'input> {
+    match member {
+        |children|::Member::Snapshot { first, end, root, limit, package_key } ->
+            match {
+                first >= end || end > count || root >= limit || limit > bytes.length -> Package::Invalid,
+                !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) -> Package::Invalid,
+                _ ->
+                    Package::Found {
+                        key: |graph|::PackageKeyDigest { bytes: package_key },
+                        root: Root::Snapshot { first: first, end: end },
+                        text: @bytes[root..limit]
+                    }
+            },
+        _ -> Package::Unavailable
+    }
+}
+
+// A requester owns the next set of edges. Copy its location while the
+// selected issuer still supplies the backing bytes.
+machine requester<'input>(
     result: @mutable Closure,
+    issuer: Issuer<'input>,
+    name: @[u8]
+) -> Status {
+    transition issuer {
+        Issuer::Request { bytes, count, member } ->
+            match snapshot(bytes, count, member) {
+                Package::Invalid -> Status::Invalid,
+                Package::Unavailable -> Status::Unavailable,
+                Package::Found { key, root, text } -> remember(result, key, root, text)
+            },
+        Issuer::Local { directory } ->
+            match directory.length == 0 || |paths|::root_prefix_length(directory) == 0 {
+                true -> Status::Unavailable,
+                false ->
+                    remember(
+                        result,
+                        |graph|::PackageKeyDigest {
+                            bytes: |identity|::package_key_identity_local_project(name, directory)
+                        },
+                        Root::Path,
+                        directory
+                    )
+            }
+    }
+
+    machine remember(
+        result: @mutable Closure,
+        key: |graph|::PackageKeyDigest,
+        root: Root,
+        text: @[u8]
+    ) -> Status {
+        transition insert(result, key, root, text) {
+            false -> Status::Capacity,
+            true -> {
+                // Children return first, so the last issuer is the root.
+                result.root = key;
+                Status::Pending
+            }
+        }
+    }
+}
+
+machine bind<'input>(
+    result: @mutable Closure,
+    issuer: Issuer<'input>,
     owner: |graph|::PackageKeyDigest,
     selected: |planner|::DependencyIdentity,
     source: |children|::Captured,
@@ -431,38 +517,57 @@ machine bind(
         |planner|::DependencyIdentity::Provisional -> Status::Unavailable,
         |planner|::DependencyIdentity::Acquired { digest } -> {
             let target: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: digest };
-            transition source {
-                |children|::Captured::Bundled { member } ->
-                    match member {
-                        |children|::Member::Installed { directory, package_key,.. } -> {
-                            let start: u64 = declared.offset;
-                            let size: u64 = declared.length;
-                            transition {
-                                size == 0 || start >= names.length || size > names.length - start -> Status::Invalid,
-                                !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..]) -> Status::Invalid,
-                                _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
-                            }
-                        },
-                        _ -> Status::Unavailable
-                    },
-                |children|::Captured::Path { directory,.. } -> {
-                    let start: u64 = directory.offset;
-                    let size: u64 = directory.length;
-                    transition {
-                        start >= names.length || size == 0 || size > names.length - start || |paths|::root_prefix_length(@names[start..start + size]) == 0 ->
-                            Status::Invalid,
-                        _ -> connect(result, owner, target, Root::Path, @names[start..start + size], pool, alias)
+            match issuer {
+                Issuer::Request { bytes, count,.. } -> {
+                    let chosen: |children|::Member = match source {
+                        |children|::Captured::Path { member,.. } -> member,
+                        |children|::Captured::Bundled { member } -> member
+                    };
+                    match snapshot(bytes, count, chosen) {
+                        Package::Found { key, root, text } ->
+                            match |views|::view_bytes_equal(@key.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..]) {
+                                true -> connect(result, owner, target, root, text, pool, alias),
+                                false -> Status::Invalid
+                            },
+                        Package::Unavailable -> Status::Unavailable,
+                        Package::Invalid -> Status::Invalid
                     }
-                }
+                },
+                Issuer::Local { .. } ->
+                    match source {
+                        |children|::Captured::Bundled { member } ->
+                            match member {
+                                |children|::Member::Installed { directory, package_key,.. } -> {
+                                    let start: u64 = declared.offset;
+                                    let size: u64 = declared.length;
+                                    transition {
+                                        size == 0 || start >= names.length || size > names.length - start -> Status::Invalid,
+                                        !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) ->
+                                            Status::Invalid,
+                                        _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
+                                    }
+                                },
+                                _ -> Status::Unavailable
+                            },
+                        |children|::Captured::Path { member, directory,.. } -> {
+                            let start: u64 = directory.offset;
+                            let size: u64 = directory.length;
+                            transition {
+                                !(member in |children|::Member::Unavailable) || start >= names.length || size == 0 || size > names.length - start || |paths|::root_prefix_length(@names[start..start + size]) == 0 ->
+                                    Status::Invalid,
+                                _ -> connect(result, owner, target, Root::Path, @names[start..start + size], pool, alias)
+                            }
+                        }
+                    }
             }
         }
     }
 }
 
-public machine retain(
+public machine retain<'input>(
     result: @mutable Closure,
     name: @[u8],
-    directory: @[u8],
+    issuer: Issuer<'input>,
     host: @|requests|::Host,
     work: @|children|::Workspace,
     batch: |ceilings|::Batch
@@ -475,19 +580,12 @@ public machine retain(
         !work.checked || count == 0 || count != host.registrations.count || count > host.dependencies.length || count > work.keys.length || count > work.bindings.length ->
             Status::Invalid,
         name.length == 0 || host.used > host.text.length || work.used > work.names.length -> Status::Invalid,
-        directory.length == 0 || |paths|::root_prefix_length(directory) == 0 -> Status::Unavailable,
         _ -> {
-            let owner: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
-                bytes: |identity|::package_key_identity_local_project(name, directory)
-            };
-            match insert(result, owner, Root::Path, directory) {
-                false -> Status::Capacity,
-                true -> {
-                    // Children return before the requester. The final
-                    // checked batch supplies the root of the closure.
-                    result.root = owner;
-                    edges(result, owner, @host.text[..host.used], @work.names[..work.used], work, @host.dependencies[..count], batch, 0)
-                }
+            let status: Status = requester(result, issuer, name);
+            let owner: |graph|::PackageKeyDigest = result.root;
+            match status {
+                Status::Pending -> edges(result, issuer, owner, @host.text[..host.used], @work.names[..work.used], work, @host.dependencies[..count], batch, 0),
+                _ -> status
             }
         }
     };
@@ -495,6 +593,7 @@ public machine retain(
 
     machine edges(
         result: @mutable Closure,
+        issuer: Issuer<'input>,
         owner: |graph|::PackageKeyDigest,
         issued: @[u8],
         names: @[u8],
@@ -512,13 +611,13 @@ public machine retain(
                 let offset: u64 = result.used;
                 let binding: |staged|::SuccessorBinding = work.bindings[index];
                 let written: Status = match binding.explicit {
-                    true -> bind(result, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, issued, binding.name),
-                    false -> bind(result, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, names, binding.name)
+                    true -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, issued, binding.name),
+                    false -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, names, binding.name)
                 };
                 transition {
                     !(written in Status::Pending) -> written,
                     !|ceilings|::bind(@mutable result.ceilings, batch, rows[index], offset) -> Status::Invalid,
-                    _ -> edges(result, owner, issued, names, work, rows, batch, index + 1)
+                    _ -> edges(result, issuer, owner, issued, names, work, rows, batch, index + 1)
                 }
             }
         }
@@ -566,9 +665,9 @@ public machine validate(
 
 // Join the final checked issuer only after entry and target validation.
 // The normalized plan owns the name. The command owns the canonical root.
-public machine finish_application(
+public machine finish_application<'input>(
     result: @mutable Closure,
-    directory: @[u8],
+    issuer: Issuer<'input>,
     host: @|requests|::Host,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan
@@ -583,7 +682,7 @@ public machine finish_application(
         _ -> {
             retain_requests(result, host, true);
             match |ceilings|::capture(@mutable result.ceilings, host) {
-                |ceilings|::Capture::Saved { batch } -> retain(result, @plan.normalized_pool[start..start + size], directory, host, work, batch),
+                |ceilings|::Capture::Saved { batch } -> retain(result, @plan.normalized_pool[start..start + size], issuer, host, work, batch),
                 |ceilings|::Capture::Invalid -> {
                     result.status = Status::Invalid;
                 },

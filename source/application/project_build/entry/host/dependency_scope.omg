@@ -280,7 +280,15 @@ public machine leave(
                     // issued registration bytes. Own the edges before either.
                     let root: u64 = frame.directory.offset;
                     match base <= stack.used && stack.used <= stack.text.length && root < base && frame.directory.length == base - root {
-                        true -> |closure|::retain(packages, @stack.text[base..stack.used], @stack.text[root..base], issuer, siblings, frame.ceilings),
+                        true ->
+                            |closure|::retain(
+                                packages,
+                                @stack.text[base..stack.used],
+                                |closure|::Issuer::Local { directory: @stack.text[root..base] },
+                                issuer,
+                                siblings,
+                                frame.ceilings
+                            ),
                         false -> {
                             packages.status = |closure|::Status::Invalid;
                         }
