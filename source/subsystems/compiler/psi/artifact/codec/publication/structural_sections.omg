@@ -101,6 +101,31 @@ machine write_structural_types(
         }
     }
 
+    machine write_record(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        writer: @mutable |decl_wire|::WireWriter,
+        spec: |canon|::PublishedStructuralTypeSpec,
+        application: u32
+    ) -> u8
+        requires input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
+        transition {
+            spec.first_field > input.structural_field_count || spec.field_count > input.structural_field_count - spec.first_field ->
+                |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            spec.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT && application == 0 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            |decl_wire|::write_u8(writer, @mutable scratch.semantic_bytes[..], spec.shape_tag) != |decl_err|::CODEC_OK -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+            application != 0 && |decl_wire|::write_u32(writer, @mutable scratch.semantic_bytes[..], application) != |decl_err|::CODEC_OK ->
+                |decl_err|::CODEC_ERR_UNEXPECTED_END,
+            _ -> {
+                let status: u8 = |decl_wire|::write_len(writer, @mutable scratch.semantic_bytes[..], spec.field_count);
+                match status == |decl_err|::CODEC_OK {
+                    true -> write_fields(input, scratch, writer, spec.first_field, spec.field_count, 0),
+                    false -> status
+                }
+            }
+        }
+    }
+
     machine walk_types(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
@@ -131,21 +156,8 @@ machine write_structural_types(
                     false -> s0,
                     true ->
                         match spec.shape_tag {
-                            1u8 ->
-                                match spec.first_field <= input.structural_field_count && spec.field_count <= input.structural_field_count - spec.first_field {
-                                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                    _ -> {
-                                        let r0: u8 = |decl_wire|::write_u8(writer, @mutable scratch.semantic_bytes[..], |stype|::TAG_RECORD_PACKED);
-                                        let r1: u8 = match r0 == |decl_err|::CODEC_OK {
-                                            true -> |decl_wire|::write_len(writer, @mutable scratch.semantic_bytes[..], spec.field_count),
-                                            false -> r0
-                                        };
-                                        match r1 == |decl_err|::CODEC_OK {
-                                            true -> write_fields(input, scratch, writer, spec.first_field, spec.field_count, 0u64),
-                                            false -> r1
-                                        }
-                                    }
-                                },
+                            |stype|::TAG_RECORD_PACKED -> write_record(input, scratch, writer, spec, 0),
+                            |stype|::TAG_RECORD_TARGET_LAYOUT -> write_record(input, scratch, writer, spec, scratch.layouts.by_type[type_index]),
                             2u8 -> |stype|::encode_fixed_array_literal_shape(writer, @mutable scratch.semantic_bytes[..], spec.target_type, spec.array_length),
                             3u8 ->
                                 match spec.first_case <= input.structural_case_count && spec.case_count <= input.structural_case_count - spec.first_case {

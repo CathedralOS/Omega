@@ -10,6 +10,7 @@ use publication/proof_plan.omg;
 use publication/publication_lists.omg;
 use publication/service_sections.omg;
 use publication/structural_sections.omg;
+use publication/target_records.omg;
 
 machine encode_semantic_module(
     input: @|canon|::CanonicalPublishInput,
@@ -203,7 +204,7 @@ machine write_scope_rest(
         _ -> w16
     };
     let w18: |codec_bytes|::WriteResult = match w17.ok {
-        true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], w17.next_pos, 1u64),
+        true -> |target_records|::write_applications(input, scratch, w17.next_pos),
         _ -> w17
     };
     let w19: |codec_bytes|::WriteResult = match w18.ok {
