@@ -1,8 +1,7 @@
 // System V AMD64 128-bit vector-aggregate call and return constraint rows derived from the scalar call roster.
 
 use super::{
-    X86_64_SYSTEM_V_RETURN, x86_64_system_v_mixed_unit_call_keys,
-    x86_64_system_v_register_unit_call_keys,
+    X86_64_SYSTEM_V_RETURN, call_keys::system_v_abi_unit_keys, x86_64_system_v_mixed_unit_call_keys,
 };
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
@@ -26,7 +25,7 @@ pub(super) fn append_constraints(
     let Some(xmm0) = model.model().view_named("xmm0") else {
         return;
     };
-    let inputs = x86_64_system_v_register_unit_call_keys()
+    let inputs = system_v_abi_unit_keys()
         .into_iter()
         .chain(x86_64_system_v_mixed_unit_call_keys());
     let mut keys = x86_64_system_v_vector128_aggregate_call_keys().into_iter();

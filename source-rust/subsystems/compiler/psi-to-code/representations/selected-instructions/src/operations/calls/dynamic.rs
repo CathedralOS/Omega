@@ -44,6 +44,20 @@ pub fn instantiate_constraint(
     base: &RegisterInstructionConstraint,
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Option<RegisterInstructionConstraint> {
+    // The x86-64 dispatch sequence uses r10 for the code offset before
+    // loading the target into r11. Adding the selector already checks r11.
+    if physical.model().architecture == target::Architecture::X86_64 {
+        let offset = physical.model().view_named("r10")?;
+        for operand in &base.operands {
+            if physical
+                .model()
+                .view(operand.fixed_view?)?
+                .footprints_overlap(offset)
+            {
+                return None;
+            }
+        }
+    }
     super::private_inputs::add(base, selector(physical)?, physical)
 }
 

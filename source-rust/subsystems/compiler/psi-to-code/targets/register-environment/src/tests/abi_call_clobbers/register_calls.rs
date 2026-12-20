@@ -18,6 +18,12 @@ fn every_register_call_arity_retains_exact_target_abi() {
             )
             .unwrap();
         let mut integer_arguments = case.arguments.to_vec();
+        // The System V bank also contains direct-only integer calls.
+        if case.target.architecture == Architecture::X86_64
+            && case.target.object_format != ObjectFormat::Coff
+        {
+            integer_arguments.extend(["r10", "r11", "rax"]);
+        }
         let darwin = case.target.object_format != ObjectFormat::Elf;
         let (vector_units, expected_vector_keys) =
             if case.target.architecture == Architecture::Aarch64 {

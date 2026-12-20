@@ -32,8 +32,19 @@ pub fn x86_64_microsoft_register_call_keys() -> Vec<Key> {
     (10..=14).map(Key::call).collect()
 }
 
+pub(super) fn system_v_abi_unit_keys() -> Vec<Key> {
+    (740..=746).map(Key::call).collect()
+}
+
+pub(super) fn private_unit_keys() -> impl Iterator<Item = Key> {
+    (747..=749).map(Key::call)
+}
+
 pub fn x86_64_system_v_register_unit_call_keys() -> Vec<Key> {
-    (0..=6).map(|arity| Key::call(740 + arity)).collect()
+    system_v_abi_unit_keys()
+        .into_iter()
+        .chain(private_unit_keys())
+        .collect()
 }
 
 // Arity 2 retains legacy key `700` (`X86_64_MICROSOFT_CALL_UNIT`); other arities use `720 + arity`.
@@ -45,11 +56,20 @@ pub fn x86_64_microsoft_register_unit_call_keys() -> Vec<Key> {
 
 // Arity 2 retains legacy key `3` (`X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64`).
 pub fn x86_64_system_v_register_call_keys() -> Vec<Key> {
-    [4, 5, 3, 6, 7, 8, 9].into_iter().map(Key::call).collect()
+    [4, 5, 3, 6, 7, 8, 9, 15, 16, 17]
+        .into_iter()
+        .map(Key::call)
+        .collect()
 }
 
 pub fn x86_64_system_v_aggregate_call_keys() -> Vec<Key> {
-    (1000..1014).map(Key::call).collect()
+    // Keep the existing keys for both result widths.
+    (1000..1007)
+        .chain(1014..1017)
+        .chain(1007..1014)
+        .chain(1017..1020)
+        .map(Key::call)
+        .collect()
 }
 
 pub fn x86_64_system_v_aggregate_return_keys() -> Vec<Key> {

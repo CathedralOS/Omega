@@ -7,6 +7,101 @@ use crate::plans::{
 };
 
 #[test]
+fn private_integer_calls_use_three_more_volatile_registers_only_on_direct_edges() {
+    let policy = CallingPolicy::SystemVAMD64;
+    for count in 5..=11 {
+        let signature = integer_signature(count);
+        let public = evaluate_call_plan(policy, &signature).unwrap();
+        let private = crate::evaluate_direct_only_call_plan(policy, &signature).unwrap();
+        assert_eq!(private.result, public.result);
+        assert_eq!(private.ordinary_clobbers, public.ordinary_clobbers);
+        assert_eq!(private.uses_direct_only_inputs(), count > 6);
+        assert!(!public.uses_direct_only_inputs());
+        assert_eq!(
+            private.parameters[..count.min(6)],
+            public.parameters[..count.min(6)]
+        );
+        for index in 6..count {
+            let expected = match index {
+                6 => ValueLocation::register(MachineRegister::X86R10, 0, 8),
+                7 => ValueLocation::register(MachineRegister::X86R11, 0, 8),
+                8 => ValueLocation::register(MachineRegister::X86Rax, 0, 8),
+                _ => ValueLocation::stack((index as u32 - 9) * 8, 0, 8, 8),
+            };
+            assert_eq!(private.parameters[index].locations, [expected]);
+            assert_eq!(
+                public.parameters[index].locations,
+                [ValueLocation::stack((index as u32 - 6) * 8, 0, 8, 8)]
+            );
+        }
+        let microsoft = CallingPolicy::MicrosoftX64;
+        assert_eq!(
+            crate::evaluate_direct_only_call_plan(microsoft, &signature).unwrap(),
+            evaluate_call_plan(microsoft, &signature).unwrap()
+        );
+    }
+}
+
+#[test]
+fn private_pairs_stay_whole_and_borrowed_pointers_use_the_remaining_register() {
+    let policy = CallingPolicy::SystemVAMD64;
+    let pair = ValueShape::integer(16, 8);
+    let mut signature = integer_signature(6);
+    signature.parameters.push(pair);
+    let private = crate::evaluate_direct_only_call_plan(policy, &signature).unwrap();
+    assert_eq!(
+        private.parameters[6].locations,
+        [
+            ValueLocation::register(MachineRegister::X86R10, 0, 8),
+            ValueLocation::register(MachineRegister::X86R11, 8, 8)
+        ]
+    );
+
+    // The hidden result pointer claims rdi, leaving only rax after seven words.
+    signature.parameters.insert(6, ValueShape::integer(8, 8));
+    signature.result = Some(ValueShape::integer(32, 8));
+    signature
+        .parameters
+        .push(ValueShape::borrowed_reference(32, 8));
+    let mut private = crate::evaluate_direct_only_call_plan(policy, &signature).unwrap();
+    assert_eq!(
+        private.result.as_ref().unwrap().locations[0].direct_register(),
+        Some(MachineRegister::X86Rdi)
+    );
+    assert_eq!(
+        private.parameters[7].locations,
+        [
+            ValueLocation::stack(0, 0, 8, 8),
+            ValueLocation::stack(8, 8, 8, 8)
+        ]
+    );
+    assert_eq!(
+        private.parameters[8].locations[0].direct_register(),
+        Some(MachineRegister::X86Rax)
+    );
+    private.parameters[5].locations[0] = ValueLocation::register(MachineRegister::X86Rax, 0, 8);
+    assert!(validate_call_plan(&private, &signature).is_err());
+}
+
+#[test]
+fn private_borrowed_inputs_are_recognized_even_without_an_owned_copy() {
+    let policy = CallingPolicy::SystemVAMD64;
+    let signature = call_signature(vec![ValueShape::borrowed_reference(16, 8); 7], None);
+    let private = crate::evaluate_direct_only_call_plan(policy, &signature).unwrap();
+    assert!(private.uses_direct_only_inputs());
+    assert_eq!(
+        private.parameters[6].locations[0].direct_register(),
+        Some(MachineRegister::X86R10)
+    );
+    let mut floating = integer_signature(8);
+    floating.result = Some(ValueShape::float(8));
+    assert_eq!(
+        crate::evaluate_direct_only_call_plan(policy, &floating).unwrap(),
+        evaluate_call_plan(policy, &floating).unwrap()
+    );
+}
+
+#[test]
 fn windows_private_calls_pass_three_pairs_and_eight_floats_before_using_the_stack() {
     let target = target::NativeTarget::windows_x64();
     let pair = ValueShape::integer(16, 8);

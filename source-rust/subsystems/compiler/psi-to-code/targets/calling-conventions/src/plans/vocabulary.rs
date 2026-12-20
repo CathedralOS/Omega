@@ -773,13 +773,22 @@ impl CallPlan {
         self.uses_extended_aarch64_inputs()
             || (self.policy == CallingPolicy::SystemVAMD64
                 && self.parameters.iter().any(|parameter| {
-                    matches!(
-                        parameter.locations.as_slice(),
-                        [ValueLocation::Indirect {
-                            copy_stack_byte_offset: Some(_),
-                            ..
-                        }]
-                    )
+                    parameter.locations.iter().any(|location| {
+                        matches!(
+                            location.direct_register(),
+                            Some(
+                                MachineRegister::X86R10
+                                    | MachineRegister::X86R11
+                                    | MachineRegister::X86Rax
+                            )
+                        ) || matches!(
+                            location,
+                            ValueLocation::Indirect {
+                                copy_stack_byte_offset: Some(_),
+                                ..
+                            }
+                        )
+                    })
                 }))
     }
 

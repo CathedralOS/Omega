@@ -820,17 +820,18 @@ fn extended_argument_writes(
     inst: &selected_instructions::SelectedInstruction,
     physical: &ValidatedPhysicalRegisterModel,
 ) {
-    if physical.model().architecture != Architecture::Aarch64 {
-        return;
-    }
+    let architecture = physical.model().architecture;
     for operand in &inst.operands {
         if operand.access != RegisterOperandAccess::Use {
             continue;
         }
         if let Some(view) = operand.fixed_view.and_then(|id| physical.model().view(id))
             && matches!(
-                view.name.as_str(),
-                "x9" | "x10" | "x11" | "x12" | "x13" | "x14" | "x15"
+                (architecture, view.name.as_str()),
+                (
+                    Architecture::Aarch64,
+                    "x9" | "x10" | "x11" | "x12" | "x13" | "x14" | "x15"
+                ) | (Architecture::X86_64, "r10" | "r11" | "rax")
             )
         {
             clobbers.extend_slice(&view.write_units);
@@ -1763,6 +1764,46 @@ mod tests {
                     .all(|unit| written.contains(*unit) == expected),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn private_x86_setup_clobbers_only_the_extra_registers_in_use() {
+        for target in [NativeTarget::linux_x64(), NativeTarget::windows_x64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment
+                .call_keys(calling_conventions::CallingPolicy::SystemVAMD64, true)
+                .unwrap();
+            assert_eq!(keys.call_unit.len(), 10);
+            for (count, &key) in keys.call_unit.iter().enumerate().skip(6) {
+                let inputs: Vec<_> = (0..count as u32).map(VirtualRegisterId).collect();
+                let instruction = make_inst(
+                    0,
+                    &environment,
+                    key,
+                    SelectedInstructionKind::CallUnit {
+                        target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+                    },
+                    &inputs,
+                );
+                let mut written = UnitBitSet::default();
+                extended_argument_writes(&mut written, &instruction, environment.physical());
+                for (name, expected) in [
+                    ("r9", false),
+                    ("r10", count >= 7),
+                    ("r11", count >= 8),
+                    ("rax", count == 9),
+                    ("r12", false),
+                ] {
+                    let view = environment.physical().model().view_named(name).unwrap();
+                    assert!(
+                        view.units
+                            .iter()
+                            .all(|unit| written.contains(*unit) == expected),
+                        "{target:?} {count} {name}"
+                    );
+                }
+            }
         }
     }
 
