@@ -874,6 +874,36 @@ public machine test_float_carriers_follow_the_literal_spelling()
     }
 }
 
+public machine test_builtin_comparison_preserves_operand_types()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let source: @[u8] = "machine compare(a: u32, b: u32) -> bool24 { a < b }";
+    check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(work.typed.expr_types[0] == |types|::TYPE_U32 && work.typed.expr_types[1] == |types|::TYPE_U32);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[2]) == 24);
+}
+
+public machine test_comparison_destinations_do_not_select_operands()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let local: @[u8] = "machine check(a: u8) -> bool1 { let same: bool1 = a == 0u8; same }";
+    check(|envelope|::parse_resolve_and_type_text(local, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let call: @[u8] = "machine take(flag: bool8) -> bool8 { flag } machine go(a: u32) -> bool8 { take(a != 0u32) }";
+    check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let field: @[u8] = "data Packet { flag: bool257; } machine make(a: u32) -> Packet { Packet { flag: a >= 1u32 } }";
+    check(|envelope|::parse_resolve_and_type_text(field, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let integer: @[u8] = "machine bad(a: u32) -> u8 { a < 3u32 }";
+    check(|envelope|::parse_resolve_and_type_text(integer, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let mixed: @[u8] = "machine bad(a: u32, b: bool8) -> bool8 { a == b }";
+    check(|envelope|::parse_resolve_and_type_text(mixed, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let stored: @[u8] = "machine bad(a: u32) -> bool8 { let flag: bool1 = a == 1u32; flag }";
+    check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_boolean_literals_take_their_destination_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap

@@ -5152,6 +5152,56 @@ fn boundary_slot_view_consts_inherited_calls_and_runtime_record_refusal_twins() 
 }
 
 #[test]
+fn contextual_comparison_results_keep_the_operand_types() {
+    for operator in ["==", "!=", "<", "<=", ">", ">="] {
+        let source = format!("machine compare(a: u32, b: u32) -> bool24 {{ a {operator} b }}");
+        let program = parse_resolve_and_type(&source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+        let (handle, ExpressionNode::Binary(binary)) =
+            program.ast.expressions.iter_expressions().last().unwrap()
+        else {
+            panic!("expected a comparison");
+        };
+        let result = program.expression_type(handle).unwrap();
+        assert_eq!(
+            program.typed.type_pool.row(result).unwrap().boolean_width(),
+            Some(24)
+        );
+        assert_eq!(program.expression_type(binary.left), Some(TypeId::U32));
+        assert_eq!(program.expression_type(binary.right), Some(TypeId::U32));
+    }
+}
+
+#[test]
+fn contextual_comparison_destinations_do_not_select_operands() {
+    for source in [
+        "machine check(a: u8) -> bool1 { let same: bool1 = a == 0u8; same }",
+        "machine take(flag: bool8) -> bool8 { flag } machine go(a: u32) -> bool8 { take(a != 0u32) }",
+        "data Packet { flag: bool257; } machine make(a: u32) -> Packet { Packet { flag: a >= 1u32 } }",
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+    for source in [
+        "machine bad(a: u32) -> u8 { a < 3u32 }",
+        "machine bad(a: u32, b: bool8) -> bool8 { a == b }",
+        "machine bad(a: u32) -> bool8 { let flag: bool1 = a == 1u32; flag }",
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(program.resolved.is_ok(), "{source}");
+        assert!(!program.typed.is_ok(), "{source}");
+    }
+}
+
+#[test]
 fn contextual_boolean_literals_use_the_destination_width() {
     for (source, width) in [
         ("machine ready() -> bool24 { true }", 24),
