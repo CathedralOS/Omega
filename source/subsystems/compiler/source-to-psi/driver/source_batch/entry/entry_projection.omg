@@ -467,6 +467,7 @@ machine type_record(
                 false -> false,
                 true -> {
                     |typing|::type_data_definition(@roots.tables, table, definition, owner, types);
+                    |typing|::register_empty_data(@roots.tables, @roots.clauses, definition.requires_facts, owner, types);
                     |typed|::is_ok(types) && arrival_layout(roots, definition, owner, table, types)
                 }
             }

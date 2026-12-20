@@ -200,6 +200,8 @@ machine unify_match_arms(
                 let unified: u32 = match {
                     generic_expected && candidate != |tside|::TYPE_NONE -> expected_type,
                     offset == 0 -> candidate,
+                    |tside|::is_never_type(typed, joined_type) && candidate != |tside|::TYPE_NONE -> candidate,
+                    |tside|::is_never_type(typed, candidate) && joined_type != |tside|::TYPE_NONE -> joined_type,
                     _ -> |tside|::unify_types(@typed.pool, joined_type, candidate)
                 };
                 match unified == |tside|::TYPE_NONE {

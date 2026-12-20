@@ -348,8 +348,12 @@ machine array_destination_type(
                                             || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && integer_fits(literal, integer)
                                     },
                                     _ ->
-                                        actual == element || |compatibility|::types_compatible_with_generic(resolved, @typed.pool, element, actual)
-                                            || (actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT)
+                                        actual == element || |tside|::is_never_type(typed, actual) || |tside|::is_never_type(typed, element) || |compatibility|::types_compatible_with_generic(
+                                            resolved,
+                                            @typed.pool,
+                                            element,
+                                            actual
+                                        ) || (actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT)
                                             || (actual == |tside|::TYPE_UNTYPED_FLOAT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_FLOAT)
                                 };
                                 match !valid {

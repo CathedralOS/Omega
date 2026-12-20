@@ -18,6 +18,7 @@ use {syntax_trees_text}/expressions/values.omg;
 public const MAX_TYPES: u64 = 65535u64;
 public const MAX_TYPE_ARGS: u64 = 131072u64;
 public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
+public const MAX_EMPTY_DATA: u64 = 256u64;
 // Stage 03 indexes these rows by the one-based symbol IDs issued by Stage 02.
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
@@ -546,6 +547,10 @@ public data TypedSyntaxSideTable {
     sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
     expr_meaning_kinds: [u8; MAX_EXPR_TYPES];
     expr_result_routes: [u8; MAX_EXPR_TYPES];
+    // Data declarations carrying `requires false` (for example `core::types::Never`).
+    // Mirrors source-rust Stage 03 `empty_data: Vec<TypeId>`.
+    empty_data: [u32; MAX_EMPTY_DATA];
+    empty_data_count: u64;
     metrics: TypedMetrics;
     initialized: bool;
 }
@@ -1426,6 +1431,62 @@ machine lends_shared_argument(
                 access,
                 REF_ACCESS_SHARED
             )
+    }
+}
+
+public machine is_empty_data(
+    typed: @TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    let limit: u64 = match typed.empty_data_count <= MAX_EMPTY_DATA {
+        true -> typed.empty_data_count,
+        false -> MAX_EMPTY_DATA
+    };
+    transition type_id == TYPE_NONE || limit == 0u64 {
+        true -> false,
+        false -> scan(typed, type_id, 0u64, limit)
+    }
+
+    machine scan(
+        typed: @TypedSyntaxSideTable,
+        type_id: u32,
+        offset: u64,
+        limit: u64
+    ) -> bool
+        requires offset <= limit && limit <= MAX_EMPTY_DATA && limit <= typed.empty_data.length
+        terminates by limit - offset {
+        transition offset < limit {
+            false -> false,
+            true ->
+                match typed.empty_data[offset] == type_id {
+                    true -> true,
+                    false -> scan(typed, type_id, offset + 1u64, limit)
+                }
+        }
+    }
+}
+
+public machine is_never_type(
+    typed: @TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    type_id == TYPE_NEVER || is_empty_data(typed, type_id)
+}
+
+public machine record_empty_data(
+    typed: @mutable TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    transition {
+        type_id == TYPE_NONE -> false,
+        is_empty_data(typed, type_id) -> true,
+        typed.empty_data_count < MAX_EMPTY_DATA && typed.empty_data_count < typed.empty_data.length -> {
+            let slot: u64 = typed.empty_data_count;
+            typed.empty_data[slot] = type_id;
+            typed.empty_data_count = slot + 1u64;
+            true
+        },
+        _ -> false
     }
 }
 
@@ -2391,11 +2452,13 @@ public machine init_typed_side_table(
             typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
             typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
             typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();
+            typed.empty_data = zero_value::<[u32; MAX_EMPTY_DATA]>();
         },
         false -> {
             typed.initialized = true;
         }
     };
+    typed.empty_data_count = 0u64;
     typed.selection_count = 0;
     typed.selection_names.count = 0;
     typed.selection_names.byte_len = 0;

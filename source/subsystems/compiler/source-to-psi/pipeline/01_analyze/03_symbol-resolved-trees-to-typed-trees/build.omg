@@ -53,4 +53,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::ByteFieldDomainCastTests::run>();
     _ = builder.tests.group::<|context|::MathIdentityDefTests::run>();
     _ = builder.tests.group::<|type_tests|::ArrayElementPolicyCastTests::run>();
+    _ = builder.tests.group::<|type_tests|::EmptyDataNeverTests::run>();
 }
