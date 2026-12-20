@@ -207,7 +207,13 @@ public Notifications satisfies |watch|::DirectoryChanges {
                             true ->
                                 |watch|::ArmResult::Ok {
                                     watch: |watch|::Watch {
-                                        subscription: |watch|::Subscription { handle: 0, notification: fd, directory: -1, signalled: false } as + |watch|::Subscription::Open
+                                        subscription: |watch|::Subscription {
+                                            request: 0,
+                                            handle: 0,
+                                            notification: fd,
+                                            directory: -1,
+                                            signalled: false
+                                        } as + |watch|::Subscription::Open
                                     }
                                 },
                             false -> {

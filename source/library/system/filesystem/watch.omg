@@ -7,6 +7,7 @@ use {omega}/language/core/types/reflect.omg;
 
 public data Subscription {
     handle: u64;
+    request: u64;
     notification: i32;
     directory: i32;
     signalled: bool;
@@ -21,6 +22,7 @@ WatchAccess satisfies |layout|::AccessPolicy {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(DirectoryChanges::arm)] });
         |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(DirectoryChanges::advance), |reflect|::callable(DirectoryChanges::wait)]);
         |access|::allow_writers(@mutable plan, |reflect|::field(Subscription::handle), []);
+        |access|::allow_writers(@mutable plan, |reflect|::field(Subscription::request), []);
         |access|::allow_writers(@mutable plan, |reflect|::field(Subscription::notification), []);
         |access|::allow_writers(@mutable plan, |reflect|::field(Subscription::directory), []);
         |access|::allow_readers(
@@ -51,8 +53,8 @@ public data Change [copy] {
     case Rescan;
 }
 
-// Advance after Rescan, before scanning again. Only Linux supplies detailed
-// records. Other backends acknowledge the notification and report Rescan.
+// Advance after Rescan, before scanning again. A Rescan batch means names
+// were unavailable or the complete list did not fit.
 public data Batch {
     case Error;
     case Rescan;
@@ -74,6 +76,7 @@ public data Entry {
 }
 
 public boundary trait DirectoryChanges {
+    // At least 272 bytes; a short scratch buffer leaves the change latched.
     machine advance(
         watch: @mutable Watch,
         buffer: @mutable [u8]
@@ -102,7 +105,7 @@ public boundary trait DirectoryChanges {
 }
 
 // Inspect only the initialized prefix returned by advance. Filenames are OS
-// bytes, not necessarily UTF-8. A cookie pairs the two sides of a rename.
+// bytes, not necessarily UTF-8. A nonzero cookie pairs the two sides of a rename.
 public machine entry(
     buffer: @[u8],
     offset: u64

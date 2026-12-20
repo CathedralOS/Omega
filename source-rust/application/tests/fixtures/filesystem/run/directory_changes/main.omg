@@ -4,12 +4,14 @@ use {system}/filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/process/process_exit.omg as exit;
 
-machine acknowledge(pending: @mutable |watch|::Watch, created: bool) -> bool
+machine acknowledge(pending: @mutable |watch|::Watch, created: bool, names: bool) -> bool
     blocks?
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     mutable buffer: [u8; 1024];
+    let short: |watch|::Batch = blocks? |watch|::DirectoryChanges::advance(pending, @mutable buffer[0..8]);
+    let rejected: bool = short in |watch|::Batch::Error;
     transition blocks? |watch|::DirectoryChanges::advance(pending, @mutable buffer[..]) {
-        |watch|::Batch::Rescan -> true,
+        |watch|::Batch::Rescan -> !names,
         |watch|::Batch::Entries { count } -> match count <= 1024 {
             true -> match |watch|::entry(@buffer[0..count], 0) {
                 |watch|::Entry::Item { kind, start, length, next, .. } -> {
@@ -17,7 +19,7 @@ machine acknowledge(pending: @mutable |watch|::Watch, created: bool) -> bool
                         true -> kind in |watch|::EventKind::Created,
                         false -> kind in |watch|::EventKind::Removed
                     };
-                    correct && start == 16 && length == 17 && next <= count && buffer[16] == 111 && buffer[32] == 121
+                    rejected && correct && start == 16 && length == 17 && next <= count && buffer[16] == 111 && buffer[28] == 195 && buffer[29] == 169 && buffer[32] == 121
                 },
                 _ -> false
             },
@@ -28,22 +30,22 @@ machine acknowledge(pending: @mutable |watch|::Watch, created: bool) -> bool
 }
 
 machine exercise(
-    armed: |watch|::Watch
+    armed: |watch|::Watch, names: bool
 ) -> bool
     blocks?
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable pending: |watch|::Watch = move armed;
     let initial: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
-    let made: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir("omega-watch-entry" as + |paths|::Path);
+    let made: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir("omega-watch-étry" as + |paths|::Path);
     let changed: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 1000);
     let latched: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
-    let advanced: bool = blocks? acknowledge(@mutable pending, true);
+    let advanced: bool = blocks? acknowledge(@mutable pending, true, names);
     let idle: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
     transition made {
         |fs|::UnitResult::Ok -> {
-            let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove_dir("omega-watch-entry" as + |paths|::Path);
+            let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove_dir("omega-watch-étry" as + |paths|::Path);
             let again: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 1000);
-            let deletion: bool = blocks? acknowledge(@mutable pending, false);
+            let deletion: bool = blocks? acknowledge(@mutable pending, false, names);
             let closed: bool = blocks? |watch|::DirectoryChanges::close(pending);
             advanced && deletion && (idle in |watch|::Change::Timeout) && (again in |watch|::Change::Rescan) && (initial in |watch|::Change::Timeout) && (changed in |watch|::Change::Rescan) && (latched in |watch|::Change::Rescan) && closed && (removed in |fs|::UnitResult::Ok)
         },
@@ -54,15 +56,27 @@ machine exercise(
     }
 }
 
-public machine main()
+machine run(names: bool)
     blocks?
     reaches |exit|::ProcessExit + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     let passed: bool = match blocks? |watch|::DirectoryChanges::arm("." as + |paths|::Path) {
-        |watch|::ArmResult::Ok { watch } -> blocks? exercise(watch),
+        |watch|::ArmResult::Ok { watch } -> blocks? exercise(watch, names),
         _ -> false
     };
     transition passed {
         true -> |exit|::ProcessExit::exit_process(0),
         false -> |exit|::ProcessExit::exit_process(1)
     }
+}
+
+public machine main()
+    blocks?
+    reaches |exit|::ProcessExit + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+    blocks? run(true)
+}
+
+public machine rescan()
+    blocks?
+    reaches |exit|::ProcessExit + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+    blocks? run(false)
 }
