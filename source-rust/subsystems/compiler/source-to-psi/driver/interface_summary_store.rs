@@ -161,7 +161,7 @@ pub fn package_interface_source_key(
         segments.push(unit.relative_path.as_bytes());
         segments.push(unit.source_text.as_bytes());
     }
-    core_store::hash_domain(KEY_DOMAIN, &segments)
+    core_store::core_artifact_digest(KEY_DOMAIN, &segments)
 }
 
 fn lookup_in_process(key: &[u8; 32]) -> Option<Arc<RetainedUpstreamInterface>> {
@@ -327,7 +327,8 @@ pub fn encode_store_envelope(interface: &RetainedUpstreamInterface) -> Vec<u8> {
     bytes.extend_from_slice(&(aligned_bytes.len() as u64).to_le_bytes());
     bytes.extend_from_slice(&interface.section6_bytes);
     bytes.extend_from_slice(aligned_bytes);
-    let digest = core_store::hash_domain(ENVELOPE_DOMAIN, &[&interface.package_key, &bytes]);
+    let digest =
+        core_store::core_artifact_digest(ENVELOPE_DOMAIN, &[&interface.package_key, &bytes]);
     bytes.extend_from_slice(&digest);
     bytes
 }
@@ -360,7 +361,7 @@ pub fn decode_and_verify_store_envelope(
     if reserved_a != 0 || reserved_b != 0 {
         return Err(InterfaceStoreMissReason::IntegrityDigestMismatch);
     }
-    let expected_digest = core_store::hash_domain(ENVELOPE_DOMAIN, &[&package_key, body]);
+    let expected_digest = core_store::core_artifact_digest(ENVELOPE_DOMAIN, &[&package_key, body]);
     if trailing_digest != expected_digest {
         return Err(InterfaceStoreMissReason::IntegrityDigestMismatch);
     }

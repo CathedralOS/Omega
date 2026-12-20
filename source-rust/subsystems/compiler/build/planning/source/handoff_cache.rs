@@ -13,7 +13,7 @@ use package_compilation::{
     bundled_record::{read_build_handoff, write_build_handoff},
 };
 use record_storage::{RecordLimits, RecordReader, RecordWriter};
-use source_compiler::CoreArtifactBackend;
+use source_compiler::{CoreArtifactBackend, compiler_binary_identity, core_artifact_digest};
 
 // @Volatile: bump `KEY` or `PAYLOAD` whenever `write_build_handoff` or
 // `write_handoff_policy` changes wire layout so old cache entries cannot decode
@@ -48,15 +48,8 @@ pub(super) struct Entry<'store> {
     key: [u8; 32], // Domain hash binding source key, initial handoff, and Build handoff policy.
 }
 
-fn entry_key(backend: &dyn CoreArtifactBackend, source: [u8; 32], bytes: &[u8]) -> [u8; 32] {
-    backend.hash_domain(
-        KEY,
-        &[
-            backend.compiler_binary_identity().as_bytes(),
-            &source,
-            bytes,
-        ],
-    )
+fn entry_key(compiler: &str, source: [u8; 32], bytes: &[u8]) -> [u8; 32] {
+    core_artifact_digest(KEY, &[compiler.as_bytes(), &source, bytes])
 }
 
 impl<'store> Entry<'store> {
@@ -72,7 +65,7 @@ impl<'store> Entry<'store> {
         write_build_handoff(initial, &mut writer).ok()?;
         write_handoff_policy(build, &mut writer).ok()?;
         let bytes = writer.finish();
-        let key = entry_key(backend, source, &bytes);
+        let key = entry_key(compiler_binary_identity(), source, &bytes);
         recycle(bytes);
         Some(Self { backend, key })
     }
@@ -83,7 +76,7 @@ impl<'store> Entry<'store> {
             self.backend
                 .read_entry(LANE, &format_hex_digest(&self.key), limits.bytes + 32)?;
         let (digest, payload) = bytes.split_at_checked(32)?;
-        if digest != self.backend.hash_domain(PAYLOAD, &[&self.key, payload]) {
+        if digest != core_artifact_digest(PAYLOAD, &[&self.key, payload]) {
             return None;
         }
         let mut reader = RecordReader::<()>::new(payload, limits).ok()?;
@@ -101,7 +94,7 @@ impl<'store> Entry<'store> {
             return;
         }
         let mut bytes = writer.finish();
-        let digest = self.backend.hash_domain(PAYLOAD, &[&self.key, &bytes]);
+        let digest = core_artifact_digest(PAYLOAD, &[&self.key, &bytes]);
         // The digest is outside the payload's byte budget. Prefix it only
         // after encoding so record offsets and bounds stay payload-relative.
         bytes.splice(..0, digest);
@@ -131,51 +124,10 @@ fn package_writers_isolate_nested_records_and_reuse_capacity() {
 
 #[test]
 fn handoff_cache_key_changes_with_compiler_binary_identity() {
-    struct StubBackend(&'static str);
-
-    impl CoreArtifactBackend for StubBackend {
-        fn compiler_binary_identity(&self) -> &str {
-            self.0
-        }
-
-        fn toolchain_identity(&self) -> Option<String> {
-            None
-        }
-
-        fn is_writable(&self) -> bool {
-            false
-        }
-
-        fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
-            let mut digest = [0u8; 32];
-            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-            for part in std::iter::once(domain).chain(segments.iter().copied()) {
-                for byte in (part.len() as u64).to_le_bytes() {
-                    hash ^= u64::from(byte);
-                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-                }
-                for &byte in part {
-                    hash ^= u64::from(byte);
-                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-                }
-            }
-            digest[..8].copy_from_slice(&hash.to_le_bytes());
-            digest
-        }
-
-        fn read_entry(&self, _: &str, _: &str, _: usize) -> Option<Vec<u8>> {
-            None
-        }
-
-        fn write_entry(&self, _: &str, _: &str, _: &[u8]) {}
-    }
-
-    let first = StubBackend("compiler-a");
-    let second = StubBackend("compiler-b");
-    let key_a = entry_key(&first, [3; 32], b"handoff");
-    let key_b = entry_key(&second, [3; 32], b"handoff");
+    let key_a = entry_key("compiler-a", [3; 32], b"handoff");
+    let key_b = entry_key("compiler-b", [3; 32], b"handoff");
     assert_ne!(key_a, key_b);
-    assert_eq!(key_a, entry_key(&first, [3; 32], b"handoff"));
-    assert_ne!(key_a, entry_key(&first, [4; 32], b"handoff"));
-    assert_ne!(key_a, entry_key(&first, [3; 32], b"other"));
+    assert_eq!(key_a, entry_key("compiler-a", [3; 32], b"handoff"));
+    assert_ne!(key_a, entry_key("compiler-a", [4; 32], b"handoff"));
+    assert_ne!(key_a, entry_key("compiler-a", [3; 32], b"other"));
 }
