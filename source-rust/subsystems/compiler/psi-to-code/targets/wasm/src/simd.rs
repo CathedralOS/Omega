@@ -1446,6 +1446,12 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::WrappingSubU8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB, out);
         }
+        PackedIntegerBinaryOperation::SaturatingAddU8x32 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_U, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubU8x32 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB_SAT_U, out);
+        }
         PackedIntegerBinaryOperation::BitXorU8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, out);
         }

@@ -163,6 +163,8 @@ pub(super) fn packed_instruction_primitive(
                 }
                 PackedIntegerBinaryOperation::WrappingAddU8x32 => P::WrappingAddU8x32,
                 PackedIntegerBinaryOperation::WrappingSubU8x32 => P::WrappingSubU8x32,
+                PackedIntegerBinaryOperation::SaturatingAddU8x32 => P::SaturatingAddU8x32,
+                PackedIntegerBinaryOperation::SaturatingSubU8x32 => P::SaturatingSubU8x32,
                 PackedIntegerBinaryOperation::BitXorU8x32 => P::BitXorU8x32,
                 PackedIntegerBinaryOperation::BitAndU8x32 => P::BitAndU8x32,
                 PackedIntegerBinaryOperation::BitOrU8x32 => P::BitOrU8x32,
@@ -1180,6 +1182,8 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating
                 | PackedIntegerBinaryOperation::WrappingAddU8x32
                 | PackedIntegerBinaryOperation::WrappingSubU8x32
+                | PackedIntegerBinaryOperation::SaturatingAddU8x32
+                | PackedIntegerBinaryOperation::SaturatingSubU8x32
                 | PackedIntegerBinaryOperation::BitXorU8x32
                 | PackedIntegerBinaryOperation::BitAndU8x32
                 | PackedIntegerBinaryOperation::BitOrU8x32

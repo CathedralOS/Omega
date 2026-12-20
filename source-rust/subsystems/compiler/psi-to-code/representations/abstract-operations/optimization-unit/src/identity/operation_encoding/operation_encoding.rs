@@ -583,6 +583,8 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => {
             bytes.u8(157)
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::SaturatingAddU8x32 => bytes.u8(158),
+        semantic_vocabulary::PackedIntegerBinaryOperation::SaturatingSubU8x32 => bytes.u8(159),
     }
     }
 );

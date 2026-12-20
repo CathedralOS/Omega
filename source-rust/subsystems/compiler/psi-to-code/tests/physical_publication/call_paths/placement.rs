@@ -404,6 +404,8 @@ impl Expected {
                 | Kind::PackedWidenI16x8ToI32x8Reg
                 | Kind::PackedAddU8x32Reg
                 | Kind::PackedSubU8x32Reg
+                | Kind::PackedSaturatingAddU8x32Reg
+                | Kind::PackedSaturatingSubU8x32Reg
                 | Kind::PackedXorU8x32Reg
                 | Kind::PackedAndU8x32Reg
                 | Kind::PackedOrU8x32Reg
@@ -1158,6 +1160,8 @@ impl Expected {
                 | Kind::PackedWidenI16x8ToI32x8Reg
                 | Kind::PackedAddU8x32Reg
                 | Kind::PackedSubU8x32Reg
+                | Kind::PackedSaturatingAddU8x32Reg
+                | Kind::PackedSaturatingSubU8x32Reg
                 | Kind::PackedXorU8x32Reg
                 | Kind::PackedAndU8x32Reg
                 | Kind::PackedOrU8x32Reg

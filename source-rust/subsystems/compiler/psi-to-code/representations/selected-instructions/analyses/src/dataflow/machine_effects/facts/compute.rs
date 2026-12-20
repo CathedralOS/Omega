@@ -1467,6 +1467,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedAddU8x32Reg => MachineSemanticKind::PackedAddU8x32Reg,
         SelectedInstructionKind::PackedSubU8x32Reg => MachineSemanticKind::PackedSubU8x32Reg,
+        SelectedInstructionKind::PackedSaturatingAddU8x32Reg => {
+            MachineSemanticKind::PackedSaturatingAddU8x32Reg
+        }
+        SelectedInstructionKind::PackedSaturatingSubU8x32Reg => {
+            MachineSemanticKind::PackedSaturatingSubU8x32Reg
+        }
         SelectedInstructionKind::PackedXorU8x32Reg => MachineSemanticKind::PackedXorU8x32Reg,
         SelectedInstructionKind::PackedAndU8x32Reg => MachineSemanticKind::PackedAndU8x32Reg,
         SelectedInstructionKind::PackedOrU8x32Reg => MachineSemanticKind::PackedOrU8x32Reg,

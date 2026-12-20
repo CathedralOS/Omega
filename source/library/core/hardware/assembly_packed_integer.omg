@@ -1309,6 +1309,20 @@ public machine vpsubb_u8x32<'left, 'right>(
 ) -> [u8; 32]
     reaches none;
 
+// Thirty-two unsigned 8-bit lanes add independently with unsigned saturation.
+public machine vpaddusb_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+// Thirty-two unsigned 8-bit lanes subtract independently with unsigned saturation.
+public machine vpsubusb_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
+
 // Bitwise XOR across thirty-two unsigned 8-bit lanes.
 public machine vpxor_u8x32<'left, 'right>(
     left: @'left[u8; 32],

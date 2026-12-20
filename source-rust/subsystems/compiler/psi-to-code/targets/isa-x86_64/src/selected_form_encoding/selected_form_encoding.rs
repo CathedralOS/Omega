@@ -511,6 +511,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
             | SelectedInstructionKind::PackedAddU8x32Reg
             | SelectedInstructionKind::PackedSubU8x32Reg
+            | SelectedInstructionKind::PackedSaturatingAddU8x32Reg
+            | SelectedInstructionKind::PackedSaturatingSubU8x32Reg
             | SelectedInstructionKind::PackedXorU8x32Reg
             | SelectedInstructionKind::PackedAndU8x32Reg
             | SelectedInstructionKind::PackedOrU8x32Reg

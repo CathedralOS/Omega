@@ -188,13 +188,20 @@ public machine saturating_add(
 ) -> |simd|::Lanes<u8, 32>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
-    let l0: |simd|::Lanes<u8, 16> = low(left);
-    let r0: |simd|::Lanes<u8, 16> = low(right);
-    let l1: |simd|::Lanes<u8, 16> = high(left);
-    let r1: |simd|::Lanes<u8, 16> = high(right);
-    let o0: |simd|::Lanes<u8, 16> = |u8x16|::saturating_add(@l0, @r0);
-    let o1: |simd|::Lanes<u8, 16> = |u8x16|::saturating_add(@l1, @r1);
-    from_halves(@o0, @o1)
+    mutable values: [u8; 32];
+    vpaddusb_u8x32(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpaddusb_u8x32(
+    destination: @write [u8; 32],
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    vpaddusb_u8x32 $destination, left.values, right.values;
+    ret;
 }
 
 public machine saturating_sub(
@@ -203,13 +210,20 @@ public machine saturating_sub(
 ) -> |simd|::Lanes<u8, 32>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
-    let l0: |simd|::Lanes<u8, 16> = low(left);
-    let r0: |simd|::Lanes<u8, 16> = low(right);
-    let l1: |simd|::Lanes<u8, 16> = high(left);
-    let r1: |simd|::Lanes<u8, 16> = high(right);
-    let o0: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@l0, @r0);
-    let o1: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@l1, @r1);
-    from_halves(@o0, @o1)
+    mutable values: [u8; 32];
+    vpsubusb_u8x32(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpsubusb_u8x32(
+    destination: @write [u8; 32],
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    vpsubusb_u8x32 $destination, left.values, right.values;
+    ret;
 }
 
 public machine avg(

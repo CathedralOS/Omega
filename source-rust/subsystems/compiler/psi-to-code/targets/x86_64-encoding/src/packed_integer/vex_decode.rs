@@ -228,6 +228,22 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0xdc) => (
+                        Self::VpaddusbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xd8) => (
+                        Self::VpsubusbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xef) => (
                         Self::VpxorYmm {
                             destination_ymm: reg,

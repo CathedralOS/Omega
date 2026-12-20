@@ -365,6 +365,8 @@ impl Selector<'_> {
                     | BinaryOp::NarrowPairI16x16ToU8x32Saturating
                     | BinaryOp::WrappingAddU8x32
                     | BinaryOp::WrappingSubU8x32
+                    | BinaryOp::SaturatingAddU8x32
+                    | BinaryOp::SaturatingSubU8x32
                     | BinaryOp::BitXorU8x32
                     | BinaryOp::BitAndU8x32
                     | BinaryOp::BitOrU8x32
@@ -656,6 +658,8 @@ impl Selector<'_> {
             | BinaryOp::NarrowPairI16x16ToU8x32Saturating
             | BinaryOp::WrappingAddU8x32
             | BinaryOp::WrappingSubU8x32
+            | BinaryOp::SaturatingAddU8x32
+            | BinaryOp::SaturatingSubU8x32
             | BinaryOp::BitXorU8x32
             | BinaryOp::BitAndU8x32
             | BinaryOp::BitOrU8x32
