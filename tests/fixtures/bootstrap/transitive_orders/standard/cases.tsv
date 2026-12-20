@@ -1726,3 +1726,15 @@ pr216_mut_slice_noncopy_record_off_by_one_bad	refuse	2	0	items[index]
 pr216_field_var_sum_upper_missing_i_lt_len_bad	refuse	2	0	+ i
 pr216_field_var_sum_upper_missing_diff_bound_bad	refuse	2	0	+ i
 pr216_field_var_sum_upper_i_gt_len_bad	refuse	2	0	+ 1u64
+pr217_negated_signed_const_entry_bound_ok	exit	42
+pr217_result_field_guard_diff_sum_ok	exit	42
+pr217_field_var_sum_ceiling_index_ok	exit	42
+pr217_negated_signed_const_entry_bound_missing_lower_bad	refuse	2	0	+ b
+pr217_negated_signed_const_entry_bound_too_large_bad	refuse	2	0	- 2i64
+pr217_negated_signed_const_entry_bound_call_below_bad	refuse	2	0	need_bounded(-101i64)
+pr217_result_field_guard_diff_sum_weak_le_bad	refuse	2	0	ensures result.found == false || result.place_index < output.place_count
+pr217_result_field_guard_diff_sum_missing_guard_bad	refuse	2	0	ensures result.found == false || result.place_index < output.place_count
+pr217_result_field_guard_diff_sum_plus_one_bad	refuse	2	0	ensures result.found == false || result.place_index < output.place_count
+pr217_field_var_sum_ceiling_index_i_le_len_bad	refuse	2	0	machine bad_le
+pr217_field_var_sum_ceiling_index_missing_cap_bad	refuse	2	0	machine bad_cap
+pr217_field_var_sum_ceiling_index_missing_diff_bad	refuse	2	0	+ i

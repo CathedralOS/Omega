@@ -1,0 +1,9 @@
+const LIMIT: i64 = 1000i64;
+machine bad_add(a: i64, b: i64) -> i64
+    requires a <= LIMIT
+    requires b >= -LIMIT && b <= LIMIT {
+    a + b
+}
+public machine main() -> u8 {
+    42u8
+}

@@ -1,0 +1,9 @@
+const LIMIT: i64 = 1000i64;
+machine add_bounded(a: i64, b: i64) -> i64
+    requires a >= -LIMIT && a <= LIMIT
+    requires b >= -LIMIT && b <= LIMIT {
+    a + b
+}
+public machine main() -> u8 {
+    match add_bounded(-10i64, 52i64) == 42i64 { true -> 42u8, false -> 1u8 }
+}

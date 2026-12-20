@@ -12911,7 +12911,31 @@ machine OmegaScalarCompiler::prove_expr_param_field_upper(
         }
     }
     machine add_row(row: OmegaBinaryExpressionSyntax) {
-        transition true { true -> add_subrange_pair(row.left, row.right, 1) }
+        transition true { true -> add_guard_field_sum(row) }
+    }
+    machine add_guard_field_sum(row: OmegaBinaryExpressionSyntax) {
+        let lp: i32 = self.unsigned_place_read(row.left);
+        let rp: i32 = self.unsigned_place_read(row.right);
+        let poff: i32 = self.field_offsets[pfield];
+        transition (lp >= 0) && (rp >= 0) && (poff >= 0) &&
+            (self.place_roots[lp] >= 0) && (self.place_offsets[lp] >= 0) &&
+            (self.place_roots[rp] >= 0) && (self.place_offsets[rp] >= 0) &&
+            (self.preserve_entry_place(state_index, before, param_slot, poff) == 1) {
+            true -> add_guard_field_sum_goal(row,
+                self.place_roots[lp], self.place_offsets[lp], self.place_fields[lp],
+                self.place_roots[rp], self.place_offsets[rp], self.place_fields[rp], poff)
+            _ -> add_subrange_pair(row.left, row.right, 1)
+        }
+    }
+    machine add_guard_field_sum_goal(row: OmegaBinaryExpressionSyntax,
+        lroot: i32, loff: i32, lfld: i32, rroot: i32, roff: i32, rfld: i32, poff: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::FieldVariableSum(
+            state_index, lroot, loff, lfld, rroot, roff, rfld, param_slot, poff, pfield, 0, strict);
+        transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
+            true -> 1
+            _ -> add_subrange_pair(row.left, row.right, 1)
+        }
     }
     machine add_subrange_pair(start_expr: i32, call_side: i32, retry: i32) {
         let src: i32 = self.immutable_value_source(call_side);

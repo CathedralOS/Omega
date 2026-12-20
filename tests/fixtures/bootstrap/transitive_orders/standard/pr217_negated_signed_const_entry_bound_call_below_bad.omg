@@ -1,0 +1,9 @@
+const LIMIT: i64 = 100i64;
+machine need_bounded(a: i64) -> i64
+    requires a >= -LIMIT && a <= LIMIT {
+    a
+}
+public machine main() -> u8 {
+    let _r: i64 = need_bounded(-101i64);
+    42u8
+}

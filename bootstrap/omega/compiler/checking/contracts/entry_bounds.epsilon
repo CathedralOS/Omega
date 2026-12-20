@@ -898,6 +898,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine signed_neg_kind(row: OmegaBinaryExpressionSyntax, kind: i32, operand: OmegaExpressionSyntax) {
         transition operand.kind {
             OmegaExpressionKind::Integer -> signed_eval(row, kind)
+            OmegaExpressionKind::Path -> signed_eval(row, kind)
             _ -> unsupported()
         }
     }
@@ -963,7 +964,14 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine path_bound_const(row: OmegaBinaryExpressionSyntax, kind: i32, const_idx: i32) {
-        transition (const_idx >= 0) && (self.const_types[const_idx] == kind) && (self.bound_total < 16384) {
+        transition (const_idx >= 0) && (self.bound_total < 16384) {
+            true -> path_bound_const_eval(row, kind, const_idx)
+            _ -> ordered(row)
+        }
+    }
+    machine path_bound_const_eval(row: OmegaBinaryExpressionSyntax, kind: i32, const_idx: i32) {
+        transition (self.eval_const_decl(source, const_idx, self.parser.unit_index) == 1) &&
+            (self.const_types[const_idx] == kind) {
             true -> endpoint(row, kind, self.const_lows[const_idx], self.const_highs[const_idx])
             _ -> ordered(row)
         }

@@ -1,0 +1,33 @@
+data Buf [copy] {
+    place_count: u64;
+}
+data Found [copy] {
+    found: bool;
+    place_index: u64;
+}
+machine mid_of(output: @Buf, low_index: u64, remaining_span: u64) -> Found
+    requires output.place_count <= 16u64
+    requires low_index <= output.place_count
+    requires remaining_span <= output.place_count - low_index
+    ensures result.found == false || result.place_index < output.place_count {
+    let half_span: u64 = remaining_span / 2u64;
+    transition half_span < remaining_span && half_span < output.place_count - low_index {
+        true -> {
+            let middle_index: u64 = low_index + half_span;
+            Found { found: true, place_index: middle_index }
+        },
+        false -> Found { found: false, place_index: 0u64 }
+    }
+}
+public machine main() -> u8 {
+    let b: Buf = Buf { place_count: 10u64 };
+    let low: u64 = 2u64;
+    let rem: u64 = 6u64;
+    match b.place_count <= 16u64 && low <= b.place_count && rem <= b.place_count - low {
+        true -> {
+            let r: Found = mid_of(@b, low, rem);
+            match r.found && r.place_index == 5u64 { true -> 42u8, false -> 1u8 }
+        },
+        false -> 1u8
+    }
+}
