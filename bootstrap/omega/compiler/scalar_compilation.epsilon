@@ -545,8 +545,6 @@ data OmegaScalarCompiler {
     literal_w3: i32;
     const_eval_w2: i32;
     const_eval_w3: i32;
-    const_w2: [i32; 4096];
-    const_w3: [i32; 4096];
     wide128_w0: [i32; 4096];
     wide128_w1: [i32; 4096];
     wide128_w2: [i32; 4096];
@@ -563,6 +561,8 @@ data OmegaScalarCompiler {
     const_types: [i32; 16384];
     const_lows: [i32; 16384];
     const_highs: [i32; 16384];
+    const_w2: [i32; 16384];
+    const_w3: [i32; 16384];
     const_eval_low: i32;
     const_eval_high: i32;
     // Tracks the currently checked tail-position value expression so CaseArmBody
