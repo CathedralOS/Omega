@@ -25,6 +25,8 @@ pub struct SideTableTarget<'a> {
     pub cpu_feature_policies: &'a [Option<TargetCpuFeaturePolicies>], // Empty or containing `None` keeps portable obligations.
     /// Build-selected opaque representations lowered alongside their opaque declarations.
     pub opaque_representations: &'a [SideTableOpaqueRepresentationInput],
+    /// Target-selected services that supply their own boundary calling signatures.
+    pub native_services: &'a [super::NativeServiceInput<'a>],
 }
 
 impl Default for SideTableTarget<'_> {
@@ -34,6 +36,7 @@ impl Default for SideTableTarget<'_> {
             cpu_feature_policies: &[],
             numeric_support: &[],
             opaque_representations: &[],
+            native_services: &[],
         }
     }
 }
