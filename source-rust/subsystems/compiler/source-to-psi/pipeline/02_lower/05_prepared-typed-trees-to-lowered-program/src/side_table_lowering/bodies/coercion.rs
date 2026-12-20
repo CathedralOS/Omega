@@ -980,6 +980,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             (ExpressionNode::Cast(cast), _) => {
+                let target_is_reference = matches!(
+                    target_ty,
+                    ValueType::Record(record, _, _)
+                        if matches!(
+                            self.context.records.get(record).map(|row| &row.shape),
+                            Some(StorageShape::Reference { .. })
+                        )
+                );
+                let expr_is_reference = matches!(
+                    expr.result,
+                    Some(ValueType::Record(record, _, _))
+                        if matches!(
+                            self.context.records.get(record).map(|row| &row.shape),
+                            Some(StorageShape::Reference { .. })
+                        )
+                );
+                if expr_is_reference && !target_is_reference {
+                    return;
+                }
                 let value_handle = cast.value;
                 match &mut expr.kind {
                     ExpressionKind::Requalify(inner) => {
@@ -1136,6 +1155,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             (ExpressionNode::Borrow(borrow), _) => {
+                let target_is_reference = matches!(
+                    target_ty,
+                    ValueType::Record(record, _, _)
+                        if matches!(
+                            self.context.records.get(record).map(|row| &row.shape),
+                            Some(StorageShape::Reference { .. })
+                        )
+                );
+                let expr_is_reference = matches!(
+                    expr.result,
+                    Some(ValueType::Record(record, _, _))
+                        if matches!(
+                            self.context.records.get(record).map(|row| &row.shape),
+                            Some(StorageShape::Reference { .. })
+                        )
+                );
+                if expr_is_reference && !target_is_reference {
+                    return;
+                }
                 if let ExpressionKind::Borrow { place, home, .. } = &mut expr.kind {
                     let target_handle = borrow.target;
                     match &mut place.kind {
