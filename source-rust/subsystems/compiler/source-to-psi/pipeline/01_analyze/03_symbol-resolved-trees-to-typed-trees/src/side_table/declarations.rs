@@ -2982,8 +2982,11 @@ impl<'input> SideTableTyper<'input> {
             let machine_source_id = machine.name.source_span().source_id;
             let machine_name = machine.name.as_str(self.ast);
             let machine_index = self.top_level_machines.len();
-            self.top_level_machines
-                .push((machine_source_id, machine_name, symbol, machine_type));
+            self.top_level_machines.push(RegisteredMachine {
+                declaration: machine,
+                symbol,
+                signature: machine_type,
+            });
             self.top_level_machine_by_source_name.insert(
                 machine_source_id.0 as u32,
                 machine_name,

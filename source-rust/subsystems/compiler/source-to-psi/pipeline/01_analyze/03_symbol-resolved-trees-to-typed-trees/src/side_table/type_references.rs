@@ -13,6 +13,22 @@ impl<'input> SideTableTyper<'input> {
             .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 0)
     }
 
+    fn local_call_result_type(&self, call: &TableCallExpression) -> Option<TypeId> {
+        let source = call.target.source_span().source_id;
+        let name = call.target.as_str(self.ast);
+        let &index = self
+            .top_level_machine_by_source_name
+            .get(source.0 as u32, name)?;
+        let signature = self
+            .typed
+            .type_pool
+            .row(self.top_level_machines[index].signature)?;
+        if signature.kind != TypeKind::Machine {
+            return None;
+        }
+        TypeId::new(signature.data_third)
+    }
+
     pub(super) fn expression_has_non_unsigned_const_param(
         &self,
         expr: ExpressionHandle,
@@ -31,20 +47,9 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Boolean(_) | ExpressionNode::Float(_) | ExpressionNode::String(_) => {
                 true
             }
-            ExpressionNode::Call(call) => {
-                let target_name = call.target.as_str(self.ast);
-                let target_src = call.target.source_span().source_id;
-                self.top_level_machine_by_source_name
-                    .get(target_src.0 as u32, target_name)
-                    .map(|&index| self.top_level_machines[index].3)
-                    .and_then(|machine_ty| {
-                        let row = self.typed.type_pool.row(machine_ty)?;
-                        (row.kind == TypeKind::Machine)
-                            .then(|| TypeId::new(row.data_third))
-                            .flatten()
-                    })
-                    .is_some_and(|ret_ty| !self.is_unsigned_integer_type(ret_ty))
-            }
+            ExpressionNode::Call(call) => self
+                .local_call_result_type(call)
+                .is_some_and(|ret_ty| !self.is_unsigned_integer_type(ret_ty)),
             ExpressionNode::Integer(literal) => literal
                 .landing()
                 .is_some_and(|landing| landing.landed_type.is_signed()),
@@ -1267,21 +1272,10 @@ impl<'input> SideTableTyper<'input> {
                             let non_int_desc = if let ExpressionNode::Call(call) =
                                 self.ast.expressions.expression(*expr)
                             {
-                                let target_name = call.target.as_str(self.ast);
-                                let target_src = call.target.source_span().source_id;
-                                self.top_level_machine_by_source_name
-                                    .get(target_src.0 as u32, target_name)
-                                    .map(|&index| self.top_level_machines[index].3)
-                                    .and_then(|machine_ty| {
-                                        let row = self.typed.type_pool.row(machine_ty)?;
-                                        (row.kind == TypeKind::Machine)
-                                            .then(|| TypeId::new(row.data_third))
-                                            .flatten()
-                                    })
-                                    .and_then(|ret_ty| {
-                                        self.type_description(ret_ty, 0, None)
-                                            .map(|desc| (ret_ty, desc))
-                                    })
+                                self.local_call_result_type(call).and_then(|ret_ty| {
+                                    self.type_description(ret_ty, 0, None)
+                                        .map(|desc| (ret_ty, desc))
+                                })
                             } else {
                                 None
                             };

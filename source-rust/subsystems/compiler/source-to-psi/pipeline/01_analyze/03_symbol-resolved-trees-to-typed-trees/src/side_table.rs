@@ -582,6 +582,12 @@ struct DataVariantEntry<'input> {
     fields: Vec<VariantPayloadField<'input>>,
 }
 
+struct RegisteredMachine<'input> {
+    declaration: &'input Machine,
+    symbol: Option<SymbolId>,
+    signature: TypeId,
+}
+
 struct OperatorMachine {
     spelling: language_core::OperatorSpelling,
     machine_type: TypeId,
@@ -877,7 +883,7 @@ struct SideTableTyper<'input> {
     state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
 
     // Top-level machine lookup tables and contract-mode flag.
-    top_level_machines: Vec<(SourceId, &'input str, Option<SymbolId>, TypeId)>,
+    top_level_machines: Vec<RegisteredMachine<'input>>,
     top_level_machine_by_source_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,

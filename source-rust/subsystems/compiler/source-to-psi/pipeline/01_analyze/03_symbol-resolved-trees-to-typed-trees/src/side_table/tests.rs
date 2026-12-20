@@ -5851,6 +5851,30 @@ fn overloaded_truth_arguments_use_the_selected_parameter() {
 }
 
 #[test]
+fn registered_overloads_preserve_each_declaration_by_symbol() {
+    let program = parse_resolve_and_type(
+        "machine pick(value: u32) -> u8 { 1u8 }
+         machine pick(value: bool8) -> u32 { 2u32 }",
+    );
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    let mut typer = super::new_typer(&program.ast, &program.dense_index, &program.resolved);
+    typer.type_declarations();
+    for &item in &program.ast.roots.items {
+        let symbol = program
+            .resolved
+            .item_symbol(&program.dense_index, item)
+            .unwrap();
+        let entry = typer.registered_machine(symbol).unwrap();
+        assert_eq!(entry.symbol, Some(symbol));
+        assert_eq!(Some(entry.signature), typer.symbol_type(symbol));
+        assert!(std::ptr::eq(
+            entry.declaration,
+            typer.find_machine_for_symbol(symbol).unwrap()
+        ));
+    }
+}
+
+#[test]
 fn typed_arguments_select_the_exact_result_domain_in_either_order() {
     let marked = "machine pick(value: u32) -> u8 in Marked { 2u8 as +Marked }";
     let plain = "machine pick(value: u32) -> u8 { 1u8 }";
