@@ -5,6 +5,8 @@ use {symbol_table}/resolved_syntax_side_table.omg as side;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/type_source_batch.omg as type_batch;
+use driver/source_batch/prepare_source_batch.omg as prepare;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public trait QualifiedMachineTests {
@@ -177,8 +179,23 @@ machine helper(
                 @mutable symbols,
                 @mutable typed,
                 @mutable output[..]
-            ) in |type_batch|::ModuleResult::Refused);
-            check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+            ) in |type_batch|::ModuleResult::Complete);
+            // The builtin has a scalar type at this stage, but no executable body.
+            check(output[0].expr_types[2] == |types|::TYPE_UNTYPED_INT);
+            mutable prepared: |prep|::PreparedSyntaxSideTable;
+            mutable facts: [|prepare|::PreparedPage; 1];
+            check(|prepare|::prepare_with_entry(
+                @pages[0].parsed.roots,
+                @bindings[0],
+                @pages[1..],
+                @bindings[1..],
+                @output[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable prepared,
+                @mutable facts[..]
+            ) in |prepare|::ModuleResult::Refused);
+            check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET && prepared.refusal.related_symbol == selected);
         }
     };
 }
