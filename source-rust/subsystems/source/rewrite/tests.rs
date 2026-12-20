@@ -1141,3 +1141,52 @@ machine f(x: u64)
     .expect_err("guaranteed operand inside crashes? must be refused");
     assert!(overlap_error.contains("guaranteed"), "{overlap_error}");
 }
+
+#[test]
+fn rollback_rejects_trailing_dot_and_separator_targets_and_restores_missing_root_file() {
+    let base = temp_dir("txn_missing_target");
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let journal = root.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::write(
+        journal.join("backup_000000.orig"),
+        b"machine restored() { }\n",
+    )
+    .unwrap();
+
+    // Missing target ending in `/.` or `/` must be rejected instead of synthesizing
+    // a bogus child filename under a directory.
+    let sub_dir = root.join("sub");
+    for bad_target in [
+        format!("{}/missing/.", sub_dir.display()),
+        format!("{}/missing/", sub_dir.display()),
+    ] {
+        std::fs::write(
+            journal.join("manifest.txt"),
+            format!("backup_000000.orig\t{bad_target}\n"),
+        )
+        .unwrap();
+        let error = rollback_recovery_journal(&root)
+            .expect_err("non-normal missing rollback target must fail");
+        assert!(
+            error.contains("must end in a normal file name"),
+            "bad_target={bad_target} error={error}"
+        );
+    }
+
+    // Bare relative filename in a rollback manifest resolves inside `root`, not ambient CWD.
+    std::fs::write(
+        journal.join("manifest.txt"),
+        "backup_000000.orig\trestored.omg\n",
+    )
+    .unwrap();
+    assert_eq!(rollback_recovery_journal(&root).unwrap(), 1);
+    assert_eq!(
+        std::fs::read_to_string(root.join("restored.omg")).unwrap(),
+        "machine restored() { }\n"
+    );
+    assert!(pending_recovery_journal(&root).is_none());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
