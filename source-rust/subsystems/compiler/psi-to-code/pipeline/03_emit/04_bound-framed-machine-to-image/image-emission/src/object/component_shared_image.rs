@@ -63,11 +63,10 @@ impl ComponentSharedImage {
     }
 
     pub fn stack_demand(&self) -> Result<crate::StackDemand, Diagnostic> {
-        let mut demand =
-            crate::derive_stack_demand(&self.body, self.body.entry()).map_err(|error| {
-                Diagnostic::error(format!("component stack demand: {error:?}"))
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
-            })?;
+        let mut demand = self.body.entry_stack_demand().map_err(|error| {
+            Diagnostic::error(format!("component stack demand: {error:?}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        })?;
         if let Some(bridge) = &self.entry_bridge {
             // The bridge executes on the caller's stack before entering the body,
             // so total alignment must satisfy the body, inbound ABI, and internal ABI,

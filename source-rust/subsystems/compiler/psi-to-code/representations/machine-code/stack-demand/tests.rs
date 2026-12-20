@@ -47,7 +47,7 @@ fn an_independent_worker_needs_a_call_graph_resolved_for_its_own_entry() {
     // The worker has a perfectly good physical frame. That alone cannot
     // reuse the targets resolved for a different caller's machine arguments.
     assert_eq!(
-        derive_physical_stack_demand(&program, machine(2), vec![]),
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(2)), vec![]),
         Err(Error::DifferentEntry {
             measured: machine(1),
             requested: machine(2)
@@ -60,7 +60,8 @@ fn reachable_hosted_instructions_keep_their_frame_and_require_the_loader_stack()
     let mut program = program();
     program.target = NativeTarget::macos_arm64();
     program.functions[1].local = LocalStackExtent::HostedInstruction { known_bytes: 688 };
-    let reachable = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let reachable =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(reachable.known_stack_bytes(), 48 + 688);
     assert_eq!(reachable.ceiling_bytes(), None);
     assert!(reachable.requires_host_stack());
@@ -68,7 +69,8 @@ fn reachable_hosted_instructions_keep_their_frame_and_require_the_loader_stack()
     assert!(reachable.hosted_native_bindings().is_empty());
 
     program.functions[0].calls.clear();
-    let unrelated = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let unrelated =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(unrelated.ceiling_bytes(), Some(32));
     assert!(!unrelated.requires_host_stack());
 }
@@ -76,7 +78,8 @@ fn reachable_hosted_instructions_keep_their_frame_and_require_the_loader_stack()
 #[test]
 fn physical_frames_compose_before_bytes_exist_and_hosted_demand_remains_unbounded() {
     let mut program = program();
-    let demand = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let demand =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(demand.ceiling_bytes(), Some(112));
     assert_eq!(demand.contributing_machines(), [machine(1), machine(2)]);
     let entry = demand.with_entry_cost(24, 32).unwrap();
@@ -92,23 +95,25 @@ fn physical_frames_compose_before_bytes_exist_and_hosted_demand_remains_unbounde
             },
             invoked_callbacks: vec![],
         });
-    let hosted = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let hosted =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(hosted.known_stack_bytes(), 128);
     assert_eq!(hosted.ceiling_bytes(), None);
     assert!(hosted.hosted_native_bindings().contains(&[7; 32]));
     program.functions[1].foreign_calls[0].extent =
         ForeignStackExtent::CompilerImport(target_vocabulary::CompilerImport::WindowsProcessExit);
     assert_eq!(
-        derive_physical_stack_demand(&program, machine(1), vec![]),
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]),
         Err(Error::ConflictingTerminalStackEvidence(machine(1)))
     );
     program.target = target::TargetProfile::WindowsX64.native_target();
-    let compiler_import = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let compiler_import =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(compiler_import.ceiling_bytes(), None);
     assert!(compiler_import.hosted_native_bindings().is_empty());
     program.functions[1].foreign_calls[0].extent = ForeignStackExtent::Hosted { receipt: None };
     assert_eq!(
-        derive_physical_stack_demand(&program, machine(1), vec![]),
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]),
         Err(Error::InvalidPrivateFunctionIdentity)
     );
 }
@@ -119,7 +124,7 @@ fn missing_cyclic_and_unaccounted_calls_never_become_zero_demand() {
     let mut changed = original.clone();
     changed.functions[1].local = LocalStackExtent::Unaccounted;
     assert_eq!(
-        derive_physical_stack_demand(&changed, machine(1), vec![]),
+        derive_physical_stack_demand(&changed, StackEntry::Primary(machine(1)), vec![]),
         Err(Error::UnaccountedTerminalStack(machine(2)))
     );
     changed = original.clone();
@@ -129,13 +134,13 @@ fn missing_cyclic_and_unaccounted_calls_never_become_zero_demand() {
         caller_live_bytes: 64,
     }];
     assert_eq!(
-        derive_physical_stack_demand(&changed, machine(1), vec![]),
+        derive_physical_stack_demand(&changed, StackEntry::Primary(machine(1)), vec![]),
         Err(Error::TerminalStackCycle(machine(1)))
     );
     changed = original;
     changed.functions.pop();
     assert_eq!(
-        derive_physical_stack_demand(&changed, machine(1), vec![]),
+        derive_physical_stack_demand(&changed, StackEntry::Primary(machine(1)), vec![]),
         Err(Error::UnknownInternalCallTarget {
             caller: machine(1),
             target: machine(2)
@@ -170,7 +175,8 @@ fn a_foreign_stack_promise_is_bound_to_its_selected_execution_and_composes_with_
             extent: ForeignStackExtent::from_native_binding(bound, execution.receipt()),
             invoked_callbacks: vec![],
         });
-    let demand = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let demand =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(demand.ceiling_bytes(), Some(48 + 80 + 96));
     assert!(demand.admitted_contribution_commitments().contains(
         &provider_stack_contribution::SameStackContributionCommitment::from_digest(
@@ -214,11 +220,13 @@ fn a_component_that_reaches_a_hosted_binding_passes_its_unbounded_frames_to_the_
         invoked_callbacks: vec![],
     };
     program.functions[1].foreign_calls.push(call(finite));
-    let bounded = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let bounded =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(bounded.ceiling_bytes(), Some(48 + 80 + 96));
 
     program.functions[1].foreign_calls[0] = call(hosted);
-    let caller = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let caller =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     // The component's own frames stay counted; its hosted frames make the
     // caller hosted instead of disappearing behind a finite contribution.
     assert_eq!(caller.known_stack_bytes(), 48 + 80 + 96);
@@ -235,10 +243,12 @@ fn a_component_that_reaches_a_hosted_binding_passes_its_unbounded_frames_to_the_
 #[test]
 fn the_peak_path_follows_the_calls_that_set_the_ceiling() {
     let mut program = program();
-    let demand = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let demand =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(demand.peak_path(), [machine(1), machine(2)]);
     program.functions[0].local = LocalStackExtent::Finite(4096);
-    let local = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    let local =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(local.ceiling_bytes(), Some(4096));
     assert_eq!(local.peak_path(), [machine(1)]);
 }
@@ -256,12 +266,13 @@ fn a_fixed_step_charges_its_wrapper_to_the_caller_even_with_a_separate_worker_st
         },
         invoked_callbacks: vec![],
     });
-    let demand = derive_physical_stack_demand(&program, entry, vec![]).unwrap();
+    let demand =
+        derive_physical_stack_demand(&program, StackEntry::Primary(entry), vec![]).unwrap();
     assert_eq!(demand.ceiling_bytes(), Some(168));
     program.functions[0].foreign_calls[0].extent =
         ForeignStackExtent::FixedActivation { caller_bytes: None };
     assert_eq!(
-        derive_physical_stack_demand(&program, entry, vec![]),
+        derive_physical_stack_demand(&program, StackEntry::Primary(entry), vec![]),
         Err(Error::UnaccountedTerminalStack(entry))
     );
 }
@@ -294,7 +305,8 @@ fn iterative_dfs_handles_deep_chains_and_diamond_memoization() {
         entry: machine(1),
         functions,
     };
-    let demand = derive_physical_stack_demand(&deep, machine(1), vec![]).unwrap();
+    let demand =
+        derive_physical_stack_demand(&deep, StackEntry::Primary(machine(1)), vec![]).unwrap();
     assert_eq!(demand.ceiling_bytes(), Some(depth * 16));
     assert_eq!(demand.peak_path().len(), depth as usize);
     assert_eq!(demand.contributing_machines().len(), depth as usize);

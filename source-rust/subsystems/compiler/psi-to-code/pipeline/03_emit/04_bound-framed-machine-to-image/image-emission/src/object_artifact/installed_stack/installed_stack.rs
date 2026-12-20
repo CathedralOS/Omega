@@ -61,7 +61,7 @@ pub fn installed_interrupt_stack_requirement(
         .ok_or(Error::Mismatch(
             "installed stack demand has no admitted arrival bridge",
         ))?;
-    let body = super::stack_demand::derive_body_stack_demand(&private.body, private.body.entry())
+    let body = super::stack_demand::derive_body_stack_demand(&private.body)
         .map_err(Error::PrivateFunctions)?;
     let requirement = InstalledInterruptStackRequirement {
         installation_machine,

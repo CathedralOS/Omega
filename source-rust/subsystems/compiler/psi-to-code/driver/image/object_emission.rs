@@ -114,7 +114,7 @@ pub(crate) fn emit_realization_object(
             &physical.stage.facts().semantic.program,
             program_entry.map(|entry| entry.source().target_slot().owner),
         ) {
-        let demand = super::body_resources::plan(&physical, &private_bodies)?;
+        let demand = super::body_resources::plan(&physical, &private_bodies, None)?;
         let program = &physical.stage.program().frame.instructions;
         let receiver = program_entry
             .map(|entry| {
@@ -200,7 +200,7 @@ pub(crate) fn emit_realization_object(
                     private_entries: &private_entries,
                     physical: calling.plan(),
                     contract,
-                    demand: super::body_resources::plan(&physical, &private_bodies)?,
+                    demand: super::body_resources::plan(&physical, &private_bodies, None)?,
                 },
             ))
             .map_err(|error| vec![error])
@@ -379,7 +379,7 @@ pub(crate) fn emit_cohort_realization_object(
     let private_bodies = prepared_callbacks.finish_physical()?;
     let mut planned_hosted_entries = Vec::with_capacity(cohort_entries.len());
     for &entry_id in cohort_entries {
-        let demand = super::body_resources::plan_for_entry(&physical, &private_bodies, entry_id)?;
+        let demand = super::body_resources::plan(&physical, &private_bodies, Some(entry_id))?;
         let planned = entry_planning::plan(entry_planning::HostedCohortEntryPlanning {
             request: entry_planning::HostedProgramEntryRequest {
                 frame: &physical.stage.program().frame,

@@ -7,8 +7,8 @@
 // We capture each machine function's local stack frame extent, internal call
 // edges (with the caller bytes live at the call site), and foreign call edges
 // right after register allocation—before instruction bytes or object layout
-// exist. `derive_physical_stack_demand` and `derive_cohort_physical_stack_demand`
-// then walk the call graph iteratively from an entry machine to compute the
+// exist. `derive_physical_stack_demand` validates the primary, then
+// walks the call graph iteratively from an entry machine to compute the
 // worst-case stack ceiling, peak call path, contributing machines, and any
 // hosted-stack obligations that cannot be bounded statically.
 //
@@ -139,10 +139,7 @@ pub struct PhysicalStackProgram {
 }
 
 mod demand;
-pub use demand::{
-    StackDemand, StackDemandError, derive_cohort_physical_stack_demand,
-    derive_physical_stack_demand,
-};
+pub use demand::{StackDemand, StackDemandError, StackEntry, derive_physical_stack_demand};
 
 #[cfg(test)]
 mod tests;

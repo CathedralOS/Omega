@@ -34,8 +34,7 @@ pub(crate) fn validate_binding(
             .owner
             .native_target()
             != artifact.target
-        || crate::derive_stack_demand(artifact, artifact.entry).map_err(|_| invalid())?
-            != hosted_entry.context().demand
+        || artifact.entry_stack_demand().map_err(|_| invalid())? != hosted_entry.context().demand
     {
         return Err(invalid());
     }

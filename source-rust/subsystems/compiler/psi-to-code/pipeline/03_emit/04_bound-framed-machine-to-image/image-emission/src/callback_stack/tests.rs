@@ -45,7 +45,7 @@ fn diamond_evaluates_each_reachable_body_once_and_preserves_bridge_costs() {
         |&row| body(edges[row], 8 * (row as u64 + 1)),
         |body, callback, children| {
             visits.push(callback);
-            measure(body, callback, children)
+            measure(body, callback, children, None)
         },
     )
     .unwrap();
@@ -59,7 +59,9 @@ fn diamond_evaluates_each_reachable_body_once_and_preserves_bridge_costs() {
         ]
     );
 
-    let demand = |children| derive_physical_stack_demand(&program, entry, children).unwrap();
+    let demand = |children| {
+        derive_physical_stack_demand(&program, StackEntry::Primary(entry), children).unwrap()
+    };
     let shared = demand(vec![]).with_entry_cost(24, 16).unwrap();
     let left = demand(vec![(identity(2), shared.clone())])
         .with_entry_cost(8, 16)
@@ -88,6 +90,7 @@ fn first_body_or_bridge_failure_precedes_a_later_missing_or_cyclic_edge() {
         };
         derive(
             body(root_edges, 0),
+            None,
             &[child],
             |id| *id,
             |_| body(child_edges.clone(), cost),
@@ -146,7 +149,7 @@ fn roster_lookup_and_flat_children_preserve_order_and_first_duplicate_row() {
             } else {
                 small_root_children = children.iter().map(|(cid, _)| *cid).collect();
             }
-            measure(body, callback, children)
+            measure(body, callback, children, None)
         },
     )
     .unwrap();
@@ -197,7 +200,7 @@ fn roster_lookup_and_flat_children_preserve_order_and_first_duplicate_row() {
             } else if callback.is_none() {
                 sorted_root_children = children.iter().map(|(cid, _)| *cid).collect();
             }
-            measure(body, callback, children)
+            measure(body, callback, children, None)
         },
     )
     .unwrap();
@@ -238,9 +241,63 @@ fn roster_lookup_and_flat_children_preserve_order_and_first_duplicate_row() {
             if callback.is_none() {
                 unsorted_root_children = children.iter().map(|(cid, _)| *cid).collect();
             }
-            measure(body, callback, children)
+            measure(body, callback, children, None)
         },
     )
     .unwrap();
     assert_eq!(unsorted_root_children, (0..24).map(&id).collect::<Vec<_>>());
+}
+
+#[test]
+fn cohort_redirects_only_the_root_and_still_checks_the_compiled_entry() {
+    let mut program = leaf_program();
+    let primary = program.entry;
+    let member = MachineId::new(2).unwrap();
+    program.functions.push(PhysicalStackFunction {
+        machine: member,
+        local: LocalStackExtent::Finite(128),
+        calls: vec![],
+        foreign_calls: vec![],
+    });
+    let private = leaf_program();
+    let identity = MachineFunctionIdentity::callback_thunk(program.psi, 0).unwrap();
+    let run = |entry, selected, callback_entry| {
+        derive(
+            CallbackStackBody {
+                program: &program,
+                entry,
+                callbacks: vec![identity],
+                entry_cost: 0,
+            },
+            selected,
+            std::slice::from_ref(&identity),
+            |id| *id,
+            |_| CallbackStackBody {
+                program: &private,
+                entry: callback_entry,
+                callbacks: vec![],
+                entry_cost: 0,
+            },
+        )
+    };
+    assert_eq!(
+        run(primary, None, primary).unwrap().ceiling_bytes(),
+        Some(16)
+    );
+    assert_eq!(
+        run(primary, Some(member), primary).unwrap().ceiling_bytes(),
+        Some(128)
+    );
+    assert!(matches!(
+        run(member, Some(primary), primary),
+        Err(Error::Body(StackDemandError::DifferentEntry { .. }))
+    ));
+    assert!(matches!(
+        run(primary, Some(member), member),
+        Err(Error::Body(StackDemandError::DifferentEntry { .. }))
+    ));
+    let missing = MachineId::new(3).unwrap();
+    assert!(
+        matches!(run(primary, Some(missing), primary), Err(Error::Body(StackDemandError::EntryFunctionMissing(id))) if id==missing)
+    );
 }

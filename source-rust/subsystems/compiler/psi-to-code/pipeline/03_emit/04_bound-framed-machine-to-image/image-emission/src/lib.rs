@@ -61,7 +61,6 @@ mod callable_calls;
 mod callback_stack;
 pub use callback_stack::{
     CallbackStackBody, Error as CallbackStackError, derive as derive_callback_stack,
-    derive_cohort as derive_cohort_callback_stack,
 };
 
 pub(crate) use ::wire::codec_bytes;
@@ -115,9 +114,7 @@ pub use function_fragments::replay::{FragmentReplay, PhysicalEncodingReadback};
 
 pub use object_artifact::replay::boundary::byte_sequence_custody::linux_write_line_custody_is_exact;
 pub use object_artifact::replay::boundary::completion_receipts::completion_receipts_have_exact_custody;
-pub(crate) use object_artifact::stack_demand::{
-    ObjectStackError, StackDemand, derive_stack_demand,
-};
+pub(crate) use object_artifact::stack_demand::{ObjectStackError, StackDemand};
 pub use object_artifact::{
     BlockMemory, FunctionMemory, NativeInstructionSourceRows, ObjectArtifact,
     ObjectBoundarySettlement, ObjectCodeAttribution, ObjectForeignCall, ObjectFunction,

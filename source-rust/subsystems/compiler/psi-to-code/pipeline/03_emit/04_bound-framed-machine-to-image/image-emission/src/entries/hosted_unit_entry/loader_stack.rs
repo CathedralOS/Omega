@@ -19,7 +19,8 @@ fn require_hosted_entry(artifact: &crate::ObjectArtifact) -> Result<(), Diagnost
     {
         return Err(invalid("requires the exact free Unit hosted program entry"));
     }
-    let demand = crate::derive_stack_demand(artifact, artifact.entry)
+    let demand = artifact
+        .entry_stack_demand()
         .map_err(|error| invalid(&error.to_string()))?;
     let binding = artifact
         .hosted_entry

@@ -6,44 +6,22 @@
 use super::callback_thunks::PlannedPrivateBody;
 use crate::driver::register::compile_body::PreparedPhysicalBody;
 use diagnostics::Diagnostic;
-use image_emission::{
-    CallbackStackBody, CallbackStackError, derive_callback_stack, derive_cohort_callback_stack,
-};
+use image_emission::{CallbackStackBody, CallbackStackError, derive_callback_stack};
 use machine_code::physical_stack::StackDemand;
 use provider_admission::realization_error;
 
 pub(super) fn plan(
     body: &PreparedPhysicalBody,
     private: &[PlannedPrivateBody],
+    cohort_member: Option<semantic_vocabulary::MachineId>,
 ) -> Result<StackDemand, Vec<Diagnostic>> {
-    plan_internal(
-        body,
+    derive_callback_stack(
+        describe(body, 0),
+        cohort_member,
         private,
-        body.stage.program().frame.instructions.entry,
-        false,
+        |body| body.identity,
+        describe_private,
     )
-}
-
-pub(super) fn plan_for_entry(
-    body: &PreparedPhysicalBody,
-    private: &[PlannedPrivateBody],
-    entry: semantic_vocabulary::MachineId,
-) -> Result<StackDemand, Vec<Diagnostic>> {
-    plan_internal(body, private, entry, true)
-}
-
-fn plan_internal(
-    body: &PreparedPhysicalBody,
-    private: &[PlannedPrivateBody],
-    entry: semantic_vocabulary::MachineId,
-    allow_cohort_entry: bool,
-) -> Result<StackDemand, Vec<Diagnostic>> {
-    let root = describe_for_entry(body, entry, 0);
-    if allow_cohort_entry {
-        derive_cohort_callback_stack(root, private, |body| body.identity, describe_private)
-    } else {
-        derive_callback_stack(root, private, |body| body.identity, describe_private)
-    }
     .map_err(|error| {
         let reason = match error {
             CallbackStackError::MissingBody => {
@@ -71,18 +49,7 @@ fn describe_private(private: &PlannedPrivateBody) -> CallbackStackBody<'_> {
 }
 
 fn describe(body: &PreparedPhysicalBody, entry_cost: u64) -> CallbackStackBody<'_> {
-    describe_for_entry(
-        body,
-        body.stage.program().frame.instructions.entry,
-        entry_cost,
-    )
-}
-
-fn describe_for_entry(
-    body: &PreparedPhysicalBody,
-    entry: semantic_vocabulary::MachineId,
-    entry_cost: u64,
-) -> CallbackStackBody<'_> {
+    let entry = body.stage.program().frame.instructions.entry;
     let program = &body.stage.facts().physical.stack;
     let callback_count: usize = program
         .functions
