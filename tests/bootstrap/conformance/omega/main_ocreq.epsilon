@@ -203,9 +203,22 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8]) {
     machine invocation_commitment() {
         let start: i32 = self.structure.take_fixed(32);
         transition start >= 0 {
-            true -> owner_build(self.structure.package_count)
+            true -> prepare_builds()
             _ -> internal()
         }
+    }
+
+    machine prepare_builds() {
+        transition self.structure.package_count > 1 {
+            true -> shared_products()
+            _ -> owner_build(self.structure.package_count)
+        }
+    }
+    machine shared_products() {
+        // Share the validated Product prefix across activations. Each
+        // temporary Build is still indexed, parsed and checked separately.
+        self.compiler.begin_build_preflight();
+        transition true { true -> owner_build(self.structure.package_count) }
     }
 
     // Reverse the validated graph order. Each supplier completes once before
@@ -252,6 +265,7 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8]) {
     }
 
     machine select_entry() {
+        self.compiler.construction.preflight_units = 0;
         transition self.compiler.parser.sources.request_builds[self.structure.root_package].path.end > 0 {
             true -> selected(self.compiler.build.entry_definition)
             _ -> compile("main")
@@ -261,6 +275,7 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8]) {
     // Ground checking can also stop at unsupported Build semantics.
     // Its failure alone cannot establish a malformed request.
     machine build_incomplete() {
+        self.compiler.construction.preflight_units = 0;
         self.publish_frame(2, 0, 25, 0, 0, 0, 0, 0);
         transition true { true -> halt(2) }
     }

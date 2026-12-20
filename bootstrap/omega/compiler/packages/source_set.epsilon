@@ -226,23 +226,25 @@ machine OmegaSourceSet::take_request_build(@mutable self, unit: i32) {
 machine OmegaSourceSet::valid_snapshot_build(@mutable self, source: @[u8], config: i32) -> i32 {
     let row: OmegaSourceUnit = self.units[config];
     transition self.valid_unit(source, 0, row) {
-        1 -> disjoint(0)
+        1 -> locate(0, config, row.start, row.end)
         _ -> 0
     }
-    machine disjoint(index: i32) {
-        transition index < config {
-            true -> check(self.units[index], index)
-            _ -> 1
+    // Validated Product intervals are disjoint and in source order. Only
+    // the first one ending after this Build starts can overlap it first.
+    machine locate(low: i32, high: i32, start: i32, end: i32) {
+        transition low < high {
+            true -> inspect(low, high, (low + high) / 2, start, end)
+            _ -> fits(low, end)
         }
     }
-    machine check(product: OmegaSourceUnit, index: i32) {
-        transition self.units[config].end <= product.start {
-            true -> 1
-            _ -> prior(product.end, index)
+    machine inspect(low: i32, high: i32, middle: i32, start: i32, end: i32) {
+        transition self.units[middle].end <= start {
+            true -> locate(middle + 1, high, start, end)
+            _ -> locate(low, middle, start, end)
         }
     }
-    machine prior(end: i32, index: i32) {
-        transition end <= self.units[config].start { true -> disjoint(index + 1) _ -> 0 }
+    machine fits(index: i32, end: i32) {
+        transition index == config { true -> 1 _ -> end <= self.units[index].start }
     }
 }
 

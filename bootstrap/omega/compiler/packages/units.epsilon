@@ -1738,6 +1738,10 @@ machine OmegaScalarCompiler::evaluate_request_build(
     machine advance(package: i32, unit: i32) {
         self.build.has_preparing_scope = 1;
         self.build.stage_inputs[package] = 0;
+        // Promotion shifts later Product ordinals. Neither their lexical
+        // extents nor the file index may survive this change of inventory.
+        self.construction.preflight_units = 0;
+        self.construction.file_count = 0;
         self.parser.sources.take_request_build(unit);
         transition true { true -> stage(self.parser.sources.unit_count, self.parser.sources.request_builds[package]) }
     }
