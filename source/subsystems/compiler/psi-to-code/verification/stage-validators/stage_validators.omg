@@ -377,6 +377,29 @@ machine emit_inapplicable_targets(
     }
 }
 
+machine selected_validator_count(
+    req: StageValidatorRequest
+) -> u64 {
+    match req.every {
+        true -> VALIDATOR_ROSTER_COUNT,
+        false -> {
+            let b0: u64 = match (req.named_mask & 1u8) != 0u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let b1: u64 = match (req.named_mask & 2u8) != 0u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let b2: u64 = match (req.named_mask & 4u8) != 0u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            b0 + b1 + b2
+        }
+    }
+}
+
 public machine stages_not_produced(
     req: StageValidatorRequest,
     target_ids: @[u64],
@@ -407,8 +430,26 @@ public machine stages_not_produced(
                             },
                         false -> {
                             transition target_count == 0u64 {
-                                true -> emit_inapplicable_roster(false, 0u64, out_rows, 0u64, 0u64),
-                                false -> emit_inapplicable_targets(target_ids, 0u64, target_count, out_rows, 0u64)
+                                true -> {
+                                    transition out_rows.length < VALIDATOR_ROSTER_COUNT {
+                                        true -> StagesNotProducedOutcome {
+                                                status: ERR_CAPACITY,
+                                                row_count: 0u64,
+                                                unavailable_validator: 0u8
+                                            },
+                                        false -> emit_inapplicable_roster(false, 0u64, out_rows, 0u64, 0u64)
+                                    }
+                                },
+                                false -> {
+                                    transition target_count > out_rows.length / VALIDATOR_ROSTER_COUNT {
+                                        true -> StagesNotProducedOutcome {
+                                                status: ERR_CAPACITY,
+                                                row_count: 0u64,
+                                                unavailable_validator: 0u8
+                                            },
+                                        false -> emit_inapplicable_targets(target_ids, 0u64, target_count, out_rows, 0u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -725,23 +766,33 @@ public machine check_request(
                         failed_count: 0u64,
                         unavailable_validator: 0u8
                     },
-                false ->
-                    run_roster_step(
-                        req,
-                        target_id,
-                        artifact_kind,
-                        root_target_op_ok,
-                        root_fixed_frame_ok,
-                        root_fact_transport_ok,
-                        components,
-                        component_count,
-                        out_rows,
-                        0u64,
-                        0u64,
-                        0u64,
-                        false,
-                        0u8
-                    )
+                false -> {
+                    transition selected_validator_count(req) > out_rows.length {
+                        true -> CheckRequestOutcome {
+                                status: ERR_CAPACITY,
+                                row_count: 0u64,
+                                failed_count: 0u64,
+                                unavailable_validator: 0u8
+                            },
+                        false ->
+                            run_roster_step(
+                                req,
+                                target_id,
+                                artifact_kind,
+                                root_target_op_ok,
+                                root_fixed_frame_ok,
+                                root_fact_transport_ok,
+                                components,
+                                component_count,
+                                out_rows,
+                                0u64,
+                                0u64,
+                                0u64,
+                                false,
+                                0u8
+                            )
+                    }
+                }
             }
         }
     }
