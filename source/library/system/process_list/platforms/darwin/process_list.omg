@@ -1,0 +1,89 @@
+use process_list/process_list.omg as listing;
+use process_list/platforms/posix/rows.omg;
+
+boundary trait ProcessIo {
+    machine getpid(
+    ) -> i32
+        reaches |listing|::ProcessListHost;
+
+    machine proc_listallpids(
+        ids: @mutable [i32; 16384],
+        byte_count: i32
+    ) -> i32
+        requires byte_count == 65536
+        reaches |listing|::ProcessListHost;
+
+    machine proc_name(
+        id: i32,
+        name: @mutable [u8; 64],
+        byte_count: u32
+    ) -> i32
+        requires byte_count == 64
+        reaches |listing|::ProcessListHost;
+}
+
+public DarwinProcessList satisfies |listing|::ProcessListHost {
+    machine current_id(
+    ) -> u32
+        reaches |listing|::ProcessListHost {
+        let id: i32 = ProcessIo::getpid();
+        transition id > 0 {
+            true -> id as u32,
+            false -> 0
+        }
+    }
+
+    machine read(
+        entries: @mutable [|listing|::ProcessEntry],
+        names: @mutable [u8]
+    ) -> |listing|::ProcessListResult
+        reaches |listing|::ProcessListHost {
+        // libproc takes bytes but returns a count of IDs. It has no cursor.
+        // Saturating our scratch space is not a caller storage shortage.
+        mutable ids: [i32; 16384];
+        let count: i32 = ProcessIo::proc_listallpids(@mutable ids, 65536);
+        transition {
+            count <= 0 -> |listing|::ProcessListResult::Error { code: 5 },
+            count >= 16384 -> |listing|::ProcessListResult::Error { code: 84 },
+            _ -> collect(@ids[..(count as u64)], entries, names, 0, 0, 0)
+        }
+    }
+}
+
+machine collect(
+    ids: @[i32],
+    entries: @mutable [|listing|::ProcessEntry],
+    names: @mutable [u8],
+    index: u64,
+    count: u64,
+    used: u64
+) -> |listing|::ProcessListResult
+    requires index <= ids.length
+    reaches |listing|::ProcessListHost
+    terminates by ids.length - index {
+    transition {
+        index == ids.length -> |listing|::ProcessListResult::Complete { count: count, bytes: used },
+        _ -> {
+            let id: i32 = ids[index];
+            transition {
+                id == 0 -> collect(ids, entries, names, index + 1, count, used),
+                id < 0 -> |listing|::ProcessListResult::Error { code: 5 },
+                count >= entries.length -> |listing|::ProcessListResult::InsufficientStorage { count: count, bytes: used },
+                _ -> {
+                    mutable label: [u8; 64];
+                    let size: i32 = ProcessIo::proc_name(id, @mutable label, 64);
+                    // A PID may have exited or be inaccessible since enumeration.
+                    // Retain the observed ID and use a replacement label.
+                    let prefix: |rows|::Prefix = match size > 0 && size < 64 {
+                        true -> |rows|::publish(id as u32, @label[..(size as u64)], entries, names, count, used),
+                        false -> |rows|::publish(id as u32, "�", entries, names, count, used)
+                    };
+                    transition prefix {
+                        |rows|::Prefix::More { count as row_count, used as byte_count } -> collect(ids, entries, names, index + 1, row_count, byte_count),
+                        |rows|::Prefix::Stop { result } -> result
+                    }
+                }
+            }
+        }
+    }
+}

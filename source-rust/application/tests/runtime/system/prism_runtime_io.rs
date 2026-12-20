@@ -91,11 +91,11 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn linux_process_list_publishes_complete_utf8_rows() {
+fn posix_process_list_publishes_complete_utf8_rows() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/process_list/run/linux_snapshot");
-    let scratch = TemporaryDirectory::create("omega_linux_process_list", false).unwrap();
-    for target in ["linux_x86_64", "linux_arm64"] {
+        .join("tests/fixtures/process_list/run/posix_snapshot");
+    let scratch = TemporaryDirectory::create("omega_posix_process_list", false).unwrap();
+    for target in ["linux_x86_64", "linux_arm64", "macos_x86_64", "macos_arm64"] {
         let executable = build_target(&fixture, target, &scratch.path().join(target));
         if target == host_target() {
             let output = Command::new(executable)

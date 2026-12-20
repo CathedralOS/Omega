@@ -1,0 +1,70 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use process_list/process_list.omg as listing;
+use process_list/platforms/darwin/process_list.omg as darwin;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::bind_native::<|darwin|::ProcessIo::getpid>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpid"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::ProcessIo::proc_listallpids>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_proc_listallpids"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::ProcessIo::proc_name>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_proc_name"
+            }
+        }
+    );
+    Build::select_provider::<|listing|::ProcessListHost, |darwin|::DarwinProcessList>(builder, macos_x86_64);
+    Build::bind_native::<|darwin|::ProcessIo::getpid>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpid"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::ProcessIo::proc_listallpids>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_proc_listallpids"
+            }
+        }
+    );
+    Build::bind_native::<|darwin|::ProcessIo::proc_name>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_proc_name"
+            }
+        }
+    );
+    Build::select_provider::<|listing|::ProcessListHost, |darwin|::DarwinProcessList>(builder, macos_arm64);
+}
