@@ -77,7 +77,7 @@ pub fn stage_optimized_allocation_legality(
     stage_optimized_allocation_legality_with_availability(ranges, availability)
 }
 
-pub(crate) fn stage_optimized_allocation_legality_for_recovery(
+pub fn stage_optimized_allocation_legality_for_recovery(
     ranges: StagedOptimizedLiveRanges,
     requirement: AllocatorAvailabilityRequirement,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {

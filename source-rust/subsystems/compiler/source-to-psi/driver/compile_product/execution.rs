@@ -542,6 +542,7 @@ pub(super) fn compile_product_for_extent_target(
     } else {
         terminal_check_tables::RootPurpose::Execution
     };
+    let mut inspected_subject_roots = 0..0;
     if review_all || declaration_only {
         // Ordinary declaration products own roots only in their selected
         // subject. Dependency machines enter through calls and selected providers.
@@ -614,6 +615,7 @@ pub(super) fn compile_product_for_extent_target(
             }
         }
     } else if explicit_entry_machine.is_none() {
+        let inspection_start = extra_root_symbols.len();
         // Check uncalled monomorphic runtime machines authored in the subject
         // package so unreachable proof/domain violations still fail closed.
         let user_product_sources: Vec<source_text::SourceId> = source
@@ -650,6 +652,7 @@ pub(super) fn compile_product_for_extent_target(
                 }
             }
         }
+        inspected_subject_roots = inspection_start..extra_root_symbols.len();
     }
 
     use prepared_typed_trees_to_lowered_program::side_table_lowering::{
@@ -1262,6 +1265,22 @@ pub(super) fn compile_product_for_extent_target(
             )?;
         }
     } else {
+        // Inspection proves direct uses (including access views) without selecting
+        // providers. Compute this target-independent demand once. Only Build
+        // roots below can instantiate the row-specific provider applications.
+        let inspection_demand = if inspected_subject_roots.is_empty() {
+            Vec::new()
+        } else {
+            collect_demanded_layout_storage_types_for_scope(
+                &typed,
+                &prepared_side_table,
+                None,
+                &extra_root_symbols[inspected_subject_roots],
+                &[],
+                &[],
+                None,
+            )
+        };
         for scope in &prepared_product.roster.layout_scopes {
             let mut scope_roots: Vec<u32> = scope
                 .entry_declarations
@@ -1291,7 +1310,7 @@ pub(super) fn compile_product_for_extent_target(
             if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
                 continue;
             }
-            let demanded = collect_demanded_layout_storage_types_for_scope(
+            let mut demanded = collect_demanded_layout_storage_types_for_scope(
                 &typed,
                 &prepared_side_table,
                 scope_entry_spec,
@@ -1300,6 +1319,13 @@ pub(super) fn compile_product_for_extent_target(
                 &prepared_provider_selections,
                 Some(scope.target.as_str()),
             );
+            if scope.checks_subject {
+                for demand in &inspection_demand {
+                    if !demanded.contains(demand) {
+                        demanded.push(demand.clone());
+                    }
+                }
+            }
             if demanded.is_empty() {
                 continue;
             }
@@ -2100,7 +2126,7 @@ pub(super) fn compile_product_for_extent_target(
             entry_arrivals,
             root_purpose,
         );
-    let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+    let judgment = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
         timings.record_result_counted(
             stages::CHECK,
             || {
@@ -2123,6 +2149,30 @@ pub(super) fn compile_product_for_extent_target(
                 ),
             },
         )
+    });
+    let (checked, accepted_advisories) = judgment.map_err(|mut diagnostics| {
+        // The shared judgment includes providers selected only by inactive rows.
+        // Report their selection context without assigning a shared error to one target.
+        for selection in &prepared_product.providers {
+            if let Some(target) = selection.target
+                && !source
+                    .product
+                    .realization_targets
+                    .contains(&target.canonical_name())
+                && source
+                    .product
+                    .calling_targets
+                    .contains(&target.canonical_name())
+            {
+                diagnostics.push(Diagnostic::note(format!(
+                    "the `{}` Build row: checking `{}` as provider of `{}`",
+                    target.canonical_name(),
+                    selection.provider.path,
+                    selection.subject.path
+                )));
+            }
+        }
+        diagnostics
     })?;
     for ((binding, &entry), selected) in test_bindings
         .iter()

@@ -461,9 +461,12 @@ public machine main() {
     let chosen_a: u64 = ct_select_u64(mask_a, 0xAAAAAAAAAAAAAAAAu64, 0x5555555555555555u64);
     let chosen_b: u64 = ct_select_u64(mask_b, 0xAAAAAAAAAAAAAAAAu64, 0x5555555555555555u64);
     let zero_mask: u8 = ct_is_zero_u8_mask(((chosen_a ^ chosen_b) & 255u64) as u8);
-    let if_conv_mask: u8 = ct_match_if_converted_mask(zero_mask);
-    let final_byte: u8 = ct_select_u8(if_conv_mask, 0x33u8, 0xCCu8);
+    // Keep the comparison observable even when earlier passes fold the literal masks.
     mutable sink: [AtomicU64; 1];
+    sink[0].store(zero_mask as u64, Publish);
+    let observed: u8 = (sink[0].load(Receive) & 255u64) as u8;
+    let if_conv_mask: u8 = ct_match_if_converted_mask(observed);
+    let final_byte: u8 = ct_select_u8(if_conv_mask, 0x33u8, 0xCCu8);
     sink[0].store((final_byte as u64) ^ chosen_a ^ chosen_b, NoOrdering);
 }
 "#;

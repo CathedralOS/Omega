@@ -1111,14 +1111,15 @@ pub(super) fn bind<'host>(
                     synchronous,
                     descriptor_mode::DescriptorModeImport::admit(declaration, binding)
                 );
-                bind_admitted!(process::LinuxProcessIdentityImport::admit(
-                    declaration,
-                    binding
-                ));
-                bind_admitted!(process::HostedProcessIdentityImport::admit(
-                    declaration,
-                    binding
-                ));
+                // These identity queries return directly without waiting or calling guest code.
+                bind_reviewed!(
+                    synchronous,
+                    process::LinuxProcessIdentityImport::admit(declaration, binding)
+                );
+                bind_reviewed!(
+                    synchronous,
+                    process::HostedProcessIdentityImport::admit(declaration, binding)
+                );
                 bind_admitted!(macos_gui::MacosGuiImport::admit(
                     program,
                     declaration,

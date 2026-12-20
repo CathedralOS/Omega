@@ -39,12 +39,24 @@ fn name<'a>(
     module: &'a TerminalModule,
     header: &ProofCallableHeader,
 ) -> Result<&'a str, Vec<Diagnostic>> {
-    header
+    let identity = header
         .callable
         .as_ref()
         .ok()
         .and_then(|identity| module.identities.text(*identity))
-        .ok_or_else(|| error("dependency reach lost the callable's canonical identity"))
+        .ok_or_else(|| error("dependency reach lost the callable's canonical identity"))?;
+    // The dependency note already identifies the package. Keep its digest in the
+    // canonical identity for matching, outside the authored call path.
+    if let Some((digest, path)) = identity
+        .strip_prefix("package:")
+        .and_then(|qualified| qualified.split_once("::"))
+        && digest.len() == 64
+        && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !path.is_empty()
+    {
+        return Ok(path);
+    }
+    Ok(identity)
 }
 
 pub(super) struct CallableHeaders<'a> {
@@ -1004,9 +1016,15 @@ pub fn check_provider_reach(
                 return Err(diagnostics);
             }
             let edge = gate.ok_or_else(|| error("a service ceiling requires a dependency edge"))?;
+            let service = failure
+                .service
+                .strip_prefix("trait-application(declaration(")
+                .and_then(|application| application.strip_suffix("),arguments(),lifetimes())"))
+                .map(application_identity::type_identity::display_type);
             let mut diagnostics = error(format!(
                 "dependency `{}` exceeds its reach ceiling with service `{}`",
-                edge.alias, failure.service
+                edge.alias,
+                service.as_deref().unwrap_or(failure.service)
             ));
             diagnostics.extend(notes);
             return Err(diagnostics);

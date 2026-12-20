@@ -51,11 +51,11 @@ use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
 pub use selected_instruction_analyses::loop_optimization::probe_diagnostics::LoopFeatureProbeDiagnostic;
 use selected_instruction_analyses::loop_optimization::probe_diagnostics::diagnose_loop_feature_probes;
 use selected_instruction_analyses::{
-    AllocatorAvailabilityRequirement, SelectedOptimizationRecord, SelectedProgramRef,
-    StagedOptimizedAllocationLegality, ValidatedAllocationLegality, ValidatedLiveRanges,
-    ValidatedLiveness, admit_optimized_allocation_legality, admit_optimized_live_ranges,
-    admit_optimized_liveness, publish_legality, publish_live_ranges,
-    stage_optimized_allocation_legality,
+    AllocatorAvailabilityRequirement, PreparedAllocationLegality, SelectedOptimizationRecord,
+    SelectedProgramRef, StagedOptimizedAllocationLegality, ValidatedAllocationLegality,
+    ValidatedLiveRanges, ValidatedLiveness, admit_optimized_allocation_legality,
+    admit_optimized_live_ranges, admit_optimized_liveness, publish_legality, publish_live_ranges,
+    stage_optimized_allocation_legality_for_recovery,
 };
 pub use selected_instructions::RetainedSelection;
 use selected_instructions::SelectedProgram;
@@ -189,8 +189,38 @@ pub fn optimize_selected_instructions(
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
     }
     let availability = availability_for_phase(phase)?;
-    let legality = stage_optimized_allocation_legality(ranges, availability)
-        .map_err(SelectedInstructionOptimizationError::Legality)?;
+    let legality = match stage_optimized_allocation_legality_for_recovery(ranges, availability)
+        .map_err(SelectedInstructionOptimizationError::Legality)?
+    {
+        PreparedAllocationLegality::Ready(legality) => legality,
+        PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
+            // These rewrites require legal views. Preserve the unmodified live ranges
+            // so allocation must split or spill the conflicting range before emission.
+            #[cfg(feature = "dag-bytes")]
+            census.finish(&verified_input_plan);
+            let mut facts = publish_live_ranges(ranges);
+            // A phase with no admissible rewrite ends at its input plan. Record the
+            // exact handle without claiming a transformation or issuing legality.
+            let output =
+                selected_instructions::SelectedInstructionPlanHandle::of(&facts.selected.plan);
+            match phase {
+                OptimizationExecutionPhase::SelectedLowering => {
+                    facts.history.selected_lowering_output = Some(output)
+                }
+                OptimizationExecutionPhase::PreAllocation => {
+                    facts.history.pre_allocation_output = Some(output)
+                }
+                OptimizationExecutionPhase::Psi
+                | OptimizationExecutionPhase::TargetOperations
+                | OptimizationExecutionPhase::AllocationRecovery
+                | OptimizationExecutionPhase::PostAllocationMachine
+                | OptimizationExecutionPhase::FunctionRelativeLayout => {
+                    return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+                }
+            }
+            return Ok(publish(facts));
+        }
+    };
     let current = match phase {
         OptimizationExecutionPhase::SelectedLowering => {
             let run = run_selected_lowering_optimizations(legality)
@@ -410,6 +440,7 @@ mod tests {
     };
     use register_environment::baseline_target_register_environment;
     use selected_instruction_analyses::rewriting::selected_operands::selected_operand;
+    use selected_instruction_analyses::stage_optimized_allocation_legality;
     use selected_instructions::{
         SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
         SelectedInstructionProvenance, StagedOptimizedCustodyCore, VirtualRegister,
