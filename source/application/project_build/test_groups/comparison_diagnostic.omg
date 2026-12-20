@@ -3,10 +3,7 @@
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {omega_source_text}/source_text.omg as text;
 
-public data Mismatch [copy] {
-    stdout: bool;
-    stderr: bool;
-}
+use stream_difference.omg as streams;
 
 public data Failure [copy] {
     case None;
@@ -14,10 +11,9 @@ public data Failure [copy] {
     case PsiWorkExhausted;
     case PsiFailed;
     case PsiIncomplete;
-    case Expectations(psi: Mismatch, native: Mismatch, compared: bool, verdict: u8, offset: u64);
+    case Expectations(psi: |streams|::Report, native: |streams|::Report, compared: bool, verdict: u8, offset: u64);
     case NativeUnavailable;
     case NativeUnsupported;
-    case NativeExpectations(wrong: Mismatch);
     case NativeEmissionFailed;
     case NativeStageFailed;
     case NativeSpawnFailed;
@@ -60,19 +56,12 @@ public machine write(
 ) -> u64
     ensures result <= output.length {
     match reason {
-        Failure::NativeExpectations { wrong } -> {
-            let start: u64 = |text|::append_bytes(output, 0, "native ");
-            |text|::append_bytes(output, start, expectation_message(wrong))
-        },
         Failure::Expectations { psi, native, compared, verdict, offset } -> {
-            let first: u64 = |text|::append_bytes(output, 0, "Psi ");
-            let psi_end: u64 = |text|::append_bytes(output, first, expectation_message(psi));
+            let end: u64 = |streams|::write(output, psi, native);
             transition compared {
-                false -> psi_end,
+                false -> end,
                 true -> {
-                    let next: u64 = |text|::append_bytes(output, psi_end, ", native ");
-                    let native_end: u64 = |text|::append_bytes(output, next, expectation_message(native));
-                    let start: u64 = |text|::append_bytes(output, native_end, ". ");
+                    let start: u64 = |text|::append_bytes(output, end, "; ");
                     match verdict == |assess|::OBS_CMP_AGREES {
                         true -> |text|::append_bytes(output, start, "native/Psi comparison agrees"),
                         false -> append_reason(difference(verdict, offset), output, start)
@@ -81,17 +70,6 @@ public machine write(
             }
         },
         _ -> append_reason(reason, output, 0)
-    }
-}
-
-machine expectation_message(
-    wrong: Mismatch
-) -> @[u8] {
-    transition {
-        wrong.stdout && wrong.stderr -> "failed stdout and stderr expectations",
-        wrong.stdout -> "failed stdout expectation",
-        wrong.stderr -> "failed stderr expectation",
-        _ -> "met expectations"
     }
 }
 
@@ -120,7 +98,6 @@ machine description(
         Failure::Expectations { .. } -> "registered test failed stream expectations",
         Failure::PsiFailed -> "registered test failed on Psi interpreter",
         Failure::NativeUnsupported -> "native execution unavailable because this test requires unsupported services or termination handling",
-        Failure::NativeExpectations { .. } -> "native test failed stream expectations",
         Failure::NativeUnavailable -> "native/Psi comparison unavailable because native execution requires the host target",
         Failure::NativeEmissionFailed -> "could not compile registered test to native executable",
         Failure::NativeStageFailed -> "could not stage registered native test executable",

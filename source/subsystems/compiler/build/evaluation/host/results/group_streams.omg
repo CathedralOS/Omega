@@ -53,26 +53,47 @@ public machine configured(
     }
 }
 
+public data View [copy] {
+    case Invalid;
+    case Omitted;
+    case Present(start: u64, length: u64);
+}
+
+public machine lookup(
+    input: @Expectations,
+    registration: u64,
+    selector: u64
+) -> View {
+    transition {
+        registration >= 512 || (selector != STDOUT && selector != STDERR) -> View::Invalid,
+        input.count > input.slots.length || input.used > input.bytes.length -> View::Invalid,
+        _ -> {
+            let index: u64 = registration * 2 + (selector - 1);
+            transition {
+                index >= input.count || !input.slots[index].present -> View::Omitted,
+                _ -> {
+                    let start: u64 = offset(@input.slots[..index], 0, 0);
+                    let length: u64 = input.slots[index].length;
+                    transition {
+                        start > input.used || length > input.used - start -> View::Invalid,
+                        _ -> View::Present { start: start, length: length }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine matches(
     input: @Expectations,
     registration: u64,
     selector: u64,
     actual: @[u8]
 ) -> bool {
-    transition {
-        registration >= 512 || (selector != STDOUT && selector != STDERR) -> false,
-        input.count > input.slots.length || input.used > input.bytes.length -> false,
-        _ -> {
-            let index: u64 = registration * 2 + (selector - 1);
-            transition {
-                index >= input.count || !input.slots[index].present -> true,
-                input.slots[index].length != actual.length -> false,
-                _ -> {
-                    let start: u64 = offset(@input.slots[..index], 0, 0);
-                    |views|::view_bytes_equal(@input.bytes[..input.used], |views|::FieldSpan { offset: start, length: actual.length }, actual)
-                }
-            }
-        }
+    match lookup(input, registration, selector) {
+        View::Invalid -> false,
+        View::Omitted -> true,
+        View::Present { start, length } -> |views|::view_bytes_equal(@input.bytes[..], |views|::FieldSpan { offset: start, length: length }, actual)
     }
 }
 

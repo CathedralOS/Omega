@@ -43,7 +43,11 @@ public machine judge(
         _ -> {
             let psi_result: |diagnostic|::Failure = match psi {
                 Psi::Disabled -> |diagnostic|::Failure::None,
-                Psi::Ran { capture } -> |expectations|::psi(expected, registration, capture, psi_stdout, psi_stderr)
+                Psi::Ran { capture } ->
+                    match native in Native::Observed {
+                        true -> |diagnostic|::Failure::None,
+                        false -> |expectations|::psi(expected, registration, capture, psi_stdout, psi_stderr)
+                    }
             };
             match native {
                 Native::Disabled ->
@@ -65,11 +69,13 @@ public machine judge(
                     let term: |assess|::NativeTermination = |assess|::NativeTermination { target_profile: host, status: status, can_exit: exits };
                     transition {
                         !plan.native -> |diagnostic|::Failure::NativeUnavailable,
-                        compare ->
+                        _ ->
                             match psi {
-                                Psi::Disabled -> |diagnostic|::Failure::PsiFailed,
+                                Psi::Disabled ->
+                                    |expectations|::native(expected, registration, term, stdout_length, stderr_length, native_stdout, native_stderr),
                                 Psi::Ran { capture } ->
-                                    |expectations|::compare(
+                                    |expectations|::pair(
+                                        compare,
                                         expected,
                                         registration,
                                         capture,
@@ -83,9 +89,7 @@ public machine judge(
                                         host,
                                         host != |targets|::PROFILE_WINDOWS_X64 && host != |targets|::PROFILE_WINDOWS_ARM64
                                     )
-                            },
-                        !(psi_result in |diagnostic|::Failure::None) -> psi_result,
-                        _ -> |expectations|::native(expected, registration, term, stdout_length, stderr_length, native_stdout, native_stderr)
+                            }
                     }
                 }
             }

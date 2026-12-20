@@ -96,7 +96,7 @@ public machine native_only_checks_authored_bytes()
         "99",
         ""
     );
-    check(mismatch in |diagnostic|::Failure::NativeExpectations);
+    check(mismatch in |diagnostic|::Failure::Expectations);
 }
 
 public machine required_and_disabled_engines_stay_distinct()

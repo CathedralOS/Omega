@@ -1,0 +1,194 @@
+// Capture the first unequal byte while both views are live. The next test
+// may reuse the output buffers before the caller prints this report.
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use {build_registered_tests_observations}/file_observations.omg as files;
+use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {omega_source_text}/source_text.omg as text;
+
+public data Byte [copy] {
+    present: bool;
+    value: u8;
+}
+
+public data Difference [copy] {
+    case Equal;
+    case Invalid;
+    case At(offset: u64, expected: Byte, observed: Byte);
+}
+
+public data Report [copy] {
+    ran: bool;
+    unverified: bool;
+    stdout: Difference;
+    stderr: Difference;
+}
+
+public machine observe(
+    expected: @|streams|::Expectations,
+    registration: u64,
+    stdout: @[u8],
+    stderr: @[u8],
+    unverified: bool
+) -> Report {
+    Report {
+        ran: true,
+        unverified: unverified,
+        stdout: first(expected, registration, |streams|::STDOUT, stdout),
+        stderr: first(expected, registration, |streams|::STDERR, stderr)
+    }
+}
+
+public machine failed(
+    report: Report
+) -> bool {
+    report.ran && (!(report.stdout in Difference::Equal) || !(report.stderr in Difference::Equal))
+}
+
+machine first(
+    expected: @|streams|::Expectations,
+    registration: u64,
+    selector: u64,
+    actual: @[u8]
+) -> Difference {
+    match |streams|::lookup(expected, registration, selector) {
+        |streams|::View::Invalid -> Difference::Invalid,
+        |streams|::View::Omitted -> Difference::Equal,
+        |streams|::View::Present { start, length } -> {
+            transition {
+                start > expected.bytes.length || length > expected.bytes.length - start -> Difference::Invalid,
+                _ -> {
+                    let wanted: @[u8] = @expected.bytes[start..start + length];
+                    let diff: |files|::ByteDiff = |assess|::first_byte_difference(wanted, actual);
+                    match diff.differs {
+                        false -> Difference::Equal,
+                        true -> Difference::At {
+                                offset: diff.offset,
+                                expected: at(wanted, diff.offset),
+                                observed: at(actual, diff.offset)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine at(
+    bytes: @[u8],
+    index: u64
+) -> Byte {
+    match index < bytes.length {
+        true -> Byte { present: true, value: bytes[index] },
+        false -> Byte { .. }
+    }
+}
+
+public machine write(
+    output: @mutable [u8],
+    psi: Report,
+    native: Report
+) -> u64
+    ensures result <= output.length {
+    let first: u64 = append_failure(output, 0, psi, "Psi interpreter");
+    let next: u64 = append_failure(output, first, native, "native");
+    transition {
+        psi.ran && !failed(psi) -> |text|::append_bytes(output, next, "; passed on Psi interpreter"),
+        native.ran && !failed(native) && !native.unverified -> |text|::append_bytes(output, next, "; passed on native"),
+        _ -> next
+    }
+}
+
+machine append_failure(
+    output: @mutable [u8],
+    start: u64,
+    report: Report,
+    engine: @[u8]
+) -> u64
+    requires start <= output.length
+    ensures result <= output.length {
+    transition {
+        !report.ran || (!failed(report) && !report.unverified) -> start,
+        _ -> {
+            let cursor: u64 = separator(output, start);
+            let prefix: u64 = |text|::append_bytes(output, cursor, "failed on the ");
+            let name: u64 = |text|::append_bytes(output, prefix, engine);
+            let begin: u64 = |text|::append_bytes(output, name, " engine: ");
+            let out: u64 = append_stream(output, begin, "stdout", report.stdout);
+            let err: u64 = match out > begin && !(report.stderr in Difference::Equal) {
+                true -> separator(output, out),
+                false -> out
+            };
+            let end: u64 = append_stream(output, err, "stderr", report.stderr);
+            transition {
+                !report.unverified -> end,
+                end > begin -> |text|::append_bytes(output, end, "; termination unverified"),
+                _ -> |text|::append_bytes(output, end, "termination unverified")
+            }
+        }
+    }
+}
+
+machine separator(
+    output: @mutable [u8],
+    start: u64
+) -> u64
+    requires start <= output.length
+    ensures result <= output.length {
+    match start == 0 {
+        true -> start,
+        false -> |text|::append_bytes(output, start, "; ")
+    }
+}
+
+machine append_stream(
+    output: @mutable [u8],
+    start: u64,
+    name: @[u8],
+    diff: Difference
+) -> u64
+    requires start <= output.length
+    ensures result <= output.length {
+    match diff {
+        Difference::Equal -> start,
+        Difference::Invalid -> |text|::append_bytes(output, start, "invalid stream expectation"),
+        Difference::At { offset, expected, observed } -> {
+            let stream: u64 = |text|::append_bytes(output, start, name);
+            let label: u64 = |text|::append_bytes(output, stream, " byte ");
+            let pos: u64 = |text|::append_u64_decimal(output, label, offset);
+            let wanted: u64 = |text|::append_bytes(output, pos, ": expected ");
+            let value: u64 = append_byte(output, wanted, expected);
+            let actual: u64 = |text|::append_bytes(output, value, ", observed ");
+            append_byte(output, actual, observed)
+        }
+    }
+}
+
+machine append_byte(
+    output: @mutable [u8],
+    start: u64,
+    byte: Byte
+) -> u64
+    requires start <= output.length
+    ensures result <= output.length {
+    transition byte.present {
+        false -> |text|::append_bytes(output, start, "end of stream"),
+        true -> {
+            let hex: [u8; 4] = [
+                48u8,
+                120u8,
+                digit(byte.value >> 4u8),
+                digit(byte.value & 15u8)
+            ];
+            |text|::append_bytes(output, start, @hex[..])
+        }
+    }
+
+    machine digit(
+        n: u8
+    ) -> u8 {
+        match n < 10u8 {
+            true -> 48u8 +| n,
+            false -> 87u8 +| n
+        }
+    }
+}

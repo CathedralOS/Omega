@@ -14,7 +14,7 @@ public machine verify(
     expected: @[u8]
 )
     crashes? Trap {
-    mutable buffer: [u8; 256];
+    mutable buffer: [u8; 768];
     let length: u64 = |problem|::write(reason, @mutable buffer[..]);
     let actual: |text|::SourceByteRange = |text|::SourceByteRange { start: 0, end: length };
     let wanted: |text|::SourceByteRange = |text|::SourceByteRange { start: 0, end: expected.length };
