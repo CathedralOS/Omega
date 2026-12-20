@@ -17,6 +17,7 @@ use production/boundary_calls.omg;
 use production/providers/provider_candidates.omg;
 use production/providers/selected_providers.omg;
 use production/machines/callbacks.omg;
+use production/machines/call_arguments.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
@@ -107,6 +108,7 @@ public data CanonicalPsiPublishWorkspace {
     boundaries: |boundary_calls|::Catalog;
     providers: |selected_providers|::Workspace;
     callbacks: |callbacks|::Bindings;
+    callers: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
     block_byte_values: [u64; 256];
