@@ -223,6 +223,13 @@ machine omega_128_neg_w3(w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
     transition (w0 == 0) && (w1 == 0) && (w2 == 0) { true -> omega_neg_i32_word(w3) _ -> w3 ^ -1 }
 }
 
+machine omega_unsigned_word_bits(value: i32) -> i32 {
+    transition value < 0 { true -> 32 _ -> positive(value, 0) }
+    machine positive(rest: i32, bits: i32) {
+        transition rest == 0 { true -> bits _ -> positive(rest >> 1, bits + 1) }
+    }
+}
+
 machine omega_u128_bits(w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
     transition w3 != 0 {
         true -> 96 + omega_unsigned_word_bits(w3)

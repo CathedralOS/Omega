@@ -338,6 +338,18 @@ def construction_unit_cases(encode):
             expected = struct.pack("<BII", 0, 3, rows[1][1] + len(prefix) + 128)
         yield name, data, expected
 
+    # Each sum contributes two operands and a binary expression. Loading
+    # the called file puts the live array and its index above row 32,768.
+    large = (b"machine unused()->u8 { let a: [u8; 11000] = [" +
+             b",".join([b"1+1"] * 11000) + b"]; a[0] }\n")
+    for name, index in (("retained-high-expression-cells", b"1"),
+                        ("retained-high-expression-bounds", b"2")):
+        answer = b"public machine answer()->u8 { let a: [u8; 2] = [1, 42]; a[" + index + b"] }"
+        data, _, _, rows = encode(packages, dependency, [(0, caller), (1, large + answer)],
+                                  0, b"main", paths=["main.omg", "answer.omg"])
+        expected = 42 if index == b"1" else struct.pack("<BII", 0, 1, rows[1][1] + len(large))
+        yield name, data, expected
+
     # Checking a service loads the file containing its domain. A scan of
     # that file's roots must never use the program-wide signature count.
     constants = [

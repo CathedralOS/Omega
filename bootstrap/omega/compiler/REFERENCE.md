@@ -2500,10 +2500,13 @@ accumulated totals and reset the syntax arenas before the next root, while
 single-unit `parse_view` preserves its existing pooled `ResourceFailure`
 diagnostics.
 
-Construction can retain 32,768 expressions and 32,768 path members in one
+Construction can retain 65,536 expressions and 32,768 path members in one
 Product file. Only that file uses the extra rows. General expression IDs
 index the checked value, place, slice, index and scratch tables. Calls,
 casts, indexes and other individual forms keep their own 16,384-row bounds.
+Loading the Alpha request handler on `8c7e65387b4` needed expression
+32,769 at line 14,958 of `publication/canonical_publish.omg`. Expression
+cells start at 98,304, after the parameter, local and argument regions.
 The [hosted CLI measurement](../../../wiki/development/bootstrap/macos-arm64.md#hosted-product-file-sizes)
 explains why the two general tables need more room.
 

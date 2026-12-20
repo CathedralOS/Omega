@@ -261,8 +261,8 @@ data OmegaScalarCompiler {
     terminal_calls: [i32; 32768];
     stdin_calls: [i32; 32768];
     stdout_calls: [i32; 32768];
-    slice_ranges: [OmegaSliceRange; 32768];
-    slice_subranges: [OmegaSliceSubrange; 32768];
+    slice_ranges: [OmegaSliceRange; 65536];
+    slice_subranges: [OmegaSliceSubrange; 65536];
     construction: OmegaConstructionDirectory;
     demand: OmegaDeclarationDemand;
     names: OmegaDeclarationIndex;
@@ -308,10 +308,10 @@ data OmegaScalarCompiler {
     // Each value retains its named realization and its operand/row handle.
     // Parameters, locals, pending arguments and expression scratch own
     // disjoint regions. Source integers never manufacture reference authority.
-    value_kinds: [OmegaCheckedValueKind; 32768];
-    value_payloads: [i32; 32768];
+    value_kinds: [OmegaCheckedValueKind; 65536];
+    value_payloads: [i32; 65536];
     // Only a WideLiteral uses a second word. Its low bits are never a complete bound.
-    wide_literal_highs: [i32; 32768];
+    wide_literal_highs: [i32; 65536];
     // Primitive codes retain carrier and policy: 1 bool, 2 Unit, 8 plain u8,
     // 32 plain u32, 33 plain i32, 64 plain u64, 288 Trapping u32, 320 Trapping u64,
     // 576 Wrapping u64. Compound codes below
@@ -333,8 +333,8 @@ data OmegaScalarCompiler {
     entry_literal_values: [i32; 4096];
     entry_literal_total: i32;
     order_search: OmegaEntryOrderSearch;
-    value_states: [i32; 32768];
-    value_befores: [i32; 32768];
+    value_states: [i32; 65536];
+    value_befores: [i32; 65536];
     local_befores: [i32; 16384];
     local_guard_conditions: [i32; 16384];
     local_guard_truths: [i32; 16384];
@@ -413,25 +413,25 @@ data OmegaScalarCompiler {
     // Storage keeps scalar cells and compound values in one bounded arena.
     // Every region is word aligned; array elements retain their own stride.
     // Parameter slots occupy [0, 65536). Each file reuses the remaining
-    // cells for 16384 locals, 16384 staged arguments and 32768 expressions.
-    cell_types: [i32; 131072];
-    cell_ids: [i32; 131072];
+    // cells for 16384 locals, 16384 staged arguments and 65536 expressions.
+    cell_types: [i32; 163840];
+    cell_ids: [i32; 163840];
     cell_count: i32;
-    cell_sizes: [i32; 131072];
-    cell_offsets: [i32; 131072];
-    frame_offsets: [i32; 131072];
+    cell_sizes: [i32; 163840];
+    cell_offsets: [i32; 163840];
+    frame_offsets: [i32; 163840];
     frame_sizes: [i32; 16384];
     storage_size: i32;
     // Structural places retain their root and exact projected byte range.
     // A reference root is dereferenced once when its location is captured.
     struct_field_slots: [i32; 16384];
-    place_roots: [i32; 32768];
-    place_offsets: [i32; 32768];
-    place_types: [i32; 32768];
-    place_extent: [i32; 32768];
-    place_indirect: [i32; 32768];
-    place_writable: [i32; 32768];
-    place_fields: [i32; 32768];
+    place_roots: [i32; 65536];
+    place_offsets: [i32; 65536];
+    place_types: [i32; 65536];
+    place_extent: [i32; 65536];
+    place_indirect: [i32; 65536];
+    place_writable: [i32; 65536];
+    place_fields: [i32; 65536];
     loan_access: [i32; 16384];
     // 0 ordinary argument loan; 1 indexed-access adaptation/reborrow scope.
     loan_context: [i32; 16384];
@@ -444,7 +444,7 @@ data OmegaScalarCompiler {
     // Whole owned inputs consumed by moves in the current state.
     moved_roots: [i32; 32768];
     moved_count: i32;
-    index_plans: [OmegaIndexPlan; 32768];
+    index_plans: [OmegaIndexPlan; 65536];
     literal_value: i32;
     literal_high: i32;
     // 1 is a complete low word, 5 a full u64 needing its nonzero high word.
@@ -508,8 +508,8 @@ data OmegaScalarCompiler {
     // number, 1 for a Boolean. fold_value receives the completed root
     // value and fold_class its class. Refusal anchors belong to the checking
     // context; neither evaluation nor literal scanning may replace them.
-    operand_values: [i32; 32768];
-    operand_classes: [i32; 32768];
+    operand_values: [i32; 65536];
+    operand_classes: [i32; 65536];
     eval_order: [i32; 16384];
     eval_count: i32;
     eval_scan: i32;
@@ -2745,7 +2745,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine synth_pattern_fact(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
         outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
-        transition (self.pure_value(arm.condition) == 1) && (self.parser.expression_count < 32768) {
+        transition (self.pure_value(arm.condition) == 1) && (self.parser.expression_count < 65536) {
             true -> store_pattern_fact(row, arm, fallback, subject_kind, self.parser.expression_count, outer, first, count, match_effects, match_moved)
             _ -> check_subject_arm_value(row, arm, fallback, subject_kind, -1, outer, first, count, match_effects, match_moved)
         }

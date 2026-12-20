@@ -393,8 +393,8 @@ machine Main::check_reference(@mutable self, source: @[u8], index: i32, expected
 // Exercise the high per-file rows without a large checked-in source.
 machine Main::check_file_rows(@mutable self) {
     self.parser.parse_view("");
-    self.parser.body_row_limit = 32768;
-    self.parser.expression_count = 32767;
+    self.parser.body_row_limit = 65536;
+    self.parser.expression_count = 65535;
     self.parser.member_count = 32767;
     self.parser.append_unit("machine f()->u8{1}", 0);
     transition self.parser.status {
@@ -402,9 +402,10 @@ machine Main::check_file_rows(@mutable self) {
         _ -> self.console.exit_process(49)
     }
     machine last() {
-        assert self.parser.expression_count == 32768;
+        assert self.parser.expression_count == 65536;
         assert self.parser.member_count == 32768;
-        self.check_integer("machine f()->u8{1}", self.parser.expressions[32767], "1");
+        self.check_integer("machine f()->u8{1}", self.parser.expressions[65535], "1");
+        assert self.parser.path_rows_fit(1) == 0;
         self.parser.member_count = 0;
         self.parser.append_unit("machine g()->u8{2}", 0);
         transition self.parser.status {
@@ -413,12 +414,12 @@ machine Main::check_file_rows(@mutable self) {
         }
     }
     machine full() {
-        assert self.parser.resource_limit == 32768;
-        assert self.parser.resource_requested == 32769;
+        assert self.parser.resource_limit == 65536;
+        assert self.parser.resource_requested == 65537;
         self.parser.parse_view("");
         assert self.parser.body_row_limit == 16384;
-        self.parser.body_row_limit = 32768;
-        self.parser.expression_count = 20000;
+        self.parser.body_row_limit = 65536;
+        self.parser.expression_count = 40000;
         self.parser.indexed_expression_count = 16384;
         self.parser.append_unit("machine f()->u8{x[0]}", 0);
         transition self.parser.status {
