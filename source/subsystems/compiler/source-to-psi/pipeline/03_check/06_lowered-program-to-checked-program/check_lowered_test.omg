@@ -9680,3 +9680,234 @@ public machine test_midpoint_index_requires_strict_bounds_and_divisor_at_least_t
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+public trait LoanRetirementTests {
+    machine run();
+}
+
+public machine test_policy_record_retires_temporary_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_policy_record_loan_test(|tside|::TY_KIND_POLICY_INTEGER, false);
+}
+
+public machine test_const_integer_record_retires_temporary_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_policy_record_loan_test(|tside|::TY_KIND_CONST_INTEGER, false);
+}
+
+public machine test_policy_record_with_ref_keeps_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_policy_record_loan_test(|tside|::TY_KIND_POLICY_INTEGER, true);
+}
+
+public machine test_window_over_single_use_borrow_retires_both_loans()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_window_over_borrow_test(false, false);
+}
+
+public machine test_window_over_saved_borrow_keeps_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_window_over_borrow_test(true, false);
+}
+
+public machine test_window_over_mismatched_borrow_refuses()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_window_over_borrow_test(false, true);
+}
+
+machine run_policy_record_loan_test(
+    field_kind: u8,
+    include_ref_field: bool
+)
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let policy_u64: u32 = |tside|::intern_type(@mutable typed.pool, field_kind, |tside|::TYPE_U64, 1u32, 0u32);
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, policy_u64, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    let ref_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0u32);
+    let outer_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let inner_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    let mut_outer: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, outer_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let mut_inner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, inner_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let mut_u64_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    typed.sym_types[0] = outer_ty;
+    typed.sym_types[1] = inner_ty;
+    typed.sym_types[2] = arr_ty;
+    typed.sym_types[3] = ref_u64;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.records[1] = |lpir|::SourceRecord::Fields {
+        first: 1u32,
+        count: match include_ref_field {
+            true -> 2u32,
+            false -> 1u32
+        }
+    };
+    program.fields[0] = |lpir|::SourceField { symbol: 2u32, type_id: inner_ty, .. };
+    program.fields[1] = |lpir|::SourceField { symbol: 3u32, type_id: arr_ty, .. };
+    program.fields[2] = |lpir|::SourceField { symbol: 4u32, type_id: ref_u64, .. };
+    program.field_count = 3u64;
+
+    let holder_local: u32 = |lpir|::append_local(@mutable program, 10u32, mut_outer, true, false);
+    let sibling_local: u32 = |lpir|::append_local(@mutable program, 11u32, mut_u64_ty, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let p_holder: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, mut_outer, holder_local, 0u32, 0u64);
+    let p_sibling: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, mut_u64_ty, sibling_local, 0u32, 0u64);
+    let fld_inner: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_FIELD_READ, inner_ty, p_holder, 0u32, 0u64);
+    let bor1: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, mut_inner, fld_inner, |tside|::REF_ACCESS_MUTABLE, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, bor1));
+    require_ok(|lpir|::append_arg(@mutable program, p_sibling));
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 2u32, 0u32, 2u64);
+    // Second mutable call on the same field requires the first temporary borrow to have retired.
+    let p_holder2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, mut_outer, holder_local, 0u32, 0u64);
+    let p_sibling2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, mut_u64_ty, sibling_local, 0u32, 0u64);
+    let fld_inner2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_FIELD_READ, inner_ty, p_holder2, 0u32, 0u64);
+    let bor2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, mut_inner, fld_inner2, |tside|::REF_ACCESS_MUTABLE, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, bor2));
+    require_ok(|lpir|::append_arg(@mutable program, p_sibling2));
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 2u32, 2u32, 2u64);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_local(@mutable program, 12u32, mut_inner, true, false);
+    _ = |lpir|::append_local(@mutable program, 13u32, mut_u64_ty, true, false);
+    let callee_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, callee_blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: entry,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: callee_blk,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    match include_ref_field {
+        false -> require_ok(|checker|::is_admitted(@verdict)),
+        true -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT)
+    };
+}
+
+machine run_window_over_borrow_test(
+    save_borrow_to_local: bool,
+    mismatch_access: bool
+)
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let shared_arr: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_arr: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let rec_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let mut_rec: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, rec_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    typed.sym_types[0] = rec_ty;
+    typed.sym_types[1] = arr_ty;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.fields[0] = |lpir|::SourceField { symbol: 2u32, type_id: arr_ty, .. };
+    program.field_count = 1u64;
+
+    let holder_local: u32 = |lpir|::append_local(@mutable program, 10u32, mut_rec, true, false);
+    let saved_local: u32 = |lpir|::append_local(@mutable program, 11u32, shared_arr, false, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let p_holder: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, mut_rec, holder_local, 0u32, 0u64);
+    let fld_arr: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_FIELD_READ, arr_ty, p_holder, 0u32, 0u64);
+    let bor_ty: u32 = match mismatch_access {
+        true -> mut_arr,
+        false -> shared_arr
+    };
+    let bor_access: u32 = match mismatch_access {
+        true -> |tside|::REF_ACCESS_MUTABLE,
+        false -> |tside|::REF_ACCESS_SHARED
+    };
+    let bor: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, bor_ty, fld_arr, bor_access, 0u64);
+    let win_base: u32 = match save_borrow_to_local {
+        false -> bor,
+        true -> {
+            _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STORE_LOCAL, shared_arr, saved_local, bor, 0u64);
+            |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, shared_arr, saved_local, 0u32, 0u64)
+        }
+    };
+    let win: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_COLLECTION_WINDOW, shared_slice, win_base, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, win));
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 2u32, 0u32, 1u64);
+    // Writing the holder field after the call succeeds only if both loans retired.
+    let p_holder2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, mut_rec, holder_local, 0u32, 0u64);
+    let fld_arr2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_FIELD_READ, arr_ty, p_holder2, 0u32, 0u64);
+    let zero_idx: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+    let byte_val: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U8, 0u32, 0u32, 7u64);
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_INDEX_WRITE, |tside|::TYPE_U8, fld_arr2, zero_idx, byte_val as u64);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_local(@mutable program, 12u32, shared_slice, true, false);
+    let callee_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, callee_blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: entry,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 2u32,
+        param_count: 1u32,
+        local_start: 2u32,
+        local_count: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: callee_blk,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    match !save_borrow_to_local && !mismatch_access {
+        true -> require_ok(|checker|::is_admitted(@verdict)),
+        false -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT)
+    };
+}
