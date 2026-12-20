@@ -1,0 +1,1544 @@
+use body_scan.omg;
+use body_worklist.omg;
+use declaration_lookup.omg;
+use demand_storage.omg;
+use demanded.omg;
+use live_candidates.omg;
+use reflection.omg;
+use type_domains.omg;
+
+// Contract, parameter, and declaration scanning helpers.
+machine demand_contracts_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    contracts_start: u64,
+    contracts_length: u64,
+    contract_offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey]
+)
+    reaches none
+    requires contracts_start <= contracts.length && contracts_length <= contracts.length - contracts_start
+    requires contract_offset <= contracts_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by contracts_length - contract_offset {
+    transition contract_offset < contracts_length {
+        false -> {},
+        true -> {
+            let contract: |demanded|::SignatureContractRecord = contracts[contracts_start + contract_offset];
+            |type_domains|::demand_proof_facts(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                contract.facts_start,
+                contract.facts_length,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            );
+            demand_contracts_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                contracts,
+                contracts_start,
+                contracts_length,
+                contract_offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            )
+        }
+    }
+}
+
+machine scan_params_signature_only_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    params: @[|demanded|::ParameterRecord],
+    params_start: u64,
+    params_length: u64,
+    param_offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
+)
+    reaches none
+    requires params_start <= params.length && params_length <= params.length - params_start
+    requires param_offset <= params_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by params_length - param_offset {
+    transition param_offset < params_length {
+        false -> {},
+        true -> {
+            |demanded|::scan_type_domains(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                params[params_start + param_offset].type_reference,
+                true,
+                false,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+            scan_params_signature_only_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                params,
+                params_start,
+                params_length,
+                param_offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            )
+        }
+    }
+}
+
+machine scan_trait_signature_contracts_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    params: @[|demanded|::ParameterRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    signature: |demanded|::TraitSignatureRecord,
+    contract_offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey]
+)
+    reaches none
+    requires signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start
+    requires contract_offset <= signature.contracts_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by signature.contracts_length - contract_offset {
+    transition contract_offset < signature.contracts_length {
+        false -> {},
+        true -> {
+            let contract: |demanded|::SignatureContractRecord = contracts[signature.contracts_start + contract_offset];
+            match |demanded|::is_synthesized_parameter_domain_contract(expr_nodes, proof_facts, params, signature, contract) {
+                true -> {},
+                false -> {
+                    |type_domains|::demand_proof_facts(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        proof_facts,
+                        contract.facts_start,
+                        contract.facts_length,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots
+                    );
+                }
+            };
+            scan_trait_signature_contracts_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                expr_nodes,
+                params,
+                contracts,
+                signature,
+                contract_offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            )
+        }
+    }
+}
+
+machine scan_trait_signature(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    params: @[|demanded|::ParameterRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    signature: |demanded|::TraitSignatureRecord,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    match signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start {
+        true -> {
+            scan_trait_signature_contracts_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                expr_nodes,
+                params,
+                contracts,
+                signature,
+                0u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            );
+        },
+        false -> {}
+    };
+    match signature.params_start <= params.length && signature.params_length <= params.length - signature.params_start {
+        true -> {
+            scan_params_signature_only_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                params,
+                signature.params_start,
+                signature.params_length,
+                0u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+        },
+        false -> {}
+    };
+    |demanded|::scan_type_domains(
+        symbol_metas,
+        static_args,
+        static_arg_children,
+        domain_arena,
+        type_nodes,
+        type_aliases,
+        alias_app_symbols,
+        constraint_domains,
+        type_arg_pool,
+        signature.return_type,
+        true,
+        false,
+        candidates,
+        candidate_index,
+        candidate_count,
+        pending_roots,
+        pending_count,
+        scratch_arg_stack,
+        scratch_policy_roots,
+        visited_full_epochs,
+        visited_sig_epochs,
+        next_epoch,
+        scratch_type_frames
+    );
+}
+
+machine scan_machine_states_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    machines: @[|demanded|::MachineRecord],
+    states: @[|demanded|::StateRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    const_decls: @[|demanded|::ConstDeclarationRecord],
+    params: @[|demanded|::ParameterRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    expression_arg_pool: @[u32],
+    statement_nodes: @[|demanded|::StatementNodeRecord],
+    statement_arg_pool: @[u32],
+    destructure_patterns: @[|demanded|::DestructurePatternRecord],
+    match_arms: @[|demanded|::MatchArmRecord],
+    transition_patterns: @[|demanded|::TransitionPatternRecord],
+    transition_targets: @[|demanded|::TransitionTargetRecord],
+    expr_side_domains: @[|reflection|::SymbolKey],
+    states_start: u64,
+    states_length: u64,
+    state_offset: u64,
+    locals: @mutable [|demanded|::LocalBinding],
+    local_count: @mutable u64,
+    seen_expr_epochs: @mutable [u32],
+    seen_expr_epoch: u32,
+    worklist: @mutable [|demanded|::WorkItem],
+    work_count: @mutable u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32]
+)
+    reaches none
+    requires states_start <= states.length && states_length <= states.length - states_start
+    requires state_offset <= states_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by states_length - state_offset {
+    transition state_offset < states_length {
+        false -> {},
+        true -> {
+            let state: |demanded|::StateRecord = states[states_start + state_offset];
+            match state.params_start <= params.length && state.params_length <= params.length - state.params_start {
+                true -> {
+                    scan_params_signature_only_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        params,
+                        state.params_start,
+                        state.params_length,
+                        0u64,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames
+                    );
+                },
+                false -> {}
+            };
+            |demanded|::scan_type_domains(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                state.return_type,
+                true,
+                false,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+            match state.contracts_start <= contracts.length && state.contracts_length <= contracts.length - state.contracts_start {
+                true -> {
+                    demand_contracts_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        proof_facts,
+                        contracts,
+                        state.contracts_start,
+                        state.contracts_length,
+                        0u64,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots
+                    );
+                },
+                false -> {}
+            };
+            $work_count = 0u64;
+            match state.statements_start <= statement_arg_pool.length && state.statements_length <= statement_arg_pool.length - state.statements_start {
+                true -> {
+                    |body_worklist|::push_work_slice_reverse_loop(
+                        statement_arg_pool,
+                        state.statements_start,
+                        state.statements_length,
+                        state.statements_length,
+                        |demanded|::WORK_KIND_STATEMENT,
+                        worklist,
+                        work_count
+                    );
+                },
+                false -> {}
+            };
+            let max_work_steps: u64 = |demand_storage|::saturating_add_u64(
+                |demand_storage|::saturating_add_u64(expr_nodes.length, statement_nodes.length),
+                |demand_storage|::saturating_add_u64(
+                    destructure_patterns.length,
+                    |demand_storage|::saturating_add_u64(statement_arg_pool.length, |demand_storage|::saturating_add_u64(expression_arg_pool.length, 4u64))
+                )
+            );
+            let work_params_start: u64 = match
+            state.params_start <= params.length && state.params_length <= params.length - state.params_start {
+                true -> state.params_start, false -> 0u64
+            }
+            ;
+            let work_params_length: u64 = match
+            state.params_start <= params.length && state.params_length <= params.length - state.params_start {
+                true -> state.params_length, false -> 0u64
+            }
+            ;
+            match work_params_start <= params.length && work_params_length <= params.length - work_params_start {
+                true -> {
+                    |body_scan|::run_body_worklist_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        proof_facts,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        static_type_bindings,
+                        data_defs,
+                        data_fields,
+                        machines,
+                        states,
+                        trait_sigs,
+                        const_decls,
+                        expr_nodes,
+                        expression_arg_pool,
+                        statement_nodes,
+                        statement_arg_pool,
+                        destructure_patterns,
+                        match_arms,
+                        transition_patterns,
+                        transition_targets,
+                        expr_side_domains,
+                        locals,
+                        local_count,
+                        params,
+                        work_params_start,
+                        work_params_length,
+                        seen_expr_epochs,
+                        seen_expr_epoch,
+                        worklist,
+                        work_count,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames,
+                        visited_zero_type_epochs,
+                        visited_zero_data_epochs,
+                        zero_epoch_counter,
+                        scratch_zero_types,
+                        max_work_steps
+                    );
+                },
+                false -> {}
+            };
+            scan_machine_states_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_sigs,
+                const_decls,
+                params,
+                contracts,
+                expr_nodes,
+                expression_arg_pool,
+                statement_nodes,
+                statement_arg_pool,
+                destructure_patterns,
+                match_arms,
+                transition_patterns,
+                transition_targets,
+                expr_side_domains,
+                states_start,
+                states_length,
+                state_offset + 1u64,
+                locals,
+                local_count,
+                seen_expr_epochs,
+                seen_expr_epoch,
+                worklist,
+                work_count,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types
+            )
+        }
+    }
+}
+
+machine scan_data_fields_signature_only_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    data_fields: @[|demanded|::DataFieldRecord],
+    fields_start: u64,
+    fields_length: u64,
+    field_offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
+)
+    reaches none
+    requires fields_start <= data_fields.length && fields_length <= data_fields.length - fields_start
+    requires field_offset <= fields_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by fields_length - field_offset {
+    transition field_offset < fields_length {
+        false -> {},
+        true -> {
+            |demanded|::scan_type_domains(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                data_fields[fields_start + field_offset].type_reference,
+                true,
+                false,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+            scan_data_fields_signature_only_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                data_fields,
+                fields_start,
+                fields_length,
+                field_offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            )
+        }
+    }
+}
+
+machine scan_trait_signatures_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    params: @[|demanded|::ParameterRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    sigs_start: u64,
+    sigs_length: u64,
+    sig_offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
+)
+    reaches none
+    requires sigs_start <= trait_sigs.length && sigs_length <= trait_sigs.length - sigs_start
+    requires sig_offset <= sigs_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by sigs_length - sig_offset {
+    transition sig_offset < sigs_length {
+        false -> {},
+        true -> {
+            scan_trait_signature(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                expr_nodes,
+                params,
+                contracts,
+                trait_sigs[sigs_start + sig_offset],
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+            scan_trait_signatures_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                expr_nodes,
+                params,
+                contracts,
+                trait_sigs,
+                sigs_start,
+                sigs_length,
+                sig_offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            )
+        }
+    }
+}
+
+// Mirrors `DomainDemandCollector::scan_declaration`.
+machine scan_declaration(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    live_root_domain_handles: @[u32],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    machines: @[|demanded|::MachineRecord],
+    states: @[|demanded|::StateRecord],
+    trait_defs: @[|demanded|::TraitDefinitionRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    const_decls: @[|demanded|::ConstDeclarationRecord],
+    measures: @[|demanded|::MeasureRecord],
+    operators: @[|demanded|::OperatorRecord],
+    params: @[|demanded|::ParameterRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    expression_arg_pool: @[u32],
+    statement_nodes: @[|demanded|::StatementNodeRecord],
+    statement_arg_pool: @[u32],
+    destructure_patterns: @[|demanded|::DestructurePatternRecord],
+    match_arms: @[|demanded|::MatchArmRecord],
+    transition_patterns: @[|demanded|::TransitionPatternRecord],
+    transition_targets: @[|demanded|::TransitionTargetRecord],
+    expr_side_domains: @[|reflection|::SymbolKey],
+    decl_symbol: |reflection|::SymbolKey,
+    locals: @mutable [|demanded|::LocalBinding],
+    seen_expr_epochs: @mutable [u32],
+    seen_expr_epoch_counter: @mutable u32,
+    worklist: @mutable [|demanded|::WorkItem],
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32]
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    let machine_index: u64 = |declaration_lookup|::find_machine_by_symbol_or_state_loop(machines, states, decl_symbol, 0u64);
+    match machine_index < machines.length {
+        true -> {
+            let machine_entry: |demanded|::MachineRecord = machines[machine_index];
+            match machine_entry.contracts_start <= contracts.length && machine_entry.contracts_length <= contracts.length - machine_entry.contracts_start {
+                true -> {
+                    demand_contracts_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        proof_facts,
+                        contracts,
+                        machine_entry.contracts_start,
+                        machine_entry.contracts_length,
+                        0u64,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots
+                    );
+                },
+                false -> {}
+            };
+            mutable local_count: u64 = 0u64;
+            mutable work_count: u64 = 0u64;
+            _ = |demanded|::advance_epoch_single(seen_expr_epochs, seen_expr_epoch_counter);
+            match machine_entry.states_start <= states.length && machine_entry.states_length <= states.length - machine_entry.states_start {
+                true -> {
+                    scan_machine_states_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        proof_facts,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        static_type_bindings,
+                        data_defs,
+                        data_fields,
+                        machines,
+                        states,
+                        trait_sigs,
+                        const_decls,
+                        params,
+                        contracts,
+                        expr_nodes,
+                        expression_arg_pool,
+                        statement_nodes,
+                        statement_arg_pool,
+                        destructure_patterns,
+                        match_arms,
+                        transition_patterns,
+                        transition_targets,
+                        expr_side_domains,
+                        machine_entry.states_start,
+                        machine_entry.states_length,
+                        0u64,
+                        locals,
+                        @mutable local_count,
+                        seen_expr_epochs,
+                        $seen_expr_epoch_counter,
+                        worklist,
+                        @mutable work_count,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames,
+                        visited_zero_type_epochs,
+                        visited_zero_data_epochs,
+                        zero_epoch_counter,
+                        scratch_zero_types
+                    );
+                },
+                false -> {}
+            };
+        },
+        false -> {
+            let const_index: u64 = |declaration_lookup|::find_const_declaration_loop(const_decls, decl_symbol, 0u64);
+            match const_index < const_decls.length {
+                true -> {
+                    let const_entry: |demanded|::ConstDeclarationRecord = const_decls[const_index];
+                    |demanded|::scan_type_domains(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        const_entry.declared_type,
+                        true,
+                        false,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames
+                    );
+                    mutable local_count: u64 = 0u64;
+                    mutable work_count: u64 = 0u64;
+                    _ = |demanded|::advance_epoch_single(seen_expr_epochs, seen_expr_epoch_counter);
+                    |body_worklist|::push_work_item(worklist, @mutable work_count, |demanded|::WORK_KIND_EXPRESSION, const_entry.evaluation_expression);
+                    |body_worklist|::push_work_item(worklist, @mutable work_count, |demanded|::WORK_KIND_EXPRESSION, const_entry.materialized_initializer);
+                    |body_worklist|::push_work_item(worklist, @mutable work_count, |demanded|::WORK_KIND_EXPRESSION, const_entry.authored_initializer);
+                    let max_work_steps: u64 = |demand_storage|::saturating_add_u64(
+                        |demand_storage|::saturating_add_u64(expr_nodes.length, statement_nodes.length),
+                        |demand_storage|::saturating_add_u64(destructure_patterns.length, 4u64)
+                    );
+                    |body_scan|::run_body_worklist_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        proof_facts,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        static_type_bindings,
+                        data_defs,
+                        data_fields,
+                        machines,
+                        states,
+                        trait_sigs,
+                        const_decls,
+                        expr_nodes,
+                        expression_arg_pool,
+                        statement_nodes,
+                        statement_arg_pool,
+                        destructure_patterns,
+                        match_arms,
+                        transition_patterns,
+                        transition_targets,
+                        expr_side_domains,
+                        locals,
+                        @mutable local_count,
+                        params,
+                        0u64,
+                        0u64,
+                        seen_expr_epochs,
+                        $seen_expr_epoch_counter,
+                        worklist,
+                        @mutable work_count,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames,
+                        visited_zero_type_epochs,
+                        visited_zero_data_epochs,
+                        zero_epoch_counter,
+                        scratch_zero_types,
+                        max_work_steps
+                    );
+                },
+                false -> {
+                    let data_index: u64 = |declaration_lookup|::find_data_definition_loop(data_defs, decl_symbol, 0u64);
+                    match data_index < data_defs.length {
+                        true -> {
+                            let data_entry: |demanded|::DataDefinitionRecord = data_defs[data_index];
+                            |type_domains|::demand_proof_facts(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                proof_facts,
+                                data_entry.requires_facts_start,
+                                data_entry.requires_facts_length,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots
+                            );
+                            |type_domains|::demand_proof_facts(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                proof_facts,
+                                data_entry.variant_requires_start,
+                                data_entry.variant_requires_length,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots
+                            );
+                            match data_entry.fields_start <= data_fields.length && data_entry.fields_length <= data_fields.length - data_entry.fields_start {
+                                true -> {
+                                    scan_data_fields_signature_only_loop(
+                                        symbol_metas,
+                                        static_args,
+                                        static_arg_children,
+                                        domain_arena,
+                                        type_nodes,
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        constraint_domains,
+                                        type_arg_pool,
+                                        data_fields,
+                                        data_entry.fields_start,
+                                        data_entry.fields_length,
+                                        0u64,
+                                        candidates,
+                                        candidate_index,
+                                        candidate_count,
+                                        pending_roots,
+                                        pending_count,
+                                        scratch_arg_stack,
+                                        scratch_policy_roots,
+                                        visited_full_epochs,
+                                        visited_sig_epochs,
+                                        next_epoch,
+                                        scratch_type_frames
+                                    );
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            let trait_index: u64 = |declaration_lookup|::find_trait_definition_loop(trait_defs, decl_symbol, 0u64);
+                            match trait_index < trait_defs.length {
+                                true -> {
+                                    let trait_entry: |demanded|::TraitDefinitionRecord = trait_defs[trait_index];
+                                    |type_domains|::demand_proof_facts(
+                                        symbol_metas,
+                                        static_args,
+                                        static_arg_children,
+                                        domain_arena,
+                                        proof_facts,
+                                        trait_entry.requires_facts_start,
+                                        trait_entry.requires_facts_length,
+                                        candidates,
+                                        candidate_index,
+                                        candidate_count,
+                                        pending_roots,
+                                        pending_count,
+                                        scratch_arg_stack,
+                                        scratch_policy_roots
+                                    );
+                                    match trait_entry.signatures_start <= trait_sigs.length && trait_entry.signatures_length <= trait_sigs.length - trait_entry.signatures_start {
+                                        true -> {
+                                            scan_trait_signatures_loop(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                proof_facts,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                expr_nodes,
+                                                params,
+                                                contracts,
+                                                trait_sigs,
+                                                trait_entry.signatures_start,
+                                                trait_entry.signatures_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    match trait_entry.fields_start <= data_fields.length && trait_entry.fields_length <= data_fields.length - trait_entry.fields_start {
+                                        true -> {
+                                            scan_data_fields_signature_only_loop(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                data_fields,
+                                                trait_entry.fields_start,
+                                                trait_entry.fields_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {
+                                    let sig_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, decl_symbol, 0u64);
+                                    match sig_index < trait_sigs.length {
+                                        true -> {
+                                            scan_trait_signature(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                proof_facts,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                expr_nodes,
+                                                params,
+                                                contracts,
+                                                trait_sigs[sig_index],
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                        },
+                                        false -> {
+                                            let domain_index: u64 = |live_candidates|::find_live_domain_by_symbol_loop(
+                                                domain_arena,
+                                                live_root_domain_handles,
+                                                decl_symbol,
+                                                0u64
+                                            );
+                                            match domain_index < domain_arena.length {
+                                                true -> {
+                                                    let domain_entry: |demanded|::DomainArenaEntry = domain_arena[domain_index];
+                                                    |demanded|::scan_type_domains(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        domain_entry.target_type,
+                                                        true,
+                                                        false,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames
+                                                    );
+                                                    |type_domains|::demand_proof_facts(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        proof_facts,
+                                                        domain_entry.facts_start,
+                                                        domain_entry.facts_length,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots
+                                                    );
+                                                },
+                                                false -> {
+                                                    let measure_index: u64 = |declaration_lookup|::find_measure_loop(measures, decl_symbol, 0u64);
+                                                    match measure_index < measures.length {
+                                                        true -> {
+                                                            let measure_entry: |demanded|::MeasureRecord = measures[measure_index];
+                                                            match measure_entry.has_parameter {
+                                                                true -> {
+                                                                    |demanded|::scan_type_domains(
+                                                                        symbol_metas,
+                                                                        static_args,
+                                                                        static_arg_children,
+                                                                        domain_arena,
+                                                                        type_nodes,
+                                                                        type_aliases,
+                                                                        alias_app_symbols,
+                                                                        constraint_domains,
+                                                                        type_arg_pool,
+                                                                        measure_entry.parameter_type,
+                                                                        true,
+                                                                        false,
+                                                                        candidates,
+                                                                        candidate_index,
+                                                                        candidate_count,
+                                                                        pending_roots,
+                                                                        pending_count,
+                                                                        scratch_arg_stack,
+                                                                        scratch_policy_roots,
+                                                                        visited_full_epochs,
+                                                                        visited_sig_epochs,
+                                                                        next_epoch,
+                                                                        scratch_type_frames
+                                                                    );
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            |demanded|::scan_type_domains(
+                                                                symbol_metas,
+                                                                static_args,
+                                                                static_arg_children,
+                                                                domain_arena,
+                                                                type_nodes,
+                                                                type_aliases,
+                                                                alias_app_symbols,
+                                                                constraint_domains,
+                                                                type_arg_pool,
+                                                                measure_entry.return_type,
+                                                                true,
+                                                                false,
+                                                                candidates,
+                                                                candidate_index,
+                                                                candidate_count,
+                                                                pending_roots,
+                                                                pending_count,
+                                                                scratch_arg_stack,
+                                                                scratch_policy_roots,
+                                                                visited_full_epochs,
+                                                                visited_sig_epochs,
+                                                                next_epoch,
+                                                                scratch_type_frames
+                                                            );
+                                                            mutable local_count: u64 = 0u64;
+                                                            mutable work_count: u64 = 0u64;
+                                                            _ = |demanded|::advance_epoch_single(seen_expr_epochs, seen_expr_epoch_counter);
+                                                            match measure_entry.body_exprs_start <= expression_arg_pool.length && measure_entry.body_exprs_length <= expression_arg_pool.length - measure_entry.body_exprs_start {
+                                                                true -> {
+                                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                                        expression_arg_pool,
+                                                                        measure_entry.body_exprs_start,
+                                                                        measure_entry.body_exprs_length,
+                                                                        measure_entry.body_exprs_length,
+                                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                                        worklist,
+                                                                        @mutable work_count
+                                                                    );
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            let max_work_steps: u64 = |demand_storage|::saturating_add_u64(
+                                                                |demand_storage|::saturating_add_u64(expr_nodes.length, statement_nodes.length),
+                                                                |demand_storage|::saturating_add_u64(destructure_patterns.length, 4u64)
+                                                            );
+                                                            |body_scan|::run_body_worklist_loop(
+                                                                symbol_metas,
+                                                                static_args,
+                                                                static_arg_children,
+                                                                domain_arena,
+                                                                proof_facts,
+                                                                type_nodes,
+                                                                type_aliases,
+                                                                alias_app_symbols,
+                                                                constraint_domains,
+                                                                type_arg_pool,
+                                                                static_type_bindings,
+                                                                data_defs,
+                                                                data_fields,
+                                                                machines,
+                                                                states,
+                                                                trait_sigs,
+                                                                const_decls,
+                                                                expr_nodes,
+                                                                expression_arg_pool,
+                                                                statement_nodes,
+                                                                statement_arg_pool,
+                                                                destructure_patterns,
+                                                                match_arms,
+                                                                transition_patterns,
+                                                                transition_targets,
+                                                                expr_side_domains,
+                                                                locals,
+                                                                @mutable local_count,
+                                                                params,
+                                                                0u64,
+                                                                0u64,
+                                                                seen_expr_epochs,
+                                                                $seen_expr_epoch_counter,
+                                                                worklist,
+                                                                @mutable work_count,
+                                                                candidates,
+                                                                candidate_index,
+                                                                candidate_count,
+                                                                pending_roots,
+                                                                pending_count,
+                                                                scratch_arg_stack,
+                                                                scratch_policy_roots,
+                                                                visited_full_epochs,
+                                                                visited_sig_epochs,
+                                                                next_epoch,
+                                                                scratch_type_frames,
+                                                                visited_zero_type_epochs,
+                                                                visited_zero_data_epochs,
+                                                                zero_epoch_counter,
+                                                                scratch_zero_types,
+                                                                max_work_steps
+                                                            );
+                                                        },
+                                                        false -> {
+                                                            let operator_index: u64 = |declaration_lookup|::find_operator_loop(operators, decl_symbol, 0u64);
+                                                            match operator_index < operators.length {
+                                                                true -> {
+                                                                    let operator_entry: |demanded|::OperatorRecord = operators[operator_index];
+                                                                    match operator_entry.contracts_start <= contracts.length && operator_entry.contracts_length <= contracts.length - operator_entry.contracts_start {
+                                                                        true -> {
+                                                                            demand_contracts_loop(
+                                                                                symbol_metas,
+                                                                                static_args,
+                                                                                static_arg_children,
+                                                                                domain_arena,
+                                                                                proof_facts,
+                                                                                contracts,
+                                                                                operator_entry.contracts_start,
+                                                                                operator_entry.contracts_length,
+                                                                                0u64,
+                                                                                candidates,
+                                                                                candidate_index,
+                                                                                candidate_count,
+                                                                                pending_roots,
+                                                                                pending_count,
+                                                                                scratch_arg_stack,
+                                                                                scratch_policy_roots
+                                                                            );
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    match operator_entry.params_start <= params.length && operator_entry.params_length <= params.length - operator_entry.params_start {
+                                                                        true -> {
+                                                                            scan_params_signature_only_loop(
+                                                                                symbol_metas,
+                                                                                static_args,
+                                                                                static_arg_children,
+                                                                                domain_arena,
+                                                                                type_nodes,
+                                                                                type_aliases,
+                                                                                alias_app_symbols,
+                                                                                constraint_domains,
+                                                                                type_arg_pool,
+                                                                                params,
+                                                                                operator_entry.params_start,
+                                                                                operator_entry.params_length,
+                                                                                0u64,
+                                                                                candidates,
+                                                                                candidate_index,
+                                                                                candidate_count,
+                                                                                pending_roots,
+                                                                                pending_count,
+                                                                                scratch_arg_stack,
+                                                                                scratch_policy_roots,
+                                                                                visited_full_epochs,
+                                                                                visited_sig_epochs,
+                                                                                next_epoch,
+                                                                                scratch_type_frames
+                                                                            );
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    |demanded|::scan_type_domains(
+                                                                        symbol_metas,
+                                                                        static_args,
+                                                                        static_arg_children,
+                                                                        domain_arena,
+                                                                        type_nodes,
+                                                                        type_aliases,
+                                                                        alias_app_symbols,
+                                                                        constraint_domains,
+                                                                        type_arg_pool,
+                                                                        operator_entry.return_type,
+                                                                        true,
+                                                                        false,
+                                                                        candidates,
+                                                                        candidate_index,
+                                                                        candidate_count,
+                                                                        pending_roots,
+                                                                        pending_count,
+                                                                        scratch_arg_stack,
+                                                                        scratch_policy_roots,
+                                                                        visited_full_epochs,
+                                                                        visited_sig_epochs,
+                                                                        next_epoch,
+                                                                        scratch_type_frames
+                                                                    );
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        }
+                                                    };
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    }
+}

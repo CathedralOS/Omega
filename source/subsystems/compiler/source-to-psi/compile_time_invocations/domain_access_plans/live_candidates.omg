@@ -1,0 +1,437 @@
+use demanded.omg;
+use reflection.omg;
+
+// Sorted table helpers for `candidate_index` and `SymbolPair` tables.
+machine candidate_index_entry_less(
+    left_entry: |demanded|::CandidateIndexEntry,
+    right_entry: |demanded|::CandidateIndexEntry
+) -> bool
+    reaches none {
+    match !|reflection|::symbol_key_equal(left_entry.symbol, right_entry.symbol) {
+        true -> |reflection|::symbol_key_less(left_entry.symbol, right_entry.symbol),
+        false -> left_entry.candidate_position < right_entry.candidate_position
+    }
+}
+
+machine sift_down_candidate_index(
+    candidate_index: @mutable [|demanded|::CandidateIndexEntry],
+    root_index: u64,
+    heap_size: u64
+)
+    reaches none
+    requires heap_size <= candidate_index.length && root_index < heap_size
+    terminates by heap_size - root_index {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match candidate_index_entry_less(candidate_index[left_child], candidate_index[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && candidate_index_entry_less(
+                    candidate_index[root_index],
+                    candidate_index[largest_child]
+                ) {
+                false -> {},
+                true -> {
+                    let saved_root: |demanded|::CandidateIndexEntry = candidate_index[root_index];
+                    candidate_index[root_index] = candidate_index[largest_child];
+                    candidate_index[largest_child] = saved_root;
+                    sift_down_candidate_index(candidate_index, largest_child, heap_size)
+                }
+            }
+        }
+    }
+}
+
+machine build_candidate_index_heap(
+    candidate_index: @mutable [|demanded|::CandidateIndexEntry],
+    remaining_roots: u64,
+    entry_count: u64
+)
+    reaches none
+    requires entry_count <= candidate_index.length && remaining_roots <= entry_count
+    terminates by remaining_roots {
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_candidate_index(candidate_index, root_index, entry_count);
+            build_candidate_index_heap(candidate_index, root_index, entry_count)
+        }
+    }
+}
+
+machine drain_candidate_index_heap(
+    candidate_index: @mutable [|demanded|::CandidateIndexEntry],
+    heap_size: u64
+)
+    reaches none
+    requires heap_size <= candidate_index.length
+    terminates by heap_size {
+    match heap_size <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_size - 1u64;
+            let top_entry: |demanded|::CandidateIndexEntry = candidate_index[0u64];
+            candidate_index[0u64] = candidate_index[last_index];
+            candidate_index[last_index] = top_entry;
+            sift_down_candidate_index(candidate_index, 0u64, last_index);
+            drain_candidate_index_heap(candidate_index, last_index)
+        }
+    }
+}
+
+machine sort_candidate_index_heapsort(
+    candidate_index: @mutable [|demanded|::CandidateIndexEntry],
+    entry_count: u64
+)
+    reaches none
+    requires entry_count <= candidate_index.length {
+    match entry_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_candidate_index_heap(candidate_index, entry_count / 2u64, entry_count);
+            drain_candidate_index_heap(candidate_index, entry_count)
+        }
+    }
+}
+
+machine lower_bound_candidate_index_loop(
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    target_symbol: |reflection|::SymbolKey,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    reaches none
+    requires high_index <= candidate_index.length && low_index <= high_index
+    ensures result <= high_index
+    terminates by remaining_steps {
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+            match midpoint >= low_index && midpoint < high_index {
+                false -> low_index,
+                true ->
+                    match |reflection|::symbol_key_less(candidate_index[midpoint].symbol, target_symbol) {
+                        true -> lower_bound_candidate_index_loop(candidate_index, target_symbol, midpoint + 1u64, high_index, remaining_steps - 1u64),
+                        false -> lower_bound_candidate_index_loop(candidate_index, target_symbol, low_index, midpoint, remaining_steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `DomainDemandCollector::new` candidate admission from `live_root_domain_handles`.
+machine find_domain_entry_by_handle_loop(
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    target_handle: u32,
+    entry_index: u64
+) -> u64
+    reaches none
+    requires entry_index <= domain_arena.length
+    ensures result <= domain_arena.length
+    terminates by domain_arena.length - entry_index {
+    transition entry_index < domain_arena.length {
+        false -> domain_arena.length,
+        true ->
+            match domain_arena[entry_index].handle_index == target_handle {
+                true -> entry_index,
+                false -> find_domain_entry_by_handle_loop(domain_arena, target_handle, entry_index + 1u64)
+            }
+    }
+}
+
+machine find_live_domain_by_symbol_loop(
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    live_root_domain_handles: @[u32],
+    target_symbol: |reflection|::SymbolKey,
+    root_index: u64
+) -> u64
+    reaches none
+    requires root_index <= live_root_domain_handles.length
+    ensures result <= domain_arena.length
+    terminates by live_root_domain_handles.length - root_index {
+    transition root_index < live_root_domain_handles.length {
+        false -> domain_arena.length,
+        true -> {
+            let entry_index: u64 = find_domain_entry_by_handle_loop(domain_arena, live_root_domain_handles[root_index], 0u64);
+            match entry_index < domain_arena.length && |reflection|::symbol_key_equal(domain_arena[entry_index].symbol, target_symbol) {
+                true -> entry_index,
+                false -> find_live_domain_by_symbol_loop(domain_arena, live_root_domain_handles, target_symbol, root_index + 1u64)
+            }
+        }
+    }
+}
+
+data CandidateAdmission [copy] {
+    count: u64;
+    status: u8;
+}
+
+machine admit_live_candidates_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    live_root_domain_handles: @[u32],
+    root_index: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @mutable [|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    visited_type_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_stack: @mutable [u32]
+) -> CandidateAdmission
+    reaches none
+    requires root_index <= live_root_domain_handles.length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    ensures result.count <= candidates.length && result.count <= candidate_index.length
+    terminates by live_root_domain_handles.length - root_index {
+    transition root_index < live_root_domain_handles.length {
+        false -> CandidateAdmission { count: candidate_count, status: |demanded|::DEMAND_OK },
+        true -> {
+            let arena_index: u64 = find_domain_entry_by_handle_loop(domain_arena, live_root_domain_handles[root_index], 0u64);
+            match arena_index >= domain_arena.length {
+                true ->
+                    admit_live_candidates_loop(
+                        symbol_metas,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        domain_arena,
+                        live_root_domain_handles,
+                        root_index + 1u64,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        visited_type_epochs,
+                        next_epoch,
+                        scratch_type_stack
+                    ),
+                false -> {
+                    let domain: |demanded|::DomainArenaEntry = domain_arena[arena_index];
+                    let needs_eval: bool = domain.has_access_policy && domain.policy_plan_judgment == |demanded|::JUDGMENT_UNEVALUATED && !domain.is_build_prelude
+                        && !domain.has_deferred_refusal;
+                    match !needs_eval {
+                        true ->
+                            admit_live_candidates_loop(
+                                symbol_metas,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                domain_arena,
+                                live_root_domain_handles,
+                                root_index + 1u64,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                visited_type_epochs,
+                                next_epoch,
+                                scratch_type_stack
+                            ),
+                        false ->
+                            match candidate_count < candidates.length && candidate_count < candidate_index.length {
+                                false -> CandidateAdmission { count: 0u64, status: |demanded|::DEMAND_ERR_CAPACITY },
+                                true -> {
+                                    _ = |demanded|::advance_epoch_single(visited_type_epochs, next_epoch);
+                                    let is_scalar: bool = |demanded|::is_scalar_domain(
+                                        symbol_metas,
+                                        type_nodes,
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        domain.target_type,
+                                        visited_type_epochs,
+                                        $next_epoch,
+                                        scratch_type_stack
+                                    );
+                                    candidates[candidate_count] = |demanded|::CandidateDomain {
+                                        handle_index: domain.handle_index,
+                                        domain_entry_index: arena_index,
+                                        domain_symbol: domain.symbol,
+                                        is_scalar: is_scalar,
+                                        demanded: false
+                                    };
+                                    candidate_index[candidate_count] = |demanded|::CandidateIndexEntry {
+                                        symbol: domain.symbol,
+                                        candidate_position: candidate_count
+                                    };
+                                    admit_live_candidates_loop(
+                                        symbol_metas,
+                                        type_nodes,
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        domain_arena,
+                                        live_root_domain_handles,
+                                        root_index + 1u64,
+                                        candidates,
+                                        candidate_index,
+                                        candidate_count + 1u64,
+                                        visited_type_epochs,
+                                        next_epoch,
+                                        scratch_type_stack
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_matching_candidate_is_scalar_loop(
+    candidates: @[|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    target_symbol: |reflection|::SymbolKey,
+    scan_index: u64
+) -> bool
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    requires scan_index <= candidate_count
+    terminates by candidate_count - scan_index {
+    transition scan_index < candidate_count {
+        false -> false,
+        true ->
+            match !|reflection|::symbol_key_equal(candidate_index[scan_index].symbol, target_symbol) {
+                true -> false,
+                false -> {
+                    let position: u64 = candidate_index[scan_index].candidate_position;
+                    match position < candidate_count && position < candidates.length && candidates[position].is_scalar {
+                        true -> true,
+                        false -> any_matching_candidate_is_scalar_loop(candidates, candidate_index, candidate_count, target_symbol, scan_index + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine push_pending_root(
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    symbol: |reflection|::SymbolKey
+)
+    reaches none {
+    match |reflection|::symbol_key_is_valid(symbol) && $pending_count < pending_roots.length {
+        true -> {
+            let slot: u64 = $pending_count;
+            pending_roots[slot] = symbol;
+            $pending_count = slot + 1u64;
+        },
+        false -> {}
+    }
+}
+
+machine extend_pending_roots_loop(
+    source_symbols: @[|reflection|::SymbolKey],
+    source_count: u64,
+    entry_index: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64
+)
+    reaches none
+    requires source_count <= source_symbols.length
+    requires entry_index <= source_count
+    terminates by source_count - entry_index {
+    transition entry_index < source_count {
+        false -> {},
+        true -> {
+            push_pending_root(pending_roots, pending_count, source_symbols[entry_index]);
+            extend_pending_roots_loop(source_symbols, source_count, entry_index + 1u64, pending_roots, pending_count)
+        }
+    }
+}
+
+// Mirrors `DomainDemandCollector::demand_domain`.
+machine demand_domain_range_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    target_symbol: |reflection|::SymbolKey,
+    scan_index: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey]
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    requires scan_index <= candidate_count
+    terminates by candidate_count - scan_index {
+    transition scan_index < candidate_count {
+        false -> {},
+        true ->
+            match !|reflection|::symbol_key_equal(candidate_index[scan_index].symbol, target_symbol) {
+                true -> {},
+                false -> {
+                    let position: u64 = candidate_index[scan_index].candidate_position;
+                    match position < candidate_count && position < candidates.length && !candidates[position].demanded {
+                        true -> {
+                            let existing: |demanded|::CandidateDomain = candidates[position];
+                            candidates[position] = |demanded|::CandidateDomain {
+                                handle_index: existing.handle_index,
+                                domain_entry_index: existing.domain_entry_index,
+                                domain_symbol: existing.domain_symbol,
+                                is_scalar: existing.is_scalar,
+                                demanded: true
+                            };
+                            match existing.domain_entry_index < domain_arena.length {
+                                true -> {
+                                    let domain: |demanded|::DomainArenaEntry = domain_arena[existing.domain_entry_index];
+                                    push_pending_root(pending_roots, pending_count, domain.symbol);
+                                    match domain.has_access_policy {
+                                        true -> {
+                                            let roots_count: u64 = |demanded|::collect_policy_roots(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain.policy_root_node,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots
+                                            );
+                                            extend_pending_roots_loop(scratch_policy_roots, roots_count, 0u64, pending_roots, pending_count);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    demand_domain_range_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        target_symbol,
+                        scan_index + 1u64,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots
+                    )
+                }
+            }
+    }
+}

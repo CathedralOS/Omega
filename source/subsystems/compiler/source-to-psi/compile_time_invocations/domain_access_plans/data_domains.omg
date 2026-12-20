@@ -1,0 +1,656 @@
+use declaration_lookup.omg;
+use demand_storage.omg;
+use demanded.omg;
+use domain_classification.omg;
+use reflection.omg;
+use type_domains.omg;
+
+// Mirrors `DomainDemandCollector::scan_zeroed_type_domains` (cycle-safe DFS over nested fields & variant payloads).
+machine push_data_fields_to_type_stack_loop(
+    data_fields: @[|demanded|::DataFieldRecord],
+    fields_start: u64,
+    fields_length: u64,
+    field_offset: u64,
+    include_variant_payloads: bool,
+    pending_types: @mutable [u32],
+    stack_length: u64
+) -> u64
+    reaches none
+    requires fields_start <= data_fields.length && fields_length <= data_fields.length - fields_start
+    requires field_offset <= fields_length
+    requires stack_length <= pending_types.length
+    ensures result <= pending_types.length
+    terminates by fields_length - field_offset {
+    transition field_offset < fields_length {
+        false -> stack_length,
+        true -> {
+            let field: |demanded|::DataFieldRecord = data_fields[fields_start + field_offset];
+            let include_field: bool = include_variant_payloads || !field.is_variant_payload;
+            let next_stack: u64 = match include_field && field.type_reference != |demanded|::INVALID_HANDLE && stack_length < pending_types.length {
+                true -> {
+                    pending_types[stack_length] = field.type_reference;
+                    stack_length + 1u64
+                },
+                false -> stack_length
+            };
+            push_data_fields_to_type_stack_loop(
+                data_fields,
+                fields_start,
+                fields_length,
+                field_offset + 1u64,
+                include_variant_payloads,
+                pending_types,
+                next_stack
+            )
+        }
+    }
+}
+
+machine scan_zeroed_type_domains_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch: u32,
+    pending_zero_types: @mutable [u32],
+    stack_length: u64,
+    remaining_steps: u64
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    requires stack_length <= pending_zero_types.length
+    terminates by remaining_steps {
+    transition stack_length > 0u64 && remaining_steps > 0u64 {
+        false -> {},
+        true -> {
+            let popped_stack: u64 = stack_length - 1u64;
+            let current_type: u32 = pending_zero_types[popped_stack];
+            let position: u64 = current_type as u64;
+            match current_type == |demanded|::INVALID_HANDLE || position >= type_nodes.length || position >= visited_zero_type_epochs.length {
+                true ->
+                    scan_zeroed_type_domains_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        data_defs,
+                        data_fields,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames,
+                        visited_zero_type_epochs,
+                        visited_zero_data_epochs,
+                        zero_epoch,
+                        pending_zero_types,
+                        popped_stack,
+                        remaining_steps - 1u64
+                    ),
+                false ->
+                    match visited_zero_type_epochs[position] == zero_epoch {
+                        true ->
+                            scan_zeroed_type_domains_loop(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                data_defs,
+                                data_fields,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                next_epoch,
+                                scratch_type_frames,
+                                visited_zero_type_epochs,
+                                visited_zero_data_epochs,
+                                zero_epoch,
+                                pending_zero_types,
+                                popped_stack,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            visited_zero_type_epochs[position] = zero_epoch;
+                            |demanded|::scan_type_domains(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                current_type,
+                                false,
+                                true,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                next_epoch,
+                                scratch_type_frames
+                            );
+                            let node: |demanded|::TypeReferenceNodeRecord = type_nodes[position];
+                            mutable next_stack: u64 = match node.alias_apps_start <= alias_app_symbols.length && node.alias_apps_length <= alias_app_symbols.length - node.alias_apps_start {
+                                false -> popped_stack,
+                                true ->
+                                    |domain_classification|::push_alias_expansions_loop(
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        node.alias_apps_start,
+                                        node.alias_apps_length,
+                                        0u64,
+                                        pending_zero_types,
+                                        popped_stack
+                                    )
+                            };
+                            match node.kind == |demanded|::TYPE_KIND_CONSTRAINED || node.kind == |demanded|::TYPE_KIND_REFERENCE || node.kind == |demanded|::TYPE_KIND_FIXED_ARRAY
+                                    || node.kind == |demanded|::TYPE_KIND_SLICE {
+                                true -> {
+                                    match next_stack < pending_zero_types.length {
+                                        true -> {
+                                            pending_zero_types[next_stack] = node.base_type;
+                                            next_stack = next_stack + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false ->
+                                    match node.kind == |demanded|::TYPE_KIND_NAMED || node.kind == |demanded|::TYPE_KIND_GENERIC {
+                                        true -> {
+                                            let alias_target: u32 = |domain_classification|::find_type_alias_loop(type_aliases, node.symbol, 0u64);
+                                            match alias_target != |demanded|::INVALID_HANDLE && next_stack < pending_zero_types.length {
+                                                true -> {
+                                                    pending_zero_types[next_stack] = alias_target;
+                                                    next_stack = next_stack + 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            let data_index: u64 = |declaration_lookup|::find_data_definition_loop(data_defs, node.symbol, 0u64);
+                                            match data_index < data_defs.length && data_index < visited_zero_data_epochs.length && visited_zero_data_epochs[data_index] != zero_epoch {
+                                                true -> {
+                                                    visited_zero_data_epochs[data_index] = zero_epoch;
+                                                    let data_def: |demanded|::DataDefinitionRecord = data_defs[data_index];
+                                                    match data_def.fields_start <= data_fields.length && data_def.fields_length <= data_fields.length - data_def.fields_start
+                                                            && next_stack <= pending_zero_types.length {
+                                                        true -> {
+                                                            next_stack = push_data_fields_to_type_stack_loop(
+                                                                data_fields,
+                                                                data_def.fields_start,
+                                                                data_def.fields_length,
+                                                                0u64,
+                                                                true,
+                                                                pending_zero_types,
+                                                                next_stack
+                                                            );
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            let clamped_zero_stack: u64 = |demand_storage|::clamp_u64(next_stack, pending_zero_types.length);
+                            scan_zeroed_type_domains_loop(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                data_defs,
+                                data_fields,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                next_epoch,
+                                scratch_type_frames,
+                                visited_zero_type_epochs,
+                                visited_zero_data_epochs,
+                                zero_epoch,
+                                pending_zero_types,
+                                clamped_zero_stack,
+                                remaining_steps - 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_zeroed_type_domains(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    root_type: u32,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32]
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    match root_type == |demanded|::INVALID_HANDLE || scratch_zero_types.length == 0u64 {
+        true -> {},
+        false -> {
+            _ = |demanded|::advance_epoch_pair(visited_zero_type_epochs, visited_zero_data_epochs, zero_epoch_counter);
+            scratch_zero_types[0u64] = root_type;
+            let max_steps: u64 = |demand_storage|::saturating_add_u64(
+                |demand_storage|::saturating_add_u64(type_nodes.length, data_fields.length),
+                |demand_storage|::saturating_add_u64(alias_app_symbols.length, 2u64)
+            );
+            scan_zeroed_type_domains_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                data_defs,
+                data_fields,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                $zero_epoch_counter,
+                scratch_zero_types,
+                1u64,
+                max_steps
+            )
+        }
+    }
+}
+
+// Mirrors `DomainDemandCollector::scan_logical_input_type` (`CheckedShape` data fields).
+machine scan_logical_input_type_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    logical_epoch: u32,
+    pending_logical_types: @mutable [u32],
+    stack_length: u64,
+    remaining_steps: u64
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    requires stack_length <= pending_logical_types.length
+    terminates by remaining_steps {
+    transition stack_length > 0u64 && remaining_steps > 0u64 {
+        false -> {},
+        true -> {
+            let popped_stack: u64 = stack_length - 1u64;
+            let current_type: u32 = pending_logical_types[popped_stack];
+            let position: u64 = current_type as u64;
+            match current_type == |demanded|::INVALID_HANDLE || position >= type_nodes.length || position >= visited_zero_type_epochs.length {
+                true ->
+                    scan_logical_input_type_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        proof_facts,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        data_defs,
+                        data_fields,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames,
+                        visited_zero_type_epochs,
+                        visited_zero_data_epochs,
+                        logical_epoch,
+                        pending_logical_types,
+                        popped_stack,
+                        remaining_steps - 1u64
+                    ),
+                false ->
+                    match visited_zero_type_epochs[position] == logical_epoch {
+                        true ->
+                            scan_logical_input_type_loop(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                proof_facts,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                data_defs,
+                                data_fields,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                next_epoch,
+                                scratch_type_frames,
+                                visited_zero_type_epochs,
+                                visited_zero_data_epochs,
+                                logical_epoch,
+                                pending_logical_types,
+                                popped_stack,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            visited_zero_type_epochs[position] = logical_epoch;
+                            |demanded|::scan_type_domains(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                current_type,
+                                false,
+                                true,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                next_epoch,
+                                scratch_type_frames
+                            );
+                            let node: |demanded|::TypeReferenceNodeRecord = type_nodes[position];
+                            mutable next_stack: u64 = popped_stack;
+                            match node.kind == |demanded|::TYPE_KIND_CONSTRAINED || node.kind == |demanded|::TYPE_KIND_REFERENCE {
+                                true -> {
+                                    // The pop just freed the slot used by the base type.
+                                    pending_logical_types[next_stack] = node.base_type;
+                                    next_stack = next_stack + 1u64;
+                                },
+                                false ->
+                                    match node.kind == |demanded|::TYPE_KIND_NAMED || node.kind == |demanded|::TYPE_KIND_GENERIC {
+                                        true -> {
+                                            let data_index: u64 = |declaration_lookup|::find_data_definition_loop(data_defs, node.symbol, 0u64);
+                                            match data_index < data_defs.length && data_defs[data_index].supply_mode == |demanded|::DATA_SUPPLY_CHECKED_SHAPE
+                                                    && data_index < visited_zero_data_epochs.length && visited_zero_data_epochs[data_index] != logical_epoch {
+                                                true -> {
+                                                    visited_zero_data_epochs[data_index] = logical_epoch;
+                                                    let data_def: |demanded|::DataDefinitionRecord = data_defs[data_index];
+                                                    |type_domains|::demand_proof_facts(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        proof_facts,
+                                                        data_def.requires_facts_start,
+                                                        data_def.requires_facts_length,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots
+                                                    );
+                                                    match data_def.fields_start <= data_fields.length && data_def.fields_length <= data_fields.length - data_def.fields_start {
+                                                        true -> {
+                                                            next_stack = push_data_fields_to_type_stack_loop(
+                                                                data_fields,
+                                                                data_def.fields_start,
+                                                                data_def.fields_length,
+                                                                0u64,
+                                                                false,
+                                                                pending_logical_types,
+                                                                next_stack
+                                                            );
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            let clamped_logical_stack: u64 = |demand_storage|::clamp_u64(next_stack, pending_logical_types.length);
+                            scan_logical_input_type_loop(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                proof_facts,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                data_defs,
+                                data_fields,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                next_epoch,
+                                scratch_type_frames,
+                                visited_zero_type_epochs,
+                                visited_zero_data_epochs,
+                                logical_epoch,
+                                pending_logical_types,
+                                clamped_logical_stack,
+                                remaining_steps - 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_logical_input_type(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    root_type: u32,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32]
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    match root_type == |demanded|::INVALID_HANDLE || scratch_zero_types.length == 0u64 {
+        true -> {},
+        false -> {
+            _ = |demanded|::advance_epoch_pair(visited_zero_type_epochs, visited_zero_data_epochs, zero_epoch_counter);
+            scratch_zero_types[0u64] = root_type;
+            let max_steps: u64 = |demand_storage|::saturating_add_u64(|demand_storage|::saturating_add_u64(type_nodes.length, data_fields.length), 2u64);
+            scan_logical_input_type_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                data_defs,
+                data_fields,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                $zero_epoch_counter,
+                scratch_zero_types,
+                1u64,
+                max_steps
+            )
+        }
+    }
+}

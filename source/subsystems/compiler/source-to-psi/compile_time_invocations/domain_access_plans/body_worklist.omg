@@ -1,0 +1,714 @@
+use demanded.omg;
+use expression_types.omg;
+use reflection.omg;
+
+// Worklist helpers for flattened expression / statement / destructure scanning.
+// CRITICAL: `expression_arg_pool` and `statement_arg_pool` are strictly separate parameters!
+machine push_work_item(
+    worklist: @mutable [|demanded|::WorkItem],
+    work_count: @mutable u64,
+    kind: u8,
+    handle: u32
+)
+    reaches none {
+    match handle != |demanded|::INVALID_HANDLE && $work_count < worklist.length {
+        true -> {
+            let slot: u64 = $work_count;
+            worklist[slot] = |demanded|::WorkItem { kind: kind, handle: handle };
+            $work_count = slot + 1u64;
+        },
+        false -> {}
+    }
+}
+
+machine push_work_slice_reverse_loop(
+    handles: @[u32],
+    range_start: u64,
+    range_length: u64,
+    remaining_items: u64,
+    kind: u8,
+    worklist: @mutable [|demanded|::WorkItem],
+    work_count: @mutable u64
+)
+    reaches none
+    requires range_start <= handles.length && range_length <= handles.length - range_start
+    requires remaining_items <= range_length
+    terminates by remaining_items {
+    transition remaining_items > 0u64 {
+        false -> {},
+        true -> {
+            let index: u64 = remaining_items - 1u64;
+            let element_pos: u64 = range_start + index;
+            match element_pos < handles.length {
+                true -> {
+                    push_work_item(worklist, work_count, kind, handles[element_pos]);
+                },
+                false -> {}
+            };
+            push_work_slice_reverse_loop(handles, range_start, range_length, remaining_items - 1u64, kind, worklist, work_count)
+        }
+    }
+}
+
+machine demand_symbol_slice_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    domain_symbols: @[|reflection|::SymbolKey],
+    range_start: u64,
+    range_length: u64,
+    offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey]
+)
+    reaches none
+    requires range_start <= domain_symbols.length && range_length <= domain_symbols.length - range_start
+    requires offset <= range_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by range_length - offset {
+    transition offset < range_length {
+        false -> {},
+        true -> {
+            |demanded|::demand_domain(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                candidates,
+                candidate_index,
+                candidate_count,
+                domain_symbols[range_start + offset],
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            );
+            demand_symbol_slice_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                domain_symbols,
+                range_start,
+                range_length,
+                offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            )
+        }
+    }
+}
+
+machine scan_expr_list_types_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    machines: @[|demanded|::MachineRecord],
+    states: @[|demanded|::StateRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    const_decls: @[|demanded|::ConstDeclarationRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    expr_handle_pool: @[u32],
+    range_start: u64,
+    range_length: u64,
+    offset: u64,
+    locals: @[|demanded|::LocalBinding],
+    local_count: u64,
+    params: @[|demanded|::ParameterRecord],
+    params_start: u64,
+    params_length: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32]
+)
+    reaches none
+    requires range_start <= expr_handle_pool.length && range_length <= expr_handle_pool.length - range_start
+    requires offset <= range_length
+    requires local_count <= locals.length
+    requires params_start <= params.length && params_length <= params.length - params_start
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by range_length - offset {
+    transition offset < range_length {
+        false -> {},
+        true -> {
+            |expression_types|::scan_expr_type_domains(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_sigs,
+                const_decls,
+                expr_nodes,
+                expr_handle_pool[range_start + offset],
+                locals,
+                local_count,
+                params,
+                params_start,
+                params_length,
+                0u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types
+            );
+            scan_expr_list_types_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_sigs,
+                const_decls,
+                expr_nodes,
+                expr_handle_pool,
+                range_start,
+                range_length,
+                offset + 1u64,
+                locals,
+                local_count,
+                params,
+                params_start,
+                params_length,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types
+            )
+        }
+    }
+}
+
+machine scan_type_list_full_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    type_handles: @[u32],
+    range_start: u64,
+    range_length: u64,
+    offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
+)
+    reaches none
+    requires range_start <= type_handles.length && range_length <= type_handles.length - range_start
+    requires offset <= range_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by range_length - offset {
+    transition offset < range_length {
+        false -> {},
+        true -> {
+            |demanded|::scan_type_domains(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                type_handles[range_start + offset],
+                false,
+                true,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+            scan_type_list_full_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                type_handles,
+                range_start,
+                range_length,
+                offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            )
+        }
+    }
+}
+
+machine scan_match_arms_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    machines: @[|demanded|::MachineRecord],
+    states: @[|demanded|::StateRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    const_decls: @[|demanded|::ConstDeclarationRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    expression_arg_pool: @[u32],
+    match_arms: @[|demanded|::MatchArmRecord],
+    arms_start: u64,
+    arms_length: u64,
+    arm_offset: u64,
+    locals: @[|demanded|::LocalBinding],
+    local_count: u64,
+    params: @[|demanded|::ParameterRecord],
+    params_start: u64,
+    params_length: u64,
+    worklist: @mutable [|demanded|::WorkItem],
+    work_count: @mutable u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32]
+)
+    reaches none
+    requires arms_start <= match_arms.length && arms_length <= match_arms.length - arms_start
+    requires arm_offset <= arms_length
+    requires local_count <= locals.length
+    requires params_start <= params.length && params_length <= params.length - params_start
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by arms_length - arm_offset {
+    transition arm_offset < arms_length {
+        false -> {},
+        true -> {
+            let arm: |demanded|::MatchArmRecord = match_arms[arms_start + arm_offset];
+            match arm.value_patterns_start <= expression_arg_pool.length && arm.value_patterns_length <= expression_arg_pool.length - arm.value_patterns_start {
+                true -> {
+                    scan_expr_list_types_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        static_type_bindings,
+                        data_defs,
+                        data_fields,
+                        machines,
+                        states,
+                        trait_sigs,
+                        const_decls,
+                        expr_nodes,
+                        expression_arg_pool,
+                        arm.value_patterns_start,
+                        arm.value_patterns_length,
+                        0u64,
+                        locals,
+                        local_count,
+                        params,
+                        params_start,
+                        params_length,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames,
+                        visited_zero_type_epochs,
+                        visited_zero_data_epochs,
+                        zero_epoch_counter,
+                        scratch_zero_types
+                    );
+                    push_work_slice_reverse_loop(
+                        expression_arg_pool,
+                        arm.value_patterns_start,
+                        arm.value_patterns_length,
+                        arm.value_patterns_length,
+                        |demanded|::WORK_KIND_EXPRESSION,
+                        worklist,
+                        work_count
+                    );
+                },
+                false -> {}
+            };
+            match arm.destructure_patterns_start <= expression_arg_pool.length && arm.destructure_patterns_length <= expression_arg_pool.length - arm.destructure_patterns_start {
+                true -> {
+                    push_work_slice_reverse_loop(
+                        expression_arg_pool,
+                        arm.destructure_patterns_start,
+                        arm.destructure_patterns_length,
+                        arm.destructure_patterns_length,
+                        |demanded|::WORK_KIND_DESTRUCTURE,
+                        worklist,
+                        work_count
+                    );
+                },
+                false -> {}
+            };
+            push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, arm.guard_expr);
+            push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, arm.value_expr);
+            scan_match_arms_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_sigs,
+                const_decls,
+                expr_nodes,
+                expression_arg_pool,
+                match_arms,
+                arms_start,
+                arms_length,
+                arm_offset + 1u64,
+                locals,
+                local_count,
+                params,
+                params_start,
+                params_length,
+                worklist,
+                work_count,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types
+            )
+        }
+    }
+}
+
+machine scan_transition_patterns_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    machines: @[|demanded|::MachineRecord],
+    states: @[|demanded|::StateRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    const_decls: @[|demanded|::ConstDeclarationRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    transition_patterns: @[|demanded|::TransitionPatternRecord],
+    patterns_start: u64,
+    patterns_length: u64,
+    pattern_offset: u64,
+    locals: @[|demanded|::LocalBinding],
+    local_count: u64,
+    params: @[|demanded|::ParameterRecord],
+    params_start: u64,
+    params_length: u64,
+    worklist: @mutable [|demanded|::WorkItem],
+    work_count: @mutable u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32]
+)
+    reaches none
+    requires patterns_start <= transition_patterns.length && patterns_length <= transition_patterns.length - patterns_start
+    requires pattern_offset <= patterns_length
+    requires local_count <= locals.length
+    requires params_start <= params.length && params_length <= params.length - params_start
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by patterns_length - pattern_offset {
+    transition pattern_offset < patterns_length {
+        false -> {},
+        true -> {
+            let pattern_entry: |demanded|::TransitionPatternRecord = transition_patterns[patterns_start + pattern_offset];
+            |expression_types|::scan_expr_type_domains(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_sigs,
+                const_decls,
+                expr_nodes,
+                pattern_entry.subject_expr,
+                locals,
+                local_count,
+                params,
+                params_start,
+                params_length,
+                0u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types
+            );
+            push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, pattern_entry.subject_expr);
+            push_work_item(worklist, work_count, |demanded|::WORK_KIND_DESTRUCTURE, pattern_entry.destructure_index);
+            scan_transition_patterns_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_sigs,
+                const_decls,
+                expr_nodes,
+                transition_patterns,
+                patterns_start,
+                patterns_length,
+                pattern_offset + 1u64,
+                locals,
+                local_count,
+                params,
+                params_start,
+                params_length,
+                worklist,
+                work_count,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types
+            )
+        }
+    }
+}
+
+// CRITICAL ARENA RULE: `TransitionTargetRecord::Named` reads strictly from `statement_arg_pool`!
+machine scan_transition_targets_loop(
+    transition_targets: @[|demanded|::TransitionTargetRecord],
+    targets_start: u64,
+    targets_length: u64,
+    target_offset: u64,
+    statement_arg_pool: @[u32],
+    worklist: @mutable [|demanded|::WorkItem],
+    work_count: @mutable u64
+)
+    reaches none
+    requires targets_start <= transition_targets.length && targets_length <= transition_targets.length - targets_start
+    requires target_offset <= targets_length
+    terminates by targets_length - target_offset {
+    transition target_offset < targets_length {
+        false -> {},
+        true -> {
+            let target_entry: |demanded|::TransitionTargetRecord = transition_targets[targets_start + target_offset];
+            match target_entry.kind {
+                1u8 -> { // |demanded|::TRANSITION_TARGET_VALUE
+                    push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, target_entry.value_expr);
+                },
+                2u8 -> { // |demanded|::TRANSITION_TARGET_NAMED
+                    match target_entry.stmt_args_start <= statement_arg_pool.length && target_entry.stmt_args_length <= statement_arg_pool.length - target_entry.stmt_args_start {
+                        true -> {
+                            push_work_slice_reverse_loop(
+                                statement_arg_pool,
+                                target_entry.stmt_args_start,
+                                target_entry.stmt_args_length,
+                                target_entry.stmt_args_length,
+                                |demanded|::WORK_KIND_EXPRESSION,
+                                worklist,
+                                work_count
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            scan_transition_targets_loop(transition_targets, targets_start, targets_length, target_offset + 1u64, statement_arg_pool, worklist, work_count)
+        }
+    }
+}

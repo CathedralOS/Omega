@@ -1,0 +1,1655 @@
+use body_worklist.omg;
+use data_domains.omg;
+use demanded.omg;
+use domain_classification.omg;
+use expression_types.omg;
+use reflection.omg;
+use type_domains.omg;
+
+// Flattened worklist runner for expressions, statements, and destructure patterns (proven total).
+machine run_body_worklist_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    machines: @[|demanded|::MachineRecord],
+    states: @[|demanded|::StateRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    const_decls: @[|demanded|::ConstDeclarationRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    expression_arg_pool: @[u32],
+    statement_nodes: @[|demanded|::StatementNodeRecord],
+    statement_arg_pool: @[u32],
+    destructure_patterns: @[|demanded|::DestructurePatternRecord],
+    match_arms: @[|demanded|::MatchArmRecord],
+    transition_patterns: @[|demanded|::TransitionPatternRecord],
+    transition_targets: @[|demanded|::TransitionTargetRecord],
+    expr_side_domains: @[|reflection|::SymbolKey],
+    locals: @mutable [|demanded|::LocalBinding],
+    local_count: @mutable u64,
+    params: @[|demanded|::ParameterRecord],
+    params_start: u64,
+    params_length: u64,
+    seen_expr_epochs: @mutable [u32],
+    seen_expr_epoch: u32,
+    worklist: @mutable [|demanded|::WorkItem],
+    work_count: @mutable u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32],
+    remaining_steps: u64
+)
+    reaches none
+    requires params_start <= params.length && params_length <= params.length - params_start
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by remaining_steps {
+    transition $work_count > 0u64 && remaining_steps > 0u64 {
+        false -> {},
+        true -> {
+            let popped_index: u64 = $work_count - 1u64;
+            $work_count = popped_index;
+            match popped_index < worklist.length {
+                false -> {},
+                true -> {
+                    let item: |demanded|::WorkItem = worklist[popped_index];
+                    let current_local_count: u64 = match $local_count <= locals.length {
+                        true -> $local_count,
+                        false -> locals.length
+                    };
+                    match item.kind {
+                        1u8 -> { // |demanded|::WORK_KIND_EXPRESSION
+                            let expr_position: u64 = item.handle as u64;
+                            match expr_position < expr_nodes.length && expr_position < seen_expr_epochs.length && seen_expr_epochs[expr_position] != seen_expr_epoch {
+                                false -> {},
+                                true -> {
+                                    seen_expr_epochs[expr_position] = seen_expr_epoch;
+                                    let node: |demanded|::ExpressionNodeRecord = expr_nodes[expr_position];
+                                    match node.resolved_cast_domains_start <= expr_side_domains.length && node.resolved_cast_domains_length <= expr_side_domains.length - node.resolved_cast_domains_start {
+                                        true -> {
+                                            |body_worklist|::demand_symbol_slice_loop(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                expr_side_domains,
+                                                node.resolved_cast_domains_start,
+                                                node.resolved_cast_domains_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    match node.executable_test_domains_start <= expr_side_domains.length && node.executable_test_domains_length <= expr_side_domains.length - node.executable_test_domains_start {
+                                        true -> {
+                                            |body_worklist|::demand_symbol_slice_loop(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                expr_side_domains,
+                                                node.executable_test_domains_start,
+                                                node.executable_test_domains_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    |demanded|::scan_type_domains(
+                                        symbol_metas,
+                                        static_args,
+                                        static_arg_children,
+                                        domain_arena,
+                                        type_nodes,
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        constraint_domains,
+                                        type_arg_pool,
+                                        node.constructed_type,
+                                        true,
+                                        false,
+                                        candidates,
+                                        candidate_index,
+                                        candidate_count,
+                                        pending_roots,
+                                        pending_count,
+                                        scratch_arg_stack,
+                                        scratch_policy_roots,
+                                        visited_full_epochs,
+                                        visited_sig_epochs,
+                                        next_epoch,
+                                        scratch_type_frames
+                                    );
+                                    |demanded|::scan_type_domains(
+                                        symbol_metas,
+                                        static_args,
+                                        static_arg_children,
+                                        domain_arena,
+                                        type_nodes,
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        constraint_domains,
+                                        type_arg_pool,
+                                        node.required_type,
+                                        true,
+                                        false,
+                                        candidates,
+                                        candidate_index,
+                                        candidate_count,
+                                        pending_roots,
+                                        pending_count,
+                                        scratch_arg_stack,
+                                        scratch_policy_roots,
+                                        visited_full_epochs,
+                                        visited_sig_epochs,
+                                        next_epoch,
+                                        scratch_type_frames
+                                    );
+                                    |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.materialization_source);
+                                    match node.kind {
+                                        9u8 -> { // |demanded|::EXPR_KIND_BLOCK
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                            match node.stmts_start <= statement_arg_pool.length && node.stmts_length <= statement_arg_pool.length - node.stmts_start {
+                                                true -> {
+                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                        statement_arg_pool,
+                                                        node.stmts_start,
+                                                        node.stmts_length,
+                                                        node.stmts_length,
+                                                        |demanded|::WORK_KIND_STATEMENT,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        10u8 -> { // |demanded|::EXPR_KIND_MATCH
+                                            match node.match_subjects_start <= expression_arg_pool.length && node.match_subjects_length <= expression_arg_pool.length - node.match_subjects_start {
+                                                true -> {
+                                                    |body_worklist|::scan_expr_list_types_loop(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        static_type_bindings,
+                                                        data_defs,
+                                                        data_fields,
+                                                        machines,
+                                                        states,
+                                                        trait_sigs,
+                                                        const_decls,
+                                                        expr_nodes,
+                                                        expression_arg_pool,
+                                                        node.match_subjects_start,
+                                                        node.match_subjects_length,
+                                                        0u64,
+                                                        locals,
+                                                        current_local_count,
+                                                        params,
+                                                        params_start,
+                                                        params_length,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames,
+                                                        visited_zero_type_epochs,
+                                                        visited_zero_data_epochs,
+                                                        zero_epoch_counter,
+                                                        scratch_zero_types
+                                                    );
+                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                        expression_arg_pool,
+                                                        node.match_subjects_start,
+                                                        node.match_subjects_length,
+                                                        node.match_subjects_length,
+                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                            match node.match_arms_start <= match_arms.length && node.match_arms_length <= match_arms.length - node.match_arms_start {
+                                                true -> {
+                                                    |body_worklist|::scan_match_arms_loop(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        static_type_bindings,
+                                                        data_defs,
+                                                        data_fields,
+                                                        machines,
+                                                        states,
+                                                        trait_sigs,
+                                                        const_decls,
+                                                        expr_nodes,
+                                                        expression_arg_pool,
+                                                        match_arms,
+                                                        node.match_arms_start,
+                                                        node.match_arms_length,
+                                                        0u64,
+                                                        locals,
+                                                        current_local_count,
+                                                        params,
+                                                        params_start,
+                                                        params_length,
+                                                        worklist,
+                                                        work_count,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames,
+                                                        visited_zero_type_epochs,
+                                                        visited_zero_data_epochs,
+                                                        zero_epoch_counter,
+                                                        scratch_zero_types
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        11u8 -> { // |demanded|::EXPR_KIND_SAVED_SUBJECT
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        12u8 -> { // |demanded|::EXPR_KIND_ARRAY_LITERAL
+                                            match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
+                                                true -> {
+                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                        expression_arg_pool,
+                                                        node.expr_args_start,
+                                                        node.expr_args_length,
+                                                        node.expr_args_length,
+                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        13u8 -> { // |demanded|::EXPR_KIND_ATOMIC
+                                            match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
+                                                true -> {
+                                                    |body_worklist|::scan_expr_list_types_loop(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        static_type_bindings,
+                                                        data_defs,
+                                                        data_fields,
+                                                        machines,
+                                                        states,
+                                                        trait_sigs,
+                                                        const_decls,
+                                                        expr_nodes,
+                                                        expression_arg_pool,
+                                                        node.expr_args_start,
+                                                        node.expr_args_length,
+                                                        0u64,
+                                                        locals,
+                                                        current_local_count,
+                                                        params,
+                                                        params_start,
+                                                        params_length,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames,
+                                                        visited_zero_type_epochs,
+                                                        visited_zero_data_epochs,
+                                                        zero_epoch_counter,
+                                                        scratch_zero_types
+                                                    );
+                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                        expression_arg_pool,
+                                                        node.expr_args_start,
+                                                        node.expr_args_length,
+                                                        node.expr_args_length,
+                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                node.primary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        14u8 -> { // |demanded|::EXPR_KIND_BINARY
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                node.primary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                node.secondary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        15u8 -> { // |demanded|::EXPR_KIND_UNARY
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                node.primary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        2u8 -> { // |demanded|::EXPR_KIND_CAST
+                                            |demanded|::demand_domain(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                node.symbol,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots
+                                            );
+                                            |demanded|::scan_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                node.target_type,
+                                                false,
+                                                true,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                            |demanded|::scan_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                node.result_type,
+                                                false,
+                                                true,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        6u8 -> { // |demanded|::EXPR_KIND_CALL
+                                            match |domain_classification|::is_access_borrow_or_vocab_call(symbol_metas, node.symbol) {
+                                                true -> {
+                                                    |demanded|::scan_type_domains(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        node.requirement_application,
+                                                        false,
+                                                        true,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames
+                                                    );
+                                                    |type_domains|::scan_call_static_bindings(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        static_type_bindings,
+                                                        node.symbol,
+                                                        node.authored_machine_application,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames
+                                                    );
+                                                    |expression_types|::scan_expr_type_domains(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        static_type_bindings,
+                                                        data_defs,
+                                                        data_fields,
+                                                        machines,
+                                                        states,
+                                                        trait_sigs,
+                                                        const_decls,
+                                                        expr_nodes,
+                                                        node.primary_expr,
+                                                        locals,
+                                                        current_local_count,
+                                                        params,
+                                                        params_start,
+                                                        params_length,
+                                                        0u64,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames,
+                                                        visited_zero_type_epochs,
+                                                        visited_zero_data_epochs,
+                                                        zero_epoch_counter,
+                                                        scratch_zero_types
+                                                    );
+                                                    match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
+                                                        true -> {
+                                                            |body_worklist|::scan_expr_list_types_loop(
+                                                                symbol_metas,
+                                                                static_args,
+                                                                static_arg_children,
+                                                                domain_arena,
+                                                                type_nodes,
+                                                                type_aliases,
+                                                                alias_app_symbols,
+                                                                constraint_domains,
+                                                                type_arg_pool,
+                                                                static_type_bindings,
+                                                                data_defs,
+                                                                data_fields,
+                                                                machines,
+                                                                states,
+                                                                trait_sigs,
+                                                                const_decls,
+                                                                expr_nodes,
+                                                                expression_arg_pool,
+                                                                node.expr_args_start,
+                                                                node.expr_args_length,
+                                                                0u64,
+                                                                locals,
+                                                                current_local_count,
+                                                                params,
+                                                                params_start,
+                                                                params_length,
+                                                                candidates,
+                                                                candidate_index,
+                                                                candidate_count,
+                                                                pending_roots,
+                                                                pending_count,
+                                                                scratch_arg_stack,
+                                                                scratch_policy_roots,
+                                                                visited_full_epochs,
+                                                                visited_sig_epochs,
+                                                                next_epoch,
+                                                                scratch_type_frames,
+                                                                visited_zero_type_epochs,
+                                                                visited_zero_data_epochs,
+                                                                zero_epoch_counter,
+                                                                scratch_zero_types
+                                                            );
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                            match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
+                                                true -> {
+                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                        expression_arg_pool,
+                                                        node.expr_args_start,
+                                                        node.expr_args_length,
+                                                        node.expr_args_length,
+                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        4u8 -> { // |demanded|::EXPR_KIND_INDEXED
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                node.primary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        3u8 -> { // |demanded|::EXPR_KIND_MEMBER
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                node.primary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        5u8 -> { // |demanded|::EXPR_KIND_BORROW
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                node.primary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        16u8 -> { // |demanded|::EXPR_KIND_RANGE
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
+                                        },
+                                        7u8 -> { // |demanded|::EXPR_KIND_STRUCT_LITERAL
+                                            |demanded|::scan_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                node.constructed_type,
+                                                false,
+                                                true,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                            |demanded|::scan_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                node.required_type,
+                                                false,
+                                                true,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                            |demanded|::scan_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                node.target_type,
+                                                false,
+                                                true,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                            match node.witnesses_start <= type_arg_pool.length && node.witnesses_length <= type_arg_pool.length - node.witnesses_start {
+                                                true -> {
+                                                    |body_worklist|::scan_type_list_full_loop(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        type_arg_pool,
+                                                        node.witnesses_start,
+                                                        node.witnesses_length,
+                                                        0u64,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                            match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
+                                                true -> {
+                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                        expression_arg_pool,
+                                                        node.expr_args_start,
+                                                        node.expr_args_length,
+                                                        node.expr_args_length,
+                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        8u8 -> { // |demanded|::EXPR_KIND_ZERO_VALUE
+                                            |data_domains|::scan_zeroed_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                data_defs,
+                                                data_fields,
+                                                node.target_type,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                        },
+                                        17u8 -> { // |demanded|::EXPR_KIND_TYPE_EXPRESSION
+                                            |demanded|::scan_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                node.target_type,
+                                                true,
+                                                false,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                        },
+                                        _ -> {}
+                                    };
+                                }
+                            };
+                        },
+                        3u8 -> { // |demanded|::WORK_KIND_DESTRUCTURE
+                            let pattern_position: u64 = item.handle as u64;
+                            match pattern_position < destructure_patterns.length {
+                                false -> {},
+                                true -> {
+                                    let destructure: |demanded|::DestructurePatternRecord = destructure_patterns[pattern_position];
+                                    let opens_value: bool = destructure.has_fields || destructure.head_expr != |demanded|::INVALID_HANDLE || destructure.guard_expr != |demanded|::INVALID_HANDLE
+                                        || destructure.condition_expr != |demanded|::INVALID_HANDLE;
+                                    match opens_value && destructure.application_type != |demanded|::INVALID_HANDLE {
+                                        true -> {
+                                            |demanded|::scan_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                destructure.application_type,
+                                                false,
+                                                true,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, destructure.condition_expr);
+                                    |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, destructure.guard_expr);
+                                    |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, destructure.head_expr);
+                                    match destructure.equal_exprs_start <= expression_arg_pool.length && destructure.equal_exprs_length <= expression_arg_pool.length - destructure.equal_exprs_start {
+                                        true -> {
+                                            |body_worklist|::scan_expr_list_types_loop(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                expression_arg_pool,
+                                                destructure.equal_exprs_start,
+                                                destructure.equal_exprs_length,
+                                                0u64,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_slice_reverse_loop(
+                                                expression_arg_pool,
+                                                destructure.equal_exprs_start,
+                                                destructure.equal_exprs_length,
+                                                destructure.equal_exprs_length,
+                                                |demanded|::WORK_KIND_EXPRESSION,
+                                                worklist,
+                                                work_count
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        },
+                        2u8 -> { // |demanded|::WORK_KIND_STATEMENT
+                            let stmt_position: u64 = item.handle as u64;
+                            match stmt_position < statement_nodes.length {
+                                false -> {},
+                                true -> {
+                                    let stmt: |demanded|::StatementNodeRecord = statement_nodes[stmt_position];
+                                    match stmt.kind {
+                                        1u8 -> { // |demanded|::STMT_KIND_LOCAL_DATA
+                                            match |reflection|::symbol_key_is_valid(stmt.local_symbol) && stmt.local_type != |demanded|::INVALID_HANDLE
+                                                    && current_local_count < locals.length {
+                                                true -> {
+                                                    locals[current_local_count] = |demanded|::LocalBinding {
+                                                        symbol: stmt.local_symbol,
+                                                        type_reference: stmt.local_type
+                                                    };
+                                                    $local_count = current_local_count + 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            match stmt.local_type != |demanded|::INVALID_HANDLE {
+                                                true ->
+                                                    match stmt.primary_expr == |demanded|::INVALID_HANDLE {
+                                                        true -> {
+                                                            |data_domains|::scan_zeroed_type_domains(
+                                                                symbol_metas,
+                                                                static_args,
+                                                                static_arg_children,
+                                                                domain_arena,
+                                                                type_nodes,
+                                                                type_aliases,
+                                                                alias_app_symbols,
+                                                                constraint_domains,
+                                                                type_arg_pool,
+                                                                data_defs,
+                                                                data_fields,
+                                                                stmt.local_type,
+                                                                candidates,
+                                                                candidate_index,
+                                                                candidate_count,
+                                                                pending_roots,
+                                                                pending_count,
+                                                                scratch_arg_stack,
+                                                                scratch_policy_roots,
+                                                                visited_full_epochs,
+                                                                visited_sig_epochs,
+                                                                next_epoch,
+                                                                scratch_type_frames,
+                                                                visited_zero_type_epochs,
+                                                                visited_zero_data_epochs,
+                                                                zero_epoch_counter,
+                                                                scratch_zero_types
+                                                            );
+                                                        },
+                                                        false -> {
+                                                            let needs_plan: bool = stmt.local_is_mutable || stmt.local_has_pattern_fields;
+                                                            |demanded|::scan_type_domains(
+                                                                symbol_metas,
+                                                                static_args,
+                                                                static_arg_children,
+                                                                domain_arena,
+                                                                type_nodes,
+                                                                type_aliases,
+                                                                alias_app_symbols,
+                                                                constraint_domains,
+                                                                type_arg_pool,
+                                                                stmt.local_type,
+                                                                !needs_plan,
+                                                                false,
+                                                                candidates,
+                                                                candidate_index,
+                                                                candidate_count,
+                                                                pending_roots,
+                                                                pending_count,
+                                                                scratch_arg_stack,
+                                                                scratch_policy_roots,
+                                                                visited_full_epochs,
+                                                                visited_sig_epochs,
+                                                                next_epoch,
+                                                                scratch_type_frames
+                                                            );
+                                                        }
+                                                    },
+                                                false -> {}
+                                            };
+                                            match stmt.primary_expr != |demanded|::INVALID_HANDLE {
+                                                true -> {
+                                                    let updated_local_count: u64 = match $local_count <= locals.length {
+                                                        true -> $local_count,
+                                                        false -> locals.length
+                                                    };
+                                                    match stmt.local_has_pattern_fields {
+                                                        true -> {
+                                                            |expression_types|::scan_expr_type_domains(
+                                                                symbol_metas,
+                                                                static_args,
+                                                                static_arg_children,
+                                                                domain_arena,
+                                                                type_nodes,
+                                                                type_aliases,
+                                                                alias_app_symbols,
+                                                                constraint_domains,
+                                                                type_arg_pool,
+                                                                static_type_bindings,
+                                                                data_defs,
+                                                                data_fields,
+                                                                machines,
+                                                                states,
+                                                                trait_sigs,
+                                                                const_decls,
+                                                                expr_nodes,
+                                                                stmt.primary_expr,
+                                                                locals,
+                                                                updated_local_count,
+                                                                params,
+                                                                params_start,
+                                                                params_length,
+                                                                0u64,
+                                                                candidates,
+                                                                candidate_index,
+                                                                candidate_count,
+                                                                pending_roots,
+                                                                pending_count,
+                                                                scratch_arg_stack,
+                                                                scratch_policy_roots,
+                                                                visited_full_epochs,
+                                                                visited_sig_epochs,
+                                                                next_epoch,
+                                                                scratch_type_frames,
+                                                                visited_zero_type_epochs,
+                                                                visited_zero_data_epochs,
+                                                                zero_epoch_counter,
+                                                                scratch_zero_types
+                                                            );
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        2u8 -> { // |demanded|::STMT_KIND_ASSIGNMENT
+                                            |expression_types|::scan_expr_type_domains(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_sigs,
+                                                const_decls,
+                                                expr_nodes,
+                                                stmt.primary_expr,
+                                                locals,
+                                                current_local_count,
+                                                params,
+                                                params_start,
+                                                params_length,
+                                                0u64,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.secondary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                        },
+                                        3u8 -> { // |demanded|::STMT_KIND_CALL
+                                            // CRITICAL: StatementNode::Call strictly reads `statement_arg_pool`!
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                            match |domain_classification|::is_access_borrow_or_vocab_call(symbol_metas, stmt.target_symbol) {
+                                                true -> {
+                                                    |type_domains|::scan_call_static_bindings(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        static_type_bindings,
+                                                        stmt.target_symbol,
+                                                        stmt.authored_machine_application,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames
+                                                    );
+                                                    match stmt.stmt_args_start <= statement_arg_pool.length && stmt.stmt_args_length <= statement_arg_pool.length - stmt.stmt_args_start {
+                                                        true -> {
+                                                            |body_worklist|::scan_expr_list_types_loop(
+                                                                symbol_metas,
+                                                                static_args,
+                                                                static_arg_children,
+                                                                domain_arena,
+                                                                type_nodes,
+                                                                type_aliases,
+                                                                alias_app_symbols,
+                                                                constraint_domains,
+                                                                type_arg_pool,
+                                                                static_type_bindings,
+                                                                data_defs,
+                                                                data_fields,
+                                                                machines,
+                                                                states,
+                                                                trait_sigs,
+                                                                const_decls,
+                                                                expr_nodes,
+                                                                statement_arg_pool,
+                                                                stmt.stmt_args_start,
+                                                                stmt.stmt_args_length,
+                                                                0u64,
+                                                                locals,
+                                                                current_local_count,
+                                                                params,
+                                                                params_start,
+                                                                params_length,
+                                                                candidates,
+                                                                candidate_index,
+                                                                candidate_count,
+                                                                pending_roots,
+                                                                pending_count,
+                                                                scratch_arg_stack,
+                                                                scratch_policy_roots,
+                                                                visited_full_epochs,
+                                                                visited_sig_epochs,
+                                                                next_epoch,
+                                                                scratch_type_frames,
+                                                                visited_zero_type_epochs,
+                                                                visited_zero_data_epochs,
+                                                                zero_epoch_counter,
+                                                                scratch_zero_types
+                                                            );
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                            match stmt.stmt_args_start <= statement_arg_pool.length && stmt.stmt_args_length <= statement_arg_pool.length - stmt.stmt_args_start {
+                                                true -> {
+                                                    |body_worklist|::push_work_slice_reverse_loop(
+                                                        statement_arg_pool,
+                                                        stmt.stmt_args_start,
+                                                        stmt.stmt_args_length,
+                                                        stmt.stmt_args_length,
+                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        4u8 -> { // |demanded|::STMT_KIND_TRANSITION
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                            match stmt.transition_patterns_start <= transition_patterns.length && stmt.transition_patterns_length <= transition_patterns.length - stmt.transition_patterns_start {
+                                                true -> {
+                                                    |body_worklist|::scan_transition_patterns_loop(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        constraint_domains,
+                                                        type_arg_pool,
+                                                        static_type_bindings,
+                                                        data_defs,
+                                                        data_fields,
+                                                        machines,
+                                                        states,
+                                                        trait_sigs,
+                                                        const_decls,
+                                                        expr_nodes,
+                                                        transition_patterns,
+                                                        stmt.transition_patterns_start,
+                                                        stmt.transition_patterns_length,
+                                                        0u64,
+                                                        locals,
+                                                        current_local_count,
+                                                        params,
+                                                        params_start,
+                                                        params_length,
+                                                        worklist,
+                                                        work_count,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots,
+                                                        visited_full_epochs,
+                                                        visited_sig_epochs,
+                                                        next_epoch,
+                                                        scratch_type_frames,
+                                                        visited_zero_type_epochs,
+                                                        visited_zero_data_epochs,
+                                                        zero_epoch_counter,
+                                                        scratch_zero_types
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                            match stmt.transition_targets_start <= transition_targets.length && stmt.transition_targets_length <= transition_targets.length - stmt.transition_targets_start {
+                                                true -> {
+                                                    |body_worklist|::scan_transition_targets_loop(
+                                                        transition_targets,
+                                                        stmt.transition_targets_start,
+                                                        stmt.transition_targets_length,
+                                                        0u64,
+                                                        statement_arg_pool,
+                                                        worklist,
+                                                        work_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        5u8 -> { // |demanded|::STMT_KIND_ASSEMBLY_FACT
+                                            match stmt.has_assembly_fact {
+                                                true -> {
+                                                    |type_domains|::demand_proof_facts(
+                                                        symbol_metas,
+                                                        static_args,
+                                                        static_arg_children,
+                                                        domain_arena,
+                                                        proof_facts,
+                                                        stmt.assembly_fact_index,
+                                                        1u64,
+                                                        candidates,
+                                                        candidate_index,
+                                                        candidate_count,
+                                                        pending_roots,
+                                                        pending_count,
+                                                        scratch_arg_stack,
+                                                        scratch_policy_roots
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        6u8 -> { // |demanded|::STMT_KIND_EXPRESSION
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                        },
+                                        7u8 -> { // |demanded|::STMT_KIND_EVALUATE
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                        },
+                                        _ -> {}
+                                    };
+                                }
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+            run_body_worklist_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_sigs,
+                const_decls,
+                expr_nodes,
+                expression_arg_pool,
+                statement_nodes,
+                statement_arg_pool,
+                destructure_patterns,
+                match_arms,
+                transition_patterns,
+                transition_targets,
+                expr_side_domains,
+                locals,
+                local_count,
+                params,
+                params_start,
+                params_length,
+                seen_expr_epochs,
+                seen_expr_epoch,
+                worklist,
+                work_count,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types,
+                remaining_steps - 1u64
+            )
+        }
+    }
+}

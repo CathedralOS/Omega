@@ -1,0 +1,773 @@
+use declaration_lookup.omg;
+use demand_storage.omg;
+use demanded.omg;
+use domain_classification.omg;
+use live_candidates.omg;
+use reflection.omg;
+
+machine demand_proof_facts_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    facts_start: u64,
+    facts_length: u64,
+    fact_offset: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey]
+)
+    reaches none
+    requires facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start
+    requires fact_offset <= facts_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by facts_length - fact_offset {
+    transition fact_offset < facts_length {
+        false -> {},
+        true -> {
+            let fact: |demanded|::ProofFactRecord = proof_facts[facts_start + fact_offset];
+            match fact.kind == |demanded|::PROOF_FACT_MEMBERSHIP {
+                true -> {
+                    |demanded|::demand_domain(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        fact.domain_symbol,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots
+                    );
+                },
+                false -> {}
+            };
+            demand_proof_facts_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                facts_start,
+                facts_length,
+                fact_offset + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            )
+        }
+    }
+}
+
+machine demand_proof_facts(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    facts_start: u64,
+    facts_length: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey]
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    match facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start {
+        true ->
+            demand_proof_facts_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                proof_facts,
+                facts_start,
+                facts_length,
+                0u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            ),
+        false -> {}
+    }
+}
+
+machine demand_constraints_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    constraint_domains: @[|reflection|::SymbolKey],
+    constraints_start: u64,
+    constraints_length: u64,
+    constraint_offset: u64,
+    only_scalar_or_layout: bool,
+    layout_storage: bool,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey]
+)
+    reaches none
+    requires constraints_start <= constraint_domains.length && constraints_length <= constraint_domains.length - constraints_start
+    requires constraint_offset <= constraints_length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by constraints_length - constraint_offset {
+    transition constraint_offset < constraints_length {
+        false -> {},
+        true -> {
+            let domain_symbol: |reflection|::SymbolKey = constraint_domains[constraints_start + constraint_offset];
+            let should_demand: bool = match !only_scalar_or_layout || layout_storage {
+                true -> true,
+                false -> {
+                    let start_index: u64 = |live_candidates|::lower_bound_candidate_index_loop(
+                        candidate_index,
+                        domain_symbol,
+                        0u64,
+                        candidate_count,
+                        candidate_count
+                    );
+                    |live_candidates|::any_matching_candidate_is_scalar_loop(candidates, candidate_index, candidate_count, domain_symbol, start_index)
+                }
+            };
+            match should_demand {
+                true -> {
+                    |demanded|::demand_domain(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        domain_symbol,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots
+                    );
+                },
+                false -> {}
+            };
+            demand_constraints_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                constraint_domains,
+                constraints_start,
+                constraints_length,
+                constraint_offset + 1u64,
+                only_scalar_or_layout,
+                layout_storage,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots
+            )
+        }
+    }
+}
+
+machine push_type_args_frames_loop(
+    type_arg_pool: @[u32],
+    args_start: u64,
+    args_length: u64,
+    arg_offset: u64,
+    only_scalar_or_layout: bool,
+    pending_frames: @mutable [|demanded|::TypeScanFrame],
+    stack_length: u64
+) -> u64
+    reaches none
+    requires args_start <= type_arg_pool.length && args_length <= type_arg_pool.length - args_start
+    requires arg_offset <= args_length
+    requires stack_length <= pending_frames.length
+    ensures result <= pending_frames.length
+    terminates by args_length - arg_offset {
+    transition arg_offset < args_length {
+        false -> stack_length,
+        true ->
+            match stack_length < pending_frames.length {
+                false -> stack_length,
+                true -> {
+                    pending_frames[stack_length] = |demanded|::TypeScanFrame {
+                        type_handle: type_arg_pool[args_start + arg_offset],
+                        only_scalar_or_layout: only_scalar_or_layout
+                    };
+                    push_type_args_frames_loop(
+                        type_arg_pool,
+                        args_start,
+                        args_length,
+                        arg_offset + 1u64,
+                        only_scalar_or_layout,
+                        pending_frames,
+                        stack_length + 1u64
+                    )
+                }
+            }
+    }
+}
+
+machine push_alias_frames_loop(
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    apps_start: u64,
+    apps_length: u64,
+    app_offset: u64,
+    only_scalar_or_layout: bool,
+    pending_frames: @mutable [|demanded|::TypeScanFrame],
+    stack_length: u64
+) -> u64
+    reaches none
+    requires apps_start <= alias_app_symbols.length && apps_length <= alias_app_symbols.length - apps_start
+    requires app_offset <= apps_length
+    requires stack_length <= pending_frames.length
+    ensures result <= pending_frames.length
+    terminates by apps_length - app_offset {
+    transition app_offset < apps_length {
+        false -> stack_length,
+        true -> {
+            let expansion: u32 = |domain_classification|::find_type_alias_loop(type_aliases, alias_app_symbols[apps_start + app_offset], 0u64);
+            let next_stack: u64 = match expansion != |demanded|::INVALID_HANDLE && stack_length < pending_frames.length {
+                true -> {
+                    pending_frames[stack_length] = |demanded|::TypeScanFrame {
+                        type_handle: expansion,
+                        only_scalar_or_layout: only_scalar_or_layout
+                    };
+                    stack_length + 1u64
+                },
+                false -> stack_length
+            };
+            push_alias_frames_loop(
+                type_aliases,
+                alias_app_symbols,
+                apps_start,
+                apps_length,
+                app_offset + 1u64,
+                only_scalar_or_layout,
+                pending_frames,
+                next_stack
+            )
+        }
+    }
+}
+
+machine scan_type_domains_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    unwrap_reference: bool,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    current_epoch: u32,
+    pending_frames: @mutable [|demanded|::TypeScanFrame],
+    stack_length: u64,
+    remaining_steps: u64
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    requires stack_length <= pending_frames.length
+    terminates by remaining_steps {
+    transition stack_length > 0u64 && remaining_steps > 0u64 {
+        false -> {},
+        true -> {
+            let popped_stack: u64 = stack_length - 1u64;
+            let frame: |demanded|::TypeScanFrame = pending_frames[popped_stack];
+            let position: u64 = frame.type_handle as u64;
+            let bounds_ok: bool = frame.type_handle != |demanded|::INVALID_HANDLE && position < type_nodes.length && position < visited_full_epochs.length
+                && position < visited_sig_epochs.length;
+            match !bounds_ok {
+                true ->
+                    scan_type_domains_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        unwrap_reference,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        current_epoch,
+                        pending_frames,
+                        popped_stack,
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    let already_visited: bool = match frame.only_scalar_or_layout {
+                        true -> visited_sig_epochs[position] == current_epoch || visited_full_epochs[position] == current_epoch,
+                        false -> visited_full_epochs[position] == current_epoch
+                    };
+                    match already_visited {
+                        true ->
+                            scan_type_domains_loop(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                unwrap_reference,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                current_epoch,
+                                pending_frames,
+                                popped_stack,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            match frame.only_scalar_or_layout {
+                                true -> {
+                                    visited_sig_epochs[position] = current_epoch;
+                                },
+                                false -> {
+                                    visited_full_epochs[position] = current_epoch;
+                                }
+                            };
+                            let node: |demanded|::TypeReferenceNodeRecord = type_nodes[position];
+                            let after_aliases: u64 = match node.alias_apps_start <= alias_app_symbols.length && node.alias_apps_length <= alias_app_symbols.length - node.alias_apps_start {
+                                false -> popped_stack,
+                                true ->
+                                    push_alias_frames_loop(
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        node.alias_apps_start,
+                                        node.alias_apps_length,
+                                        0u64,
+                                        frame.only_scalar_or_layout,
+                                        pending_frames,
+                                        popped_stack
+                                    )
+                            };
+                            mutable next_stack: u64 = after_aliases;
+                            match node.kind {
+                                1u8 -> { // |demanded|::TYPE_KIND_CONSTRAINED
+                                    let layout_storage: bool = |demanded|::is_layout_storage_type(symbol_metas, type_nodes, node.base_type);
+                                    match node.constraints_start <= constraint_domains.length && node.constraints_length <= constraint_domains.length - node.constraints_start {
+                                        true -> {
+                                            demand_constraints_loop(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                constraint_domains,
+                                                node.constraints_start,
+                                                node.constraints_length,
+                                                0u64,
+                                                frame.only_scalar_or_layout,
+                                                layout_storage,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    match next_stack < pending_frames.length {
+                                        true -> {
+                                            pending_frames[next_stack] = |demanded|::TypeScanFrame {
+                                                type_handle: node.base_type,
+                                                only_scalar_or_layout: frame.only_scalar_or_layout
+                                            };
+                                            next_stack = next_stack + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                2u8 -> { // |demanded|::TYPE_KIND_REFERENCE
+                                    match unwrap_reference && next_stack < pending_frames.length {
+                                        true -> {
+                                            pending_frames[next_stack] = |demanded|::TypeScanFrame {
+                                                type_handle: node.base_type,
+                                                only_scalar_or_layout: frame.only_scalar_or_layout
+                                            };
+                                            next_stack = next_stack + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                3u8 -> { // |demanded|::TYPE_KIND_NAMED
+                                    match !frame.only_scalar_or_layout {
+                                        true -> {
+                                            |demanded|::demand_domain(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                node.symbol,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    let alias_target: u32 = |domain_classification|::find_type_alias_loop(type_aliases, node.symbol, 0u64);
+                                    match alias_target != |demanded|::INVALID_HANDLE && next_stack < pending_frames.length {
+                                        true -> {
+                                            pending_frames[next_stack] = |demanded|::TypeScanFrame {
+                                                type_handle: alias_target,
+                                                only_scalar_or_layout: frame.only_scalar_or_layout
+                                            };
+                                            next_stack = next_stack + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                4u8 -> { // |demanded|::TYPE_KIND_GENERIC
+                                    match !frame.only_scalar_or_layout {
+                                        true -> {
+                                            |demanded|::demand_domain(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                node.symbol,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots
+                                            );
+                                            match node.arguments_start <= type_arg_pool.length && node.arguments_length <= type_arg_pool.length - node.arguments_start {
+                                                true -> {
+                                                    next_stack = push_type_args_frames_loop(
+                                                        type_arg_pool,
+                                                        node.arguments_start,
+                                                        node.arguments_length,
+                                                        0u64,
+                                                        false,
+                                                        pending_frames,
+                                                        next_stack
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {
+                                            let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, node.symbol, 0u64);
+                                            let is_custody_generic: bool = |reflection|::symbol_key_is_valid(node.symbol) && meta_index < symbol_metas.length
+                                                && (symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_RUN || symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_EXTENT
+                                                || symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_EXTENT_DOMAIN || symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_ACCESS_CUSTODY);
+                                            match is_custody_generic && node.arguments_start <= type_arg_pool.length && node.arguments_length <= type_arg_pool.length - node.arguments_start {
+                                                true -> {
+                                                    next_stack = push_type_args_frames_loop(
+                                                        type_arg_pool,
+                                                        node.arguments_start,
+                                                        node.arguments_length,
+                                                        0u64,
+                                                        false,
+                                                        pending_frames,
+                                                        next_stack
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                },
+                                5u8 -> { // |demanded|::TYPE_KIND_FIXED_ARRAY
+                                    match !frame.only_scalar_or_layout && next_stack < pending_frames.length {
+                                        true -> {
+                                            pending_frames[next_stack] = |demanded|::TypeScanFrame { type_handle: node.base_type, only_scalar_or_layout: false };
+                                            next_stack = next_stack + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                6u8 -> { // |demanded|::TYPE_KIND_SLICE
+                                    match !frame.only_scalar_or_layout && next_stack < pending_frames.length {
+                                        true -> {
+                                            pending_frames[next_stack] = |demanded|::TypeScanFrame { type_handle: node.base_type, only_scalar_or_layout: false };
+                                            next_stack = next_stack + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            let clamped_stack: u64 = |demand_storage|::clamp_u64(next_stack, pending_frames.length);
+                            scan_type_domains_loop(
+                                symbol_metas,
+                                static_args,
+                                static_arg_children,
+                                domain_arena,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                constraint_domains,
+                                type_arg_pool,
+                                unwrap_reference,
+                                candidates,
+                                candidate_index,
+                                candidate_count,
+                                pending_roots,
+                                pending_count,
+                                scratch_arg_stack,
+                                scratch_policy_roots,
+                                visited_full_epochs,
+                                visited_sig_epochs,
+                                current_epoch,
+                                pending_frames,
+                                clamped_stack,
+                                remaining_steps - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DomainDemandCollector::scan_call_static_bindings`.
+machine scan_static_bindings_for_app_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    application_handle: u32,
+    binding_index: u64,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
+)
+    reaches none
+    requires binding_index <= static_type_bindings.length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by static_type_bindings.length - binding_index {
+    transition binding_index < static_type_bindings.length {
+        false -> {},
+        true -> {
+            let binding: |demanded|::StaticTypeBindingRecord = static_type_bindings[binding_index];
+            match binding.is_valid_application && binding.application_handle == application_handle {
+                true -> {
+                    |demanded|::scan_type_domains(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        domain_arena,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        constraint_domains,
+                        type_arg_pool,
+                        binding.type_reference,
+                        false,
+                        true,
+                        candidates,
+                        candidate_index,
+                        candidate_count,
+                        pending_roots,
+                        pending_count,
+                        scratch_arg_stack,
+                        scratch_policy_roots,
+                        visited_full_epochs,
+                        visited_sig_epochs,
+                        next_epoch,
+                        scratch_type_frames
+                    );
+                },
+                false -> {}
+            };
+            scan_static_bindings_for_app_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                application_handle,
+                binding_index + 1u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            )
+        }
+    }
+}
+
+machine scan_call_static_bindings(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    target_symbol: |reflection|::SymbolKey,
+    authored_application: u32,
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
+)
+    reaches none
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    match authored_application != |demanded|::INVALID_HANDLE {
+        true -> {
+            scan_static_bindings_for_app_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                authored_application,
+                0u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+        },
+        false -> {}
+    };
+    let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
+    match |reflection|::symbol_key_is_valid(target_symbol) && meta_index < symbol_metas.length && symbol_metas[meta_index].instantiation_binding_application != |demanded|::INVALID_HANDLE {
+        true -> {
+            scan_static_bindings_for_app_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                symbol_metas[meta_index].instantiation_binding_application,
+                0u64,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames
+            );
+        },
+        false -> {}
+    };
+}
