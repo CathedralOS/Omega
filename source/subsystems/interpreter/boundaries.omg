@@ -150,19 +150,6 @@ public machine classify_host_boundary(
     }
 }
 
-public machine is_process_exit_boundary(
-    semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    identity_count: u64,
-    identity_index: u32
-) -> bool {
-    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
-    transition slot.start < slot.end && slot.end <= semantic.length {
-        false -> false,
-        true -> contains_subslice(@semantic[slot.start..slot.end], "ProcessExit::exit_process")
-    }
-}
-
 // Scan one `ProviderExportRow`'s `(boundary_id, machine_id)` member pairs.
 machine scan_export_members(
     reader: @mutable |wire|::WireReader,

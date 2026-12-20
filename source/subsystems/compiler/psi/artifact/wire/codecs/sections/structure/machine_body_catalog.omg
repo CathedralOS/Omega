@@ -6430,6 +6430,7 @@ public data MachineSyncScanState [copy] {
     first_row: u64;
     first_tag: u8;
     has_slots: bool;
+    has_external_completion: bool;
     wrote_any_slot: bool;
     computed: bool;
     out_pos: u64;
@@ -6448,6 +6449,7 @@ public machine zero_machine_sync_scan_state(
         first_row: 0u64,
         first_tag: 0u8,
         has_slots: false,
+        has_external_completion: false,
         wrote_any_slot: false,
         computed: false,
         out_pos: 0u64,
@@ -6640,11 +6642,13 @@ machine sync_observe_boundary(
     match {
         mode == SYNC_SCAN_STATS -> {
             state.has_slots = true;
-            match !is_exit {
+            match is_exit {
                 true -> {
-                    state.boundary_calls = state.boundary_calls +| 1;
+                    state.has_external_completion = true;
                 },
-                false -> {}
+                false -> {
+                    state.boundary_calls = state.boundary_calls +| 1;
+                }
             };
         },
         mode == SYNC_SCAN_SLOTS -> {
