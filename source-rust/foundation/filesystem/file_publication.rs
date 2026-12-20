@@ -134,12 +134,15 @@ fn verify_exact_file_contents(
     }
     // Confirm EOF after the last expected chunk so concurrent appends after
     // `metadata()` are caught.
-    if file
-        .read(&mut replay_buffer[..1])
-        .map_err(|error| format!("failed to replay {}: {error}", path.display()))?
-        != 0
-    {
-        return Err(mismatch_message.to_owned());
+    loop {
+        match file.read(&mut replay_buffer[..1]) {
+            Ok(0) => break,
+            Ok(_) => return Err(mismatch_message.to_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                return Err(format!("failed to replay {}: {error}", path.display()));
+            }
+        }
     }
     Ok(())
 }
@@ -281,12 +284,16 @@ fn install_staged(staged: &std::path::Path, path: &std::path::Path) -> Result<()
 }
 
 // Windows `std::fs::rename` does not replace an existing file atomically, so we
-// remove any prior destination first.
+// remove any prior destination (including dangling symlinks) without following it.
 #[cfg(not(unix))]
 fn install_staged(staged: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
-    if path.exists() {
-        std::fs::remove_file(path)
-            .map_err(|error| format!("failed to replace {}: {error}", path.display()))?;
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => std::fs::remove_file(path)
+            .map_err(|error| format!("failed to replace {}: {error}", path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!("failed to inspect {}: {error}", path.display()));
+        }
     }
     std::fs::rename(staged, path)
         .map_err(|error| format!("failed to publish {}: {error}", path.display()))
@@ -294,10 +301,18 @@ fn install_staged(staged: &std::path::Path, path: &std::path::Path) -> Result<()
 
 #[cfg(unix)]
 pub fn make_executable(path: &std::path::Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| format!("failed to make {} executable: {error}", path.display()))
+    let file = open_for_exact_replay(path)
+        .map_err(|error| format!("failed to make {} executable: {error}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("failed to make {} executable: {error}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "failed to make {} executable: target is not a regular file",
+            path.display()
+        ));
+    }
+    make_open_file_executable(&file, path)
 }
 
 #[cfg(not(unix))]
@@ -469,5 +484,29 @@ mod tests {
         let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
         assert!(verify_exact_file_contents(&fifo, b"", "mismatch").is_err());
+
+        // `make_executable` must set 0o755 on a regular file, refuse symlinks
+        // without changing the target mode, and refuse FIFOs/directories without blocking.
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(make_executable(&link).is_err());
+        assert_eq!(
+            std::fs::symlink_metadata(&victim)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert!(make_executable(&fifo).is_err());
+        assert!(make_executable(directory.path()).is_err());
+        make_executable(&victim).unwrap();
+        assert_eq!(
+            std::fs::symlink_metadata(&victim)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
     }
 }
