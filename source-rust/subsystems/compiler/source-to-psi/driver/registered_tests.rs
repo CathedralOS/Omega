@@ -193,415 +193,140 @@ pub fn compile_stage_tests_via_side_tables(
     Ok(published)
 }
 
-/// Input identifying a concrete registered test machine and its generic adapter machine.
-#[derive(Debug, Clone)]
-pub struct SideTableAdaptedTestRequest<'a> {
-    pub test_name: &'a str,
-    pub test_span: source_text::SourceSpan,
-    pub adapter_path: &'a str,
-    pub adapter_span: source_text::SourceSpan,
-    pub target_name: &'a str,
+use crate::compile_product::{ProductNames, collect_root_bindings_from_side_tables};
+use crate::declaration_selection::ProductEntryBinding;
+use prepared_source::side_table::{PreparedSideTable, SpecId};
+use symbol_resolved_trees::side_table::SymbolId;
+use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
+use syntax_trees::item::{Item, TypeParameter, TypeParameterKind};
+
+/// A registered invocation is rooted at the exact satisfier, optionally
+/// wrapped in a generic adapter from the same Build registration.
+pub struct TestBinding {
+    pub test: ProductEntryBinding,
+    pub adapter: Option<ProductEntryBinding>,
 }
 
-/// Result of compiling one adapter-wrapped registered test through side tables.
-pub struct SideTableCompiledAdaptedTest {
-    pub entries: Vec<semantic_vocabulary::MachineId>, // Checked adapter entry machines, one per request in input order.
-    pub psi: crate::PublishedPsi,
-    pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
-    pub has_target_entry_contract: bool, // True when the target's `ProgramEntry` contract was attached and verified.
-}
-
-/// Compiles and checks one adapter-wrapped registered test (`adapter::<test>()`)
-/// end-to-end through Stages `02 -> 07` additive side-tables, enforcing the spec
-/// obligation that the adapter calls `test` on every normal return path.
-pub fn compile_adapted_test_via_side_tables(
-    source: &crate::StageSource<'_>,
-    adapted: &SideTableAdaptedTestRequest<'_>,
-    timings: &mut crate::CompileTimings,
-) -> Result<SideTableCompiledAdaptedTest, Vec<Diagnostic>> {
-    compile_adapted_cohort(source, std::slice::from_ref(adapted), timings)
-}
-
-/// Prepare the selected adapter applications together. Each application
-/// must independently prove the invocation of its selected test.
-pub fn compile_adapted_cohort(
-    source: &crate::StageSource<'_>,
-    tests: &[SideTableAdaptedTestRequest<'_>],
-    timings: &mut crate::CompileTimings,
-) -> Result<SideTableCompiledAdaptedTest, Vec<Diagnostic>> {
-    let Some(adapted) = tests.first() else {
-        return Err(vec![Diagnostic::error("empty test cohort")]);
-    };
-    if tests
-        .iter()
-        .any(|test| test.target_name != adapted.target_name)
-    {
-        return Err(vec![Diagnostic::error("inconsistent test adapter cohort")]);
-    }
-    use artifacts::compile_timings::source as stages;
-    use std::sync::Arc;
-    use syntax_trees::item::{Item, TypeParameter, TypeParameterKind};
-    use terminal_semantics::control_graph::{InvocationOnReturn, invocation_on_return};
-
-    let request = crate::driver::side_table_pipeline::side_table_request_from_stage_source(
-        &source.parsed,
-        &source.product,
-        None,
-        timings,
-    )?;
-    let optimization = request.optimization.clone();
-    let proof_policy = request.proof_policy;
-
-    let resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
-        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution)
-    });
-    if !resolved.is_ok() {
-        return Err(crate::driver::side_table_pipeline::resolution_diagnostics(
-            &resolved,
-            Some(&source.parsed.files),
-        ));
+impl TestBinding {
+    pub fn entry(&self) -> &ProductEntryBinding {
+        self.adapter.as_ref().unwrap_or(&self.test)
     }
 
-    let files = &source.parsed.files;
-    let rejoin = |span: source_text::SourceSpan| -> source_text::SourceSpan {
-        files
-            .get(span.source_id)
-            .and_then(|file| files.rejoined_source_id(file))
-            .map_or(span, |source_id| {
-                source_text::SourceSpan::new(source_id, span.span)
-            })
-    };
-
-    // 1. Resolve exact test machine symbol.
-    let mut adapters = Vec::with_capacity(tests.len());
-    let mut test_symbols = Vec::with_capacity(tests.len());
-    for adapted in tests {
-        let rejoined_test_span = rejoin(adapted.test_span);
-        let mut exact_test_symbol = None;
-        for &handle in resolved.ast.root_item_handles() {
-            let Item::Machine(machine) = resolved.ast.root_item(handle) else {
-                continue;
-            };
-            if machine.bodyless
-                || machine.attached_data.is_some()
-                || machine.type_parameters.count() != 0
-            {
-                continue;
-            }
-            if machine.name.as_str(&resolved.ast) != adapted.test_name {
-                continue;
-            }
-            let span = machine.name.source_span();
-            let Some(file) = files.get(span.source_id) else {
-                continue;
-            };
-            if !files.source_is_selected(span.source_id)
-                || file.dependency_scope != source_provenance::DependencyScope::Product
-            {
-                continue;
-            }
-            let Some(sym) = resolved
-                .side_table
-                .item_symbol(&resolved.dense_index, handle)
-            else {
-                continue;
-            };
-            if (span.source_id == adapted.test_span.source_id
-                || span.source_id == rejoined_test_span.source_id)
-                && span.span.start == adapted.test_span.span.start
-                && span.span.end == adapted.test_span.span.end
-            {
-                exact_test_symbol = Some(sym);
-                break;
-            }
-        }
-        let test_symbol = exact_test_symbol.ok_or_else(|| {
-            vec![
-                Diagnostic::error(format!(
-                    "registered test `{}` could not be resolved to a unique product machine",
-                    adapted.test_name,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.test_span),
-            ]
-        })?;
-
-        test_symbols.push(test_symbol);
-        let rejoined_adapter_span = rejoin(adapted.adapter_span);
-        // 2. Resolve and validate the adapter machine (body + single `const` machine parameter).
-        let (adapter_target_source, adapter_leaf) = crate::compile_product::ProductNames {
-            sources: files,
-            resolved: &resolved.side_table,
-        }
-        .resolve(adapted.adapter_span.source_id, adapted.adapter_path)
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                    .with_source_span(adapted.adapter_span),
-            ]
-        })?;
-        let owner_package = files
-            .get(rejoined_adapter_span.source_id)
-            .and_then(|file| file.package_identity)
-            .or(source.product.subject);
-        let mut adapter_candidates = Vec::new();
-        for &handle in resolved.ast.root_item_handles() {
-            let Item::Machine(machine) = resolved.ast.root_item(handle) else {
-                continue;
-            };
-            if machine.attached_data.is_some() || machine.name.as_str(&resolved.ast) != adapter_leaf
-            {
-                continue;
-            }
-            let span = machine.name.source_span();
-            let Some(file) = files.get(span.source_id) else {
-                continue;
-            };
-            if !files.source_is_selected(span.source_id)
-                || file.dependency_scope != source_provenance::DependencyScope::Product
-            {
-                continue;
-            }
-            if let Some(target_source) = adapter_target_source
-                && span.source_id != target_source
-            {
-                continue;
-            }
-            if adapter_target_source.is_none()
-                && let Some(owner) = owner_package
-                && file.package_identity != Some(owner)
-                && !machine.is_public
-            {
-                continue;
-            }
-            if let Some(sym) = resolved
-                .side_table
-                .item_symbol(&resolved.dense_index, handle)
-            {
-                adapter_candidates.push((sym, machine, span));
-            }
-        }
-        let (adapter_symbol, adapter_machine, adapter_decl_span) =
-            match adapter_candidates.as_slice() {
-                [single] => *single,
-                [] => {
-                    return Err(vec![
-                        Diagnostic::error(format!(
-                            "registered test adapter `{}` was not found in the Product",
-                            adapted.adapter_path,
-                        ))
-                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                        .with_source_span(adapted.adapter_span),
-                    ]);
-                }
-                _ => {
-                    return Err(vec![
-                        Diagnostic::error(format!(
-                            "registered test adapter `{}` is ambiguous in the Product",
-                            adapted.adapter_path,
-                        ))
-                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                        .with_source_span(adapted.adapter_span),
-                    ]);
-                }
-            };
-        let adapter_type_params = resolved
-            .ast
-            .items
-            .type_parameters(adapter_machine.type_parameters);
-        let adapter_const_type_ref = match adapter_type_params {
-            _ if adapter_machine.bodyless => {
-                return Err(vec![
-                Diagnostic::error(format!(
-                    "test adapter `{}` must define a body and take one static machine parameter",
-                    adapted.adapter_path,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.adapter_span),
-            ]);
-            }
-            [
-                TypeParameter {
-                    kind: TypeParameterKind::Machine { .. },
-                    ..
+    pub(crate) fn resolve(
+        &self,
+        typed: &TypedSyntaxProgram,
+        sources: &crate::source_inputs::SourceMap,
+    ) -> Result<ResolvedTest, Vec<Diagnostic>> {
+        let symbol = |binding| {
+            let roots = collect_root_bindings_from_side_tables(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                ProductNames {
+                    sources,
+                    resolved: &typed.resolved,
                 },
-            ] => None,
-            [
-                TypeParameter {
-                    kind: TypeParameterKind::Const { type_reference },
-                    ..
-                },
-            ] => Some(*type_reference),
-            _ => {
-                return Err(vec![
-                Diagnostic::error(format!(
-                    "test adapter `{}` must define a body and take one static machine parameter",
-                    adapted.adapter_path,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.adapter_span),
-            ]);
-            }
+                std::slice::from_ref(binding),
+            )?;
+            let [root] = roots.as_slice() else {
+                return Err(vec![Diagnostic::error("test requires one entry binding")]);
+            };
+            Ok(root.implementation_symbol)
         };
-        adapters.push((adapter_symbol, adapter_const_type_ref, adapter_decl_span));
-    }
-
-    // 3. Admit Product policy / entry bindings when target entry contracts are present.
-    let prepared_product = match timings.record_scope(stages::ADMIT_POLICY, |_| {
-        crate::compile_product::prepare_product_from_side_tables(
-            &resolved.ast,
-            &resolved.dense_index,
-            &resolved.side_table,
-            files,
-            None,
-            &source.product,
-        )
-    }) {
-        Ok(prepared) => Some(prepared),
-        Err(diagnostics) => {
-            let missing_storage_entry = diagnostics.iter().any(|diag| {
-                diag.message.contains("ProgramStorageEntry::enter")
-                    || diag.message.contains("has no exact core declaration")
-            });
-            if !missing_storage_entry {
-                return Err(diagnostics);
-            }
-            None
-        }
-    };
-
-    // 4. Stage 03 typing.
-    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
-    if !typed.is_ok() {
-        return Err(typed.typing_diagnostics());
-    }
-    for (adapted, &(_, adapter_const_type_ref, _)) in tests.iter().zip(&adapters) {
-        if let Some(type_ref) = adapter_const_type_ref {
-            let is_machine_param = type_ref.is_valid()
-                && typed
-                    .dense_index
-                    .type_reference_slot(type_ref)
-                    .and_then(|slot| typed.typed.type_reference_type(slot))
-                    .and_then(|ty| typed.typed.type_pool.row(ty))
-                    .is_some_and(|row| row.kind == typed_trees::side_table::TypeKind::Machine);
-            if !is_machine_param {
-                return Err(vec![
-                Diagnostic::error(format!(
-                    "test adapter `{}` must define a body and take one static machine parameter",
-                    adapted.adapter_path,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.adapter_span),
-            ]);
-            }
-        }
-    }
-    // 5. Stage 04 preparation with callable-adapter specialization `adapter::<test>()`.
-    let mut extent_providers = Vec::new();
-    if let Some(prepared) = prepared_product.as_ref() {
-        let selections = || prepared.providers.iter().chain(&prepared.default_providers);
-        let targets = source.product.realization_targets;
-        for selection in selections() {
-            let subject = selection.subject.symbol;
-            let provider = selection.provider.symbol;
-            let consistent = if targets.is_empty() {
-                selections()
-                    .filter(|row| row.subject.symbol == subject)
-                    .all(|row| row.provider.symbol == provider)
-            } else {
-                targets.iter().all(|target| {
-                    selections()
-                        .find(|row| {
-                            row.subject.symbol == subject
-                                && row
-                                    .target
-                                    .is_none_or(|chosen| chosen.canonical_name() == *target)
-                        })
-                        .is_some_and(|row| row.provider.symbol == provider)
+        let test = symbol(&self.test)?;
+        let adapter = self.adapter.as_ref().map(symbol).transpose()?;
+        if let Some(adapter) = adapter {
+            let machine = typed
+                .ast
+                .root_item_handles()
+                .iter()
+                .find_map(|&item| {
+                    let Item::Machine(machine) = typed.ast.root_item(item) else {
+                        return None;
+                    };
+                    (typed.resolved.item_symbol(&typed.dense_index, item) == Some(adapter))
+                        .then_some(machine)
                 })
+                .ok_or_else(|| {
+                    vec![Diagnostic::error(
+                        "registered test adapter has no machine declaration",
+                    )]
+                })?;
+            let params = typed.ast.items.type_parameters(machine.type_parameters);
+            let callable = match params {
+                [
+                    TypeParameter {
+                        kind: TypeParameterKind::Machine { .. },
+                        ..
+                    },
+                ] => true,
+                [
+                    TypeParameter {
+                        kind: TypeParameterKind::Const { type_reference },
+                        ..
+                    },
+                ] => {
+                    type_reference.is_valid()
+                        && typed
+                            .dense_index
+                            .type_reference_slot(*type_reference)
+                            .and_then(|slot| typed.typed.type_reference_type(slot))
+                            .and_then(|ty| typed.typed.type_pool.row(ty))
+                            .is_some_and(|row| {
+                                row.kind == typed_trees::side_table::TypeKind::Machine
+                            })
+                }
+                _ => false,
             };
-            let binding = typed_trees_to_prepared_typed_trees::ExplicitProviderBinding {
-                requirement_symbol_id: subject.raw(),
-                provider_symbol_id: provider.raw(),
-                kind: prepared_source::side_table::ProviderBindingKind::BoundaryRequirement,
-            };
-            if consistent && !extent_providers.contains(&binding) {
-                extent_providers.push(binding);
+            if machine.bodyless || !callable {
+                return Err(vec![Diagnostic::error(format!(
+                    "test adapter `{}` must define a body and take one static machine parameter",
+                    machine.name.as_str(&typed.ast)
+                )).with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid).with_source_span(machine.name.source_span())]);
             }
         }
+        Ok(ResolvedTest { test, adapter })
     }
-    let adapter_requests: Vec<_> = test_symbols
-        .iter()
-        .zip(&adapters)
-        .map(|(test_symbol, (adapter_symbol, _, _))| {
+}
+
+pub(crate) struct ResolvedTest {
+    pub test: SymbolId,
+    pub adapter: Option<SymbolId>,
+}
+
+impl ResolvedTest {
+    pub(crate) fn adapter_request(
+        &self,
+    ) -> Option<typed_trees_to_prepared_typed_trees::CallableAdapterRequest> {
+        Some(
             typed_trees_to_prepared_typed_trees::CallableAdapterRequest {
-                adapter_symbol_id: adapter_symbol.raw(),
-                target_symbol_id: test_symbol.raw(),
-            }
-        })
-        .collect();
-    let prepared_side_table =
-        typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_adapters(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &typed.typed,
-            typed_trees_to_prepared_typed_trees::PreparationOptions {
-                specialization_requests: &request.specialization_requests,
-                explicit_provider_bindings: &extent_providers,
+                adapter_symbol_id: self.adapter?.raw(),
+                target_symbol_id: self.test.raw(),
             },
-            &adapter_requests,
-        );
-    if !prepared_side_table.is_ok() {
-        return Err(prepared_side_table
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
-            })
-            .collect());
+        )
     }
 
-    let mut adapter_specs = Vec::with_capacity(tests.len());
-    for ((adapted, test_symbol), (adapter_symbol, _, _)) in
-        tests.iter().zip(&test_symbols).zip(&adapters)
-    {
-        let test_spec_id = prepared_side_table
+    pub(crate) fn entry_spec(
+        &self,
+        prepared: &PreparedSideTable,
+    ) -> Result<SpecId, Vec<Diagnostic>> {
+        let direct = crate::driver::side_table_pipeline::entry_specialization_for_symbol(
+            prepared, self.test,
+        )?;
+        let Some(adapter) = self.adapter else {
+            return Ok(direct);
+        };
+        let selected = [prepared_source::side_table::encode_spec_callable(direct)];
+        prepared
             .specs
             .iter()
             .enumerate()
             .find_map(|(slot, spec)| {
+                let id = SpecId::from_zero_based(slot);
                 (!spec.is_nested
-                    && spec.declaration_symbol_id == test_symbol.raw()
-                    && spec.type_args.is_empty())
-                .then(|| prepared_source::side_table::SpecId::from_zero_based(slot))
-            })
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(format!(
-                        "source preparation lost monomorphic test `{}`",
-                        adapted.test_name,
-                    ))
-                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-                ]
-            })?;
-        let expected_arg = [prepared_source::side_table::encode_spec_callable(
-            test_spec_id,
-        )];
-        let adapter_spec_id = prepared_side_table
-            .specs
-            .iter()
-            .enumerate()
-            .find_map(|(slot, spec)| {
-                let spec_id = prepared_source::side_table::SpecId::from_zero_based(slot);
-                (!spec.is_nested
-                    && spec.declaration_symbol_id == adapter_symbol.raw()
-                    && prepared_side_table.specialization_type_args(spec_id) == expected_arg)
-                    .then_some(spec_id)
+                    && spec.declaration_symbol_id == adapter.raw()
+                    && prepared.specialization_type_args(id) == selected)
+                    .then_some(id)
             })
             .ok_or_else(|| {
                 vec![
@@ -610,513 +335,52 @@ pub fn compile_adapted_cohort(
                     )
                     .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
                 ]
-            })?;
-
-        adapter_specs.push(adapter_spec_id);
-    }
-    let adapter_spec_id = adapter_specs[0];
-    // 6. Build entry contracts and provider selections when target contracts exist.
-    struct PreparedAdapterEntryContract<'a> {
-        target_name: &'a str,
-        boundary_schema: &'a str,
-        physical_arrival_requirement: Option<String>,
-        physical_parameters: Vec<String>,
-        physical_result: Option<String>,
-        physical_source_digest: [u8; 32],
-        policy_symbol_id: Option<u32>,
-        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
-    }
-    let mut prepared_entry_contracts: Vec<PreparedAdapterEntryContract<'_>> = Vec::new();
-    let mut extra_root_symbols: Vec<u32> = test_symbols.iter().map(|symbol| symbol.raw()).collect();
-    for (symbol, _, _) in &adapters {
-        if !extra_root_symbols.contains(&symbol.raw()) {
-            extra_root_symbols.push(symbol.raw());
-        }
-    }
-    if let Some(prepared) = prepared_product.as_ref() {
-        for binding in &prepared.root_bindings {
-            let Some((target_name, _)) = binding.slot.split_once("::") else {
-                continue;
-            };
-            if !source.product.calling_targets.is_empty()
-                && !source.product.calling_targets.contains(&target_name)
-            {
-                continue;
-            }
-            let Some(profile) = source
-                .product
-                .targets
-                .iter()
-                .find(|profile| profile.name == target_name)
-            else {
-                continue;
-            };
-            let (Some(contract), Some(boundary_schema)) =
-                (profile.entry_contract.as_ref(), profile.boundary_schema)
-            else {
-                continue;
-            };
-            if prepared_entry_contracts
-                .iter()
-                .any(|entry| entry.target_name == profile.name)
-            {
-                continue;
-            }
-            let custody = match contract.package_owner {
-                Some(owner) => {
-                    semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(owner)
-                }
-                None => {
-                    semantic_vocabulary::compiler_evaluation::DeclarationCustody::ToolchainContract
-                }
-            };
-            let parents = crate::compile_product::select_program_entry_contract_from_side_tables(
-                &typed.ast,
-                &typed.dense_index,
-                &typed.resolved,
-                files,
-                profile,
-                Some(boundary_schema),
-            )?
-            .parents(
-                &typed.ast,
-                &typed.dense_index,
-                &typed.resolved,
-                boundary_schema,
-            )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
-            let policy_symbol_id = parents.policy.map(|policy| policy.raw());
-            if let Some(policy) = policy_symbol_id
-                && !extra_root_symbols.contains(&policy)
-            {
-                extra_root_symbols.push(policy);
-            }
-            let physical_arrival_requirement = parents.arrival;
-            let physical_parameters = parents.parameters;
-            let physical_result = parents.result;
-
-            prepared_entry_contracts.push(PreparedAdapterEntryContract {
-                target_name: profile.name,
-                boundary_schema,
-                physical_arrival_requirement,
-                physical_parameters,
-                physical_result,
-                physical_source_digest: contract.source_digest,
-                policy_symbol_id,
-                custody,
-            });
-        }
-    }
-
-    let profile = source
-        .product
-        .targets
-        .iter()
-        .find(|profile| profile.name == adapted.target_name);
-    let opaque_representations = prepared_product
-        .as_ref()
-        .map(|prepared| {
-            prepared
-                .policy
-                .representations
-                .iter()
-                .map(|selection| {
-                    let application =
-                        crate::compile_product::member_identities::opaque_representation_application(
-                            &typed,
-                            &source.parsed.files,
-                            selection,
-                        )
-                        .map_err(|reason| {
-                            vec![
-                                Diagnostic::error(reason)
-                                    .with_refusal_kind(
-                                        DriverRefusalKind::BuildRequestOperandInvalid,
-                                    )
-                                    .with_source_span(selection.source_span),
-                            ]
-                        })?;
-                    Ok(
-                        prepared_typed_trees_to_lowered_program::SideTableOpaqueRepresentationInput {
-                            opaque_symbol_id: selection.opaque_symbol.raw(),
-                            carrier_symbol_id: selection.carrier_symbol.raw(),
-                            carrier_type_reference: selection.carrier_type_reference,
-                            application,
-                        },
-                    )
-                })
-                .collect::<Result<Vec<_>, Vec<Diagnostic>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let numeric_support: Vec<_> = profile
-        .into_iter()
-        .map(|target| &target.numeric_support)
-        .collect();
-    let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
-        numeric_support: &numeric_support,
-        address_type: profile
-            .and_then(|profile| profile.address_model.as_ref())
-            .map_or_else(
-                semantic_vocabulary::IntegerType::supported_address_representation,
-                |model| model.carrier.as_checking(),
-            ),
-        cpu_feature_policies: &[profile.and_then(|profile| profile.cpu_feature_policies)],
-        opaque_representations: &opaque_representations,
-    };
-
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
-    let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
-    let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
-    if let Some(prepared) = prepared_product.as_ref() {
-        let mut fallback_targets: Vec<&str> = source
-            .product
-            .calling_targets
-            .iter()
-            .chain(source.product.realization_targets.iter())
-            .copied()
-            .collect();
-        fallback_targets.sort_unstable();
-        fallback_targets.dedup();
-        for selection in prepared
-            .providers
-            .iter()
-            .chain(prepared.default_providers.iter())
-        {
-            let Some(trait_def) = typed.ast.root_item_handles().iter().find_map(|&handle| {
-                if typed.resolved.item_symbol(&typed.dense_index, handle)
-                    != Some(selection.subject.symbol)
-                {
-                    return None;
-                }
-                match typed.ast.root_item(handle) {
-                    Item::Trait(trait_def) if trait_def.is_boundary => Some(trait_def),
-                    _ => None,
-                }
-            }) else {
-                continue;
-            };
-            let Some(conformance) = typed.ast.root_item_handles().iter().find_map(|&handle| {
-                if typed.resolved.item_symbol(&typed.dense_index, handle)
-                    != Some(selection.provider.symbol)
-                {
-                    return None;
-                }
-                match typed.ast.root_item(handle) {
-                    Item::Conformance(conformance) => Some(conformance),
-                    _ => None,
-                }
-            }) else {
-                continue;
-            };
-            if typed.resolved.conformance_trait(selection.provider.symbol)
-                != Some(selection.subject.symbol)
-            {
-                return Err(vec![Diagnostic::error(
-                    "selected provider does not implement the resolved boundary service",
-                )]);
-            }
-            let conf_sym = selection.provider.symbol.raw();
-            if !provider_conformance_symbols
-                .iter()
-                .any(|&(symbol, _)| symbol == conf_sym)
-            {
-                provider_conformance_symbols
-                    .push((conf_sym, prepared.providers.contains(selection)));
-            }
-            let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
-            let provider_name = conformance
-                .alias
-                .as_ref()
-                .map(|alias| alias.as_str(&typed.ast))
-                .unwrap_or(&selection.provider.path)
-                .to_owned();
-            let package = files
-                .get(conformance.trait_name.source_span().source_id)
-                .and_then(|file| file.package_identity)
-                .or(source.product.subject);
-            let custody = match package {
-                Some(pkg) => {
-                    semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg)
-                }
-                None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-            };
-            let methods =
-                DeclaredBoundaryMethod::for_trait(&typed.ast, selection.subject.symbol, trait_def)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
-            if methods.is_empty() {
-                continue;
-            }
-            let target_names: Vec<&str> = match selection.target {
-                Some(target) => vec![target.canonical_name()],
-                None => fallback_targets.clone(),
-            };
-            for target_name in target_names {
-                if prepared_provider_selections.iter().any(|row| {
-                    row.target_name == target_name
-                        && row.trait_symbol_id == selection.subject.symbol.raw()
-                }) {
-                    continue;
-                }
-                prepared_provider_selections.push(PreparedProviderSelection {
-                    composition_mode: selection.composition_mode,
-                    selected: true,
-                    exported: false,
-                    target_name: target_name.to_owned(),
-                    schema_name: schema_name.clone(),
-                    schema_application: selection.subject.application.clone(),
-                    trait_symbol_id: selection.subject.symbol.raw(),
-                    provider_name: provider_name.clone(),
-                    provider_application: selection.provider.application.clone(),
-                    conformance_symbol_id: conf_sym,
-                    subject_type_args: Vec::new(),
-                    subject_type_arg_domains: Vec::new(),
-                    provider_type_args: Vec::new(),
-                    provider_type_arg_refs: Vec::new(),
-                    package,
-                    custody,
-                    trait_is_toolchain: false,
-                    methods: methods.clone(),
-                    member_overrides: Vec::new(),
-                });
-            }
-        }
-    }
-
-    // 7. Stage 05 lowering with entry = adapter_spec_id.
-    let (mut elaboration, mathematics, extra_root_machines, _) =
-        timings.record_result(stages::LOWER, || {
-            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
-                prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
-                    syntax: &typed.ast,
-                    dense_index: &typed.dense_index,
-                    resolved: &typed.resolved,
-                    typed: &typed.typed,
-                    prepared: &prepared_side_table,
-                    entry_specialization: Some(adapter_spec_id),
-                },
-                files,
-                &extra_root_symbols,
-                &provider_conformance_symbols,
-                &[],
-                &prepared_provider_selections,
-                target,
-            )
-            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
-        })?;
-
-    let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
-        .iter()
-        .map(|entry| {
-            entry
-                .physical_parameters
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .collect();
-    let entry_contract_inputs: Vec<_> = prepared_entry_contracts
-        .iter()
-        .zip(physical_param_slices.iter())
-        .map(|(entry, params)| {
-            let policy_machine = entry
-                .policy_symbol_id
-                .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
-            prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
-                target_name: entry.target_name,
-                entry_machine: None,
-                boundary_schema: entry.boundary_schema,
-                semantic_arrival_requirement: "ProgramStorageEntry::enter",
-                physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),
-                physical_parameters: params.as_slice(),
-                physical_result: entry.physical_result.as_deref(),
-                physical_source_digest: entry.physical_source_digest,
-                policy_machine,
-                custody: entry.custody,
-            }
-        })
-        .collect();
-    if !entry_contract_inputs.is_empty() {
-        prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
-            &mut elaboration,
-            &entry_contract_inputs,
-            target.address_type,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    }
-
-    let entry_selection_declarations: Vec<
-        semantic_vocabulary::source_selections::SelectionDeclaration,
-    > = entry_contract_inputs
-        .iter()
-        .map(
-            |entry| semantic_vocabulary::source_selections::SelectionDeclaration {
-                identity: entry.schema_identity(),
-                callable_identity: None,
-                name: entry.boundary_schema.to_owned(),
-                custody: entry.custody,
-                purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
-            },
-        )
-        .collect();
-    let behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion> =
-        prepared_product
-            .as_ref()
-            .map(|prepared| {
-                prepared
-                    .policy
-                    .exclusions
-                    .iter()
-                    .map(|exclusion| {
-                        let kind = match &exclusion.kind {
-                            crate::compile_product::SideTableBehaviorExclusionKind::CrashCause(
-                                cause,
-                            ) => build_model::behavior_exclusions::PublishedBehaviorExclusionKind::CrashCause(*cause),
-                            crate::compile_product::SideTableBehaviorExclusionKind::PhysicalAuthorityClass(class) => {
-                                build_model::behavior_exclusions::PublishedBehaviorExclusionKind::PhysicalAuthorityClass(*class)
-                            }
-                            crate::compile_product::SideTableBehaviorExclusionKind::Service {
-                                display_name,
-                                ..
-                            } => build_model::behavior_exclusions::PublishedBehaviorExclusionKind::Service(display_name.clone()),
-                        };
-                        build_model::behavior_exclusions::PublishedBehaviorExclusion {
-                            kind,
-                            source_span: exclusion.source_span,
-                        }
-                    })
-                    .collect()
             })
-            .unwrap_or_default();
-
-    let declaration_forms =
-        prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
-            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
-                syntax: &typed.ast,
-                dense_index: &typed.dense_index,
-                resolved: &typed.resolved,
-                typed: &typed.typed,
-                prepared: &prepared_side_table,
-                entry_specialization: Some(adapter_spec_id),
-            },
-            target,
-        )
-        .map_err(|refusal| {
-            vec![Diagnostic::error(format!(
-                "side-table declaration-form lowering refused ({:?}) at {:?}: {}",
-                refusal.reason, refusal.site, refusal.detail
-            ))]
-        })?;
-    // :TranslationCliff
-    drop(prepared_side_table);
-    drop(typed);
-
-    // 8. Stage 06 checking.
-    let compilation =
-        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms(
-            elaboration,
-            mathematics,
-            declaration_forms,
-        );
-    let (checked, _accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
-        lowered_program_to_checked_program::judge_publication(
-            compilation,
-            optimization,
-            proof_policy,
-        )
-    })?;
-
-    // 9. Fail-closed adapter obligation: every normal return must invoke the selected test.
-    let checked_module = &checked.program().elaboration().module;
-    let mut entries = Vec::with_capacity(tests.len());
-    for (((adapted, test_symbol), spec), (_, _, adapter_decl_span)) in tests
-        .iter()
-        .zip(&test_symbols)
-        .zip(adapter_specs)
-        .zip(adapters)
-    {
-        let adapter_display_name = semantic_vocabulary::SourceLocator::parse(adapted.adapter_path)
-            .map_or(adapted.adapter_path, |path| path.declaration);
-        let selected_test_machine = extra_root_machines.machine_for_symbol(test_symbol.raw());
-        let refuse_adapter = |why: &str| {
-            vec![
-                Diagnostic::error(format!(
-                    "test adapter `{adapter_display_name}` {why} selected test `{}`",
-                    adapted.test_name,
-                ))
-                .with_refusal_kind(DriverRefusalKind::TestAdapterInvocationUnproved)
-                .with_source_span(adapter_decl_span),
-            ]
-        };
-        let entry_machine = extra_root_machines
-            .machine_for_spec(spec)
-            .ok_or_else(|| refuse_adapter("lost the specialization for"))?;
-        entries.push(entry_machine);
-        let selected_machine =
-            selected_test_machine.ok_or_else(|| refuse_adapter("does not invoke"))?;
-        match invocation_on_return(checked_module, entry_machine, selected_machine).map_err(
-            |why| {
-                vec![
-                    Diagnostic::error(format!(
-                        "internal compiler error: cannot verify test adapter control flow: {why:?}"
-                    ))
-                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-                ]
-            },
-        )? {
-            InvocationOnReturn::Required => {}
-            InvocationOnReturn::Bypassed => {
-                return Err(refuse_adapter("can return without invoking"));
-            }
-            InvocationOnReturn::Unreached => return Err(refuse_adapter("does not invoke")),
-        }
     }
-    // 10. Stage 07 publication.
-    let has_target_entry_contract = !prepared_entry_contracts.is_empty()
-        && checked_module
-            .program_entry_contract(adapted.target_name)
-            .is_ok();
-    let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
-        let mut prepared_pub =
-            checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
-                checked.program(),
-                terminal_codec::TerminalPublication::Portable,
-            )?;
-        if !entry_selection_declarations.is_empty() {
-            let mut questions =
-                semantic_vocabulary::source_selections::SelectionQuestions::default();
-            if let Ok(declarations) =
-                arena::IdTable::from_rows(entry_selection_declarations.into_iter().enumerate().map(
-                    |(idx, decl)| {
-                        (
-                            semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)
-                                .expect("nonzero selection declaration id"),
-                            decl,
-                        )
-                    },
-                ))
-            {
-                questions.declarations = declarations;
-                prepared_pub = prepared_pub.with_selection_questions(questions);
-            }
-        }
-        let produced = prepared_pub.publish(timings)?;
-        let sealed = produced.into_portable_publication().map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "side-table adapted test `{}` portable publication seal failed: {error:?}",
-                adapted.test_name
-            ))]
-        })?;
-        Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
-    })?;
+}
 
-    Ok(SideTableCompiledAdaptedTest {
-        entries,
-        psi,
-        behavior_exclusions,
-        has_target_entry_contract,
-    })
+pub(crate) fn verify_adapter(
+    binding: &TestBinding,
+    module: &terminal_psi::TerminalModule,
+    entry: semantic_vocabulary::MachineId,
+    selected: Option<semantic_vocabulary::MachineId>,
+) -> Result<(), Vec<Diagnostic>> {
+    use crate::declaration_selection::RootBindingSelection;
+    use terminal_semantics::control_graph::{InvocationOnReturn, invocation_on_return};
+    let Some(adapter) = binding.adapter.as_ref() else {
+        return Ok(());
+    };
+    let (RootBindingSelection::AuthoredPath(path), RootBindingSelection::Described(test)) =
+        (&adapter.implementation, &binding.test.implementation)
+    else {
+        return Err(vec![Diagnostic::error(
+            "invalid adapter and test entry bindings",
+        )]);
+    };
+    let refuse = |why: &str| {
+        vec![
+            Diagnostic::error(format!(
+                "test adapter `{}` {why} selected test `{}`",
+                path.rsplit("::").next().unwrap_or(path),
+                test.machine_name
+            ))
+            .with_refusal_kind(DriverRefusalKind::TestAdapterInvocationUnproved)
+            .with_source_span(adapter.source_span),
+        ]
+    };
+    let selected = selected.ok_or_else(|| refuse("does not invoke"))?;
+    match invocation_on_return(module, entry, selected).map_err(|why| {
+        vec![
+            Diagnostic::error(format!(
+                "internal compiler error: cannot verify test adapter control flow: {why:?}"
+            ))
+            .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+        ]
+    })? {
+        InvocationOnReturn::Required => Ok(()),
+        InvocationOnReturn::Bypassed => Err(refuse("can return without invoking")),
+        InvocationOnReturn::Unreached => Err(refuse("does not invoke")),
+    }
 }
 
 #[cfg(test)]

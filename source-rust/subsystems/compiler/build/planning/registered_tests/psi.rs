@@ -16,7 +16,7 @@ use terminal_runtime::{
 
 pub(super) enum PsiArtifactSource {
     Owned(Result<Option<SpilledPsiProgram>, EngineError>), // Spilled to disk to bound RSS across many single tests.
-    OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>), // Kept in memory (first test or direct portable Psi).
+    OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>), // Kept in memory (first test).
     Shared {
         spilled: Arc<SpilledPsiProgram>, // Shared across a cohort; reloaded once per cohort or per entry.
         entry: semantic_vocabulary::MachineId,
@@ -32,13 +32,6 @@ pub(super) struct PreparedPsiTest {
     layouts: Arc<
         Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
     >, // Shared across cohort entries when native image layouts were prepared.
-}
-
-pub(super) fn prepare_direct_loaded(loaded: LoadedPsiProgram) -> PreparedPsiTest {
-    PreparedPsiTest {
-        source: PsiArtifactSource::OwnedLoaded(Ok(Some(loaded))),
-        layouts: Arc::new(Ok(None)),
-    }
 }
 
 impl PreparedPsiTest {
