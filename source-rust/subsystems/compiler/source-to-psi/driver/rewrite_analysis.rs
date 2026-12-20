@@ -1231,6 +1231,33 @@ machine checked_value(value: u64) -> u64 crashes? Trap {
 }
 machine main() crashes? Trap crashes? Abort { let _result: u64 = outer(1u64); }
 ";
+        assert_removable_crashes(source, "crashes? Abort");
+    }
+
+    #[test]
+    fn abort_does_not_require_a_trap_clause() {
+        let source = "\
+machine require_positive(value: u64) -> u64 crashes? Trap crashes? Abort {
+    transition value == 0u64 {
+        true -> { crash Abort; },
+        false -> value
+    }
+}
+machine main() crashes? Trap crashes? Abort { let _result: u64 = require_positive(1u64); }
+";
+        assert_removable_crashes(source, "crashes? Trap");
+    }
+
+    #[test]
+    fn trapping_arithmetic_requires_only_trap() {
+        let source = "\
+machine increment(value: u64) -> u64 crashes? Trap crashes? Abort { value +! 1u64 }
+machine main() crashes? Trap crashes? Abort { let _result: u64 = increment(1u64); }
+";
+        assert_removable_crashes(source, "crashes? Abort");
+    }
+
+    fn assert_removable_crashes(source: &str, redundant_clause: &str) {
         let analysis = analyze_fixture(
             source,
             SourceRewriteQuery {
@@ -1250,11 +1277,15 @@ machine main() crashes? Trap crashes? Abort { let _result: u64 = outer(1u64); }
             })
             .collect::<Vec<_>>();
         removable.sort_unstable();
-        let abort_clauses = source
-            .match_indices("crashes? Abort")
+        let expected = source
+            .match_indices(redundant_clause)
             .map(|(start, _)| start);
         assert_eq!(removable.len(), 2);
-        assert!(removable.into_iter().eq(abort_clauses));
+        assert!(
+            removable.into_iter().eq(expected),
+            "{:?}",
+            analysis.findings
+        );
     }
 
     #[test]
