@@ -1352,3 +1352,46 @@ public machine test_service_qualification_alignment_and_callable_alias_merge()
     let unchanged: |r|::CallableAliasContractSummary = |r|::merge_colliding_callable_alias_contract(false, expr_contract, expected_contract);
     assert_eq_u64(unchanged.reaches_id, 2u64);
 }
+
+public machine test_primitive_home_mirror_and_outer_frame_symbol_lookup()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap {
+    // 1. `#24525`: mirror primitive scalar homes absent from `records` when carrier matches.
+    assert_true(|r|::should_mirror_primitive_home_domain(false, true, true));
+    assert_true(!|r|::should_mirror_primitive_home_domain(true, true, true));
+    assert_true(!|r|::should_mirror_primitive_home_domain(false, false, true));
+    assert_true(!|r|::should_mirror_primitive_home_domain(false, true, false));
+
+    // 2. `#24474` & `#24497`: resolve generic parameter symbols across outer frames (innermost-first).
+    let param_symbols: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let frames: [|r|::OuterGenericFrameSpan; 2] = [
+        |r|::OuterGenericFrameSpan {
+            params_start: 0u64,
+            params_len: 2u64,
+            args_start: 0u64,
+            args_len: 3u64
+        },
+        |r|::OuterGenericFrameSpan {
+            params_start: 2u64,
+            params_len: 2u64,
+            args_start: 3u64,
+            args_len: 2u64
+        }
+    ];
+    let hit_outer: |r|::OuterFrameParamLookup = |r|::lookup_param_in_outer_frames(@frames[..], @param_symbols[..], 20u64);
+    assert_true(hit_outer.found);
+    assert_eq_u64(hit_outer.frame_index, 0u64);
+    assert_eq_u64(hit_outer.spec_index, 2u64);
+    let hit_inner: |r|::OuterFrameParamLookup = |r|::lookup_param_in_outer_frames(@frames[..], @param_symbols[..], 30u64);
+    assert_true(hit_inner.found);
+    assert_eq_u64(hit_inner.frame_index, 1u64);
+    assert_eq_u64(hit_inner.spec_index, 0u64);
+    let miss: |r|::OuterFrameParamLookup = |r|::lookup_param_in_outer_frames(@frames[..], @param_symbols[..], 99u64);
+    assert_true(!miss.found);
+    // Negative: fewer args than params fails closed with OUTER_FRAME_ABSENT.
+    assert_eq_u64(|r|::spec_index_in_frame_params(@param_symbols[..], 0u64, 2u64, 1u64, 10u64), |r|::OUTER_FRAME_ABSENT);
+
+    // `#24497`: nested arg scope selection uses matched outer frame when present, else inner scope.
+    assert_eq_u64(|r|::select_nested_arg_parameter_scope(true, 55u64, 77u64), 55u64);
+    assert_eq_u64(|r|::select_nested_arg_parameter_scope(false, 55u64, 77u64), 77u64);
+}

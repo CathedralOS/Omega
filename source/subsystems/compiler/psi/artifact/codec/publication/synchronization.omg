@@ -48,8 +48,6 @@ public const ADMISSION_BUILD_WAIT: u8 = 4u8;
 public const ADMISSION_PUBLICATION_PORTABLE: u8 = 5u8;
 public const ADMISSION_PSI_DORMANT_PORTABLE: u8 = 6u8;
 public const ADMISSION_NATIVE_DORMANT_PORTABLE: u8 = 7u8;
-public const ADMISSION_COHORT: u8 = 8u8;
-public const ADMISSION_PSI_SERIAL_DORMANT_CALLBACKS: u8 = 9u8;
 
 // CheckedBoundaryExecution classes.
 public const BOUNDARY_EXEC_ORDINARY: u8 = 0u8;
@@ -383,7 +381,7 @@ machine boundary_pending_provider_allowed(
                     match mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE {
                         true -> decl.is_local_provider_native,
                         false ->
-                            match mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE || mode == ADMISSION_COHORT {
+                            match mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE {
                                 true -> decl.is_local_provider_publication,
                                 false ->
                                     match mode == ADMISSION_INVENTORY {
@@ -425,17 +423,14 @@ machine row_admitted(
                     reviewed_boundary(boundaries, row.boundary_id, interrupts) || boundary_pending_provider_allowed(boundaries, row.boundary_id, mode)
                         || (caller_transfers && boundary_is_activation_op(boundaries, row.boundary_id)),
                 false ->
-                    match (interrupts || mode == ADMISSION_COHORT) && row.kind == SYNC_ROW_OTHER && (row.tag == TAG_CALLBACK_REGISTRATION || (interrupts
-                            && row.tag == TAG_INTERRUPT_REGISTRATION)) {
+                    match interrupts && row.kind == SYNC_ROW_OTHER && (row.tag == TAG_CALLBACK_REGISTRATION || row.tag == TAG_INTERRUPT_REGISTRATION) {
                         true -> true,
                         false ->
-                            match mode == ADMISSION_PSI || mode == ADMISSION_PSI_DORMANT_PORTABLE || mode == ADMISSION_PSI_SERIAL_DORMANT_CALLBACKS {
+                            match mode == ADMISSION_PSI || mode == ADMISSION_PSI_DORMANT_PORTABLE {
                                 true ->
-                                    sync_row_reviewed(row) || (mode == ADMISSION_PSI_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION)
-                                        || (mode == ADMISSION_PSI_SERIAL_DORMANT_CALLBACKS && row.kind == SYNC_ROW_OTHER && row.tag == TAG_CALLBACK_REGISTRATION),
+                                    sync_row_reviewed(row) || (mode == ADMISSION_PSI_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
                                 false ->
-                                    match mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION
-                                            || mode == ADMISSION_COHORT {
+                                    match mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION {
                                         true ->
                                             sync_row_reviewed_for_publication(row) || (mode == ADMISSION_NATIVE_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER
                                                 && row.tag == TAG_SUSPENSION),
@@ -801,8 +796,8 @@ public machine first_unreviewed_sync_row(
     entry_id: u64,
     mode: u8
 ) -> SyncReviewResult {
-    let interrupts: bool = (mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE
-        || mode == ADMISSION_COHORT) && summary.interrupts_reviewed;
+    let interrupts: bool = (mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE)
+        && summary.interrupts_reviewed;
     let caller_transfers: bool = entry_kind == ENTRY_MACHINE && summary.caller_owned_transfers;
     let transfer_closed: bool = caller_transfers || summary.direct_transfer_closed;
     let machines_empty: bool = machines.length == 0u64;
@@ -954,64 +949,6 @@ public machine admit_psi_publication(
             }
     };
     first_unreviewed_sync_row(summary, boundaries, machines, blocks, ops, eff_kind, eff_id, ADMISSION_PUBLICATION)
-}
-
-// Mirrors `synchronization.rs::admit_psi_cohort` (`#24423`): a registered test
-// cohort can contain checked registrars outside a test's closure; each installed
-// root independently proves them dormant via `first_unreviewed_serial_entry_row`.
-public machine admit_psi_cohort(
-    summary: @SyncModuleSummary,
-    boundaries: @[BoundaryDeclRow],
-    machines: @[SyncMachineRow],
-    blocks: @[SyncBlockRow],
-    ops: @[SyncOperationRow]
-) -> SyncReviewResult {
-    match !summary.registrations_ok {
-        true -> SyncReviewResult {
-                admitted: false,
-                machine_id: 0u64,
-                tag: TAG_CALLBACK_REGISTRATION
-            },
-        false -> {
-            let eff_kind: u8 = match summary.entry_kind != ENTRY_NONE {
-                true -> summary.entry_kind,
-                false ->
-                    match machines.length > 0u64 {
-                        true -> ENTRY_MACHINE,
-                        false -> ENTRY_NONE
-                    }
-            };
-            let eff_id: u64 = match summary.entry_kind != ENTRY_NONE {
-                true -> summary.entry_id,
-                false ->
-                    match machines.length > 0u64 {
-                        true -> machines[0u64].machine_id,
-                        false -> 0u64
-                    }
-            };
-            first_unreviewed_sync_row(summary, boundaries, machines, blocks, ops, eff_kind, eff_id, ADMISSION_COHORT)
-        }
-    }
-}
-
-// Mirrors `synchronization.rs::first_unreviewed_row` with `CallbackReview::SerialEntry` (`#24423`):
-// discharges tag 152 at an installed serial root only when the complete registration
-// inventory is valid and every registrar is proved dormant from `entry_id`.
-public machine first_unreviewed_serial_entry_row(
-    summary: @SyncModuleSummary,
-    boundaries: @[BoundaryDeclRow],
-    machines: @[SyncMachineRow],
-    blocks: @[SyncBlockRow],
-    ops: @[SyncOperationRow],
-    entry_kind: u8,
-    entry_id: u64,
-    registrars_dormant_from_entry: bool
-) -> SyncReviewResult {
-    let serial_mode: u8 = match entry_kind == ENTRY_MACHINE && summary.registrations_ok && !summary.has_installed_interrupts && registrars_dormant_from_entry {
-        true -> ADMISSION_PSI_SERIAL_DORMANT_CALLBACKS,
-        false -> ADMISSION_PSI
-    };
-    first_unreviewed_sync_row(summary, boundaries, machines, blocks, ops, entry_kind, entry_id, serial_mode)
 }
 
 // =========================================================================
@@ -3893,5 +3830,111 @@ public machine review_static_interrupt_scope(
         reg_callbacks,
         inbounds,
         bodies
+    )
+}
+
+// --- #24525 Tokenless native-borrow pure callback contract admission ---
+
+public data AllowedUnsafeAtomRow [copy] {
+    atom_service_id: u64;
+    parent_service_id: u64;
+}
+
+public data PureCallbackContractInput [copy] {
+    caller_holds_tokens: bool;
+    envelope_suspends: bool;
+    envelope_blocks: bool;
+    envelope_invocations_empty: bool;
+    envelope_termination_ok: bool;
+    proof_may_suspend: bool;
+    proof_may_block: bool;
+    proof_synchronous_entries_empty: bool;
+    proof_terminates: bool;
+    proof_termination_premises_empty: bool;
+    has_trap_crash_route: bool;
+    touches_linear_sync_token: bool;
+}
+
+machine reach_contains_service_id(
+    reach: @[u64],
+    target_service_id: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= reach.length
+    terminates by reach.length - scan_index {
+    match scan_index == reach.length {
+        true -> false,
+        false ->
+            match reach[scan_index] == target_service_id {
+                true -> true,
+                false -> reach_contains_service_id(reach, target_service_id, scan_index + 1u64)
+            }
+    }
+}
+
+machine service_id_is_allowed_atom_or_parent(
+    service_id: u64,
+    reach: @[u64],
+    allowed_atoms: @[AllowedUnsafeAtomRow],
+    atom_index: u64
+) -> bool
+    requires atom_index <= allowed_atoms.length
+    terminates by allowed_atoms.length - atom_index {
+    match atom_index == allowed_atoms.length {
+        true -> false,
+        false -> {
+            let entry: AllowedUnsafeAtomRow = allowed_atoms[atom_index];
+            let matches_atom: bool = service_id == entry.atom_service_id;
+            let matches_parent_with_atom: bool = service_id == entry.parent_service_id && reach_contains_service_id(reach, entry.atom_service_id, 0u64);
+            match matches_atom || matches_parent_with_atom {
+                true -> true,
+                false -> service_id_is_allowed_atom_or_parent(service_id, reach, allowed_atoms, atom_index + 1u64)
+            }
+        }
+    }
+}
+
+machine reach_is_pure_for_callback(
+    reach: @[u64],
+    allowed_atoms: @[AllowedUnsafeAtomRow],
+    caller_holds_tokens: bool,
+    reach_index: u64
+) -> bool
+    requires reach_index <= reach.length
+    terminates by reach.length - reach_index {
+    match caller_holds_tokens {
+        true -> reach.length == 0u64,
+        false ->
+            match reach_index == reach.length {
+                true -> true,
+                false ->
+                    match service_id_is_allowed_atom_or_parent(reach[reach_index], reach, allowed_atoms, 0u64) {
+                        false -> false,
+                        true -> reach_is_pure_for_callback(reach, allowed_atoms, false, reach_index + 1u64)
+                    }
+            }
+    }
+}
+
+// Mirrors `#24525` `linear/flow.rs::pure_callback_contract`:
+// when `caller_holds_tokens` is true, service reach and published ceiling must
+// be empty and Trap crash routes are forbidden. When false, non-waiting native
+// borrow / raw memory atoms (and their `Unsafe` parent only when accompanied
+// by the atom) plus Trap crash routes are admitted.
+public machine pure_callback_contract_admitted(
+    input: PureCallbackContractInput,
+    envelope_reach: @[u64],
+    published_ceiling: @[u64],
+    allowed_atoms: @[AllowedUnsafeAtomRow]
+) -> bool {
+    let base_ok: bool = !input.envelope_suspends && !input.envelope_blocks && input.envelope_invocations_empty && input.envelope_termination_ok
+        && !input.proof_may_suspend && !input.proof_may_block && input.proof_synchronous_entries_empty && input.proof_terminates && input.proof_termination_premises_empty
+        && !input.touches_linear_sync_token;
+    let trap_ok: bool = !input.caller_holds_tokens || !input.has_trap_crash_route;
+    base_ok && trap_ok && reach_is_pure_for_callback(envelope_reach, allowed_atoms, input.caller_holds_tokens, 0u64) && reach_is_pure_for_callback(
+        published_ceiling,
+        allowed_atoms,
+        input.caller_holds_tokens,
+        0u64
     )
 }

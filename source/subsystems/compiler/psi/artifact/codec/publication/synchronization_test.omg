@@ -1671,82 +1671,67 @@ public machine test_dormant_portable_provider_calls_admission()
     require_true(!psi_bad.admitted && psi_bad.tag == |sync|::TAG_SUSPENSION);
 }
 
-public machine test_cohort_and_serial_entry_dormant_callbacks()
+public machine test_tokenless_native_borrow_pure_callback_contract()
     satisfies SynchronizationTests::run
     crashes? Trap {
-    let boundaries: [|sync|::BoundaryDeclRow; 0] = [];
-    let machines: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 3u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: false, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
-    let blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 0u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
-    let ops: [|sync|::SyncOperationRow; 0] = [];
-    let reviewed_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_MACHINE,
-        entry_id: 3u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: false,
-        has_callback_applications_or_registrar: true,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: true,
-        has_calling_policy_requests: false
+    // Mirrors `#24525` `linear/flow.rs::pure_callback_contract`.
+    let allowed: [|sync|::AllowedUnsafeAtomRow; 2] = [
+        |sync|::AllowedUnsafeAtomRow { atom_service_id: 101u64, parent_service_id: 900u64 },
+        |sync|::AllowedUnsafeAtomRow { atom_service_id: 102u64, parent_service_id: 900u64 }
+    ];
+    let borrow_and_unsafe: [u64; 2] = [101u64, 900u64];
+    let unsafe_only: [u64; 1] = [900u64];
+    let foreign_service: [u64; 1] = [777u64];
+    let empty_reach: [u64; 0] = [];
+    let tokenless_trap: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
+        caller_holds_tokens: false,
+        envelope_suspends: false,
+        envelope_blocks: false,
+        envelope_invocations_empty: true,
+        envelope_termination_ok: true,
+        proof_may_suspend: false,
+        proof_may_block: false,
+        proof_synchronous_entries_empty: true,
+        proof_terminates: true,
+        proof_termination_premises_empty: true,
+        has_trap_crash_route: true,
+        touches_linear_sync_token: false
     };
-    let bad_reg_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_MACHINE,
-        entry_id: 3u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: false,
-        has_callback_applications_or_registrar: true,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: false,
-        has_calling_policy_requests: false
+    let holding_tokens_trap: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
+        caller_holds_tokens: true,
+        envelope_suspends: false,
+        envelope_blocks: false,
+        envelope_invocations_empty: true,
+        envelope_termination_ok: true,
+        proof_may_suspend: false,
+        proof_may_block: false,
+        proof_synchronous_entries_empty: true,
+        proof_terminates: true,
+        proof_termination_premises_empty: true,
+        has_trap_crash_route: true,
+        touches_linear_sync_token: false
     };
-
-    // Cohort admission admits reviewed registrars and refuses unreviewed ones at tag 152.
-    require_true(|sync|::admit_psi_cohort(@reviewed_summary, @boundaries[..], @machines[..], @blocks[..], @ops[..]).admitted);
-    let cohort_bad: |sync|::SyncReviewResult = |sync|::admit_psi_cohort(@bad_reg_summary, @boundaries[..], @machines[..], @blocks[..], @ops[..]);
-    require_true(!cohort_bad.admitted && cohort_bad.tag == |sync|::TAG_CALLBACK_REGISTRATION);
-
-    // Portable publication still refuses tag 152 even when registrations are reviewed.
-    let pub_refused: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@reviewed_summary, @boundaries[..], @machines[..], @blocks[..], @ops[..]);
-    require_true(!pub_refused.admitted && pub_refused.tag == |sync|::TAG_CALLBACK_REGISTRATION);
-
-    // Serial installed entry admits dormant reviewed registrars and refuses reachable or unreviewed ones.
-    require_true(|sync|::first_unreviewed_serial_entry_row(
-        @reviewed_summary,
-        @boundaries[..],
-        @machines[..],
-        @blocks[..],
-        @ops[..],
-        |sync|::ENTRY_MACHINE,
-        3u64,
-        true
-    ).admitted);
-    let serial_reached: |sync|::SyncReviewResult = |sync|::first_unreviewed_serial_entry_row(
-        @reviewed_summary,
-        @boundaries[..],
-        @machines[..],
-        @blocks[..],
-        @ops[..],
-        |sync|::ENTRY_MACHINE,
-        3u64,
-        false
-    );
-    require_true(!serial_reached.admitted && serial_reached.tag == |sync|::TAG_CALLBACK_REGISTRATION);
-    let serial_bad: |sync|::SyncReviewResult = |sync|::first_unreviewed_serial_entry_row(
-        @bad_reg_summary,
-        @boundaries[..],
-        @machines[..],
-        @blocks[..],
-        @ops[..],
-        |sync|::ENTRY_MACHINE,
-        3u64,
-        true
-    );
-    require_true(!serial_bad.admitted && serial_bad.tag == |sync|::TAG_CALLBACK_REGISTRATION);
+    let holding_tokens_pure: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
+        caller_holds_tokens: true,
+        envelope_suspends: false,
+        envelope_blocks: false,
+        envelope_invocations_empty: true,
+        envelope_termination_ok: true,
+        proof_may_suspend: false,
+        proof_may_block: false,
+        proof_synchronous_entries_empty: true,
+        proof_terminates: true,
+        proof_termination_premises_empty: true,
+        has_trap_crash_route: false,
+        touches_linear_sync_token: false
+    };
+    // Positive: tokenless caller admits native borrow + Unsafe parent + Trap.
+    require_true(|sync|::pure_callback_contract_admitted(tokenless_trap, @borrow_and_unsafe[..], @borrow_and_unsafe[..], @allowed[..]));
+    require_true(|sync|::pure_callback_contract_admitted(holding_tokens_pure, @empty_reach[..], @empty_reach[..], @allowed[..]));
+    // Negative: bare `Unsafe` parent without allowed atom, or unknown service, fails closed.
+    require_true(!|sync|::pure_callback_contract_admitted(tokenless_trap, @unsafe_only[..], @unsafe_only[..], @allowed[..]));
+    require_true(!|sync|::pure_callback_contract_admitted(tokenless_trap, @foreign_service[..], @empty_reach[..], @allowed[..]));
+    // Negative: caller holding tokens refuses both Trap and native-borrow reach.
+    require_true(!|sync|::pure_callback_contract_admitted(holding_tokens_trap, @empty_reach[..], @empty_reach[..], @allowed[..]));
+    require_true(!|sync|::pure_callback_contract_admitted(holding_tokens_pure, @borrow_and_unsafe[..], @empty_reach[..], @allowed[..]));
 }

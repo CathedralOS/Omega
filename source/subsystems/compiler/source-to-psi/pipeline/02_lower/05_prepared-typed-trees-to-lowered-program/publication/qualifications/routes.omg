@@ -878,3 +878,125 @@ public machine merge_colliding_callable_alias_contract(
         false -> expression_contract
     }
 }
+
+// --- #24525 Primitive home domain mirroring ---
+
+// Mirrors `#24525` `qualifications.rs::mirror_policy_primitive_domains`:
+// primitive scalar homes absent from `records` still receive mirrored scalar
+// domains matching their carrier so borrowed primitive locals resolve cleanly.
+public machine should_mirror_primitive_home_domain(
+    home_in_records: bool,
+    home_is_scalar: bool,
+    domain_carrier_matches: bool
+) -> bool {
+    !home_in_records && home_is_scalar && domain_carrier_matches
+}
+
+// --- #24474 & #24497 Outer generic frame symbol resolution and scope restore ---
+
+public const OUTER_FRAME_ABSENT: u64 = 18446744073709551615u64;
+
+public data OuterGenericFrameSpan [copy] {
+    params_start: u64;
+    params_len: u64;
+    args_start: u64;
+    args_len: u64;
+}
+
+public data OuterFrameParamLookup [copy] {
+    found: bool;
+    frame_index: u64;
+    spec_index: u64;
+}
+
+machine find_param_pos_in_pool(
+    param_symbols: @[u64],
+    start: u64,
+    len: u64,
+    target_symbol: u64,
+    offset: u64
+) -> u64
+    requires start <= param_symbols.length && len <= param_symbols.length - start && offset <= len
+    ensures result == OUTER_FRAME_ABSENT || result < len
+    terminates by len - offset {
+    match offset == len {
+        true -> OUTER_FRAME_ABSENT,
+        false ->
+            match param_symbols[start + offset] == target_symbol {
+                true -> offset,
+                false -> find_param_pos_in_pool(param_symbols, start, len, target_symbol, offset + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24474` `services_and_symbols.rs::spec_index_in_params`:
+// aligns parameter position with the trailing slice of `frame_args_len`.
+public machine spec_index_in_frame_params(
+    param_symbols: @[u64],
+    params_start: u64,
+    params_len: u64,
+    frame_args_len: u64,
+    target_symbol: u64
+) -> u64 {
+    match params_len == 0u64 || frame_args_len < params_len || params_start > param_symbols.length || params_len > param_symbols.length - params_start {
+        true -> OUTER_FRAME_ABSENT,
+        false -> {
+            let own_pos: u64 = find_param_pos_in_pool(param_symbols, params_start, params_len, target_symbol, 0u64);
+            let base: u64 = frame_args_len - params_len;
+            match own_pos < params_len && own_pos <= OUTER_FRAME_ABSENT - base {
+                true -> base + own_pos,
+                false -> OUTER_FRAME_ABSENT
+            }
+        }
+    }
+}
+
+// Mirrors `#24474` `type_lowering.rs::outer_frame_index_for_param` and
+// `#24497` nested-arg scope lookup: searches outer frames from innermost to
+// outermost by parameter symbol ID rather than positional index.
+public machine lookup_param_in_outer_frames(
+    frames: @[OuterGenericFrameSpan],
+    param_symbols: @[u64],
+    target_symbol: u64
+) -> OuterFrameParamLookup {
+    scan_frames_rev(frames, param_symbols, target_symbol, frames.length)
+
+    machine scan_frames_rev(
+        frames: @[OuterGenericFrameSpan],
+        param_symbols: @[u64],
+        target_symbol: u64,
+        remaining: u64
+    ) -> OuterFrameParamLookup
+        requires remaining <= frames.length
+        terminates by remaining {
+        match remaining == 0u64 {
+            true -> OuterFrameParamLookup { found: false, frame_index: 0u64, spec_index: 0u64 },
+            false -> {
+                let frame_index: u64 = remaining - 1u64;
+                let frame: OuterGenericFrameSpan = frames[frame_index];
+                let spec_index: u64 = spec_index_in_frame_params(param_symbols, frame.params_start, frame.params_len, frame.args_len, target_symbol);
+                match spec_index != OUTER_FRAME_ABSENT {
+                    true -> OuterFrameParamLookup {
+                            found: true,
+                            frame_index: frame_index,
+                            spec_index: spec_index
+                        },
+                    false -> scan_frames_rev(frames, param_symbols, target_symbol, frame_index)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#24497` `type_lowering.rs`: after lowering a nested type argument in
+// the matched outer frame's parameter scope, restore the inner parameter scope.
+public machine select_nested_arg_parameter_scope(
+    has_matched_outer_frame: bool,
+    outer_frame_scope_id: u64,
+    inner_scope_id: u64
+) -> u64 {
+    match has_matched_outer_frame {
+        true -> outer_frame_scope_id,
+        false -> inner_scope_id
+    }
+}
