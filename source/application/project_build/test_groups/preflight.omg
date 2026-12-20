@@ -19,7 +19,6 @@ public data Reason [copy] {
     case Adapter;
     case PrivateFilesystem;
     case PsiDisabled;
-    case NativeDisabled;
     case NativeRequired;
     case NativeUnavailable;
     case NoEngine;
@@ -39,7 +38,6 @@ public machine message(
         Reason::Adapter -> "registered test group requires an unsupported fixture adapter",
         Reason::PrivateFilesystem -> "registered test group requires an unsupported private filesystem",
         Reason::PsiDisabled -> "test execution incomplete because the Build group explicitly disabled Psi",
-        Reason::NativeDisabled -> "test comparison incomplete because the Build group explicitly disabled native execution",
         Reason::NativeRequired -> "test execution incomplete because the Build group requires native execution on a Psi-only path",
         Reason::NativeUnavailable -> "test execution incomplete because native execution is required by the Build group but unavailable",
         Reason::NoEngine -> "test execution incomplete because the Build group has no runnable engine"
@@ -196,11 +194,9 @@ public machine evaluate(
         Route::Build { host, compare } -> {
             let plan: |engine_plan|::Plan = |engine_plan|::for_build(registration, target, host, compare);
             $scheduled = plan;
-            // Missing native coverage blocks success, but a scheduled Psi
-            // run still produces an independent observation for each test.
+            // Schedule every permitted engine. Each test reports missing
+            // comparison coverage alongside the observation it obtained.
             transition {
-                compare && !plan.psi -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },
-                compare && plan.native_disabled -> Result::Incomplete { group: index, reason: Reason::NativeDisabled },
                 !plan.psi && !plan.native && plan.native_required -> Result::Incomplete { group: index, reason: Reason::NativeUnavailable },
                 !plan.psi && !plan.native -> Result::Incomplete { group: index, reason: Reason::NoEngine },
                 _ -> Result::Ready

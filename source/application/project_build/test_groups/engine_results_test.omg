@@ -93,7 +93,10 @@ public machine native_only_checks_authored_bytes()
     crashes? Trap {
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
     check(outcome(plan, false, |results|::Psi::Disabled, observed(0i32)) in |diagnostic|::Failure::None);
-    check(outcome(plan, false, |results|::Psi::Disabled, |results|::Native::SpawnFailed) in |diagnostic|::Failure::NativeSpawnFailed);
+    |messages|::verify(
+        outcome(plan, false, |results|::Psi::Disabled, |results|::Native::SpawnFailed),
+        "not run on native: could not start executable; not run on Psi interpreter: explicitly disabled by the Build group"
+    );
     mutable expected: |streams|::Expectations;
     |streams|::clear(@mutable expected);
     check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "42"));
@@ -157,5 +160,36 @@ public machine missing_required_native_preserves_the_psi_result()
     |messages|::verify(
         outcome(optional, false, trap, unavailable),
         "failed on the Psi interpreter engine: crashed with Trap; not run on native: its target does not execute on this host"
+    );
+}
+
+public machine comparison_keeps_a_psi_result_when_native_is_disabled()
+    satisfies EngineResultTests::run
+    crashes? Trap {
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_disabled: true, .. };
+    let trap: |results|::Psi = |results|::Psi::Ran {
+        capture: |engine|::CapturedExecution { event: |engine|::RunEvent::Crashed { cause: 1u8 }, .. }
+    };
+    |messages|::verify(
+        outcome(plan, true, returned(), |results|::Native::Disabled),
+        "passed on Psi interpreter; not run on native: explicitly disabled by the Build group; native/Psi comparison unavailable because both observations are required"
+    );
+    |messages|::verify(
+        outcome(plan, true, trap, |results|::Native::Disabled),
+        "failed on the Psi interpreter engine: crashed with Trap; not run on native: explicitly disabled by the Build group; native/Psi comparison unavailable because both observations are required"
+    );
+}
+
+public machine comparison_keeps_a_native_result_when_psi_is_disabled()
+    satisfies EngineResultTests::run
+    crashes? Trap {
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
+    |messages|::verify(
+        outcome(plan, true, |results|::Psi::Disabled, observed(0i32)),
+        "passed on native; not run on Psi interpreter: explicitly disabled by the Build group; native/Psi comparison unavailable because both observations are required"
+    );
+    |messages|::verify(
+        outcome(plan, true, |results|::Psi::Disabled, observed(23i32)),
+        "failed on the native engine: terminated with status 23 instead of returning normally; not run on Psi interpreter: explicitly disabled by the Build group; native/Psi comparison unavailable because both observations are required"
     );
 }

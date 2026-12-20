@@ -96,9 +96,9 @@ public machine message(
     match on {
         Pass::Psi -> "passed on Psi interpreter",
         Pass::Compared -> "passed on Psi interpreter, native; native/Psi comparison agrees",
-        Pass::PsiDisabled -> "passed on native, Psi interpreter explicitly disabled",
+        Pass::PsiDisabled -> "passed on native; not run on Psi interpreter: explicitly disabled by the Build group",
         Pass::Both -> "passed on Psi interpreter, native",
-        Pass::NativeDisabled -> "passed on Psi interpreter, native explicitly disabled",
+        Pass::NativeDisabled -> "passed on Psi interpreter; not run on native: explicitly disabled by the Build group",
         Pass::NativeUnsupported -> "passed on Psi interpreter, native unavailable (unsupported test services or termination)",
         Pass::NativeSpawnFailed -> "passed on Psi interpreter, native unavailable (could not start executable)",
         Pass::NativeUnavailable -> "passed on Psi interpreter; not run on native: its target does not execute on this host"

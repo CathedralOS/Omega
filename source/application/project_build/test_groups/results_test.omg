@@ -57,3 +57,12 @@ public machine test_optional_native_absence_does_not_report_native_coverage()
         }
     }
 }
+
+public machine an_excluded_engine_cannot_contribute_a_comparison_pass()
+    satisfies ReportTests::run
+    crashes? Trap {
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_disabled: true, .. };
+    let reason: |diagnostic|::Failure = |diagnostic|::partial(|diagnostic|::Failure::None, |diagnostic|::Failure::Disabled, true);
+    let verdict: |results|::Verdict = |results|::for_build(reason, plan, true, |engines|::Native::Disabled);
+    check(verdict in |results|::Verdict::Failed);
+}
