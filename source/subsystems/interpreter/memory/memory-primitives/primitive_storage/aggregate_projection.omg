@@ -136,7 +136,8 @@ machine projection_bits_loop(
         false -> {
             let fragment: |ps|::PrimitiveStorageFragment = fragments[fragment_index];
             let mask_outcome: BitMaskOutcome = bit_mask_u64(fragment.bit_length);
-            match !mask_outcome.valid || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8 {
+            match !mask_outcome.valid || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8 || fragment.bit_length > 64u8 - fragment.source_bit_offset
+                    || fragment.bit_length > 64u8 - fragment.destination_bit_offset {
                 true -> ProjectionBitsOutcome { status: PROJECTION_INVALID_BIT_MASK, bits: 0u64 },
                 false -> {
                     let source_shift: u64 = fragment.source_bit_offset as u64;
@@ -189,6 +190,7 @@ data CollectFragmentsState [copy] {
     shared: bool;
     fragment_count: u64;
     covered_bits: u64;
+    covered_mask: u64;
 }
 
 machine collect_geometry_fragments_slice_loop(
@@ -201,28 +203,33 @@ machine collect_geometry_fragments_slice_loop(
     out_fragments: @mutable [|ps|::PrimitiveStorageFragment],
     fragment_count: u64,
     shared: bool,
-    covered_bits: u64
+    covered_bits: u64,
+    covered_mask: u64
 ) -> CollectFragmentsState
     requires geometry_count <= geometry_fragments.length
     requires geometry_index <= geometry_count
     requires fragment_count <= out_fragments.length
     terminates by geometry_count - geometry_index {
     match geometry_index == geometry_count {
-        true -> CollectFragmentsState {
+        true ->
+            CollectFragmentsState {
                 status: PROJECTION_OK,
                 shared: shared,
                 fragment_count: fragment_count,
-                covered_bits: covered_bits
+                covered_bits: covered_bits,
+                covered_mask: covered_mask
             },
         false -> {
             let geometry: AggregateGeometryFragment = geometry_fragments[geometry_index];
             let fragment_width: u64 = geometry.bit_length as u64;
             match fragment_width == 0u64 || geometry.bit_offset > 18446744073709551615u64 - fragment_width {
-                true -> CollectFragmentsState {
+                true ->
+                    CollectFragmentsState {
                         status: PROJECTION_OFFSET_OVERFLOW,
                         shared: shared,
                         fragment_count: fragment_count,
-                        covered_bits: covered_bits
+                        covered_bits: covered_bits,
+                        covered_mask: covered_mask
                     },
                 false -> {
                     let fragment_end: u64 = geometry.bit_offset + fragment_width;
@@ -239,7 +246,8 @@ machine collect_geometry_fragments_slice_loop(
                                 out_fragments,
                                 fragment_count,
                                 shared,
-                                covered_bits
+                                covered_bits,
+                                covered_mask
                             ),
                         false ->
                             match geometry.is_tag_byte && writing {
@@ -248,7 +256,8 @@ machine collect_geometry_fragments_slice_loop(
                                         status: PROJECTION_READ_ONLY_TAG_BYTE,
                                         shared: shared,
                                         fragment_count: fragment_count,
-                                        covered_bits: covered_bits
+                                        covered_bits: covered_bits,
+                                        covered_mask: covered_mask
                                     },
                                 false ->
                                     // Each fragment describes its own backing field. Its type can differ
@@ -259,7 +268,8 @@ machine collect_geometry_fragments_slice_loop(
                                                 status: PROJECTION_SCALAR_MISMATCH,
                                                 shared: shared,
                                                 fragment_count: fragment_count,
-                                                covered_bits: covered_bits
+                                                covered_bits: covered_bits,
+                                                covered_mask: covered_mask
                                             },
                                         false -> {
                                             let overlap_start: u64 = max_bit_offset(first_bit, geometry.bit_offset);
@@ -270,56 +280,75 @@ machine collect_geometry_fragments_slice_loop(
                                                         status: PROJECTION_FRAGMENT_OUT_OF_RANGE,
                                                         shared: shared,
                                                         fragment_count: fragment_count,
-                                                        covered_bits: covered_bits
+                                                        covered_bits: covered_bits,
+                                                        covered_mask: covered_mask
                                                     },
                                                 false -> {
                                                     let selected_length: u64 = overlap_end - overlap_start;
                                                     let source_bit_offset: u64 = overlap_start - geometry.bit_offset;
                                                     let destination_bit_offset: u64 = overlap_start - first_bit;
                                                     let stored_bits: u64 = |ps|::scalar_bit_width(geometry.stored_scalar_type) as u64;
-                                                    let fits_fragment: bool = selected_length > 0u64 && selected_length <= 64u64 && source_bit_offset <= 64u64
-                                                        && destination_bit_offset <= 64u64 && source_bit_offset <= stored_bits && selected_length <= stored_bits - source_bit_offset;
+                                                    let fits_fragment: bool = selected_length > 0u64 && selected_length <= 64u64 && source_bit_offset < 64u64
+                                                        && destination_bit_offset < 64u64 && source_bit_offset <= stored_bits && selected_length <= stored_bits - source_bit_offset
+                                                        && selected_length <= 64u64 - destination_bit_offset;
                                                     match !fits_fragment {
                                                         true ->
                                                             CollectFragmentsState {
                                                                 status: PROJECTION_FRAGMENT_OUT_OF_RANGE,
                                                                 shared: shared,
                                                                 fragment_count: fragment_count,
-                                                                covered_bits: covered_bits
+                                                                covered_bits: covered_bits,
+                                                                covered_mask: covered_mask
                                                             },
-                                                        false ->
-                                                            match fragment_count == out_fragments.length || covered_bits > 18446744073709551615u64 - selected_length {
+                                                        false -> {
+                                                            let dest_mask_outcome: BitMaskOutcome = bit_mask_u64(selected_length as u8);
+                                                            let dest_mask: u64 = shift_left_u64_bits(dest_mask_outcome.mask, destination_bit_offset);
+                                                            match !dest_mask_outcome.valid || (covered_mask & dest_mask) != 0u64 {
                                                                 true ->
                                                                     CollectFragmentsState {
-                                                                        status: PROJECTION_CAPACITY_EXCEEDED,
+                                                                        status: PROJECTION_FRAGMENT_OUT_OF_RANGE,
                                                                         shared: shared,
                                                                         fragment_count: fragment_count,
-                                                                        covered_bits: covered_bits
+                                                                        covered_bits: covered_bits,
+                                                                        covered_mask: covered_mask
                                                                     },
-                                                                false -> {
-                                                                    out_fragments[fragment_count] = |ps|::PrimitiveStorageFragment {
-                                                                        endpoint: geometry.endpoint,
-                                                                        stored_scalar_type: geometry.stored_scalar_type,
-                                                                        addressable_cell: geometry.addressable_cell,
-                                                                        source_bit_offset: source_bit_offset as u8,
-                                                                        destination_bit_offset: destination_bit_offset as u8,
-                                                                        bit_length: selected_length as u8
-                                                                    };
-                                                                    let next_shared: bool = shared || geometry.is_tag_byte;
-                                                                    collect_geometry_fragments_slice_loop(
-                                                                        geometry_fragments,
-                                                                        geometry_count,
-                                                                        first_bit,
-                                                                        end_bit,
-                                                                        writing,
-                                                                        geometry_index + 1u64,
-                                                                        out_fragments,
-                                                                        fragment_count + 1u64,
-                                                                        next_shared,
-                                                                        covered_bits + selected_length
-                                                                    )
-                                                                }
+                                                                false ->
+                                                                    match fragment_count == out_fragments.length || covered_bits > 18446744073709551615u64 - selected_length {
+                                                                        true ->
+                                                                            CollectFragmentsState {
+                                                                                status: PROJECTION_CAPACITY_EXCEEDED,
+                                                                                shared: shared,
+                                                                                fragment_count: fragment_count,
+                                                                                covered_bits: covered_bits,
+                                                                                covered_mask: covered_mask
+                                                                            },
+                                                                        false -> {
+                                                                            out_fragments[fragment_count] = |ps|::PrimitiveStorageFragment {
+                                                                                endpoint: geometry.endpoint,
+                                                                                stored_scalar_type: geometry.stored_scalar_type,
+                                                                                addressable_cell: geometry.addressable_cell,
+                                                                                source_bit_offset: source_bit_offset as u8,
+                                                                                destination_bit_offset: destination_bit_offset as u8,
+                                                                                bit_length: selected_length as u8
+                                                                            };
+                                                                            let next_shared: bool = shared || geometry.is_tag_byte;
+                                                                            collect_geometry_fragments_slice_loop(
+                                                                                geometry_fragments,
+                                                                                geometry_count,
+                                                                                first_bit,
+                                                                                end_bit,
+                                                                                writing,
+                                                                                geometry_index + 1u64,
+                                                                                out_fragments,
+                                                                                fragment_count + 1u64,
+                                                                                next_shared,
+                                                                                covered_bits + selected_length,
+                                                                                covered_mask | dest_mask
+                                                                            )
+                                                                        }
+                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -397,6 +426,7 @@ public machine aggregate_projection_storage_into(
                                 out_fragments,
                                 0u64,
                                 false,
+                                0u64,
                                 0u64
                             );
                             match built_state.status != PROJECTION_OK {
@@ -408,8 +438,13 @@ public machine aggregate_projection_storage_into(
                                         shared: false,
                                         fragment_count: 0u64
                                     },
-                                false ->
-                                    match built_state.covered_bits != total_bits || built_state.fragment_count > out_fragments.length {
+                                false -> {
+                                    let expected_mask: BitMaskOutcome = match total_bits <= 64u64 {
+                                        true -> bit_mask_u64(total_bits as u8),
+                                        false -> BitMaskOutcome { valid: false, mask: 0u64 }
+                                    };
+                                    match built_state.covered_bits != total_bits || !expected_mask.valid || built_state.covered_mask != expected_mask.mask
+                                            || built_state.fragment_count > out_fragments.length {
                                         true ->
                                             SliceProjectionPlanOutcome {
                                                 status: PROJECTION_INCOMPLETE_COVERAGE,
@@ -427,6 +462,7 @@ public machine aggregate_projection_storage_into(
                                                 fragment_count: built_state.fragment_count
                                             }
                                     }
+                                }
                             }
                         }
                     }
@@ -447,33 +483,33 @@ public machine aggregate_projection_storage(
     geometry_fragments: @[AggregateGeometryFragment],
     geometry_count: u64
 ) -> AggregateProjectionOutcome {
-    let limit_by_slice: u64 = match geometry_count <= geometry_fragments.length {
-        true -> geometry_count,
-        false -> geometry_fragments.length
-    };
-    let clamped_geometry: u64 = match limit_by_slice <= MAX_GEOMETRY_FRAGMENTS {
-        true -> limit_by_slice,
-        false -> MAX_GEOMETRY_FRAGMENTS
-    };
-    mutable plan: AggregateProjectionPlan = empty_projection_plan();
-    let outcome: SliceProjectionPlanOutcome = aggregate_projection_storage_into(
-        stored_scalar_type,
-        logical_scalar_type,
-        byte_offset,
-        byte_length,
-        writing,
-        geometry_fragments,
-        clamped_geometry,
-        @mutable plan.fragments[..]
-    );
-    match outcome.status != PROJECTION_OK {
-        true -> AggregateProjectionOutcome { status: outcome.status, plan: empty_projection_plan() },
+    match geometry_count > geometry_fragments.length || geometry_count > MAX_GEOMETRY_FRAGMENTS {
+        true -> AggregateProjectionOutcome {
+                status: PROJECTION_CAPACITY_EXCEEDED,
+                plan: empty_projection_plan()
+            },
         false -> {
-            plan.stored_scalar_type = outcome.stored_scalar_type;
-            plan.logical_scalar_type = outcome.logical_scalar_type;
-            plan.shared = outcome.shared;
-            plan.fragment_count = outcome.fragment_count;
-            AggregateProjectionOutcome { status: PROJECTION_OK, plan: plan }
+            mutable plan: AggregateProjectionPlan = empty_projection_plan();
+            let outcome: SliceProjectionPlanOutcome = aggregate_projection_storage_into(
+                stored_scalar_type,
+                logical_scalar_type,
+                byte_offset,
+                byte_length,
+                writing,
+                geometry_fragments,
+                geometry_count,
+                @mutable plan.fragments[..]
+            );
+            match outcome.status != PROJECTION_OK {
+                true -> AggregateProjectionOutcome { status: outcome.status, plan: empty_projection_plan() },
+                false -> {
+                    plan.stored_scalar_type = outcome.stored_scalar_type;
+                    plan.logical_scalar_type = outcome.logical_scalar_type;
+                    plan.shared = outcome.shared;
+                    plan.fragment_count = outcome.fragment_count;
+                    AggregateProjectionOutcome { status: PROJECTION_OK, plan: plan }
+                }
+            }
         }
     }
 }
@@ -499,7 +535,9 @@ machine read_and_assemble_fragments_slice_loop(
                 true -> ProjectionBitsOutcome { status: PROJECTION_READ_FAILED, bits: 0u64 },
                 false -> {
                     let mask_outcome: BitMaskOutcome = bit_mask_u64(fragment.bit_length);
-                    match !mask_outcome.valid || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8 {
+                    let stored_bits: u8 = |ps|::scalar_bit_width(fragment.stored_scalar_type);
+                    match !mask_outcome.valid || stored_bits == 0u8 || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8
+                            || fragment.source_bit_offset > stored_bits || fragment.bit_length > stored_bits - fragment.source_bit_offset || fragment.bit_length > 64u8 - fragment.destination_bit_offset {
                         true -> ProjectionBitsOutcome { status: PROJECTION_INVALID_BIT_MASK, bits: 0u64 },
                         false -> {
                             let source_shift: u64 = fragment.source_bit_offset as u64;
@@ -548,15 +586,18 @@ public machine read_storage_projection(
     cells: @|ps|::PrimitiveStorageCells,
     expected_scalar_type: u8
 ) -> ProjectionReadOutcome {
-    let clamped_fragments: u64 = match plan.fragment_count <= MAX_PROJECTION_FRAGMENTS {
-        true -> plan.fragment_count,
-        false -> MAX_PROJECTION_FRAGMENTS
-    };
-    let clamped_cells: u64 = match cells.cell_count <= |ps|::MAX_STORAGE_CELLS {
-        true -> cells.cell_count,
-        false -> |ps|::MAX_STORAGE_CELLS
-    };
-    read_storage_projection_slices(plan.stored_scalar_type, @plan.fragments[..], clamped_fragments, @cells.cells[..], clamped_cells, expected_scalar_type)
+    match plan.fragment_count > MAX_PROJECTION_FRAGMENTS || cells.cell_count > |ps|::MAX_STORAGE_CELLS {
+        true -> ProjectionReadOutcome { status: PROJECTION_FRAGMENT_OUT_OF_RANGE, raw_bits: 0u64 },
+        false ->
+            read_storage_projection_slices(
+                plan.stored_scalar_type,
+                @plan.fragments[..],
+                plan.fragment_count,
+                @cells.cells[..],
+                cells.cell_count,
+                expected_scalar_type
+            )
+    }
 }
 
 machine find_latest_staged_write_slice_loop(
@@ -648,15 +689,14 @@ public machine pending_storage_value(
     endpoint: |ps|::PrimitiveStorageEndpointRecord,
     encoding: |ps|::PrimitiveStorageEncoding
 ) -> PendingValueOutcome {
-    let clamped_writes: u64 = match writes.write_count <= |ps|::MAX_STAGED_WRITES {
-        true -> writes.write_count,
-        false -> |ps|::MAX_STAGED_WRITES
-    };
-    let clamped_cells: u64 = match cells.cell_count <= |ps|::MAX_STORAGE_CELLS {
-        true -> cells.cell_count,
-        false -> |ps|::MAX_STORAGE_CELLS
-    };
-    pending_storage_value_slices(@writes.entries[..], clamped_writes, @cells.cells[..], clamped_cells, endpoint, encoding)
+    match writes.write_count > |ps|::MAX_STAGED_WRITES || cells.cell_count > |ps|::MAX_STORAGE_CELLS {
+        true -> PendingValueOutcome {
+                status: PROJECTION_READ_FAILED,
+                from_staged_write: false,
+                raw_bits: 0u64
+            },
+        false -> pending_storage_value_slices(@writes.entries[..], writes.write_count, @cells.cells[..], cells.cell_count, endpoint, encoding)
+    }
 }
 
 machine clear_staged_writes_tail_loop(

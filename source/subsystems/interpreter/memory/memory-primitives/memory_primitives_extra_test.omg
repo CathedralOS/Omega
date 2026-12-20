@@ -5,6 +5,8 @@ use primitive_storage/primitive_storage.omg as ps;
 use primitive_storage/access.omg as psa;
 use primitive_storage/operations.omg as pso;
 use primitive_storage/aggregate_projection.omg as agp;
+use storage/storage_addresses.omg as sa;
+use storage/guest_memory.omg as gm;
 use memory_primitives.omg as mpe;
 
 public trait InterpreterMemoryPrimitivesExtraTests {
@@ -2806,4 +2808,195 @@ public machine test_overlay_storage_commit_and_projection_atomicity()
     );
     expect_true(bad_bits_stage.status == |agp|::PROJECTION_INVALID_BIT_MASK && bad_bits_stage.write_count == 1u64);
     expect_true(!proj_writes[1u64].active);
+}
+
+public machine test_projection_overlay_address_and_guest_table_hardening()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap {
+    // 1. Aggregate projection rejects overlapping geometry fragments that spoof covered_bits == total_bits.
+    mutable ep0: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    ep0.endpoint_kind = |ps|::ENDPOINT_SCALAR_FIELD;
+    ep0.field_id = 1u64;
+    mutable ep1: |ps|::PrimitiveStorageEndpointRecord = ep0;
+    ep1.field_id = 2u64;
+
+    let dup_geom: [|agp|::AggregateGeometryFragment; 2] = [
+        |agp|::AggregateGeometryFragment {
+            endpoint: ep0,
+            stored_scalar_type: |ps|::SCALAR_TYPE_U16,
+            logical_scalar_type: |ps|::SCALAR_TYPE_U16,
+            bit_offset: 0u64,
+            bit_length: 16u8,
+            is_tag_byte: false,
+            addressable_cell: true
+        },
+        |agp|::AggregateGeometryFragment {
+            endpoint: ep1,
+            stored_scalar_type: |ps|::SCALAR_TYPE_U16,
+            logical_scalar_type: |ps|::SCALAR_TYPE_U16,
+            bit_offset: 0u64,
+            bit_length: 16u8,
+            is_tag_byte: false,
+            addressable_cell: true
+        }
+    ];
+    expect_true(|agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U32, |ps|::SCALAR_TYPE_U32, 0u64, 4u64, false, @dup_geom[..], 2u64).status == |agp|::PROJECTION_FRAGMENT_OUT_OF_RANGE);
+
+    // Positive twin: disjoint fragments covering [0..16) and [16..32) succeed.
+    let disjoint_geom: [|agp|::AggregateGeometryFragment; 2] = [
+        dup_geom[0u64],
+        |agp|::AggregateGeometryFragment {
+            endpoint: ep1,
+            stored_scalar_type: |ps|::SCALAR_TYPE_U16,
+            logical_scalar_type: |ps|::SCALAR_TYPE_U16,
+            bit_offset: 16u64,
+            bit_length: 16u8,
+            is_tag_byte: false,
+            addressable_cell: true
+        }
+    ];
+    let disjoint_plan: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+        |ps|::SCALAR_TYPE_U32,
+        |ps|::SCALAR_TYPE_U32,
+        0u64,
+        4u64,
+        false,
+        @disjoint_geom[..],
+        2u64
+    );
+    expect_true(disjoint_plan.status == |agp|::PROJECTION_OK && disjoint_plan.plan.fragment_count == 2u64);
+
+    // Oversized geometry_count fails closed instead of silently clamping.
+    expect_true(|agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U32, |ps|::SCALAR_TYPE_U32, 0u64, 4u64, false, @disjoint_geom[..], 3u64).status == |agp|::PROJECTION_CAPACITY_EXCEEDED);
+
+    // projection_bits and read_storage_projection_slices reject overflowing bit offsets/widths.
+    let overflow_frag: [|ps|::PrimitiveStorageFragment; 1] = [|ps|::PrimitiveStorageFragment { endpoint: ep0, stored_scalar_type: |ps|::SCALAR_TYPE_U8, addressable_cell: true, source_bit_offset: 0u8, destination_bit_offset: 60u8, bit_length: 8u8 }];
+    let vals: [u64; 1] = [255u64];
+    expect_true(|agp|::projection_bits(@overflow_frag[..], 1u64, @vals[..]).status == |agp|::PROJECTION_INVALID_BIT_MASK);
+
+    mutable proj_cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    expect_true(|ps|::primitive_storage_cells_set(@mutable proj_cells, ep0, |ps|::SCALAR_TYPE_U8, 171u64) == |ps|::STORAGE_OK);
+    let src_overflow_frag: [|ps|::PrimitiveStorageFragment; 1] = [|ps|::PrimitiveStorageFragment { endpoint: ep0, stored_scalar_type: |ps|::SCALAR_TYPE_U8, addressable_cell: true, source_bit_offset: 4u8, destination_bit_offset: 0u8, bit_length: 8u8 }];
+    expect_true(|agp|::read_storage_projection_slices(|ps|::SCALAR_TYPE_U8, @src_overflow_frag[..], 1u64, @proj_cells.cells[..], 1u64, |ps|::SCALAR_TYPE_U8).status == |agp|::PROJECTION_INVALID_BIT_MASK);
+
+    // Oversized plan.fragment_count / writes.write_count fail closed in fixed-cap wrappers.
+    mutable oversized_plan: |agp|::AggregateProjectionPlan = disjoint_plan.plan;
+    oversized_plan.fragment_count = |agp|::MAX_PROJECTION_FRAGMENTS + 1u64;
+    expect_true(|agp|::read_storage_projection(@oversized_plan, @proj_cells, |ps|::SCALAR_TYPE_U32).status == |agp|::PROJECTION_FRAGMENT_OUT_OF_RANGE);
+    mutable oversized_writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    oversized_writes.write_count = |ps|::MAX_STAGED_WRITES + 1u64;
+    expect_true(|agp|::pending_storage_value(@oversized_writes, @proj_cells, ep0, |ps|::empty_storage_encoding()).status == |agp|::PROJECTION_READ_FAILED);
+
+    // 2. Overlay rejects duplicate bit positions in a single field descriptor.
+    mutable dup_field: |ovl|::OverlayFieldDescriptor = |ovl|::overlay_field_descriptor_empty();
+    dup_field.field_id = 1u64;
+    dup_field.scalar_type = |ovl|::OVERLAY_SCALAR_U8;
+    dup_field.bit_count = 2u8;
+    dup_field.bit_positions[0u64] = 3u8;
+    dup_field.bit_positions[1u64] = 3u8;
+    mutable backing: |ovl|::OverlayBitBacking = |ovl|::overlay_bit_backing_empty();
+    backing.backing_id = 1u64;
+    backing.bit_extent = 8u8;
+    backing.active = true;
+    expect_true(|ovl|::overlay_scalar_read(@backing, @dup_field).status == |ovl|::OVERLAY_BIT_OUT_OF_RANGE);
+    expect_true(|ovl|::overlay_scalar_write(@mutable backing, @dup_field, 1u64) == |ovl|::OVERLAY_BIT_OUT_OF_RANGE);
+
+    let dup_group: [|ovl|::OverlayFieldDescriptor; 1] = [dup_field];
+    mutable dup_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
+    expect_true(|ovl|::overlay_store_add_cell(@mutable dup_store, 1u64, 1u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 0u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::bind_overlay_group(@mutable dup_store, 1u64, 1u64, @dup_group[..], 1u64).status == |ovl|::OVERLAY_BIT_OUT_OF_RANGE);
+
+    // Inherited backing must match exact bit_extent and all bit values.
+    let low_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(1u64, |ovl|::OVERLAY_SCALAR_U8, 0u8, 8u8);
+    let word_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(2u64, |ovl|::OVERLAY_SCALAR_U16, 0u8, 16u8);
+    let small_group: [|ovl|::OverlayFieldDescriptor; 1] = [low_field];
+    let wider_group: [|ovl|::OverlayFieldDescriptor; 2] = [low_field, word_field];
+    mutable inh_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
+    expect_true(|ovl|::overlay_store_add_cell(@mutable inh_store, 7u64, 2u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 5u64, true) == |ovl|::OVERLAY_OK);
+    let bound_small: |ovl|::OverlayBindOutcome = |ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @small_group[..], 1u64);
+    expect_true(bound_small.status == |ovl|::OVERLAY_OK && bound_small.bit_extent == 8u8);
+    // Re-binding the exact same 8-bit group succeeds.
+    let rebind_same: |ovl|::OverlayBindOutcome = |ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @small_group[..], 1u64);
+    expect_true(rebind_same.status == |ovl|::OVERLAY_OK && rebind_same.backing_id == bound_small.backing_id);
+    // Attempting to silently widen an inherited 8-bit backing to 16 bits fails closed.
+    expect_true(|ovl|::overlay_store_add_cell(@mutable inh_store, 7u64, 2u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 5u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @wider_group[..], 2u64).status == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
+
+    // Oversized group_field_count / group_def_count / group_def.field_count fail closed.
+    expect_true(|ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @small_group[..], 2u64).status == |ovl|::OVERLAY_CAPACITY_EXCEEDED);
+    mutable bad_def: |ovl|::OverlayGroupDefinition;
+    bad_def.parent_type_id = 2u64;
+    bad_def.first_field_id = 1u64;
+    bad_def.field_count = |ovl|::MAX_OVERLAY_GROUP_FIELDS + 1u64;
+    let bad_defs: [|ovl|::OverlayGroupDefinition; 1] = [bad_def];
+    expect_true(|ovl|::bind_overlay_subtree(@mutable inh_store, 7u64, @bad_defs[..], 1u64) == |ovl|::OVERLAY_CAPACITY_EXCEEDED);
+    expect_true(|ovl|::bind_overlay_subtree(@mutable inh_store, 7u64, @bad_defs[..], 2u64) == |ovl|::OVERLAY_CAPACITY_EXCEEDED);
+
+    // 3. encode_storage_address rejects path_len > path.length instead of emitting a truncated encoding.
+    let short_path: [|sa|::Coordinate; 1] = [|sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 4u64 }];
+    expect_true(!|sa|::encode_storage_address(1u64, 2u64, @short_path[..], 2u64).ok);
+    expect_true(|sa|::encode_storage_address(1u64, 2u64, @short_path[..], 1u64).ok);
+
+    // 4. GuestAddressTable rejects out-of-bounds storage key paths and corrupted machine_cursor.
+    mutable by_machine: [u64; 4];
+    mutable zero_state: |gm|::GuestAddressTableState;
+    expect_true(!|gm|::guest_address_table_alloc_machine(zero_state, @mutable by_machine[..], 1u64).ok);
+
+    mutable by_storage: [|gm|::GuestStorageEntry; 4];
+    mutable spans: [|gm|::GuestExposedSpanMeta; 4];
+    mutable span_rows: [|gm|::GuestSpanRow; 4];
+    let valid_coords: [|sa|::Coordinate; 1] = [|sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 1u64 }];
+    let valid_key: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 1u64,
+        root: 10u64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    let oob_key: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 1u64,
+        root: 10u64,
+        path_start: 5u64,
+        path_len: 1u64
+    };
+    mutable span_meta: |gm|::GuestExposedSpanMeta;
+    span_meta.byte_len = 16u64;
+    let init_state: |gm|::GuestAddressTableState = |gm|::guest_address_table_state_new();
+    let ins_ok: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        init_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @valid_coords[..],
+        valid_key,
+        @valid_coords[..],
+        span_meta
+    );
+    expect_true(ins_ok.ok && ins_ok.inserted);
+    let ins_oob: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        ins_ok.next_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @valid_coords[..],
+        oob_key,
+        @valid_coords[..],
+        span_meta
+    );
+    expect_true(!ins_oob.ok && !ins_oob.inserted);
+    let get_oob: |gm|::GuestLookupResult = |gm|::guest_address_table_get_storage(
+        ins_ok.next_state,
+        @by_storage[..],
+        @valid_coords[..],
+        oob_key,
+        @valid_coords[..]
+    );
+    expect_true(!get_oob.found);
+    let get_ok: |gm|::GuestLookupResult = |gm|::guest_address_table_get_storage(
+        ins_ok.next_state,
+        @by_storage[..],
+        @valid_coords[..],
+        valid_key,
+        @valid_coords[..]
+    );
+    expect_true(get_ok.found && get_ok.address == ins_ok.address);
 }
