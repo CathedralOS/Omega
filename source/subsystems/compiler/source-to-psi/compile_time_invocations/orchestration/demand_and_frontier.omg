@@ -9,9 +9,7 @@
 
 use {compiler_compile_time_demand_order}/demand_order.omg as demand_order_pkg;
 use {compiler_compile_time_demanded_values}/demanded_values.omg as demanded_values_pkg;
-use {source_to_psi_demands_and_frontier}/compile_time_invocations.omg as frontier_driver_pkg;
 use {source_to_psi_demands_and_frontier}/frontier.omg as frontier_pkg;
-use {source_to_psi_demands_and_frontier}/typed_invocation.omg as typed_inv_pkg;
 use {source_to_psi_domain_access_plans}/reflection.omg as domain_reflect_pkg;
 use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as candidates_pkg;
 use refusals.omg as ref;
@@ -216,7 +214,7 @@ public machine verify_explicit_demand_schedule(
 }
 
 // Execute end-to-end demand ordering, transitive computation reach, frontier
-// closure, authority rejoining, typed invocation lifecycle, specialized scope
+// closure, authority rejoining, specialized scope
 // propagation, and domain reflection/route authentication using caller-supplied
 // scratch slices.
 public machine orchestrate_demand_and_frontier(
@@ -234,8 +232,6 @@ public machine orchestrate_demand_and_frontier(
     constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
     designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
     pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
-    typed_invocation_requester: |frontier_pkg|::SymbolSpanRow,
-    typed_invocation_expression_valid: bool,
     candidate_machines: @[|candidates_pkg|::MachineDesc],
     candidate_states: @[u32],
     candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
@@ -360,8 +356,6 @@ public machine orchestrate_demand_and_frontier(
                                         constant_use_sites,
                                         designated_type_arguments,
                                         pre_check_continuations,
-                                        typed_invocation_requester,
-                                        typed_invocation_expression_valid,
                                         candidate_machines,
                                         candidate_states,
                                         candidate_data_defs,
@@ -420,8 +414,6 @@ machine orchestrate_frontier_and_domain(
     constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
     designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
     pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
-    typed_invocation_requester: |frontier_pkg|::SymbolSpanRow,
-    typed_invocation_expression_valid: bool,
     candidate_machines: @[|candidates_pkg|::MachineDesc],
     candidate_states: @[u32],
     candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
@@ -463,98 +455,31 @@ machine orchestrate_frontier_and_domain(
                     transition rejoin_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
                         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED, rejoin_error.status, 0u64)),
                         true -> {
-                            // 5. Exercise canonical typed-invocation lifecycle (`begin` -> `define` -> `finalize`).
-                            let empty_table: |frontier_driver_pkg|::SpecializedScopeTable = |frontier_driver_pkg|::specialized_scope_table_empty();
-                            let driver_clean: bool = |frontier_driver_pkg|::driver_refusal_is_none(|frontier_driver_pkg|::DriverRefusalTag::None);
-                            transition empty_table.scope_count == 0u64 && driver_clean {
-                                false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 1u8, 0u64)),
-                                true -> {
-                                    mutable invocation_symbols: [|typed_inv_pkg|::InvocationSymbolEntry; 8] = zero_value::<[|typed_inv_pkg|::InvocationSymbolEntry; 8]>();
-                                    invocation_symbols[0u64] = |typed_inv_pkg|::InvocationSymbolEntry {
-                                        symbol: typed_invocation_requester.symbol,
-                                        parent: typed_invocation_requester.symbol,
-                                        declaration_owner: typed_invocation_requester.symbol,
-                                        generated_from: typed_invocation_requester.symbol,
-                                        child_start: 0u64,
-                                        child_count: 0u64,
-                                        kind: |typed_inv_pkg|::SymbolKind::Machine,
-                                        name_id: 1u64
-                                    };
-                                    let decl_outcome: |typed_inv_pkg|::TypedInvocationDeclarationOutcome = |typed_inv_pkg|::begin_typed_invocation(
-                                        @mutable invocation_symbols[..],
-                                        1u64,
-                                        10u32,
-                                        typed_invocation_requester.symbol,
-                                        2u64
-                                    );
-                                    transition |typed_inv_pkg|::typed_invocation_refusal_is_none(decl_outcome.refusal) {
-                                        false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 2u8, 0u64)),
-                                        true -> {
-                                            mutable generated_machines: [|typed_inv_pkg|::GeneratedMachineEntry; 4] = zero_value::<[|typed_inv_pkg|::GeneratedMachineEntry; 4]>();
-                                            let body_outcome: |typed_inv_pkg|::TypedInvocationBodyOutcome = |typed_inv_pkg|::define_typed_invocation(
-                                                decl_outcome.declaration,
-                                                @mutable generated_machines[..],
-                                                0u64,
-                                                1u64,
-                                                0u64,
-                                                0u64
-                                            );
-                                            transition |typed_inv_pkg|::typed_invocation_refusal_is_none(body_outcome.refusal) {
-                                                false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 3u8, 0u64)),
-                                                true -> {
-                                                    mutable generated_states: [|typed_inv_pkg|::GeneratedStateEntry; 4] = zero_value::<[|typed_inv_pkg|::GeneratedStateEntry; 4]>();
-                                                    mutable transition_targets: [|typed_inv_pkg|::TransitionTargetValue; 4] = zero_value::<[|typed_inv_pkg|::TransitionTargetValue; 4]>();
-                                                    mutable transition_statements: [|typed_inv_pkg|::TransitionStatementEntry; 4] = zero_value::<[|typed_inv_pkg|::TransitionStatementEntry; 4]>();
-                                                    let return_outcome: |typed_inv_pkg|::TypedInvocationReturnOutcome = |typed_inv_pkg|::finalize_return_expression(
-                                                        body_outcome.body,
-                                                        @mutable generated_machines[..],
-                                                        body_outcome.next_machine_count,
-                                                        @mutable generated_states[..],
-                                                        0u64,
-                                                        @mutable transition_targets[..],
-                                                        0u64,
-                                                        @mutable transition_statements[..],
-                                                        0u64,
-                                                        1u64,
-                                                        typed_invocation_expression_valid,
-                                                        typed_invocation_requester.span
-                                                    );
-                                                    transition |typed_inv_pkg|::typed_invocation_refusal_is_none(return_outcome.refusal) {
-                                                        false ->
-                                                            empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 4u8, 0u64)),
-                                                        true ->
-                                                            orchestrate_candidates_and_reflection(
-                                                                reach_summary,
-                                                                settlement,
-                                                                candidate_machines,
-                                                                candidate_states,
-                                                                candidate_data_defs,
-                                                                candidate_type_refs,
-                                                                specialized_entries,
-                                                                provider_selections,
-                                                                captured_apps,
-                                                                captured_instances,
-                                                                initial_scope_entries,
-                                                                domain_scope,
-                                                                subject_schema_input,
-                                                                route_descriptions,
-                                                                route_description_bytes,
-                                                                requested_route_callable,
-                                                                requested_route_bytes,
-                                                                reflect_targets,
-                                                                layout_symbols,
-                                                                instance_symbols,
-                                                                scope_entries,
-                                                                value_nodes,
-                                                                field_slots
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            orchestrate_candidates_and_reflection(
+                                reach_summary,
+                                settlement,
+                                candidate_machines,
+                                candidate_states,
+                                candidate_data_defs,
+                                candidate_type_refs,
+                                specialized_entries,
+                                provider_selections,
+                                captured_apps,
+                                captured_instances,
+                                initial_scope_entries,
+                                domain_scope,
+                                subject_schema_input,
+                                route_descriptions,
+                                route_description_bytes,
+                                requested_route_callable,
+                                requested_route_bytes,
+                                reflect_targets,
+                                layout_symbols,
+                                instance_symbols,
+                                scope_entries,
+                                value_nodes,
+                                field_slots
+                            )
                         }
                     }
                 }
@@ -589,7 +514,7 @@ machine orchestrate_candidates_and_reflection(
     field_slots: @mutable [|domain_reflect_pkg|::NamedFieldSlot]
 ) -> DemandFrontierOutcome
     reaches none {
-    // 6. Collect reflect::callable targets and layout storage candidates, then propagate specialized scope entries.
+    // 5. Collect reflect::callable targets and layout storage candidates, then propagate specialized scope entries.
     let reflect_target_count: u64 = |candidates_pkg|::collect_reflect_callable_targets(candidate_machines, candidate_states, reflect_targets);
     let candidate_counts: |candidates_pkg|::CandidateCounts = |candidates_pkg|::build_layout_storage_candidates(
         candidate_data_defs,
@@ -633,7 +558,7 @@ machine orchestrate_candidates_and_reflection(
                                 scope_prop.entry_count
                             )),
                         |candidates_pkg|::SCOPE_OK -> {
-                            // 7. Build subject schema reflection value and authenticate domain establishment route.
+                            // 6. Build subject schema reflection value and authenticate domain establishment route.
                             let schema_outcome: |domain_reflect_pkg|::SubjectSchemaOutcome = |domain_reflect_pkg|::subject_schema(
                                 subject_schema_input,
                                 value_nodes,

@@ -84,11 +84,6 @@ machine check_frontier(
     let use_span: |frontier_demands_pkg|::SourceSpan = |frontier_demands_pkg|::SourceSpan { source_id: 1u64, start_offset: 12u64, end_offset: 20u64 };
     let use_sites: [|frontier_pkg|::ConstantUseSite; 1] = [|frontier_pkg|::ConstantUseSite { enclosing_declaration: |frontier_demands_pkg|::SymbolKey { arena_index: 7u32, generation: 1u32 }, constant_symbol: const_symbol, has_valid_expression_span: true, expression_span: use_span }];
     let no_designated: [|frontier_pkg|::DesignatedTypeArgumentRow; 0] = [];
-    let requester_row: |frontier_pkg|::SymbolSpanRow = |frontier_pkg|::SymbolSpanRow {
-        symbol: |frontier_demands_pkg|::SymbolKey { arena_index: 2u32, generation: 1u32 },
-        span: use_span
-    };
-
     let candidate_machines: [|candidates_pkg|::MachineDesc; 1] = [|candidates_pkg|::MachineDesc { symbol: 40u32, is_reflect_callable: true, state_start: 0u32, state_count: 1u32 }];
     let candidate_states: [u32; 1] = [41u32];
     let candidate_defs: [|candidates_pkg|::DataDefDesc; 1] = [|candidates_pkg|::DataDefDesc { symbol: 50u32, is_layout_storage_data: true, has_generic_instance: false, instance_is_generic: false, instance_base_symbol: 0u32 }];
@@ -171,8 +166,6 @@ machine check_frontier(
         @use_sites[..],
         @no_designated[..],
         pre_check_continuations,
-        requester_row,
-        true,
         @candidate_machines[..],
         @candidate_states[..],
         @candidate_defs[..],
@@ -2065,11 +2058,6 @@ machine wide_frontier(
     let no_designated: [|frontier_pkg|::DesignatedTypeArgumentRow; 0] = [];
     let auth_scope: |frontier_pkg|::DeclarationAuthorityScope = |frontier_pkg|::declaration_authority_scope_empty();
     let rejoined_continuations: [|frontier_pkg|::PreCheckEvaluationState; 1] = [|frontier_pkg|::pre_check_from_parts(true, auth_scope, false)];
-    let requester_row: |frontier_pkg|::SymbolSpanRow = |frontier_pkg|::SymbolSpanRow {
-        symbol: |frontier_demands_pkg|::SymbolKey { arena_index: 2u32, generation: 1u32 },
-        span: use_span
-    };
-
     mutable candidate_machines: [|candidates_pkg|::MachineDesc; 36] = zero_value::<[|candidates_pkg|::MachineDesc; 36]>();
     fill_candidate_machines(@mutable candidate_machines[..], 0u64, 36u64);
     let candidate_states: [u32; 0] = [];
@@ -2165,8 +2153,6 @@ machine wide_frontier(
         @use_sites[..],
         @no_designated[..],
         @rejoined_continuations[..],
-        requester_row,
-        true,
         @candidate_machines[..],
         @candidate_states[..],
         @candidate_defs[..],
