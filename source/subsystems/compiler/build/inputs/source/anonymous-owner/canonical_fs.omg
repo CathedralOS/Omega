@@ -2,7 +2,7 @@
 // and `BuildSourceSelection` identity records.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/{canonical_fs.rs,assembly/build_entry.rs}` 1:1.
 // Exact Unix permission modes (`canonical_fs.rs:19-34`).
-public const CANONICAL_MODE_MASK: u32 = 511u32; // 0o777
+public const CANONICAL_MODE_MASK: u32 = 4095u32; // 0o7777
 public const CANONICAL_DIR_MODE: u32 = 365u32; // 0o555
 public const CANONICAL_FILE_MODE: u32 = 292u32; // 0o444
 public const CANONICAL_EXECUTABLE_FILE_MODE: u32 = 365u32; // 0o555

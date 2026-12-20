@@ -15,17 +15,17 @@ data PoolWrite [copy] {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -37,8 +37,7 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
@@ -60,8 +59,7 @@ machine copy_literal(
     requires dst <= pool.length
     requires src.length <= pool.length - dst
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx == src.length {
         true -> {},
         false -> {
@@ -73,11 +71,12 @@ machine copy_literal(
 
 public machine test_canonical_fs_diagnostics_and_loading()
     satisfies SourceEntryAndCanonicalFsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. canonical_fs mode, executable, symlink budget, and row ceiling checks.
     require_true(|cfs|::require_canonical_mode(16749u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_OK);
     require_true(|cfs|::require_canonical_mode(493u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+    require_true(|cfs|::require_canonical_mode(17261u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE); // 0o041555
+    require_true(|cfs|::require_canonical_mode(17773u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE); // 0o042555
 
     let f_ro: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 33060u32);
     require_true(f_ro.status == |cfs|::CFS_OK && !f_ro.executable);
@@ -85,6 +84,12 @@ public machine test_canonical_fs_diagnostics_and_loading()
     require_true(f_exec.status == |cfs|::CFS_OK && f_exec.executable);
     let f_bad: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 420u32);
     require_true(f_bad.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_sticky_ro: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 33572u32); // 0o101444
+    require_true(f_sticky_ro.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_setgid_ro: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 34084u32); // 0o102444
+    require_true(f_setgid_ro.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_setuid_exec: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 35181u32); // 0o104555
+    require_true(f_setuid_exec.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
     let f_non_unix: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(false, 420u32);
     require_true(f_non_unix.status == |cfs|::CFS_OK && !f_non_unix.executable);
 
@@ -216,8 +221,7 @@ public machine test_canonical_fs_diagnostics_and_loading()
 
 public machine test_stage_entry_roots_and_spelling()
     satisfies SourceEntryAndCanonicalFsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let p_unix: PoolWrite = append_literal(@mutable pool[..], 0u64, "a/b/build.omg");
     let p_win: PoolWrite = append_literal(@mutable pool[..], p_unix.next_len, "a\\b\\build.omg");
@@ -291,8 +295,7 @@ public machine test_stage_entry_roots_and_spelling()
 
 public machine test_wired_source_entry_and_canonical_fs_entrypoints()
     satisfies SourceEntryAndCanonicalFsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::require_canonical_mode(|cfs|::CANONICAL_FILE_MODE, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_OK);
     require_true(|entrypoints|::require_canonical_mode(511u32, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
 

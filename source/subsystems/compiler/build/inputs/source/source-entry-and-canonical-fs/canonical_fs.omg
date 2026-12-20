@@ -82,7 +82,7 @@ public machine require_canonical_mode(
     raw_mode: u32,
     expected: u32
 ) -> u8 {
-    let masked: u32 = raw_mode & 511u32;
+    let masked: u32 = raw_mode & 4095u32;
     match masked == expected {
         true -> CFS_OK,
         _ -> CFS_ERR_NONCANONICAL_MODE
@@ -97,7 +97,7 @@ public machine canonical_file_executable(
     transition !is_unix {
         true -> CanonicalExecutableResult { status: CFS_OK, executable: false },
         false -> {
-            let masked: u32 = raw_mode & 511u32;
+            let masked: u32 = raw_mode & 4095u32;
             transition masked == CANONICAL_FILE_MODE {
                 true -> CanonicalExecutableResult { status: CFS_OK, executable: false },
                 false -> {
@@ -188,8 +188,7 @@ machine line_col_loop(
 ) -> LineColumn
     requires limit <= text.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> LineColumn { line: line, column: column },
         true -> {
@@ -224,8 +223,7 @@ public machine attribute_diagnostics(
     has_package_inputs: bool
 )
     requires diag_count <= diagnostics.length
-    requires file_count <= files.length
-{
+    requires file_count <= files.length {
     attribute_loop(pool, diagnostics, diag_count, 0u64, files, file_count, has_package_inputs)
 }
 
@@ -238,8 +236,7 @@ machine find_source_file(
     requires file_count <= files.length
     requires idx <= file_count
     ensures result <= file_count
-    terminates by file_count - idx
-{
+    terminates by file_count - idx {
     transition idx == file_count {
         true -> file_count,
         false -> {
@@ -263,8 +260,7 @@ machine attribute_loop(
     requires diag_count <= diagnostics.length
     requires file_count <= files.length
     requires idx <= diag_count
-    terminates by diag_count - idx
-{
+    terminates by diag_count - idx {
     transition idx == diag_count {
         true -> {},
         false -> {
@@ -311,8 +307,7 @@ public machine load_frontier_batch(
     req_count: u64,
     out_loaded: @mutable [LoadedFrontierEntry]
 ) -> LoadFrontierOutcome
-    requires req_count <= requests.length
-{
+    requires req_count <= requests.length {
     transition req_count > out_loaded.length {
         true -> LoadFrontierOutcome {
                 status: LOAD_ERR_CAPACITY,
@@ -341,8 +336,7 @@ machine validate_frontier_loop(
 ) -> LoadFrontierOutcome
     requires req_count <= requests.length
     requires idx <= req_count
-    terminates by req_count - idx
-{
+    terminates by req_count - idx {
     transition idx == req_count {
         true -> LoadFrontierOutcome {
                 status: LOAD_OK,
@@ -386,8 +380,7 @@ machine write_frontier_loop(
     requires req_count <= requests.length
     requires req_count <= out_loaded.length
     requires idx <= req_count
-    terminates by req_count - idx
-{
+    terminates by req_count - idx {
     transition idx == req_count {
         true -> {},
         false -> {

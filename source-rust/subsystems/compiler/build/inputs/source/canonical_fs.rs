@@ -10,7 +10,7 @@ pub(crate) fn require_canonical_mode(
     expected: u32,
 ) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let mode = metadata.permissions().mode() & 0o777;
+    let mode = metadata.permissions().mode() & 0o7777;
     if mode == expected {
         Ok(())
     } else {
@@ -36,7 +36,7 @@ pub(crate) fn canonical_file_executable(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        match metadata.permissions().mode() & 0o777 {
+        match metadata.permissions().mode() & 0o7777 {
             CANONICAL_FILE_MODE => Ok(false),
             CANONICAL_EXECUTABLE_FILE_MODE => Ok(true),
             mode => Err(format!(
@@ -102,4 +102,74 @@ pub(crate) fn check_metadata_row_ceiling(rows: usize, stack: usize) -> Result<()
         ));
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{
+        CANONICAL_EXECUTABLE_FILE_MODE, CANONICAL_FILE_MODE, canonical_file_executable,
+        require_canonical_mode,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn canonical_mode_checks_reject_special_bits_on_directories_and_files() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "omega-canonical-fs-special-bits-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("create temp root");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).expect("create dir");
+        let ro_file = root.join("ro.omg");
+        let exec_file = root.join("exec.omg");
+        std::fs::write(&ro_file, b"ro").expect("write ro file");
+        std::fs::write(&exec_file, b"exec").expect("write exec file");
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o1555))
+            .expect("chmod sticky dir");
+        std::fs::set_permissions(&ro_file, std::fs::Permissions::from_mode(0o1444))
+            .expect("chmod sticky ro file");
+        std::fs::set_permissions(&exec_file, std::fs::Permissions::from_mode(0o1555))
+            .expect("chmod sticky exec file");
+
+        let dir_meta = std::fs::symlink_metadata(&dir).expect("stat sticky dir");
+        let ro_meta = std::fs::symlink_metadata(&ro_file).expect("stat sticky ro");
+        let exec_meta = std::fs::symlink_metadata(&exec_file).expect("stat sticky exec");
+
+        assert!(require_canonical_mode(&dir, &dir_meta, 0o555).is_err());
+        assert!(canonical_file_executable(&ro_file, &ro_meta).is_err());
+        assert!(canonical_file_executable(&exec_file, &exec_meta).is_err());
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+            .expect("chmod canonical dir");
+        std::fs::set_permissions(
+            &ro_file,
+            std::fs::Permissions::from_mode(CANONICAL_FILE_MODE),
+        )
+        .expect("chmod canonical ro file");
+        std::fs::set_permissions(
+            &exec_file,
+            std::fs::Permissions::from_mode(CANONICAL_EXECUTABLE_FILE_MODE),
+        )
+        .expect("chmod canonical exec file");
+
+        let dir_meta = std::fs::symlink_metadata(&dir).expect("stat canonical dir");
+        let ro_meta = std::fs::symlink_metadata(&ro_file).expect("stat canonical ro");
+        let exec_meta = std::fs::symlink_metadata(&exec_file).expect("stat canonical exec");
+
+        assert!(require_canonical_mode(&dir, &dir_meta, 0o555).is_ok());
+        assert_eq!(canonical_file_executable(&ro_file, &ro_meta), Ok(false));
+        assert_eq!(canonical_file_executable(&exec_file, &exec_meta), Ok(true));
+
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&ro_file, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(&exec_file, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
