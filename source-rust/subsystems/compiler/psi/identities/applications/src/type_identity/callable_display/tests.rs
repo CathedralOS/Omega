@@ -47,8 +47,28 @@ fn display_type_keeps_the_referent_and_nested_type_structure() {
             "ref-mut(ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))",
             "@mutable @i64",
         ),
-        ("ref(mutable(yes),named(name(Bucket)))", "@mutable Bucket"),
-        ("ref(mutable(no),named(name(Bucket)))", "@Bucket"),
+        (
+            "ref-write(named(name(Bucket)),region(owner(schema),ordinal(0)))",
+            "@write Bucket",
+        ),
+        ("ref-mut(named(name(Bucket)))", "@mutable Bucket"),
+        ("ref(named(name(Bucket)))", "@Bucket"),
+        (
+            "mut-ref(named(name(Bucket)))",
+            "mut-ref(named(name(Bucket)))",
+        ),
+        (
+            "ref(mutable(yes),named(name(Bucket)))",
+            "ref(mutable(yes),named(name(Bucket)))",
+        ),
+        (
+            "ref(mutable(no),named(name(Bucket)))",
+            "ref(mutable(no),named(name(Bucket)))",
+        ),
+        (
+            "ref-write(named(name(Bucket)),other(1))",
+            "ref-write(named(name(Bucket)),other(1))",
+        ),
         (
             "parameter(mutable(no),const(yes),slice(ref(named(name(Record)))))",
             "const [@Record]",

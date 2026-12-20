@@ -86,23 +86,22 @@ fn append_type(output: &mut String, identity: &str) {
             }
             output.push_str(text);
         }
-        "ref" | "ref-mut" | "mut-ref" | "ref-write" => {
+        "ref" | "ref-mut" | "ref-write" => {
             let mut parts = top_level_parts(body);
             let (Some(first), second, None) = (parts.next(), parts.next(), parts.next()) else {
                 output.push_str(text);
                 return;
             };
-            // A region follows the referent. Only legacy mutable(...) flags
-            // precede it, so an optional second field is not always the type.
-            let (access, referent) = match (tag, first, second) {
-                ("ref", "mutable(yes)", Some(inner)) => ("@mutable ", inner),
-                ("ref", "mutable(no)", Some(inner)) => ("@", inner),
-                ("ref", _, _) => ("@", first),
-                ("ref-write", _, _) => ("@write ", first),
-                _ => ("@mutable ", first),
-            };
-            output.push_str(access);
-            append_type(output, referent);
+            if second.is_some_and(|field| !matches!(parse_call(field), Some(("region", _)))) {
+                output.push_str(text);
+                return;
+            }
+            output.push_str(match tag {
+                "ref-mut" => "@mutable ",
+                "ref-write" => "@write ",
+                _ => "@",
+            });
+            append_type(output, first);
         }
         "array" => {
             let mut parts = top_level_parts(body);
