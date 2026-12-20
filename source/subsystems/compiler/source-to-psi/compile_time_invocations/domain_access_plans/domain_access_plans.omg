@@ -976,10 +976,10 @@ public machine evaluate_domain(
                                                                                                                 provenance_entries,
                                                                                                                 domain_symbol
                                                                                                             );
-                                                                                                            match refreshed.inventory.description_count > descriptions_buf.length
-                                                                                                                    || !(normalized.issuance_start <= caller_pool.length
-                                                                                                                    && normalized.issuance_length <= caller_pool.length - normalized.issuance_start) {
-                                                                                                                true ->
+                                                                                                            match refreshed.inventory.description_count <= descriptions_buf.length
+                                                                                                                    && normalized.issuance_start <= caller_pool.length
+                                                                                                                    && normalized.issuance_length <= caller_pool.length - normalized.issuance_start {
+                                                                                                                false ->
                                                                                                                     EvaluateDomainOutcome {
                                                                                                                         failure_kind: FAILURE_KIND_FATAL,
                                                                                                                         status: DAP_ERR_BUFFER_CAPACITY_FATAL,
@@ -987,7 +987,7 @@ public machine evaluate_domain(
                                                                                                                         checked_plan: empty_checked_domain_access_plan(),
                                                                                                                         inventory: refreshed.inventory
                                                                                                                     },
-                                                                                                                false -> {
+                                                                                                                true -> {
                                                                                                                     let auth_outcome: AuthenticateIssuanceOutcome = authenticate_issuance_routes_loop(
                                                                                                                         caller_pool,
                                                                                                                         normalized.issuance_start,
