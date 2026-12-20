@@ -1,4 +1,3 @@
-use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use driver/source_batch/provider_members.omg as providers;
 use {omega_source_text}/source_text.omg as src;
 use source_to_psi_envelope.omg as envelope;
@@ -3491,26 +3490,38 @@ public trait InductiveSourceTests {
         crashes? Trap;
 }
 
+// Give each input fresh tables. Reusing a workspace clears every symbol slot.
+// Keep the stored callable ceiling explicit so Stage 03 admits both inputs.
+public machine test_recursive_child_with_callable_result()
+    satisfies InductiveSourceTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_recursion_only_in_callable_result()
+    satisfies InductiveSourceTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_direct_recursion_cannot_hide_a_negative_function_field()
     satisfies InductiveSourceTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
-    mutable program: |ir|::LoweredProgram;
-    // Keep the stored callable ceiling explicit so Stage 03 admits both inputs.
-    let producer: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
-    check(|envelope|::parse_resolve_and_type_text(producer, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    |stage05|::begin_lowered_program(@work.resolved, @work.typed, @mutable program);
-    check(|ir|::is_ok(@program));
-    let only_result: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Branch(children: Children); } machine main() {}";
-    check(|envelope|::parse_resolve_and_type_text(only_result, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    |stage05|::begin_lowered_program(@work.resolved, @work.typed, @mutable program);
-    check(|ir|::is_ok(@program));
-    let consumer: @[u8] = "data Children = machine(index: Tree) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
-    check(|envelope|::parse_resolve_and_type_text(consumer, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    |stage05|::begin_lowered_program(@work.resolved, @work.typed, @mutable program);
-    check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol != 0);
-    let array_input: @[u8] = "data Children = machine(index: [Tree; 2]) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
-    check(|envelope|::parse_resolve_and_type_text(array_input, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    |stage05|::begin_lowered_program(@work.resolved, @work.typed, @mutable program);
-    check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol != 0);
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: Tree) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && work.lowered.refusal.related_symbol != 0);
+}
+
+public machine test_direct_recursion_cannot_hide_a_negative_array_element()
+    satisfies InductiveSourceTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Children = machine(index: [Tree; 2]) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && work.lowered.refusal.related_symbol != 0);
 }
