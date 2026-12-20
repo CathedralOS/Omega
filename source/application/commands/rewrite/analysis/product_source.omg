@@ -1,0 +1,94 @@
+// A Build checks the bound Product, whose primary page lives in the capture
+// pool alongside its logical name. Keep that page, disk path and snapshot
+// together through planning and staged rechecking.
+use {build_inputs_import_resolution}/file_imports.omg as files;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_source_text}/source_text.omg as text;
+use {source_admission}/custody.omg;
+
+public data Target [copy] {
+    case Invalid;
+    case Selected(name_start: u64, end: u64);
+}
+
+public machine select(
+    file: |custody|::SourceFile,
+    pool: @[u8],
+    prefix: @[u8],
+    path: @mutable [u8]
+) -> Target {
+    let name: |custody|::TextSpan = file.path;
+    let body: |custody|::TextSpan = file.source;
+    transition {
+        file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Target::Invalid,
+        body.start >= pool.length || body.len == 0 || body.len > pool.length - body.start -> Target::Invalid,
+        name.start >= body.start || name.len != body.start - name.start -> Target::Invalid,
+        prefix.length > path.length || name.len > path.length - prefix.length -> Target::Invalid,
+        _ -> {
+            let relative: @[u8] = @pool[name.start..body.start];
+            transition !|files|::is_normal_relative_omg(relative) {
+                true -> Target::Invalid,
+                false -> {
+                    let base: u64 = |text|::append_bytes(path, 0, prefix);
+                    let end: u64 = |text|::append_bytes(path, base, relative);
+                    let windows: bool = prefix.length > 0 && prefix[0] != 47u8;
+                    transition base > end || end > path.length {
+                        true -> Target::Invalid,
+                        false -> Target::Selected {
+                                name_start: normalize(path, windows, base, base, end),
+                                end: end
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Match local_build_imports.read_file's host separators. The transaction
+// stages beside the final component, including for nested imports.
+machine normalize(
+    path: @mutable [u8],
+    windows: bool,
+    name_start: u64,
+    index: u64,
+    end: u64
+) -> u64
+    requires index <= end
+    requires end <= path.length
+    terminates by end - index {
+    transition {
+        index == end -> name_start,
+        path[index] != 47u8 -> normalize(path, windows, name_start, index + 1, end),
+        _ -> {
+            match windows {
+                true -> {
+                    path[index] = 92u8;
+                },
+                false -> {}
+            };
+            normalize(path, windows, index + 1, index + 1, end)
+        }
+    }
+}
+
+// Rules delete bytes only. Shorten the primary span without relocating
+// later captures and keep its pre-edit bytes for the concurrent-edit check.
+public machine stage(
+    file: @mutable |custody|::SourceFile,
+    pool: @mutable [u8],
+    replacement: @[u8],
+    original: @mutable [u8]
+) -> bool {
+    let body: |custody|::TextSpan = file.source;
+    transition {
+        body.start >= pool.length || body.len > pool.length - body.start || body.len > original.length -> false,
+        replacement.length == 0 || replacement.length >= body.len -> false,
+        _ -> {
+            let saved: u64 = |text|::append_bytes(original, 0, @pool[body.start..body.start + body.len]);
+            let end: u64 = |text|::append_bytes(pool, body.start, replacement);
+            file.source.len = replacement.length;
+            saved == body.len && end == body.start + replacement.length
+        }
+    }
+}

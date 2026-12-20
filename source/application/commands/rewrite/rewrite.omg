@@ -23,6 +23,8 @@ use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {cli_rewrite_analysis}/analysis.omg;
+use {cli_rewrite_analysis}/product_source.omg;
+use {source_admission}/custody.omg;
 use {cli_command_policies}/policy.omg as cmd_policies;
 use arguments/target.omg as target_option;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -54,6 +56,7 @@ data RewriteWorkspace {
     artifact_bytes: [u8; 8388608];
     analysis: |analysis|::Workspace;
     edit_table: |rw_plan|::PlannedEditTable;
+    original_bytes: [u8; 8388608];
     updated_bytes: [u8; 4194304];
 }
 
@@ -170,13 +173,89 @@ machine report_analysis_failure(
     |cmd_policies|::REWRITE_FAILURE_EXIT
 }
 
-machine analyze_and_apply_checked_rewrite(
+data RewritePlan [copy] {
+    case Finished(exit_code: i32);
+    case Changed(edit_count: u64, written_length: u64);
+}
+
+machine plan_rewrite(
+    display_path: @[u8],
+    source: @[u8],
+    request: |args|::RewriteRequest,
+    checked: @|frontend|::Stage06Workspace,
+    scratch: @mutable |analysis|::Workspace,
+    edits: @mutable |rw_plan|::PlannedEditTable,
+    updated: @mutable [u8]
+) -> RewritePlan
+    reaches |process|::StandardError {
+    transition |src|::validate_rewrite_target_path(display_path) == |rw_txn|::TXN_OK {
+        false -> {
+            |err|::ErrorConsole::write(display_path);
+            |err|::ErrorConsole::write_line(": rewrite rejected target path");
+            RewritePlan::Finished { exit_code: |cmd_policies|::REWRITE_FAILURE_EXIT }
+        },
+        true -> {
+            let outcome: |analysis|::Outcome = |analysis|::plan(
+                source,
+                request.rule_mask,
+                @checked.parsed.roots,
+                @checked.resolved,
+                @checked.lowered,
+                scratch,
+                edits,
+                updated
+            );
+            match outcome {
+                |analysis|::Outcome::Unchanged -> RewritePlan::Finished {
+                        exit_code: |cmd_policies|::rewrite_outcome_exit(request.check, 0)
+                    },
+                |analysis|::Outcome::Refused { reason } -> RewritePlan::Finished { exit_code: report_analysis_failure(display_path, reason) },
+                |analysis|::Outcome::Changed { edit_count, written_length } -> RewritePlan::Changed { edit_count: edit_count, written_length: written_length }
+            }
+        }
+    }
+}
+
+machine finish(
+    display_path: @[u8],
+    root_length: u64,
+    name_start: u64,
+    source_bytes: @[u8],
+    request: |args|::RewriteRequest,
+    edits: @[|rw_plan|::PlannedEditRow],
+    replacement: @[u8]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let status: u8 = match request.check {
+        true -> |rw_txn|::TXN_OK,
+        false -> blocks? |commit|::commit_file_edit(display_path, root_length, name_start, source_bytes, replacement)
+    };
+    match status == |rw_txn|::TXN_OK {
+        false -> report_commit_failure(display_path, status),
+        true -> {
+            print_planned_edits_loop(display_path, edits, 0, edits.length);
+            |cmd_policies|::rewrite_outcome_exit(request.check, 1)
+        }
+    }
+}
+
+machine recheck_failed(
+) -> i32
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write_line("staged rewrite recheck failed; no files were modified");
+    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
+}
+
+machine rewrite_standalone(
     inventory: @|capture|::Inventory,
-    use_bound: bool,
     display_path: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
-    source_bytes: @[u8],
+    source: @[u8],
     request: |args|::RewriteRequest,
     ws: @mutable RewriteWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -186,87 +265,51 @@ machine analyze_and_apply_checked_rewrite(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let checked: @|frontend|::Stage06Workspace = match use_bound {
-        true -> @ws.bound.checked,
-        false -> frontend_workspace
-    };
-    match |src|::validate_rewrite_target_path(display_path) == |rw_txn|::TXN_OK {
-        false -> {
-            |err|::ErrorConsole::write(display_path);
-            |err|::ErrorConsole::write_line(": rewrite rejected target path");
-            |cmd_policies|::REWRITE_FAILURE_EXIT
-        },
-        true -> {
-            let outcome: |analysis|::Outcome = |analysis|::plan(
-                source_bytes,
-                request.rule_mask,
-                @checked.parsed.roots,
-                @checked.resolved,
-                @checked.lowered,
-                @mutable ws.analysis,
-                @mutable ws.edit_table,
-                @mutable ws.updated_bytes[..]
-            );
-            transition outcome {
-                |analysis|::Outcome::Unchanged -> |cmd_policies|::rewrite_outcome_exit(request.check, 0),
-                |analysis|::Outcome::Refused { reason } -> report_analysis_failure(display_path, reason),
-                |analysis|::Outcome::Changed { edit_count, written_length } -> {
-                    transition edit_count <= ws.edit_table.edits.length && written_length <= ws.updated_bytes.length {
-                        false -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                        true ->
-                            blocks? recheck_and_finish(
-                                inventory,
-                                display_path,
+    let plan: RewritePlan = plan_rewrite(
+        display_path,
+        source,
+        request,
+        frontend_workspace,
+        @mutable ws.analysis,
+        @mutable ws.edit_table,
+        @mutable ws.updated_bytes[..]
+    );
+    transition plan {
+        RewritePlan::Finished { exit_code } -> exit_code,
+        RewritePlan::Changed { edit_count, written_length } -> {
+            transition {
+                edit_count > ws.edit_table.edits.length || written_length > ws.updated_bytes.length ->
+                    report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                _ -> {
+                    let replacement: @[u8] = @ws.updated_bytes[..written_length];
+                    // check_product consumes parsed syntax. Never re-use the original page.
+                    transition !|project|::parse_source(
+                            |project|::SourceCommand::Build { verbose: request.verbose },
+                            display_path,
+                            replacement,
+                            @mutable frontend_workspace.parsed,
+                            @mutable ws.roots
+                        ) {
+                        true -> recheck_failed(),
+                        false -> {
+                            let recheck: |project|::SourceCheck = blocks? recheck_product_with_slabs(
+                                replacement,
                                 logical_path,
                                 prefix,
-                                source_bytes,
-                                request,
-                                @ws.edit_table.edits[..edit_count],
-                                @ws.updated_bytes[..written_length],
+                                inventory,
                                 @mutable ws.build_inputs,
                                 frontend_workspace
-                            )
+                            );
+                            transition !|project|::accepted(recheck) {
+                                true -> {
+                                    report_check_refusal(recheck, display_path, frontend_workspace, request.verbose);
+                                    recheck_failed()
+                                },
+                                false ->
+                                    blocks? finish(display_path, prefix.length, prefix.length, source, request, @ws.edit_table.edits[..edit_count], replacement)
+                            }
+                        }
                     }
-                }
-            }
-        }
-    }
-}
-
-machine recheck_and_finish(
-    inventory: @|capture|::Inventory,
-    display_path: @[u8],
-    logical_path: @[u8],
-    prefix: @[u8],
-    source_bytes: @[u8],
-    request: |args|::RewriteRequest,
-    edits: @[|rw_plan|::PlannedEditRow],
-    replacement: @[u8],
-    build_inputs: @mutable |build_sources|::Workspace,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> i32
-    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    let recheck: |project|::SourceCheck = blocks? recheck_product_with_slabs(replacement, logical_path, prefix, inventory, build_inputs, frontend_workspace);
-    transition !|project|::accepted(recheck) {
-        true -> {
-            |err|::ErrorConsole::write_line("staged rewrite recheck failed; no files were modified");
-            report_check_refusal(recheck, display_path, frontend_workspace, request.verbose);
-            |cmd_policies|::rewrite_compiler_failure_exit(1i32)
-        },
-        false -> {
-            let status: u8 = match request.check {
-                true -> |rw_txn|::TXN_OK,
-                false -> blocks? |commit|::commit_file_edit(display_path, prefix.length, source_bytes, replacement)
-            };
-            match status == |rw_txn|::TXN_OK {
-                false -> report_commit_failure(display_path, status),
-                true -> {
-                    print_planned_edits_loop(display_path, edits, 0, edits.length);
-                    |cmd_policies|::rewrite_outcome_exit(request.check, 1)
                 }
             }
         }
@@ -344,15 +387,15 @@ machine execute_rewrite_in_workspace(
                                                                             let prefix: @[u8] = @resolved_path[..name_start];
                                                                             let root: @[u8] = @resolved_path[..root_end];
                                                                             let source: @[u8] = @storage[..byte_len];
-                                                                            match !|project|::parse_source(
-                                                                                    command,
-                                                                                    display_path,
-                                                                                    source,
-                                                                                    @mutable frontend_workspace.parsed,
-                                                                                    @mutable ws.roots
-                                                                                ) {
-                                                                                true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                                                                                false -> {
+                                                                            let journal: u8 = match request.check {
+                                                                                true -> |rw_txn|::TXN_OK,
+                                                                                false -> blocks? |commit|::check_journal(prefix, @mutable ws.updated_bytes[..])
+                                                                            };
+                                                                            match {
+                                                                                journal != |rw_txn|::TXN_OK -> report_commit_failure(display_path, journal),
+                                                                                !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable ws.roots) ->
+                                                                                    |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                                                                                _ -> {
                                                                                     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
                                                                                     plan_request.check_only = true;
                                                                                     let plan: |planner|::SelectedStage = |planner|::select_stage(
@@ -615,6 +658,127 @@ machine build_and_rewrite_with_slabs(
     }
 }
 
+machine prepare_product(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    build_res: |project|::BuildInputResult,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @|frontend|::Stage06Workspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    blocks? |project|::prepare_application(
+        command,
+        display_path,
+        logical_path,
+        plan_request,
+        build_res,
+        @ws.build_inputs,
+        @slabs.root,
+        @frontend_workspace.parsed,
+        @mutable ws.runtime,
+        @ws.publication_workspace,
+        inventory,
+        prefix,
+        target,
+        @mutable ws.children,
+        root,
+        @mutable ws.child,
+        @mutable slabs.child,
+        @mutable slabs.query,
+        @mutable ws.bound
+    )
+}
+
+data StagedProduct [copy] {
+    case Finished(exit_code: i32);
+    case Changed(name_start: u64, end: u64, original_length: u64, written_length: u64, edit_count: u64);
+}
+
+machine stage_product(
+    display_path: @[u8],
+    prefix: @[u8],
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace,
+    path: @mutable [u8]
+) -> StagedProduct
+    reaches |process|::StandardError {
+    let primary: u64 = ws.bound.primary;
+    let file: |custody|::SourceFile = |bound|::captured_file(@ws.bound, primary);
+    let body: |custody|::TextSpan = file.source;
+    let used: u64 = ws.bound.files.used;
+    transition {
+        primary >= ws.bound.files.files.length || used > ws.bound.pool.length || body.start >= used || body.len > used - body.start ->
+            StagedProduct::Finished {
+                exit_code: report_analysis_failure(display_path, |analysis|::Refusal::Application)
+            },
+        _ -> {
+            let selected: |product_source|::Target = |product_source|::select(file, @ws.bound.pool[..used], prefix, path);
+            transition selected {
+                |product_source|::Target::Invalid ->
+                    StagedProduct::Finished {
+                        exit_code: report_commit_failure(display_path, |rw_txn|::TXN_ERR_INVALID_TARGET_PATH)
+                    },
+                |product_source|::Target::Selected { name_start, end } -> {
+                    transition end > path.length {
+                        true -> StagedProduct::Finished {
+                                exit_code: report_analysis_failure(display_path, |analysis|::Refusal::Application)
+                            },
+                        false -> {
+                            let product_path: @[u8] = @path[..end];
+                            let plan: RewritePlan = plan_rewrite(
+                                product_path,
+                                @ws.bound.pool[body.start..body.start + body.len],
+                                request,
+                                @ws.bound.checked,
+                                @mutable ws.analysis,
+                                @mutable ws.edit_table,
+                                @mutable ws.updated_bytes[..]
+                            );
+                            transition plan {
+                                RewritePlan::Finished { exit_code } -> StagedProduct::Finished { exit_code: exit_code },
+                                RewritePlan::Changed { edit_count, written_length } -> {
+                                    transition {
+                                        written_length > ws.updated_bytes.length ->
+                                            StagedProduct::Finished {
+                                                exit_code: report_analysis_failure(product_path, |analysis|::Refusal::Application)
+                                            },
+                                        !|product_source|::stage(@mutable ws.bound.files.files[primary], @mutable ws.bound.pool[..used], @ws.updated_bytes[..written_length], @mutable ws.original_bytes[..]) ->
+                                            StagedProduct::Finished {
+                                                exit_code: report_analysis_failure(product_path, |analysis|::Refusal::Application)
+                                            },
+                                        _ -> {
+                                            // Retain the other captures, but force a fresh parse and check of the edited Product.
+                                            ws.bound.checked.verdict.admitted = false;
+                                            StagedProduct::Changed {
+                                                name_start: name_start,
+                                                end: end,
+                                                original_length: body.len,
+                                                written_length: written_length,
+                                                edit_count: edit_count
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine build_and_rewrite_inner(
     command: |project|::SourceCommand,
     display_path: @[u8],
@@ -668,30 +832,60 @@ machine build_and_rewrite_inner(
                 @mutable slabs.child,
                 @mutable slabs.query
             );
-            let ready: bool = blocks? |project|::prepare_application(
-                command,
-                display_path,
-                logical_path,
-                plan_request,
-                build_res,
-                @ws.build_inputs,
-                @slabs.root,
-                @frontend_workspace.parsed,
-                @mutable ws.runtime,
-                @ws.publication_workspace,
-                inventory,
-                prefix,
-                target,
-                @mutable ws.children,
-                root,
-                @mutable ws.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable ws.bound
-            );
-            transition ready {
-                false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                true -> blocks? analyze_and_apply_checked_rewrite(inventory, true, display_path, logical_path, prefix, source, request, ws, frontend_workspace)
+            transition !blocks? prepare_product(
+                    command,
+                    display_path,
+                    logical_path,
+                    prefix,
+                    root,
+                    build_res,
+                    plan_request,
+                    inventory,
+                    target,
+                    ws,
+                    frontend_workspace,
+                    slabs
+                ) {
+                true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                false -> {
+                    let primary: u64 = ws.bound.primary;
+                    mutable path: [u8; 12288];
+                    let staged: StagedProduct = stage_product(display_path, prefix, request, ws, @mutable path[..]);
+                    transition staged {
+                        StagedProduct::Finished { exit_code } -> exit_code,
+                        StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
+                            let ready: bool = blocks? prepare_product(
+                                command,
+                                display_path,
+                                logical_path,
+                                prefix,
+                                root,
+                                build_res,
+                                plan_request,
+                                inventory,
+                                target,
+                                ws,
+                                frontend_workspace,
+                                slabs
+                            );
+                            transition {
+                                !ready || ws.bound.primary != primary -> recheck_failed(),
+                                end > path.length || original_length > ws.original_bytes.length || written_length > ws.updated_bytes.length || edit_count > ws.edit_table.edits.length ->
+                                    report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                _ ->
+                                    blocks? finish(
+                                        @path[..end],
+                                        prefix.length,
+                                        name_start,
+                                        @ws.original_bytes[..original_length],
+                                        request,
+                                        @ws.edit_table.edits[..edit_count],
+                                        @ws.updated_bytes[..written_length]
+                                    )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -732,8 +926,7 @@ machine check_and_rewrite_with_slabs(
                     report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                     |cmd_policies|::rewrite_compiler_failure_exit(1i32)
                 },
-                false ->
-                    blocks? analyze_and_apply_checked_rewrite(inventory, false, display_path, logical_path, prefix, source, request, ws, frontend_workspace)
+                false -> blocks? rewrite_standalone(inventory, display_path, logical_path, prefix, source, request, ws, frontend_workspace)
             }
         }
     }
