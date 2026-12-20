@@ -528,6 +528,16 @@ fn loop_specializations_publish_the_reach_of_their_emitted_calls() {
         let text = source.replace("ORDINARY", ordinary_call);
         let (files, root) = captured(package, &text);
         let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+        let module = artifact.semantic_module();
+        assert!(module.entry.is_none());
+        assert!(module.interfaces.root_service_reach.concrete.is_empty());
+        assert!(
+            module
+                .interfaces
+                .root_service_reach
+                .installation_dependencies
+                .is_empty()
+        );
         let bytes = artifact.to_bytes();
         let reopened = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
         let applications: Vec<_> = reopened

@@ -3622,7 +3622,7 @@ impl SideTableLoweredRoots {
     /// checks all declarations without installing an executable entry.
     pub fn prepare_inventory(&mut self, elaboration: &mut Elaboration) {
         elaboration.purpose = terminal_check_tables::program::PublicationPurpose::PackageReview;
-        elaboration.module.entry = None;
+        elaboration.clear_program_entry();
         elaboration.private_helpers = std::mem::take(&mut self.private_helpers);
     }
 
