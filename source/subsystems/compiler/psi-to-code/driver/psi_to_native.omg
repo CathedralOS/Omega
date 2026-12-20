@@ -1,7 +1,6 @@
 // Compile saved or verified Psi through the canonical native driver.
 // The image verifier checks just the published prefix of caller storage.
 
-use {native_image}/verification/obj_verify.omg;
 use {admitted_native_inputs_to_abstract_operations}/admitted_native_inputs_to_abstract_operations.omg as stage00_admit;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
 use {backend_wasm}/binary/validator_binary.omg as wasm_val;
@@ -158,32 +157,4 @@ public machine stage00_binding_target_supports_linux_syscall(
     target_profile: u8
 ) -> bool {
     |stage00_admit|::stage00_binding_target_supports_linux_syscall(target_profile)
-}
-
-// Explicit publication check for hosted register targets. The output buffer
-// may have spare capacity beyond the image written by the canonical driver.
-public machine verify_native_executable(
-    emission: |canonical_native|::CanonicalNativeResult,
-    patched_text: @[u8],
-    image_output: @[u8]
-) -> bool {
-    match !emission.admitted || emission.status_code != |canonical_native|::EMIT_OK || emission.image_byte_length > image_output.length {
-        true -> false,
-        false -> {
-            let bytes: @[u8] = @image_output[..emission.image_byte_length];
-            let checked: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_native_executable(
-                bytes,
-                emission.target_profile,
-                emission.object_format,
-                emission.architecture,
-                emission.entry_address
-            );
-            checked.error == |obj_verify|::VERIFY_OK && checked.image_byte_count == bytes.length && |obj_verify|::verify_published_text(
-                bytes,
-                emission.text_file_offset,
-                emission.text_byte_length,
-                patched_text
-            )
-        }
-    }
 }

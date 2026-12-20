@@ -152,16 +152,25 @@ public machine test_published_executable_matches_canonical_result(
                 },
                 true -> {
                     let text: @[u8] = @bufs.workspace.pipeline_workspace.emit_workspace.text_bytes[..size];
-                    require_true(|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    require_true(|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
                     let first: u8 = bufs.image_output[start];
                     bufs.image_output[start] = first ^ 1u8;
-                    require_true(!|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    require_true(!|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
                     bufs.image_output[start] = first;
+                    // A valid ELF must also agree with the driver's stage and entry.
+                    emission.failed_stage = |canonical_native|::STAGE_EMIT;
+                    require_true(!|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    emission.failed_stage = |canonical_native|::STAGE_NONE;
+                    let entry: u64 = emission.entry_address;
+                    emission.entry_address = entry ^ 1u64;
+                    require_true(!|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    emission.entry_address = entry;
+                    require_true(|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
                     emission.admitted = false;
-                    require_true(!|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    require_true(!|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
                     emission.admitted = true;
                     emission.image_byte_length = start;
-                    require_true(!|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    require_true(!|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
                 }
             }
         }
