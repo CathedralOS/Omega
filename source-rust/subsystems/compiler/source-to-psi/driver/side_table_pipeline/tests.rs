@@ -6179,7 +6179,9 @@ public machine main() -> u64 {
     let wrong = program.replace("Typed<i32>", "Typed<bool>");
     let errors = publish(&wrong).expect_err("a number cannot establish the flag predicate");
     assert!(
-        errors.iter().any(|error| error.message.contains("cannot prove")),
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot prove")),
         "{errors:?}"
     );
 }
