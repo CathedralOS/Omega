@@ -3620,6 +3620,7 @@ machine OmegaScalarCompiler::joined_match_bound_stable(
                  (omega_slice_element(self.view_cell_type(slot)) > 0))
         OmegaMatchBound::LiteralSet{lit_first, lit_count} -> 1
         OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} -> 1
+        OmegaMatchBound::SignedI64{lo_low, lo_high, hi_low, hi_high} -> 1
     }
 }
 
@@ -3641,6 +3642,8 @@ machine OmegaScalarCompiler::joined_match_arm_meets_bound(
             self.prove_literal_set(source, state_index, before, value, lit_first, lit_count, -1, 0)
         OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
             self.prove_signed_range(source, state_index, before, value, has_min, minimum, has_max, maximum, -1, 0)
+        OmegaMatchBound::SignedI64{lo_low, lo_high, hi_low, hi_high} ->
+            self.prove_signed_i64_window(source, state_index, before, value, lo_low, lo_high, hi_low, hi_high, -1, 0, 8)
     }
 }
 

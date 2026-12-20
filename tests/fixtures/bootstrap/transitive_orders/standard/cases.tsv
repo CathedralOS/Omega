@@ -1930,3 +1930,7 @@ pr306_wide_call_and_chained_idx_ok	exit	42
 pr306_wide_call_too_large_bad	refuse	2	0	- wide_id(b)
 pr306_chained_idx_short_guard_bad	refuse	2	0	bytes[modrm_idx]
 pr306_chained_idx_wrong_base_bad	refuse	2	0	+ 1u64;
+pr307_match_i64_sum_and_sum_ceiling_ok	exit	42
+pr307_sum_ceiling_unbounded_bad	refuse	2	0	+ pool_len, lit_align)
+pr307_sum_ceiling_too_tight_bad	refuse	2	0	need_sum_fits(text_offset, lit_align)
+pr307_match_i64_unbounded_arm_bad	refuse	2	0	+ d

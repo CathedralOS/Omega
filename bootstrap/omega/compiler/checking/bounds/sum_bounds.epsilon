@@ -2208,7 +2208,9 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
         ((left_off <= 0) && (left_field < 0) && (right_off <= 0) && (right_field < 0) &&
             (self.prove_sum_split_conservation(source, state, before, left, right, maximum, cap_high, guard, truth) == 1)) ||
         ((left_field < 0) && (right_field < 0) &&
-            (self.prove_sum_pair_from_term_ceiling(state, before, left, left_off, right, right_off, maximum, cap_high) == 1)) {
+            (self.prove_sum_pair_from_term_ceiling(state, before, left, left_off, right, right_off, maximum, cap_high) == 1)) ||
+        ((left_off <= 0) && (left_field < 0) && (right_off <= 0) && (right_field < 0) &&
+            (self.sum_upper_at_most(source, state, before, left, right, maximum, cap_high, guard, truth) == 1)) {
         true -> 1
         _ -> preserved_local_guard()
     }
@@ -3126,6 +3128,28 @@ machine OmegaScalarCompiler::prove_sum_pair_from_term_ceiling(
                 (self.sum_term_side_matches(state, tb, left, left_off) == 1)) {
             true -> 1
             _ -> next(index + 1)
+        }
+    }
+}
+
+// Prove `left + right <= (maximum, cap_high)` from proven u64 upper bounds when
+// the exact sum of the two upper bounds does not overflow u64 and fits the cap.
+machine OmegaScalarCompiler::sum_upper_at_most(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (left >= 0) && (right >= 0) &&
+        (omega_unsigned_width(self.cell_types[98304 + left]) > 0) &&
+        (omega_unsigned_width(self.cell_types[98304 + right]) > 0) {
+        true -> check_sum(omega_u64_add_upper(
+            self.expr_u64_upper(source, state, before, left, guard, truth, 8),
+            self.expr_u64_upper(source, state, before, right, guard, truth, 8)))
+        _ -> 0
+    }
+    machine check_sum(sum: OmegaWordUpper) {
+        transition sum {
+            OmegaWordUpper::AtMost{low, high} -> omega_word_at_most(low, high, maximum, cap_high)
+            _ -> 0
         }
     }
 }

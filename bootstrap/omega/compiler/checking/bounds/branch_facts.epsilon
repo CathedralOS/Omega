@@ -2144,6 +2144,7 @@ data OmegaMatchBound {
     case SliceLength(slot: i32, strict: i32);
     case LiteralSet(lit_first: i32, lit_count: i32);
     case Signed(has_min: i32, minimum: i32, has_max: i32, maximum: i32);
+    case SignedI64(lo_low: i32, lo_high: i32, hi_low: i32, hi_high: i32);
 }
 
 // A checked expression is read-only when it contains no mutable borrows, no
@@ -2582,6 +2583,19 @@ machine OmegaScalarCompiler::match_bound_eval(
             OmegaCheckedValueKind::CaseMatch -> self.case_match_meets_bound(source, state, before,
                 self.parser.expressions[value], bound)
             OmegaCheckedValueKind::CaseArmBody -> case_arm_bound(self.parser.expressions[value])
+            OmegaCheckedValueKind::ExactSignedArithmetic -> signed_i64_arith_bound()
+            _ -> 0
+        }
+    }
+    machine signed_i64_arith_bound() {
+        transition bound {
+            OmegaMatchBound::SignedI64{lo_low, lo_high, hi_low, hi_high} -> signed_i64_arith_ro(lo_low, lo_high, hi_low, hi_high)
+            _ -> 0
+        }
+    }
+    machine signed_i64_arith_ro(lo_low: i32, lo_high: i32, hi_low: i32, hi_high: i32) {
+        transition self.read_only_value(value, 16) {
+            1 -> self.prove_signed_i64_window(source, state, before, value, lo_low, lo_high, hi_low, hi_high, guard, truth, 8)
             _ -> 0
         }
     }
@@ -2623,6 +2637,8 @@ machine OmegaScalarCompiler::match_bound_eval(
                          (self.prove_call_arg_bound(source, state, before, value, callee, -1, 0, low, guard, truth) == 1)))
             OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
                 self.result_signed_bound_satisfies(callee, has_min, minimum, has_max, maximum)
+            OmegaMatchBound::SignedI64{lo_low, lo_high, hi_low, hi_high} ->
+                self.prove_signed_i64_window(source, state, before, value, lo_low, lo_high, hi_low, hi_high, guard, truth, 8)
             OmegaMatchBound::SliceLength{slot, strict} ->
                 call_slice_len(callee, slot, strict,
                     self.parser.call_expressions[self.parser.expressions[value].payload0])
@@ -2688,6 +2704,8 @@ machine OmegaScalarCompiler::match_bound_eval(
                 self.prove_literal_set(source, state, before, value, lit_first, lit_count, guard, truth)
             OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
                 self.prove_signed_range(source, state, before, value, has_min, minimum, has_max, maximum, guard, truth)
+            OmegaMatchBound::SignedI64{lo_low, lo_high, hi_low, hi_high} ->
+                self.prove_signed_i64_window(source, state, before, value, lo_low, lo_high, hi_low, hi_high, guard, truth, 8)
         }
     }
 }

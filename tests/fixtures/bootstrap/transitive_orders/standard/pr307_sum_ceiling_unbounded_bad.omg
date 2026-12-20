@@ -1,0 +1,16 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+
+machine need_sum_fits(value: u64, align: u64) -> u64
+    requires align > 0u64 && value <= MAX_U64 - align {
+    value + align
+}
+
+machine pack_sum(text_offset: u64, pool_len: u64, lit_align: u64) -> u64
+    requires lit_align > 0u64 && lit_align <= 16u64 {
+    need_sum_fits(text_offset + pool_len, lit_align)
+}
+
+public machine main() -> u8 {
+    let _v: u64 = pack_sum(100u64, 20u64, 16u64);
+    42u8
+}
