@@ -325,6 +325,7 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     // descriptor against its requester's Product imports, including unused
     // values. Only services installed on an edge can authorize its calls.
     machine service_files() {
+        self.compiler.publish_process_choices();
         self.compiler.construction.preflight_units = 0;
         self.compiler.dependency_reach.active = self.compiler.parser.sources.dependency_count > 0;
         transition self.compiler.admit_product_service_files(request) {

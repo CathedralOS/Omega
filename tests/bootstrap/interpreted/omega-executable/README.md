@@ -227,7 +227,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 18,833 | `7844cc632ba0eedc55e8c6f4357b6cc3fedfd65f3be0ee00ca3127794c28f34a` |
+| `main_ocreq.epsilon` | 18,882 | `19db8fb4874f87a780b2fe6dee016af1d19366c08ec17bab847c27926537d073` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -337,9 +337,11 @@ limit, the compiler entry stores only the little-endian u32 length and
 32-byte BLAKE3 digest of each row. Before running any Build, D recomputes
 both over each complete bundled owner, including the library identity,
 catalog directory, resolution fields, file flags and snapshot bytes.
-Only the matching `system` owner receives the system role. Other
-suppliers such as
-`hardware` remain ordinary packages. The catalog adds no bytes to the
+Only the matching `system` owner receives the system role. Its Build
+can select Alpha providers for `ProcessExit` and `Console`. D retains
+these choices along Product edges and checks for duplicates per target.
+Provider selection grants no process entry authority. Other suppliers
+such as `hardware` remain ordinary packages. The catalog adds no bytes to the
 request or the core appendix. Both Build and Product registrations use
 the same verified catalog.
 

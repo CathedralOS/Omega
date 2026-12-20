@@ -12,8 +12,10 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import struct
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -41,6 +43,62 @@ def check_refusal(label, observation):
         assert frame[:8] == b"\xffOCOUT\x01\x00", (label, frame[:40].hex())
         assert frame[8] == observation[1], label
         assert len(frame) == (48 if frame[9] == 4 else 40), label
+
+
+def installed_controls(closure, evaluator):
+    """Use the fixed-point gate's deployment with a small, independent catalog."""
+    from independent import construct
+
+    bootstrap = ROOT / "tests/bootstrap"
+    original = sys.path.copy()
+    try:
+        deploy = runpy.run_path(bootstrap / "interpreted/omega-executable/gate.py")["core_deployment"]
+    finally:
+        sys.path[:] = original
+    entry = (bootstrap / "conformance/omega/main_ocreq.epsilon").read_bytes()
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        library = root / "source/library"
+        for name in ("core/defaults/build.omg", "core/types/never.omg", "core/process/process_exit.omg",
+                     "core/process/process_exit_native.omg", "system/process_exit/process_exit.omg"):
+            dest = library / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((ROOT / "source/library" / name).read_bytes())
+        (library / "packages.tsv").write_bytes(b"system\tsystem\n")
+        supplier = library / "system/build.omg"
+        supplier.write_bytes(
+            b'use {omega}/language/core/process/process_exit.omg as slot;'
+            b'use process_exit/process_exit.omg as native;'
+            b'use {omega}/language/core/types/never.omg;'
+            b'use {omega}/language/core/process/process_exit_native.omg as primitive;'
+            b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"system"};'
+            b'Build::select_provider::<|slot|::ProcessExit,|native|::NativeProcessExit>(builder,alpha_bootstrap);}')
+        driver, image = deploy(entry, root)
+        packages = [("app", "app", 0), ("system", "source/library/system", 2), ("core", "source/library/core", 1)]
+        app = (b'use main.omg as program; use {omega}/build/dependency.omg;'
+               b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:"app"};'
+               b'_ = Build::dependency(builder,|dependency|::from_source(Source::Bundled{name:"system"}));'
+               b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|program|::entry_start);}')
+
+        def capture(program):
+            installed = construct.installed_library(root, None)
+            sources = [(0, "main.omg", program)]
+            builds = [(0, "build.omg", app)]
+            for path, data in construct.installed_core(installed, b"core"):
+                rows = builds if str(path) == "defaults/build.omg" else sources
+                rows.append((2, str(path), data))
+            request, _ = construct.alpha_capture(packages, [(0, 1, "system")], sources, builds, [], installed)
+            return epsilon_request(evaluator, closure + driver, request + image)
+
+        pure = b'public machine entry_start()->u8 {42}'
+        effect = (b'use {omega}/language/core/process/process_exit.omg as slot;'
+                  b'public machine entry_start() reaches |slot|::ProcessExit {'
+                  b'|slot|::ProcessExit::exit_process(-257i32);}')
+        yield "installed-selection", capture(pure), 42
+        yield "installed-selection-without-domain", capture(effect), None
+        # Recapture a valid subject while leaving the embedding unchanged.
+        supplier.write_bytes(supplier.read_bytes() + b" ")
+        yield "unrecognized-system-row", capture(pure), None
 
 
 def run(work, vm, producer, realize, seconds):
@@ -124,9 +182,13 @@ def run(work, vm, producer, realize, seconds):
         *ocreq_multifile_cases(),
     ]
     control_reports = []
-    for label, payload, expected_guest_exit in controls:
+    # The native image above has a bare entry. Run the deployment-bound
+    # controls through the same Epsilon evaluator used for the comparison.
+    cases = [(omega_exe, *case) for case in controls]
+    cases.extend((evaluator_exe, *case) for case in installed_controls(closure, evaluator_delta))
+    for executable, label, payload, expected_guest_exit in cases:
         t0 = time.monotonic()
-        obs = observe(omega_exe, payload)
+        obs = observe(executable, payload)
         dt_ctrl = time.monotonic() - t0
         if expected_guest_exit is not None:
             assert obs[:5] == bytes(5) and len(obs) > 5, (label, obs[:40].hex())
@@ -163,7 +225,7 @@ def run(work, vm, producer, realize, seconds):
         f"Compiled Omega customer: {len(source)} Epsilon B -> {len(linked)} Delta B ({def_count} defs, {dt_ep:.3f}s)"
         f" -> {len(omega_gamma)} Gamma B ({dt_o_delta:.3f}s) -> {len(image_bytes)} native B ({dt_o_gamma:.3f}s);"
         f" program.omg {len(tape)} Alpha B -> exit {expected_exit} in {dt_run:.4f}s (byte-exact with evaluator);"
-        f" {len(controls)} controls passed",
+        f" {len(cases)} controls passed",
         flush=True,
     )
     return report

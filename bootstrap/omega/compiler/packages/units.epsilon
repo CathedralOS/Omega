@@ -1403,6 +1403,7 @@ machine OmegaRequestStructure::package_name_end(@mutable self, request: @[u8], p
 }
 
 machine OmegaScalarCompiler::begin_ocreq_sources(@mutable self, package_count: i32) {
+    self.reset_process_choices();
     self.build.selected_provider_count = 0;
     self.dependency_reach.active = 0;
     self.dependency_reach.service_count = 0;
@@ -1851,9 +1852,16 @@ machine OmegaScalarCompiler::evaluate_request_build(
     machine final_build(config: i32, package: i32) {
         let ok: i32 = self.check_build_scope(request, config, pkg == graph.root_package, target, OmegaBuildScope::RequestOwner(package));
         self.parser.sources.unit_count = config;
-        transition (ok == 1) && (self.build.external_test_trait.end == 0) &&
-            (self.build.slot_definition.end == 0) &&
-            (self.build.console_installed == 0) {
+        transition (ok == 1) && (self.build.external_test_trait.end == 0) {
+            true -> terminal_choices(package)
+            _ -> 0
+        }
+    }
+    // Only a deployment-authenticated system row can supply Alpha's
+    // terminal choices here. Compilation still requires its own domain.
+    machine terminal_choices(package: i32) {
+        transition ((self.build.slot_definition.end == 0) && (self.build.console_installed == 0)) ||
+            ((graph.owners[pkg].installed == 1) && (self.parser.sources.packages[package].role == 2)) {
             true -> groups(0)
             _ -> 0
         }
@@ -1877,13 +1885,16 @@ machine OmegaScalarCompiler::evaluate_request_build(
         self.build.group_provider_count = 0;
         self.build.test_group_count = 0;
         transition graph.owners[pkg].product_reached {
-            1 -> retain()
+            1 -> collect()
             _ -> private_choices()
         }
     }
     machine private_choices() {
         self.build.selected_provider_count = self.build.checkpoint.providers;
         return 1;
+    }
+    machine collect() {
+        transition self.collect_process_choices() { 1 -> retain() _ -> 0 }
     }
     machine retain() {
         transition pkg == graph.root_package { 1 -> select() _ -> 1 }
