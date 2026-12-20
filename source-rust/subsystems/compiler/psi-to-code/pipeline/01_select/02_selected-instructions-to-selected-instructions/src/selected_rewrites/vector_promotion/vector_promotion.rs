@@ -3351,7 +3351,13 @@ fn promote_function(
     // across fused blocks.
     let mut if_converted_any = false;
     for _ in 0..6 {
-        if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
+        if !if_convert::if_convert_diamonds_with_publication(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            publication,
+        ) {
             break;
         }
         if_converted_any = true;
@@ -3476,7 +3482,13 @@ fn promote_function(
         if folded_addr {
             let mut post_addr_if_converted = false;
             for _ in 0..6 {
-                if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
+                if !if_convert::if_convert_diamonds_with_publication(
+                    function,
+                    environment,
+                    keys,
+                    gpr64_class,
+                    publication,
+                ) {
                     break;
                 }
                 post_addr_if_converted = true;
@@ -3671,12 +3683,14 @@ pub(crate) fn normalize_baseline_addressing(
                 let ranges = proved_value_ranges
                     .filter(|_| !changed && !if_converted)
                     .and_then(crate::aegraph::EntryRanges::selected);
-                if !if_convert::if_convert_diamonds_with_ranges(
+                if !if_convert::if_convert_diamonds_with_evidence(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
                     ranges,
+                    // The baseline addressing path carries no publication facts.
+                    None,
                 ) {
                     break;
                 }
@@ -5189,6 +5203,8 @@ mod flag_reuse;
 mod if_convert;
 #[path = "cleanup/licm.rs"]
 mod licm;
+#[path = "control_flow/literal_speculation.rs"]
+mod literal_speculation;
 #[path = "control_flow/loop_unroll.rs"]
 mod loop_unroll;
 #[path = "vectors/packed_inst_promotion.rs"]
