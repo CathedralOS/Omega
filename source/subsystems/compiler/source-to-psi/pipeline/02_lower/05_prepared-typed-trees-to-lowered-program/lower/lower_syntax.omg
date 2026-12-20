@@ -2647,7 +2647,8 @@ machine finish_lower_expr(
                                         _ -> {
                                             // A runtime operand or a policy suffix keeps the
                                             // parent executable. Land its constant children too.
-                                            let operand_type: u32 = match expr_ty == |tside|::TYPE_BOOL {
+                                            let comparison: bool = |exprs|::is_comparison(expression.operator);
+                                            let operand_type: u32 = match comparison {
                                                 true ->
                                                     |tside|::unify_types(
                                                         @typed.pool,
@@ -2679,7 +2680,7 @@ machine finish_lower_expr(
                                             };
                                             // A written suffix selects this instruction only. Its
                                             // normal result carries no policy domain.
-                                            val_map.expr_policy[slot] = match suffix != 0 || expr_ty == |tside|::TYPE_BOOL {
+                                            val_map.expr_policy[slot] = match suffix != 0 || comparison {
                                                 true -> 0u8,
                                                 false -> effective_suffix as u8
                                             };

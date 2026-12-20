@@ -3890,7 +3890,7 @@ machine finish_prep_expr(
                             let refusal: u8 = match {
                                 selected != 0 && typed.inferred_calls[expr_slot] == 0 -> |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
                                 selected != 0 && require_const -> |pside|::PREP_REFUSAL_NON_CONST_EXPR,
-                                selected == 0 && result_type == |tside|::TYPE_BOOL && is_integer(left) && is_integer(right) ->
+                                selected == 0 && is_integer(left) && is_integer(right) && |exprs|::is_comparison(expression.operator) ->
                                     comparison_refusal(typed, expression, left, right),
                                 _ -> |pside|::PREP_REFUSAL_NONE
                             };

@@ -1079,6 +1079,70 @@ public machine test_lower_terminal_boolean_dispatch()
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
 
+public machine test_sized_comparison_operands()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "below");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 5);
+    let parameter: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let binding: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, parameter, false, 0, 6, 7);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let flag: u32 = |tside|::intern_boolean(@mutable typed.pool, 24);
+    typed.pool.args[0] = |tside|::TYPE_U8;
+    typed.pool.args_count = 1;
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 1, flag);
+    set_sym_type(@mutable typed, owner, signature);
+    set_sym_type(@mutable typed, binding, |tside|::TYPE_U8);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, owner, 0, false) != |pside|::SPEC_NONE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(255), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Less,
+            policy: |numeric|::ARITH_EXACT,
+            negation: false
+        }
+    };
+    tables.expressions.count = 3;
+    tables.expressions.spans[1] = |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 10, end: 13 }, .. };
+    resolved.expr_syms[0] = binding;
+    typed.expr_types[0] = |tside|::TYPE_U8;
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[2] = flag;
+    prepared.expr_const[1] = |pside|::const_uint(255);
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.used = 1;
+    mutable clauses: |machines|::ClausePage;
+    let decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("below x < 255", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, owner, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count == 4);
+    require_ok(program.insts[2].op == |lpir|::OP_CONST_UINT && program.insts[2].type_id == |tside|::TYPE_U8);
+    require_ok(program.insts[3].op == |lpir|::OP_LT && program.insts[3].type_id == flag && program.machines[0].return_type == flag);
+
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(256), .. };
+    prepared.expr_const[1] = |pside|::const_uint(256);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("below x < 256", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, owner, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == |literals|::LAND_OUT_OF_RANGE as u32);
+    require_ok(program.refusal.span_start == 10 && program.refusal.span_end == 13);
+}
+
 public machine test_prepared_integer_lands_only_at_its_destination()
     satisfies LowerSyntaxTests::run
     crashes? Trap {

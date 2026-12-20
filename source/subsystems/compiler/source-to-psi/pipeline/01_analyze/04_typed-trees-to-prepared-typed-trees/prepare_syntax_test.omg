@@ -486,6 +486,18 @@ public machine test_comparison_checks_each_integer_carrier()
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+
+    // A wider Boolean result cannot widen either integer operand.
+    typed.expr_types[2] = |tside|::intern_boolean(@mutable typed.pool, 24);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+
+    tables.expressions.nodes[1] = make_uint_node(254);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    let folded: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
+    require_ok(|prep|::is_ok(@prepared) && folded.kind == |pside|::CONST_BOOL && !folded.bool_val);
 }
 
 public machine test_const_eval_dependency_group_and_cycles()
