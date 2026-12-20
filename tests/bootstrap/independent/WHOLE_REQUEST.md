@@ -15,9 +15,7 @@ select the Alpha file when present in the captured revision. Older revisions
 with a single entry file retain `main.omg`. Build replay checks the requested
 file and machine name against the executed binding.
 
-Installed core supplies only `defaults/build.omg`. Its standalone vector tests
-live in [the collections fixtures](../../fixtures/collections/run/vector_capacity/build.omg).
-Run them with `omega run --tests tests/fixtures/collections/run/vector_capacity/build.omg`.
+Installed core supplies only `defaults/build.omg`.
 
 In the private V2 construction packet, package role 0 means an ordinary
 package, 1 the implicit core, 2 the unique system package and 3 an ordinary

@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### A live run can lose its element's loan on initialization
+- Category: A verdict with nothing behind it.
+- Where: source-rust/application/tests/fixtures/collections/run_cells/loan_conflict.omg:5; source/library/core/memory/run.omg:171.
+- Saw: With the run_cells host and support (as in tests/library/run_cells.rs), append loan_conflict.omg instead of loan.omg. On 37f3c20ee4599 Psi accepts writing 11 to the lender while the run holds a shared loan and exits 11 through the extracted reference.
+- Cost: The owner can change the borrowed value before extraction. Preserve the lender through the access outcome and live cell; require a loan-conflict diagnostic for this input alongside the valid loan transfer.
+- Reported: 2026-12-20, Codex, while retiring the growable vector.
+
 ### Forwarding a mutable sample slice through a provider loses the access frame
 - Category: Branch per shape.
 - Where: [operation permissions](source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs#L3060), [PCM](source/library/audio/pcm.omg).

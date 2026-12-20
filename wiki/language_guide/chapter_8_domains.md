@@ -140,7 +140,7 @@ Text is just bytes in an encoding domain—there is no separate string type:
 
 ```omega
 @[u8] in Utf8     // borrowed UTF-8 bytes
-Vec<u8> in Utf8   // owned, growable
+FixedVec<u8, 64> in Utf8  // owned, at most 64 bytes
 [u8; 64] in Utf8  // fixed 64 bytes
 ```
 

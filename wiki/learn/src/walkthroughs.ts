@@ -181,29 +181,29 @@ export const walkthroughs: Record<string, Walkthrough> = {
     ] }],
   },
   "ch-memory": {
-    title: "Checking vector capacity",
+    title: "Checking buffer capacity",
     lines: [1, 3, 4, 5, 6, 7],
     fields: ["used", "slots", "Has room"],
     layout: "path",
     nodes: ["has_room", "length", "capacity", "used < slots"],
     runs: [
-      { label: "Example vector · one free slot", steps: [
-        [3, 0, ["—", "—", "—"], "Borrow the vector", "The caller supplies a vector with three values and one free slot. The dotted slot has no value.", "10 20 30 _"],
+      { label: "Example buffer · one free slot", steps: [
+        [3, 0, ["—", "—", "—"], "Borrow the buffer", "The caller supplies a buffer with three values and one free slot. The dotted slot has no value.", "10 20 30 _"],
         [4, 1, ["3", "—", "—"], "Count the live values", "The length is three. Vacant space contributes nothing to that count.", "10 20 30 _"],
-        [5, 2, ["3", "4", "—"], "Count all the slots", "The vector’s 16 bytes of element storage can hold four 32-bit values.", "10 20 30 _"],
+        [5, 2, ["3", "4", "—"], "Count all the slots", "The buffer’s 16 bytes of element storage can hold four 32-bit values.", "10 20 30 _"],
         [6, 3, ["3", "4", "true"], "One slot remains", "3 is less than 4. An append has space in the existing block.", "10 20 30 _"],
       ] },
-      { label: "Example vector · full block", steps: [
-        [3, 0, ["—", "—", "—"], "Inspect a full vector", "This call starts after the caller has filled the last slot with 40.", "10 20 30 40"],
+      { label: "Example buffer · full block", steps: [
+        [3, 0, ["—", "—", "—"], "Inspect a full buffer", "This call starts after the caller has filled the last slot with 40.", "10 20 30 40"],
         [4, 1, ["4", "—", "—"], "Read the new length", "All four slots now contain values.", "10 20 30 40"],
         [5, 2, ["4", "4", "—"], "Read the same capacity", "Using the final slot did not change the size of the block.", "10 20 30 40"],
         [6, 3, ["4", "4", "false"], "The current block is full", "This comparison says nothing about available memory elsewhere. The caller decides whether to request more.", "10 20 30 40"],
       ] },
-      { label: "Example vector · after successful growth", steps: [
-        [3, 0, ["—", "—", "—"], "Inspect a larger block", "The caller has already moved the four values into a new 32-byte block. This machine only inspects it.", "10 20 30 40 _ _ _ _"],
-        [4, 1, ["4", "—", "—"], "Keep the original length", "Moving the values did not add a fifth element.", "10 20 30 40 _ _ _ _"],
-        [5, 2, ["4", "8", "—"], "Read the larger capacity", "Eight 32-bit values fit here. Four slots are empty.", "10 20 30 40 _ _ _ _"],
-        [6, 3, ["4", "8", "true"], "Room for another push", "4 is less than 8. The caller can now try appending 50.", "10 20 30 40 _ _ _ _"],
+      { label: "Example buffer · after reuse", steps: [
+        [3, 0, ["—", "—", "—"], "Borrow the same block", "The caller has processed the four readings and reset the length.", "_ _ _ _"],
+        [4, 1, ["0", "—", "—"], "Read the new length", "No readings belong to the next batch yet.", "_ _ _ _"],
+        [5, 2, ["0", "4", "—"], "Read the same capacity", "The four slots are still there.", "_ _ _ _"],
+        [6, 3, ["0", "4", "true"], "Room for the next reading", "0 is less than 4. The caller can now store 50 in the first slot.", "_ _ _ _"],
       ] },
     ],
   },

@@ -98,49 +98,35 @@ public machine classify_library_kind(
                 element_width: 1u64
             },
         false -> {
-            let is_vec_grow: bool = scalar_count == 1u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+            let is_container_try: bool = scalar_count == 1u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
                 text_pool,
                 path,
-                "vec/vec.omg::try_grow_with_bump"
+                "container.omg::try_grow_with_bump"
             );
-            transition is_vec_grow {
+            let is_container_grow: bool = scalar_count == 2u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+                text_pool,
+                path,
+                "container.omg::grow_with_bump"
+            );
+            transition is_container_try || is_container_grow {
                 true -> LibraryKindMatch {
                         matched: true,
                         allocation_kind: |model|::ALLOCATION_COLLECTION_GROWTH,
-                        element_width: 1u64
+                        element_width: 4u64
                     },
                 false -> {
-                    let is_container_try: bool = scalar_count == 1u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+                    let is_vm_alloc: bool = scalar_count == 1u64 && structural_count == 0u64 && (|model|::text_slice_equals_bytes(
                         text_pool,
                         path,
-                        "container.omg::try_grow_with_bump"
-                    );
-                    let is_container_grow: bool = scalar_count == 2u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
-                        text_pool,
-                        path,
-                        "container.omg::grow_with_bump"
-                    );
-                    transition is_container_try || is_container_grow {
+                        "virtual_memory.omg::VirtualMemoryHost::allocate"
+                    ) || |model|::text_slice_equals_bytes(text_pool, path, "virtual_memory.omg::VirtualMemoryHost::try_allocate"));
+                    transition is_vm_alloc {
                         true -> LibraryKindMatch {
                                 matched: true,
-                                allocation_kind: |model|::ALLOCATION_COLLECTION_GROWTH,
-                                element_width: 4u64
+                                allocation_kind: |model|::ALLOCATION_VIRTUAL_MEMORY,
+                                element_width: 1u64
                             },
-                        false -> {
-                            let is_vm_alloc: bool = scalar_count == 1u64 && structural_count == 0u64 && (|model|::text_slice_equals_bytes(
-                                text_pool,
-                                path,
-                                "virtual_memory.omg::VirtualMemoryHost::allocate"
-                            ) || |model|::text_slice_equals_bytes(text_pool, path, "virtual_memory.omg::VirtualMemoryHost::try_allocate"));
-                            transition is_vm_alloc {
-                                true -> LibraryKindMatch {
-                                        matched: true,
-                                        allocation_kind: |model|::ALLOCATION_VIRTUAL_MEMORY,
-                                        element_width: 1u64
-                                    },
-                                false -> LibraryKindMatch { matched: false, allocation_kind: 0u8, element_width: 0u64 }
-                            }
-                        }
+                        false -> LibraryKindMatch { matched: false, allocation_kind: 0u8, element_width: 0u64 }
                     }
                 }
             }

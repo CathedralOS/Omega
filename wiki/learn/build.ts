@@ -347,7 +347,7 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
         ["slice", "A view of a range of elements with a length. `@bytes[..]` borrows the entire sequence for reading."],
         ["stack", "Storage for active calls and their local work. Returning from a call frees its stack space for reuse."],
         ["allocator", "A value that manages a region of memory and hands out blocks from it."],
-        ["vector", "A sequence stored in a contiguous block. Its length is the number of elements in use. Its capacity is the total number that fit."],
+        ["capacity", "The number of elements that fit in a buffer. Its length counts only the elements in use."],
         ["cleanup", "Work that ends ownership of a resource. A type can select automatic cleanup with `dropped by` when that work can finish normally without waiting."],
         ["tail call", "A call whose result is the caller’s final answer. The caller has no more calculation to do."],
         ["terminates by", "Names a measure that must decrease as execution goes around a loop."],

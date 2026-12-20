@@ -893,7 +893,7 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     require_true(request("use {omega}/language/core/cryptography/blake3.omg;", 38, 1, @mutable requests));
     require_true(request("use {omega}/language/core/cryptography/sha256.omg;", 38, 2, @mutable requests));
     require_true(request("use {omega}/language/core/hardware/cache_memory.omg;", 34, 3, @mutable requests));
-    require_true(request("use {omega}/language/core/collections/vec.omg;", 37, 4, @mutable requests));
+    require_true(request("use {omega}/language/core/collections/fixed_vec.omg;", 37, 4, @mutable requests));
     require_true(request("use {omega}/language/core/memory/allocator.omg;", 32, 5, @mutable requests));
     require_true(request("use {omega}/language/core/sandbox/streams.omg;", 33, 6, @mutable requests));
     require_true(requests.count == 6 && requests.local_count == 0);
@@ -922,17 +922,14 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     let blake: u64 = edge(@prepared, @files[..], @pool[..], 0, 1, "language/core/cryptography/blake3.omg");
     let sha: u64 = edge(@prepared, @files[..], @pool[..], 0, 2, "language/core/cryptography/sha256.omg");
     _ = edge(@prepared, @files[..], @pool[..], 0, 3, "language/core/hardware/cache_memory.omg");
-    let vec: u64 = edge(@prepared, @files[..], @pool[..], 0, 4, "language/core/collections/vec.omg");
+    _ = edge(@prepared, @files[..], @pool[..], 0, 4, "language/core/collections/fixed_vec.omg");
     let allocator: u64 = edge(@prepared, @files[..], @pool[..], 0, 5, "language/core/memory/allocator.omg");
     let streams: u64 = edge(@prepared, @files[..], @pool[..], 0, 6, "language/core/sandbox/streams.omg");
 
     _ = edge(@prepared, @files[..], @pool[..], blake, 0, "language/core/math/nat.omg");
     _ = edge(@prepared, @files[..], @pool[..], sha, 0, "language/core/numeric/numeric_conversion.omg");
     _ = edge(@prepared, @files[..], @pool[..], sha, 1, "language/core/numeric/numeric_policy.omg");
-    let extent: u64 = edge(@prepared, @files[..], @pool[..], vec, 0, "language/core/memory/extent.omg");
-    _ = edge(@prepared, @files[..], @pool[..], vec, 1, "language/core/memory/layout.omg");
-    _ = edge(@prepared, @files[..], @pool[..], vec, 2, "language/core/memory/run.omg");
-    require_true(edge(@prepared, @files[..], @pool[..], allocator, 0, "language/core/memory/extent.omg") == extent);
+    _ = edge(@prepared, @files[..], @pool[..], allocator, 0, "language/core/memory/extent.omg");
     _ = edge(@prepared, @files[..], @pool[..], streams, 0, "language/core/authority/process_authority.omg");
 
     machine request(

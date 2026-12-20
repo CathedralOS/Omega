@@ -79,7 +79,7 @@ library packages—not compiler-owned primitives. They compose
 (`Measure<IntervalSet<AddressSpace>>` and `Quantity<Unit>`), and
 [indexed erased linear custody](../spec/resources/indexed_custody.md)
 (`Each<Domain, Obligation>`). Any library may define its own carrier shapes—for
-example, `Extent`, `Run<T>`, `Vec<T>`, `RingBuffer<T>`, `Slab<T>`,
+example, `Extent`, `Run<T>`, `RingBuffer<T>`, `Slab<T>`,
 `HashMap<K, V>`, `Bump`, or `Arena` in `omega::allocation`, or an entirely
 different allocation library without those names.
 
@@ -120,7 +120,7 @@ capacity; the tail `Backed` region supplies placement.
 
 ### Dense and sparse collections over allocated backing
 
-A library `Vec<Element>` pairs an `[erased]` dense positional
+A dense buffer can pair an `[erased]` dense positional
 [`Each<[0, count), Resident<AddressSpace, ReadWrite, Element, base + index * stride(Element)>>`](../spec/resources/indexed_custody.md)
 for its established prefix with adjacent
 `Region<AddressSpace, ReadWrite, UnknownFill, base + count * stride(Element), (capacity - count) * stride(Element)> in Backed & Vacant`
@@ -136,10 +136,10 @@ control bytes or an occupancy bitmap so punching out slot `k` uses
 | --- | --- |
 | Push within available capacity | Split one cell's `stride(Element)` bytes off the front of spare `Region<AddressSpace, ReadWrite, Fill, ...> in Backed & Vacant` via `split_vacant`; call `initialize` to obtain `Resident<AddressSpace, ReadWrite, Element, addr>`; lift via `Each::from_one` at `[count, count + 1)` and merge onto the live `Each` with `Each::merge`. |
 | Rejected initialization | Recover the returned vacant `Region` cell and original input value; merge the cell back onto the spare tail before returning the value. The existing live `Each` stays unchanged. |
-| Pop from a nonempty vector | Split `Each` into `[0, count - 1)` and `[count - 1, count)`; extract `Resident<AddressSpace, ReadWrite, Element, addr>` with `Each::into_one`; call `move_out` (or `destroy_in_place` when retiring a pinned element) to recover vacant `Region<AddressSpace, ReadWrite, UnknownFill, ...>`; merge the vacated `Region` onto the front of the spare tail. |
+| Remove the last occupied cell | Split `Each` into `[0, count - 1)` and `[count - 1, count)`; extract `Resident<AddressSpace, ReadWrite, Element, addr>` with `Each::into_one`; call `move_out` (or `destroy_in_place` when retiring a pinned element) to recover vacant `Region<AddressSpace, ReadWrite, UnknownFill, ...>`; merge the vacated `Region` onto the front of the spare tail. |
 
 **Runtime layout and tail-slack conservation:** Because `Each`, `Backing`,
-`Vacant`, and `Resident` occupy zero runtime bytes, a `Vec<Element>` backed by
+`Vacant`, and `Resident` occupy zero runtime bytes, a dense buffer backed by
 an exact-size or size-class allocator whose reclamation contract accepts
 `capacity * stride(Element)` bytes back needs only three runtime words (`base`,
 `count`, `capacity`). When a container holds a page-rounded allocation directly

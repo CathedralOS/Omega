@@ -742,9 +742,9 @@ machine main() {
     id: "ch-memory",
     vignette: "ch-3",
     num: "XII",
-    question: "Where does a growing list get more space?",
+    question: "What happens when the buffer fills up?",
     title: "Memory and allocation",
-    standfirst: "How can a list grow when stack space is limited? A vector is a list that keeps its elements together in a separate block of memory. A local vector can keep a fixed-size description of that block on the stack. When the block fills up, the program can move the elements to a larger one.",
+    standfirst: "Suppose readings arrive in batches of unknown size. A buffer with four slots can handle thousands of readings if you process each batch before reusing its space.",
     staves: [
       {
         title: "Where memory comes from",
@@ -763,48 +763,47 @@ machine main() {
         ],
       },
       {
-        title: "Growing a vector from three items to five",
+        title: "Five readings, four slots",
         figure: {
           kind: "vector",
           steps: [
-            { action: "Start with three values", block: "A", values: [10, 20, 30], capacity: 4 },
-            { action: "Push 40", block: "A", values: [10, 20, 30, 40], capacity: 4 },
-            { action: "Move the four values into a larger block", block: "B", values: [10, 20, 30, 40], capacity: 8 },
-            { action: "Push 50", block: "B", values: [10, 20, 30, 40, 50], capacity: 8 },
+            { action: "Start with three readings", block: "A", values: [10, 20, 30], capacity: 4 },
+            { action: "Fill the last slot", block: "A", values: [10, 20, 30, 40], capacity: 4 },
+            { action: "Process the batch and reset the length", block: "A", values: [], capacity: 4 },
+            { action: "Start the next batch", block: "A", values: [50], capacity: 4 },
           ],
         },
         notes: [
           { text: "Length counts the values present. Capacity counts all the slots, including the empty ones. Each `u32` takes four bytes, so block A holds four values in 16 bytes." },
-          { text: "The core `push` operation uses an empty slot. If you try to push 50 into the full block, it returns the unchanged vector and the value 50." },
-          { text: "Here the caller chooses to double capacity and asks for 32 bytes. Both blocks must fit during the move. Together they take 48 bytes of the original 64." },
-          { text: "The caller passes B to `grow`. If the move succeeds, the caller gets the updated vector and the empty block A. It can return A to its allocator and retry the push." },
+          { text: "After the fourth reading, process the batch before accepting 50. Resetting the length makes the slots reusable. It does not erase their bytes." },
+          { text: "These readings are ordinary integers. If an element owns a resource, discharge or transfer that obligation before reusing its slot." },
         ],
       },
       {
         title: "Checking for a free slot",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/collections/vec.omg;
+          code: `use {omega}/language/core/collections/fixed_vec.omg as buffer;
 
-machine has_room(values: @|vec|::Vec<u32>) -> bool reaches none {
-    let used: u64 = |vec|::length::<u32>(values);
-    let slots: u64 = |vec|::capacity::<u32>(values);
+machine has_room(values: @|buffer|::FixedVec<u32, 4>) -> bool reaches none {
+    let used: u64 = values.length;
+    let slots: u64 = values.items.length;
     used < slots
 }`,
           highlight: [3, 4, 5, 6],
         },
         notes: [
-          { for: 3, text: "The `@` borrows a vector of unsigned 32-bit integers. Its caller keeps ownership. `reaches none` rules out calls that use services." },
-          { for: 4, text: "`length` counts the values in use. Both calls use `::<u32>` to specify the element type." },
-          { for: 5, text: "`capacity` counts how many elements fit in the block, including empty slots." },
-          { for: 6, text: "At the start, `3 < 4` is true. After pushing 40, `4 < 4` is false. Moving to B makes `4 < 8` true before the fifth value is added." },
+          { for: 3, text: "The caller lends a buffer of four unsigned integers. Checking it needs no allocator." },
+          { for: 4, text: "The length counts the readings in this batch." },
+          { for: 5, text: "The array has four slots even when this batch is empty." },
+          { for: 6, text: "At three readings the answer is true. At four it is false. After processing and resetting the batch it is true again." },
         ],
       },
       {
         title: "When the allocator runs out of space",
         figure: {
           kind: "prose",
-          text: "Suppose another request used 24 bytes after you obtained A. Now only 24 of the 64 bytes remain, and B needs 32. The library’s `try_grow_with_bump` returns `Exhausted` with the original vector. You still have 10, 20, 30 and 40 in A. The caller can process those four values now or report that it needs more space.",
+          text: "What if you need to retain the entire batch? Suppose you ask for 32 bytes but only 24 remain in a bump allocator’s region. The caller can report that limit or arrange more storage. The original readings still occupy their four slots.",
         },
         notes: [
           { text: "A bump allocator hands out blocks in order by advancing a position in its region. A failed request leaves that position unchanged. Returning a block makes its space available again only after the allocator resets." },
@@ -822,8 +821,7 @@ machine has_room(values: @|vec|::Vec<u32>) -> bool reaches none {
           ],
         },
         notes: [
-          { text: "The vector’s `has_room` answers whether an existing slot is free. It cannot tell you whether an allocator can supply another block. Even a large total of free bytes may be split into pieces." },
-          { text: "`try_grow_with_bump` can also return `Rejected` if moving into a new block fails. The caller gets the original vector and the rejected block back and must account for both." },
+          { text: "Checking a slot in a buffer and asking an allocator for another block answer different questions. The first can succeed even when the allocator has no space left." },
         ],
       },
     ],

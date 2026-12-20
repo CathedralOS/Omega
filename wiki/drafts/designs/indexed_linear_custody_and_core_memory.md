@@ -141,7 +141,7 @@ build.omg
 
 Untrusted ordinary checked Omega (omega::allocation, Cathedral MM, custom user libraries)
     Cathedral physical frame / buddy / slab allocators
-    Extent · Run<T> · Vec<T> · RingBuffer<T> · Slab<T> · HashMap<K, V> · PhaseArena
+    Extent · Run<T> · RingBuffer<T> · Slab<T> · HashMap<K, V> · PhaseArena
     (Zero compiler privileges, zero extra trust admission, zero hardcoded carrier names)
 ```
 
@@ -427,7 +427,7 @@ boundary is 100% untrusted ordinary checked Omega.
 | `relocate` | **Bulk `memcpy`** | Eligible for bulk copy into disjoint `ReadWrite` destination for movable `Value`; preserves source `AddressSpace` and `Access` |
 | Linear / pinned element disposal (`move_out` / `destroy_in_place`) | **Cleanup work only** | $O(1)$ per peeled cell in both native and Psi |
 
-Library-level allocator patterns, `Vec`/`Slab`/`HashMap` choreography,
+Library-level allocator patterns, `Slab`/`HashMap` choreography,
 `PhaseArena`, and page-direct `4096 % 24 == 16` tail-slack conservation are
 documented in
 [collection design](../../development/collections.md#allocation-strategies-and-dense-collections).
@@ -542,7 +542,7 @@ items rather than blockers on this core memory cleanup.
     borrowing an arbitrary occupied slot via `Each::borrow_one` /
     `Each::borrow_one_mut` + `borrow_resident` / `borrow_resident_mut`, and
     punching out slot `[k, k + 1)` via `remainder(occupied, [k, k + 1))`.
-- **Integrated `Vec<T>` in `omega::allocation`:** Passes positive and negative
+- **Dense backing transfers:** Passes positive and negative
   twins for linear elements, zero-sized linear elements (preserving `[A, B] !=
   [B, A]`), contained loans, one-past `address::Bound` empty splits,
   incompatible-backing merge rejection, pinned non-relocatability and in-place

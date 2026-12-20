@@ -159,7 +159,7 @@ consumption releases access only after every dependent copy and result loan has
 closed.
 
 Runtime branches and generic helpers can push packages with different concrete
-witnesses into the same `Vec<Reader>` without predicting their count, order, or
+witnesses into one collection of `Reader` values without predicting their count, order, or
 types at compile time. Every construction and use must type-check and satisfy
 the container's capacity and allocation contract. Packaging never lets a
 reference to a helper's local outlive that local.

@@ -460,12 +460,8 @@ name = "core_pqc_vectors"
 path = "tests/library/core_pqc_vectors.rs"
 
 [[test]]
-name = "generic_vec"
-path = "tests/library/generic_vec.rs"
-
-[[test]]
-name = "system_vec"
-path = "tests/library/system_vec.rs"
+name = "run_cells"
+path = "tests/library/run_cells.rs"
 
 [[test]]
 name = "native_borrows"

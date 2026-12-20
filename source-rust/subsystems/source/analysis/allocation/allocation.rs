@@ -290,7 +290,6 @@ fn library_kind(path: &str, scalars: usize, structures: usize) -> Option<(Alloca
         ("bump/bump.omg::allocate", 2, 1) | ("bump/bump.omg::try_allocate", 1, 1) => {
             Some((AllocationKind::Bump, 1))
         }
-        ("vec/vec.omg::try_grow_with_bump", 1, 2) => Some((AllocationKind::CollectionGrowth, 1)),
         // The bundled BumpContainer requests four bytes per slot.
         ("container.omg::try_grow_with_bump", 1, 2) | ("container.omg::grow_with_bump", 2, 2) => {
             Some((AllocationKind::CollectionGrowth, 4))
@@ -327,8 +326,8 @@ mod tests {
             Some((AllocationKind::CollectionGrowth, 4))
         );
         assert_eq!(
-            library_kind("vec/vec.omg::try_grow_with_bump", 1, 2),
-            Some((AllocationKind::CollectionGrowth, 1))
+            library_kind("container.omg::grow_with_bump", 2, 2),
+            Some((AllocationKind::CollectionGrowth, 4))
         );
         assert_eq!(
             library_kind("bump/bump.omg::try_allocate", 1, 1),
@@ -345,7 +344,7 @@ mod tests {
         assert_eq!(library_kind("bump/bump.omg::try_allocate", 2, 1), None);
         assert_eq!(library_kind("bump/bump.omg::allocate", 1, 1), None);
         assert_eq!(library_kind("user.omg::allocate", 2, 1), None);
-        assert_eq!(library_kind("vec/vec.omg::grow", 0, 2), None);
-        assert_eq!(library_kind("vec/vec.omg::push", 0, 2), None);
+        assert_eq!(library_kind("container.omg::grow_with_bump", 0, 2), None);
+        assert_eq!(library_kind("container.omg::push_slot_bump", 0, 2), None);
     }
 }

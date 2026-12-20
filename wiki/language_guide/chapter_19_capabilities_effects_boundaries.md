@@ -8,12 +8,12 @@ services it uses, and the build chooses what implements each one.
 
 ```omega
 boundary trait Readable {
-    machine read(path: [u8]::Utf8, output: @mutable Vec<u8>) -> ReadResult
+    machine read(path: [u8]::Utf8, output: @mutable [u8]) -> ReadResult
         reaches Readable
         suspends?;
 }
 
-machine read_configuration(path: [u8]::Utf8, output: @mutable Vec<u8>) -> ReadResult
+machine read_configuration(path: [u8]::Utf8, output: @mutable [u8]) -> ReadResult
     reaches Readable
     suspends?
 {

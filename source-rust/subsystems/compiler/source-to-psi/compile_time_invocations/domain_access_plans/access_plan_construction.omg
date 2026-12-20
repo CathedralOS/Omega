@@ -1,10 +1,9 @@
 use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/memory/access.omg;
-use vec/vec.omg;
 
 machine describe_cell() -> |reflect|::TypeSchema {
-    |reflect|::schema::<|vec|::VecCell>()
+    |reflect|::schema::<|layout|::RelativeRange>()
 }
 
 machine construct_restricted_plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
@@ -25,7 +24,7 @@ public trait PlanReader { machine read() -> u32; }
 machine describe_rule_cell() -> |reflect|::TypeSchema { |reflect|::schema::<RuleCell>() }
 
 // The imported carrier exposes its structural field to reflection.
-machine describe_cell_field() -> |reflect|::FieldInfo { |reflect|::field(|vec|::VecCell::value) }
+machine describe_cell_field() -> |reflect|::FieldInfo { |reflect|::field(|layout|::RelativeRange::offset) }
 
 machine describe_machine() -> |reflect|::CallableInfo { |reflect|::callable(return_plan) }
 machine describe_requirement() -> |reflect|::CallableInfo { |reflect|::callable(PlanReader::read) }

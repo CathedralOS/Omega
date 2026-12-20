@@ -10,7 +10,7 @@ Qualification never changes storage representation, capacity, live length,
 layout, or collection kind. `[u8; COUNT] in Domain` has the exact same `COUNT`-byte
 fixed-array carrier as `[u8; COUNT]`: its `.length` is `COUNT`, and dropping `Domain` with a
 cast changes no bits or geometry. A variable-fill owner must declare a
-variable-length carrier such as `FixedVec<u8, COUNT> in Domain` or `Vec<u8> in Domain`;
+variable-length carrier such as `FixedVec<u8, COUNT> in Domain`;
 ordinary accessors can then lend its live prefix as `@[u8] in Domain`.
 
 ## Declaration and membership

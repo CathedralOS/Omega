@@ -1,0 +1,20 @@
+machine main() crashes? Trap crashes? Abort {
+    let first: Vacant = acquire_vacant(8);
+    let second: Vacant = acquire_vacant(8);
+    let source: Token = Token { code: 42 };
+    exercise(@source, first, second);
+    let Token { code as _ } = move source;
+    |process|::ProcessExit::exit_process(0);
+}
+
+machine exercise<'a>(source: @'a Token, first: Vacant, second: Vacant)
+    crashes? Trap {
+    let held: Recovered<Loan<'a>> = round_trip::<Loan<'a>>(Loan { source: source }, first, second);
+    let { first as left, second as right, value } = move held;
+    let Loan { source as actual } = move value;
+    transition actual.code == 42 && left.length == 8 && right.length == 8 {
+        true -> done(left, right),
+        false -> { crash Trap; }
+    }
+    machine done(left: Vacant, right: Vacant) { |process|::ProcessExit::exit_process(0); }
+}
