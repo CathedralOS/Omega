@@ -1599,7 +1599,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine term_ceiling(index: i32, term: i32, maximum: i32, cap_high: i32) {
         transition stable_only {
-            0 -> proved_order(index, self.prove_term_ceiling_wide(state_index, before, term, maximum, cap_high, first_argument, count, target, guard, truth))
+            0 -> proved_order(index, self.prove_term_ceiling_wide(source, state_index, before, term, maximum, cap_high, first_argument, count, target, guard, truth))
             _ -> unsupported()
         }
     }

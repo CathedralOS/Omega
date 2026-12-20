@@ -697,7 +697,7 @@ machine OmegaScalarCompiler::prove_word_place(
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
         let gfield: i32 = row.maximum;
         let goff: i32 = (gfield >= 0) * row.ceiling_high;
-        transition (bound_strict != 3) && (bound_strict != 4) && (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
+        transition (bound_strict != 3) && (bound_strict != 4) && (bound_strict != 5) && (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
             (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
             (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
                 self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
@@ -1252,7 +1252,15 @@ machine OmegaScalarCompiler::prove_signed_range(
         let div: i32 = self.immutable_value_source(row.right);
         transition self.signed_i32_literal_ok(div) {
             1 -> mod_k(row.left, self.signed_i32_literal_value(div))
-            _ -> 0
+            _ -> mod_sign(row.left)
+        }
+    }
+    machine mod_sign(base: i32) {
+        transition has_min == 1 {
+            true -> (minimum <= 0) &&
+                (self.prove_signed_range(source, state_index, before, base, 1, 0, 0, 0, guard, truth) == 1)
+            _ -> (maximum >= 0) &&
+                (self.prove_signed_range(source, state_index, before, base, 0, 0, 1, 0, guard, truth) == 1)
         }
     }
     machine mod_k(base: i32, k: i32) {

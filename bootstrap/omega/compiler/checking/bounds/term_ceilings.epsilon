@@ -110,7 +110,7 @@ machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, befor
     }
 }
 
-machine OmegaScalarCompiler::prove_term_ceiling_wide(@mutable self, state: i32, before: i32, term: i32,
+machine OmegaScalarCompiler::prove_term_ceiling_wide(@mutable self, source: @[u8], state: i32, before: i32, term: i32,
     maximum: i32, cap_high: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32) -> i32 {
     transition (cap_high == 0) && (maximum >= 0) {
         true -> self.prove_term_ceiling(state, before, term, maximum, first, count, target, guard, truth)
@@ -119,7 +119,7 @@ machine OmegaScalarCompiler::prove_term_ceiling_wide(@mutable self, state: i32, 
     machine next(index: i32) {
         transition index < self.bound_count[state] {
             true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
-            _ -> 0
+            _ -> cancel_add(self.equation_terms[term])
         }
     }
     machine fact(index: i32, bound: OmegaEntryBound) {
@@ -135,6 +135,92 @@ machine OmegaScalarCompiler::prove_term_ceiling_wide(@mutable self, state: i32, 
             (self.match_equation_term(state, term, OmegaEquationValue::Captured(prior), bindings) == 1) {
             true -> 1
             _ -> next(index + 1)
+        }
+    }
+    machine cancel_add(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> cancel_left(self.equation_terms[left], right)
+            _ -> 0
+        }
+    }
+    machine cancel_left(lnode: OmegaEquationTerm, right: i32) {
+        transition lnode {
+            OmegaEquationTerm::Parameter{s1} -> cancel_right(s1, self.equation_terms[right])
+            _ -> 0
+        }
+    }
+    machine cancel_right(s1: i32, rnode: OmegaEquationTerm) {
+        transition rnode {
+            OmegaEquationTerm::Parameter{s2} -> cancel_args(
+                self.equation_argument(s1, first, count, target),
+                self.equation_argument(s2, first, count, target))
+            _ -> 0
+        }
+    }
+    machine cancel_args(a1: i32, a2: i32) {
+        transition (a1 >= 0) && (a2 >= 0) {
+            true -> (self.prove_cancel_sub_add_ceiling(source, state, before, a1, a2, maximum, cap_high, guard, truth) == 1) ||
+                (self.prove_cancel_sub_add_ceiling(source, state, before, a2, a1, maximum, cap_high, guard, truth) == 1)
+            _ -> 0
+        }
+    }
+}
+
+// Prove `(hi - lo) + lo <= (maximum, cap_high)` at a call site when `hi - lo` is a
+// checked exact unsigned subtraction and `add_arg` evaluates to `lo` (possibly via
+// a checked exact unsigned carrier cast such as `first as u32`), reducing to `hi <= cap`.
+machine OmegaScalarCompiler::prove_cancel_sub_add_ceiling(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    sub_arg: i32, add_arg: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    let sub: i32 = self.immutable_value_source(sub_arg);
+    transition (sub >= 0) && (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
+        true -> sub_kind(sub)
+        _ -> 0
+    }
+    machine sub_kind(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(expr, self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word_sub(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word_sub(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word_sub(expr: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(expr, srow)
+            _ -> 0
+        }
+    }
+    machine check_sub(expr: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition (expr == sub_arg) ||
+            ((self.stable_predicate(state, srow.left) == 1) && (self.stable_predicate(state, srow.right) == 1)) {
+            true -> match_add(srow, add_arg)
+            _ -> 0
+        }
+    }
+    machine match_add(srow: OmegaBinaryExpressionSyntax, cand: i32) {
+        transition (self.same_unsigned_value(srow.right, cand) == 1) ||
+            (self.same_sum_operand(state, srow.right, cand) == 1) ||
+            (self.same_unsigned_or_place(srow.right, cand) == 1) {
+            true -> self.prove_word_ceiling(source, state, before, srow.left, maximum, cap_high, guard, truth)
+            _ -> unwrap_add_cast(srow, cand)
+        }
+    }
+    machine unwrap_add_cast(srow: OmegaBinaryExpressionSyntax, cand: i32) {
+        transition self.value_kinds[cand] {
+            OmegaCheckedValueKind::RepresentationCast -> check_add_cast(srow, cand, self.value_payloads[cand])
+            _ -> 0
+        }
+    }
+    machine check_add_cast(srow: OmegaBinaryExpressionSyntax, cand: i32, inner: i32) {
+        transition (inner >= 0) && (omega_unsigned_width(self.cell_types[98304 + cand]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + inner]) > 0) &&
+            ((self.same_unsigned_value(srow.right, inner) == 1) ||
+             (self.same_sum_operand(state, srow.right, inner) == 1) ||
+             (self.same_unsigned_or_place(srow.right, inner) == 1)) {
+            true -> self.prove_word_ceiling(source, state, before, srow.left, maximum, cap_high, guard, truth)
+            _ -> 0
         }
     }
 }
