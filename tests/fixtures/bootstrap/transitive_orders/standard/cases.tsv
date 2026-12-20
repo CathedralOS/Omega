@@ -1892,3 +1892,7 @@ pr300_unsigned_ne_unguarded_bad	refuse	2	0	need_u8(cursor)
 pr300_unsigned_ne_wrong_const_bad	refuse	2	0	need_u8(cursor)
 pr300_unsigned_ne_wide_eq_bad	refuse	2	0	need_u64(3000000000u64)
 pr300_unsigned_ne_wide_wrong_bad	refuse	2	0	need_u64(limit)
+pr301_result_field_alias_sub_ok	exit	42
+pr301_result_field_alias_missing_ensures_bad	refuse	2	0	- next_len
+pr301_result_field_alias_mut_local_bad	refuse	2	0	- next_len
+pr301_result_field_alias_wrong_arg_bad	refuse	2	0	- other

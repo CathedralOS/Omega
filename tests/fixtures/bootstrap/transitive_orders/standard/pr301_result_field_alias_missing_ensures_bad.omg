@@ -1,0 +1,21 @@
+data PushResult {
+    len: u64;
+    overflow: bool;
+}
+
+machine push_items(
+    buffer: @mutable [u32],
+    f_len: u64
+) -> PushResult
+    requires f_len <= buffer.length {
+    PushResult { len: f_len, overflow: false }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let next_len: u64 = 1u64;
+    let pushed_res: PushResult = push_items(@mutable buf[..], next_len);
+    let pushed: u64 = pushed_res.len;
+    let added: u64 = pushed - next_len;
+    transition added == 0u64 { true -> 42u8, _ -> 1u8 }
+}
