@@ -5720,6 +5720,7 @@ fn boolean_equality_takes_fresh_operand_width_from_its_peer() {
         "machine compare(a: bool8, b: bool1) -> bool24 { a == b }",
         "machine compare(a: bool8, b: bool) -> bool24 { b != a }",
         "machine read() -> bool { true } machine compare(a: bool8) -> bool24 { a == read() }",
+        "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }",
         "machine compare(n: u8) -> bool8 { n == true }",
     ] {
         let program = parse_resolve_and_type(source);

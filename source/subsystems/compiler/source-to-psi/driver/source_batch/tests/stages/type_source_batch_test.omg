@@ -856,6 +856,8 @@ public machine test_boolean_equality_takes_fresh_operand_width_from_its_peer()
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let call: @[u8] = "machine read() -> bool { true } machine compare(a: bool8) -> bool24 { a == read() }";
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let authored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }";
+    check(|envelope|::parse_resolve_and_type_text(authored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
 public machine test_builtin_comparison_preserves_operand_types()

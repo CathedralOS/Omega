@@ -1281,6 +1281,11 @@ public machine lower_type_or_application(
                                                     },
                                                     |types|::TypeReferenceNode::Named { name } ->
                                                         lower_named_type(tables, resolved, name, resolved.type_syms[slot], stack, typed),
+                                                    |types|::TypeReferenceNode::Constrained { base_type,.. } -> {
+                                                        typed.metrics.domain_checks = increment_metric_u32(typed.metrics.domain_checks);
+                                                        let carrier: u32 = get_type_ref_type(typed, base_type);
+                                                        constrained_type(resolved, slot, carrier, typed)
+                                                    },
                                                     |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
                                                         let inner_ty: u32 = get_type_ref_type(typed, referee);
                                                         let ref_ty: u32 = |tside|::intern_type(

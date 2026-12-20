@@ -2779,13 +2779,17 @@ impl<'input> SideTableTyper<'input> {
         };
 
         if let Some(type_id) = inferred_type {
-            if let Some(slot) = self.dense_index.expression_slot(handle) {
-                let _ = self.typed.bind_expression_type(slot, type_id);
-            }
-            self.typed.metrics.typed_expressions =
-                self.typed.metrics.typed_expressions.saturating_add(1);
+            self.record_expression_type(handle, type_id);
         }
         inferred_type
+    }
+
+    pub(super) fn record_expression_type(&mut self, handle: ExpressionHandle, type_id: TypeId) {
+        if let Some(slot) = self.dense_index.expression_slot(handle) {
+            let _ = self.typed.bind_expression_type(slot, type_id);
+        }
+        self.typed.metrics.typed_expressions =
+            self.typed.metrics.typed_expressions.saturating_add(1);
     }
 
     fn append_named_opening_bindings(
