@@ -1,12 +1,13 @@
 // Tests for Stage 05 `body/` ports: signatures, inhabitation, CaseProgress,
-// and callee-first SCC vs round-by-round outcome settlement.
+// and callee-first outcome settlement over discovered call components.
 
 use signatures.omg as sig;
 use inhabitation.omg as results;
 use {inhabitation}/inhabitation.omg as inh;
 use case_progress.omg as progress;
 use outcome.omg as out;
-use body_entrypoints.omg as body_ep;
+use {stage05_body_and_signatures}/body.omg as body_sig;
+use {stage05_lowering_components}/graph.omg;
 
 public trait Stage05LoweringBodyTests {
     machine run()
@@ -73,6 +74,71 @@ machine default_call(
     }
 }
 
+// Exercise the same component rows, caller sites and ordering as lowering.
+// Storage covers the largest graph in this suite, the 257-machine cycle.
+machine evaluate_graph(
+    specs: @[|out|::MachineOutcomeSpec],
+    calls: @[|out|::CallSiteSpec],
+    offsets: @[u32],
+    callees: @[u32],
+    states: @mutable [u8],
+    outcomes: @mutable [|out|::OutcomeRow]
+) -> |out|::SettleSummary
+    requires specs.length <= 257u64 && callees.length <= 257u64
+    requires specs.length < offsets.length && specs.length <=
+    outcomes.length
+    crashes? Trap {
+    mutable reverse: [u32; 258];
+    mutable sites: [|graph|::ReverseCallSite; 257];
+    mutable owners: [u32; 257];
+    mutable components: [|graph|::ComponentMeta; 257];
+    mutable members: [u32; 257];
+    mutable visited: [bool; 257];
+    mutable finished: [u32; 257];
+    mutable stack: [|graph|::DfsFrame; 257];
+    mutable work: [u32; 257];
+    mutable slots: [u32; 257];
+    let n: u64 = specs.length;
+    let edges: u64 = callees.length;
+    let summary: |graph|::DiscoverySummary = |graph|::discover_components(
+        n,
+        edges,
+        offsets,
+        callees,
+        @mutable reverse[..],
+        @mutable sites[..],
+        @mutable owners[..],
+        @mutable components[..],
+        @mutable members[..],
+        @mutable visited[..],
+        @mutable finished[..],
+        @mutable stack[..],
+        @mutable work[..],
+        @mutable slots[..]
+    );
+    let count: u64 = summary.component_count as u64;
+    transition summary.ok && count <= n {
+        true -> {
+            mutable reached: [|out|::ReachedRow; 257];
+            |out|::settle_outcomes(
+                specs,
+                calls,
+                @components[0u64..count],
+                @members[0u64..n],
+                @owners[0u64..n],
+                @reverse[0u64..n + 1u64],
+                @sites[0u64..edges],
+                @mutable reached[..],
+                states,
+                outcomes
+            )
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 machine check_closed_contract_call(
     kind: u8
 )
@@ -87,19 +153,21 @@ machine check_closed_contract_call(
     calls[0].contract_reach_mask = 4u64;
     calls[0].contract_entries_mode = |out|::AXIS_AUTHORED;
     calls[0].contract_entries_mask = 2u64;
-    mutable reached: [|out|::ReachedRow; 1];
+    let offsets: [u32; 2] = [0u32, 0u32];
+    mutable callees: [u32; 0];
+    mutable states: [u8; 0];
     mutable outcomes: [|out|::OutcomeRow; 1];
-    let result: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    let result: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(result.error_code == |out|::SETTLE_OK);
     require_true(outcomes[0].published_reach_mask == 4u64 && outcomes[0].published_entries_mask == 2u64);
     require_true(outcomes[0].published_causes_mask == 0u8);
 
     calls[0].contract_crash_mode = |out|::CRASH_AUTHORED;
-    let authored: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    let authored: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(authored.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 3u8);
 
     calls[0].contract_crash_mode = |out|::CRASH_INFERRED;
-    let deferred: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    let deferred: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(deferred.error_code == |out|::SETTLE_ERR_OPEN_CONTRACT);
     require_true(outcomes[0].published_causes_mask == 3u8);
 }
@@ -127,9 +195,11 @@ public machine test_routed_calls_override_only_written_effects()
     calls[0].contract_reach_mode = |out|::AXIS_AUTHORED;
     calls[0].contract_reach_mask = 4u64;
     calls[0].contract_entries_mask = 32u64;
-    mutable reached: [|out|::ReachedRow; 2];
+    let offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let callees: [u32; 1] = [1u32];
+    mutable states: [u8; 0];
     mutable outcomes: [|out|::OutcomeRow; 2];
-    let inherited: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    let inherited: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(inherited.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 1u8);
     require_true(outcomes[0].published_reach_mask == 4u64 && outcomes[0].published_entries_mask == 16u64);
 
@@ -137,16 +207,16 @@ public machine test_routed_calls_override_only_written_effects()
     calls[0].contract_crash_mask = 3u8;
     calls[0].contract_entries_mode = |out|::AXIS_AUTHORED;
     calls[0].contract_reach_mode = |out|::AXIS_INFERRED;
-    let closed: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    let closed: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(closed.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 0u8);
     require_true(outcomes[0].published_reach_mask == 8u64 && outcomes[0].published_entries_mask == 32u64);
 
     calls[0].kind = |out|::CALL_DIRECT_MACHINE;
-    let direct: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    let direct: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(direct.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 1u8);
     require_true(outcomes[0].published_reach_mask == 8u64 && outcomes[0].published_entries_mask == 16u64);
 
-    let short: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 0u64, @mutable reached[..], @mutable outcomes[..]);
+    let short: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..0u64], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(short.error_code == |out|::SETTLE_ERR_INCOMPLETE && outcomes[0].published_causes_mask == 1u8);
 }
 
@@ -387,8 +457,31 @@ public machine test_inhabitation_incremental_cycles_and_errors()
     require_true(|inh|::query_case_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 3u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
     require_true(|inh|::query_case_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 3u64, 1u64) == |inh|::STATUS_PROVED_EMPTY);
     require_true(|inh|::query_case_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 3u64, 2u64) == |inh|::STATUS_UNKNOWN);
-    require_true(|results|::excludes_result(prefix, @sparse_ids[0u64..0u64], @type_empty[..], true, 4u64));
-    require_true(!|results|::excludes_result(prefix, @sparse_ids[0u64..0u64], @type_empty[..], false, 4u64));
+    // An excluded result suppresses the continuation. The call's own
+    // blocking contribution remains observable even across that exit.
+    mutable specs: [|out|::MachineOutcomeSpec; 2] = [default_spec(), default_spec()];
+    specs[0].call_end = 2u32;
+    specs[1].is_local_body = false;
+    specs[1].body_blocks = true;
+    mutable calls: [|out|::CallSiteSpec; 2] = [default_call(), default_call()];
+    calls[0].callee_index = 1u32;
+    calls[1].kind = |out|::CALL_BOUNDARY;
+    calls[1].contract_suspends = true;
+    calls[1].contract_reach_mode = |out|::AXIS_AUTHORED;
+    calls[1].contract_entries_mode = |out|::AXIS_AUTHORED;
+    calls[1].contract_crash_mode = |out|::CRASH_DECLARED_NONE;
+    let offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let callees: [u32; 1] = [1u32];
+    mutable states: [u8; 0];
+    mutable outcomes: [|out|::OutcomeRow; 2];
+    specs[1].result_is_empty = |results|::excludes_result(prefix, @sparse_ids[0u64..0u64], @type_empty[..], true, 4u64);
+    let stopped: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[..], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
+    require_true(stopped.error_code == |out|::SETTLE_OK && !outcomes[1].completes_normally);
+    require_true(outcomes[0].blocks && !outcomes[0].suspends && !outcomes[0].completes_normally);
+    specs[1].result_is_empty = |results|::excludes_result(prefix, @sparse_ids[0u64..0u64], @type_empty[..], false, 4u64);
+    let continued: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[..], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
+    require_true(continued.error_code == |out|::SETTLE_OK && outcomes[1].completes_normally);
+    require_true(outcomes[0].blocks && outcomes[0].suspends && outcomes[0].completes_normally);
 
     contracts[7].type_id = 10u64;
     contracts[7].shape_kind = |inh|::SHAPE_RECORD;
@@ -475,28 +568,16 @@ machine check_single_outcome(
     };
     specs[0].call_end = count;
     mutable calls: [|out|::CallSiteSpec; 1];
-    let members: [u32; 1] = [0u32];
-    let components: [u32; 1] = [0u32];
-    let offsets: [u32; 2] = [0u32, 1u32];
-    let reverse_offsets: [u32; 2] = [0u32, count];
-    let cycles: [bool; 1] = [cyclic];
-    mutable reached: [|out|::ReachedRow; 1];
+    let offsets: [u32; 2] = [0u32, count];
+    let callees: [u32; 1] = [0u32];
     mutable states: [u8; 1] = [255u8];
     mutable outcomes: [|out|::OutcomeRow; 1];
     outcomes[0].blocks = true;
-    let result: |out|::SettleSummary = |out|::settle_outcomes_scc(
-        1u64,
+    let result: |out|::SettleSummary = evaluate_graph(
         @specs[..],
-        @calls[..],
-        count as u64,
-        1u64,
+        @calls[0u64..count as u64],
         @offsets[..],
-        @members[..],
-        @cycles[..],
-        @components[..],
-        @reverse_offsets[..],
-        @members[..],
-        @mutable reached[..],
+        @callees[0u64..count as u64],
         @mutable states[0u64..capacity],
         @mutable outcomes[..]
     );
@@ -521,17 +602,11 @@ public machine test_outcome_visit_storage_is_only_needed_for_cycles()
 machine initialize_outcome_cycle(
     specs: @mutable [|out|::MachineOutcomeSpec],
     calls: @mutable [|out|::CallSiteSpec],
-    members: @mutable [u32],
     offsets: @mutable [u32],
-    callers: @mutable [u32],
+    callees: @mutable [u32],
     index: u64
 )
-    requires specs.length >= 257u64
-        && calls.length >= 257u64
-        && members.length >= 257u64
-        && offsets.length >= 258u64
-        && callers.length >= 257u64
-        && index <= 257u64
+    requires specs.length >= 257u64 && calls.length >= 257u64 && offsets.length >= 258u64 && callees.length >= 257u64 && index <= 257u64
     terminates by 257u64 - index {
     transition index < 257u64 {
         false -> {
@@ -547,10 +622,9 @@ machine initialize_outcome_cycle(
             specs[index].call_start = index as u32;
             specs[index].call_end = (index + 1u64) as u32;
             calls[index].callee_index = next as u32;
-            members[index] = index as u32;
             offsets[index] = index as u32;
-            callers[next] = index as u32;
-            initialize_outcome_cycle(specs, calls, members, offsets, callers, index + 1u64)
+            callees[index] = next as u32;
+            initialize_outcome_cycle(specs, calls, offsets, callees, index + 1u64)
         }
     }
 }
@@ -560,33 +634,13 @@ public machine test_outcome_propagates_around_long_cycle()
     crashes? Trap {
     mutable specs: [|out|::MachineOutcomeSpec; 257];
     mutable calls: [|out|::CallSiteSpec; 257];
-    mutable members: [u32; 257];
     mutable offsets: [u32; 258];
-    mutable callers: [u32; 257];
-    initialize_outcome_cycle(@mutable specs[..], @mutable calls[..], @mutable members[..], @mutable offsets[..], @mutable callers[..], 0u64);
-    let boundaries: [u32; 2] = [0u32, 257u32];
-    let cyclic: [bool; 1] = [true];
-    mutable components: [u32; 257];
-    mutable reached: [|out|::ReachedRow; 257];
+    mutable callees: [u32; 257];
+    initialize_outcome_cycle(@mutable specs[..], @mutable calls[..], @mutable offsets[..], @mutable callees[..], 0u64);
     mutable states: [u8; 257];
     states[0] = 2u8;
     mutable outcomes: [|out|::OutcomeRow; 257];
-    let result: |out|::SettleSummary = |out|::settle_outcomes_scc(
-        257u64,
-        @specs[..],
-        @calls[..],
-        257u64,
-        1u64,
-        @boundaries[..],
-        @members[..],
-        @cyclic[..],
-        @components[..],
-        @offsets[..],
-        @callers[..],
-        @mutable reached[..],
-        @mutable states[..],
-        @mutable outcomes[..]
-    );
+    let result: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[..], @offsets[..], @callees[..], @mutable states[..], @mutable outcomes[..]);
     require_true(result.error_code == 0u8);
     require_true(outcomes[256].suspends && outcomes[1].suspends);
     require_true(outcomes[0].suspends);
@@ -650,7 +704,7 @@ public machine test_sparse_case_progress_reuses_occupied_words()
     require_true(!|progress|::case_progress_close(@mutable progress, @mutable words[..], 4294967295u32));
 }
 
-public machine test_outcome_scc_vs_rounds()
+public machine test_callers_see_the_settled_cycle_and_other_callee()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap {
     let ds: |out|::MachineOutcomeSpec = default_spec();
@@ -658,224 +712,44 @@ public machine test_outcome_scc_vs_rounds()
     let dc: |out|::CallSiteSpec = default_call();
     mutable calls: [|out|::CallSiteSpec; 5] = [dc, dc, dc, dc, dc];
 
-    calls[0u64] = |out|::CallSiteSpec {
-        kind: 0u8,
-        callee_index: 1u32,
-        contract_suspends: false,
-        contract_blocks: false,
-        contract_must_crash: false,
-        contract_crash_mode: 0u8,
-        contract_crash_mask: 0u8,
-        contract_reach_mode: 0u8,
-        contract_reach_mask: 0u64,
-        contract_entries_mode: 0u8,
-        contract_entries_mask: 0u64,
-        contract_completes: true,
-        is_branch_call: false
-    };
-    calls[1u64] = |out|::CallSiteSpec {
-        kind: 0u8,
-        callee_index: 3u32,
-        contract_suspends: false,
-        contract_blocks: false,
-        contract_must_crash: false,
-        contract_crash_mode: 0u8,
-        contract_crash_mask: 0u8,
-        contract_reach_mode: 0u8,
-        contract_reach_mask: 0u64,
-        contract_entries_mode: 0u8,
-        contract_entries_mask: 0u64,
-        contract_completes: true,
-        is_branch_call: false
-    };
-    specs[0u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 0u8,
-        authored_crash_mask: 0u8,
-        relax_trap: false,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 0u8,
-        authored_entries_mask: 0u64,
-        is_requirement: false,
-        is_non_returning_requirement: false,
-        is_local_body: true,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: false,
-        body_blocks: false,
-        body_causes_mask: 0u8,
-        body_falls_through: true,
-        call_start: 0u32,
-        call_end: 2u32
-    };
-    calls[2u64] = |out|::CallSiteSpec {
-        kind: 0u8,
-        callee_index: 2u32,
-        contract_suspends: false,
-        contract_blocks: false,
-        contract_must_crash: false,
-        contract_crash_mode: 0u8,
-        contract_crash_mask: 0u8,
-        contract_reach_mode: 0u8,
-        contract_reach_mask: 0u64,
-        contract_entries_mode: 0u8,
-        contract_entries_mask: 0u64,
-        contract_completes: true,
-        is_branch_call: false
-    };
-    specs[1u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 0u8,
-        authored_crash_mask: 0u8,
-        relax_trap: false,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 0u8,
-        authored_entries_mask: 0u64,
-        is_requirement: false,
-        is_non_returning_requirement: false,
-        is_local_body: true,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: false,
-        body_blocks: false,
-        body_causes_mask: 0u8,
-        body_falls_through: true,
-        call_start: 2u32,
-        call_end: 3u32
-    };
-    calls[3u64] = |out|::CallSiteSpec {
-        kind: 0u8,
-        callee_index: 1u32,
-        contract_suspends: false,
-        contract_blocks: false,
-        contract_must_crash: false,
-        contract_crash_mode: 0u8,
-        contract_crash_mask: 0u8,
-        contract_reach_mode: 0u8,
-        contract_reach_mask: 0u64,
-        contract_entries_mode: 0u8,
-        contract_entries_mask: 0u64,
-        contract_completes: true,
-        is_branch_call: false
-    };
-    calls[4u64] = |out|::CallSiteSpec {
-        kind: 2u8,
-        callee_index: 0u32,
-        contract_suspends: false,
-        contract_blocks: true,
-        contract_must_crash: false,
-        contract_crash_mode: 1u8,
-        contract_crash_mask: 0u8,
-        contract_reach_mode: 1u8,
-        contract_reach_mask: 8u64,
-        contract_entries_mode: 1u8,
-        contract_entries_mask: 2u64,
-        contract_completes: true,
-        is_branch_call: false
-    };
-    specs[2u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 0u8,
-        authored_crash_mask: 0u8,
-        relax_trap: false,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 0u8,
-        authored_entries_mask: 0u64,
-        is_requirement: false,
-        is_non_returning_requirement: false,
-        is_local_body: true,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: true,
-        body_blocks: false,
-        body_causes_mask: 1u8,
-        body_falls_through: true,
-        call_start: 3u32,
-        call_end: 5u32
-    };
-    specs[3u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 0u8,
-        authored_crash_mask: 0u8,
-        relax_trap: false,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 0u8,
-        authored_entries_mask: 0u64,
-        is_requirement: false,
-        is_non_returning_requirement: false,
-        is_local_body: true,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: false,
-        body_blocks: false,
-        body_causes_mask: 2u8,
-        body_falls_through: true,
-        call_start: 0u32,
-        call_end: 0u32
-    };
+    calls[0].callee_index = 1u32;
+    calls[1].callee_index = 3u32;
+    specs[0].call_end = 2u32;
+    calls[2].callee_index = 2u32;
+    specs[1].call_start = 2u32;
+    specs[1].call_end = 3u32;
+    calls[3].callee_index = 1u32;
+    calls[4].kind = |out|::CALL_BOUNDARY;
+    calls[4].contract_blocks = true;
+    calls[4].contract_crash_mode = |out|::CRASH_DECLARED_NONE;
+    calls[4].contract_reach_mode = |out|::AXIS_AUTHORED;
+    calls[4].contract_reach_mask = 8u64;
+    calls[4].contract_entries_mode = |out|::AXIS_AUTHORED;
+    calls[4].contract_entries_mask = 2u64;
+    specs[2].body_suspends = true;
+    specs[2].body_causes_mask = 1u8;
+    specs[2].call_start = 3u32;
+    specs[2].call_end = 5u32;
+    specs[3].body_causes_mask = 2u8;
 
-    let comp_offsets: [u32; 4] = [0u32, 1u32, 3u32, 4u32];
-    let comp_members: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
-    let comp_cyclic: [bool; 3] = [false, true, false];
-    let component_of: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
-    let rev_offsets: [u32; 5] = [0u32, 0u32, 2u32, 3u32, 4u32];
-    let rev_callers: [u32; 4] = [0u32, 2u32, 1u32, 0u32];
-
-    let er: |out|::ReachedRow = |out|::empty_reached();
-    mutable r_scc: [|out|::ReachedRow; 4] = [er, er, er, er];
-    mutable r_rnd: [|out|::ReachedRow; 4] = [er, er, er, er];
+    // 0 calls the 1 <-> 2 cycle and 3. The boundary called by 2
+    // contributes effects without adding another machine to the graph.
+    let offsets: [u32; 5] = [0u32, 2u32, 3u32, 4u32, 4u32];
+    let callees: [u32; 4] = [1u32, 3u32, 2u32, 1u32];
     mutable states: [u8; 4] = [1u8, 2u8, 1u8, 2u8];
-    let eo: |out|::OutcomeRow = |out|::empty_outcome();
-    mutable out_scc: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
-    mutable out_rnd: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
-
-    let s_scc: |out|::SettleSummary = |out|::settle_outcomes_scc(
-        4u64,
-        @specs[..],
-        @calls[..],
-        5u64,
-        3u64,
-        @comp_offsets[..],
-        @comp_members[..],
-        @comp_cyclic[..],
-        @component_of[..],
-        @rev_offsets[..],
-        @rev_callers[..],
-        @mutable r_scc[..],
-        @mutable states[..],
-        @mutable out_scc[..]
-    );
-    let s_rnd: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(4u64, @specs[..], @calls[..], 5u64, @mutable r_rnd[..], @mutable out_rnd[..]);
-    require_true(s_scc.error_code == 0u8 && s_rnd.error_code == 0u8);
-    require_true(s_scc.visit_count < s_rnd.visit_count);
-
-    require_true(out_scc[0u64].published_causes_mask == 3u8);
-    require_true(out_scc[0u64].suspends && out_scc[0u64].blocks);
-    require_true(out_scc[0u64].published_reach_mask == 8u64 && out_scc[0u64].published_entries_mask == 2u64);
-    require_true(out_scc[1u64].published_causes_mask == 1u8 && out_scc[1u64].suspends && out_scc[1u64].blocks);
-    require_true(out_scc[0u64].published_causes_mask == out_rnd[0u64].published_causes_mask);
-    require_true(out_scc[1u64].published_causes_mask == out_rnd[1u64].published_causes_mask);
-    require_true(out_scc[2u64].published_causes_mask == out_rnd[2u64].published_causes_mask);
-    require_true(out_scc[3u64].published_causes_mask == out_rnd[3u64].published_causes_mask);
-    require_true(out_scc[0u64].published_reach_mask == out_rnd[0u64].published_reach_mask);
-    require_true(out_scc[1u64].published_reach_mask == out_rnd[1u64].published_reach_mask);
-    require_true(out_scc[0u64].published_entries_mask == out_rnd[0u64].published_entries_mask);
+    mutable rows: [|out|::OutcomeRow; 4];
+    let result: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[..], @offsets[..], @callees[..], @mutable states[..], @mutable rows[..]);
+    require_true(result.error_code == |out|::SETTLE_OK);
+    // The acyclic machines run once, the cycle converges in two passes.
+    require_true(result.visit_count == 6u64);
+    require_true(rows[0].published_causes_mask == 3u8 && rows[0].suspends && rows[0].blocks);
+    require_true(rows[0].published_reach_mask == 8u64 && rows[0].published_entries_mask == 2u64);
+    require_true(rows[1].published_causes_mask == 1u8 && rows[1].suspends && rows[1].blocks);
+    require_true(rows[2].published_causes_mask == 1u8 && rows[2].suspends && rows[2].blocks);
+    require_true(rows[1].published_reach_mask == 8u64 && rows[2].published_entries_mask == 2u64);
+    require_true(rows[3].published_causes_mask == 2u8 && !rows[3].suspends && !rows[3].blocks);
+    // A direct call uses the contract even when its body is recursive.
+    require_true(rows[0].completes_normally && rows[3].completes_normally);
 }
 
 public machine test_outcome_local_nonlocal_and_deferred_entries_refusal()
@@ -886,148 +760,100 @@ public machine test_outcome_local_nonlocal_and_deferred_entries_refusal()
     let dc: |out|::CallSiteSpec = default_call();
     mutable calls: [|out|::CallSiteSpec; 2] = [dc, dc];
 
-    calls[0u64] = |out|::CallSiteSpec {
-        kind: 0u8,
-        callee_index: 1u32,
-        contract_suspends: false,
-        contract_blocks: false,
-        contract_must_crash: false,
-        contract_crash_mode: 0u8,
-        contract_crash_mask: 0u8,
-        contract_reach_mode: 0u8,
-        contract_reach_mask: 0u64,
-        contract_entries_mode: 0u8,
-        contract_entries_mask: 0u64,
-        contract_completes: true,
-        is_branch_call: false
-    };
-    specs[0u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 0u8,
-        authored_crash_mask: 0u8,
-        relax_trap: false,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 1u8,
-        authored_entries_mask: 4u64,
-        is_requirement: false,
-        is_non_returning_requirement: false,
-        is_local_body: true,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: false,
-        body_blocks: false,
-        body_causes_mask: 0u8,
-        body_falls_through: true,
-        call_start: 0u32,
-        call_end: 1u32
-    };
-    specs[1u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 0u8,
-        authored_crash_mask: 0u8,
-        relax_trap: false,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 0u8,
-        authored_entries_mask: 0u64,
-        is_requirement: true,
-        is_non_returning_requirement: false,
-        is_local_body: false,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: false,
-        body_blocks: false,
-        body_causes_mask: 0u8,
-        body_falls_through: true,
-        call_start: 0u32,
-        call_end: 0u32
-    };
-    specs[2u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 2u8,
-        authored_crash_mask: 3u8,
-        relax_trap: true,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 0u8,
-        authored_entries_mask: 0u64,
-        is_requirement: false,
-        is_non_returning_requirement: false,
-        is_local_body: false,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: false,
-        body_blocks: false,
-        body_causes_mask: 0u8,
-        body_falls_through: false,
-        call_start: 0u32,
-        call_end: 0u32
-    };
+    calls[0].callee_index = 1u32;
+    specs[0].entries_mode = |out|::AXIS_AUTHORED;
+    specs[0].authored_entries_mask = 4u64;
+    specs[0].call_end = 1u32;
+    specs[1].is_requirement = true;
+    specs[1].is_local_body = false;
+    specs[2].crash_mode = |out|::CRASH_AUTHORED;
+    specs[2].authored_crash_mask = 3u8;
+    specs[2].relax_trap = true;
+    specs[2].is_local_body = false;
+    specs[2].body_falls_through = false;
 
-    let er: |out|::ReachedRow = |out|::empty_reached();
-    mutable r_buf: [|out|::ReachedRow; 3] = [er, er, er];
-    let eo: |out|::OutcomeRow = |out|::empty_outcome();
-    mutable o_buf: [|out|::OutcomeRow; 3] = [eo, eo, eo];
-
-    let res1: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(3u64, @specs[..], @calls[..], 1u64, @mutable r_buf[..], @mutable o_buf[..]);
-    require_true(res1.error_code == 1u8 && res1.refused_node == 0u32);
-
-    specs[0u64] = |out|::MachineOutcomeSpec {
-        suspends_ceiling: 0u8,
-        blocks_ceiling: 0u8,
-        must_crash: false,
-        crash_mode: 0u8,
-        authored_crash_mask: 0u8,
-        relax_trap: false,
-        relax_abort: false,
-        reach_mode: 0u8,
-        authored_reach_mask: 0u64,
-        entries_mode: 0u8,
-        authored_entries_mask: 0u64,
-        is_requirement: false,
-        is_non_returning_requirement: false,
-        is_local_body: true,
-        result_is_empty: false,
-        ensures_is_false: false,
-        body_suspends: false,
-        body_blocks: false,
-        body_causes_mask: 0u8,
-        body_falls_through: true,
-        call_start: 0u32,
-        call_end: 1u32
-    };
-    let res2: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(3u64, @specs[..], @calls[..], 1u64, @mutable r_buf[..], @mutable o_buf[..]);
+    let offsets: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    let callees: [u32; 1] = [1u32];
+    mutable states: [u8; 0];
+    mutable o_buf: [|out|::OutcomeRow; 3];
+    let res1: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable o_buf[..]);
+    require_true(res1.error_code == |out|::SETTLE_ERR_DEFERRED_ENTRIES && res1.refused_node == 0u32);
+    specs[0] = ds;
+    specs[0].call_end = 1u32;
+    let res2: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[0u64..1u64], @offsets[..], @callees[..], @mutable states[..], @mutable o_buf[..]);
     require_true(res2.error_code == 0u8);
     require_true(o_buf[0u64].published_causes_mask == 3u8);
     require_true(o_buf[2u64].completes_normally && o_buf[2u64].published_causes_mask == 2u8);
 }
 
-public machine test_wired_body_and_signatures_subpackage()
+public machine test_late_refusal_preserves_all_previous_outcomes()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap {
-    require_true(|body_ep|::body_domain_key_cmp(1u64, 2u64, 3u64, 1u64, 2u64, 3u64) == 0u64);
-    require_true(|body_ep|::body_domain_key_cmp(1u64, 1u64, 9u64, 1u64, 2u64, 0u64) == 1u64);
-    require_true(|body_ep|::body_domain_key_cmp(1u64, 2u64, 9u64, 1u64, 2u64, 3u64) == 2u64);
+    mutable specs: [|out|::MachineOutcomeSpec; 3] = [default_spec(), default_spec(), default_spec()];
+    specs[0].body_blocks = true;
+    specs[1].is_requirement = true;
+    specs[2].call_end = 1u32;
+    specs[2].entries_mode = |out|::AXIS_AUTHORED;
+    mutable calls: [|out|::CallSiteSpec; 1] = [default_call()];
+    calls[0].callee_index = 1u32;
+    let offsets: [u32; 4] = [0u32, 0u32, 0u32, 1u32];
+    let callees: [u32; 1] = [1u32];
+    mutable states: [u8; 0];
+    mutable rows: [|out|::OutcomeRow; 3];
+    rows[2].suspends = true;
+    let result: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[..], @offsets[..], @callees[..], @mutable states[..], @mutable rows[..]);
+    require_true(result.error_code == |out|::SETTLE_ERR_DEFERRED_ENTRIES && result.refused_node == 2u32);
+    require_true(!rows[0].blocks && rows[1].published_causes_mask == 0u8 && rows[2].suspends);
+    specs[2].entries_mode = |out|::AXIS_INFERRED;
+    let accepted: |out|::SettleSummary = evaluate_graph(@specs[..], @calls[..], @offsets[..], @callees[..], @mutable states[..], @mutable rows[..]);
+    require_true(accepted.error_code == |out|::SETTLE_OK && accepted.visit_count == 3u64);
+    require_true(rows[0].blocks && rows[1].published_causes_mask == 3u8 && !rows[2].suspends);
 }
 
-public machine test_wired_body_sibling_modules()
+public machine test_repeated_members_cannot_hide_an_unsettled_machine()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap {
-    // outcome.omg
-    let empty_row: |out|::OutcomeRow = |body_ep|::body_empty_outcome();
-    require_true(!empty_row.suspends && !empty_row.blocks && empty_row.published_causes_mask == 0u8);
+    mutable specs: [|out|::MachineOutcomeSpec; 2];
+    mutable calls: [|out|::CallSiteSpec; 0];
+    let components: [|graph|::ComponentMeta; 1] = [|graph|::ComponentMeta { member_start: 0u32, member_len: 2u32, cyclic: true,.. }];
+    let members: [u32; 2] = [0u32, 0u32];
+    mutable owners: [u32; 2];
+    mutable offsets: [u32; 3];
+    mutable sites: [|graph|::ReverseCallSite; 0];
+    mutable reached: [|out|::ReachedRow; 2];
+    mutable states: [u8; 2];
+    mutable rows: [|out|::OutcomeRow; 2];
+    rows[1].blocks = true;
+    let result: |out|::SettleSummary = |out|::settle_outcomes(
+        @specs[..],
+        @calls[..],
+        @components[..],
+        @members[..],
+        @owners[..],
+        @offsets[..],
+        @sites[..],
+        @mutable reached[..],
+        @mutable states[..],
+        @mutable rows[..]
+    );
+    require_true(result.error_code == |out|::SETTLE_ERR_INCOMPLETE && result.visit_count == 0u64);
+    require_true(rows[1].blocks);
+}
 
-    // signatures.omg
+public machine test_domain_order_uses_generation_before_identity()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap {
+    let key: |body_sig|::DomainKey = |body_sig|::DomainKey { index: 1u64, generation: 2u64, identity: 3u64 };
+    let earlier: |body_sig|::DomainKey = |body_sig|::DomainKey { index: 1u64, generation: 1u64, identity: 9u64 };
+    let later: |body_sig|::DomainKey = |body_sig|::DomainKey { index: 1u64, generation: 2u64, identity: 9u64 };
+    require_true(|body_sig|::domain_key_cmp(key, key) == 0u64);
+    require_true(|body_sig|::domain_key_cmp(earlier, key) == 1u64);
+    require_true(|body_sig|::domain_key_cmp(later, key) == 2u64);
+}
+
+public machine test_record_formal_is_a_place()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap {
     let place_formal: |sig|::FormalDescriptor = |sig|::FormalDescriptor {
         value_kind: |sig|::VALUE_RECORD,
         is_erased: false,
@@ -1040,6 +866,6 @@ public machine test_wired_body_sibling_modules()
         is_borrowed: false,
         proof_field_count: 0u32
     };
-    require_true(|body_ep|::body_formal_is_place(place_formal));
-    require_true(!|body_ep|::body_formal_is_place(scalar_formal));
+    require_true(|sig|::formal_is_place(place_formal));
+    require_true(!|sig|::formal_is_place(scalar_formal));
 }
