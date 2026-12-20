@@ -47,23 +47,6 @@ machine failed_bridge(
     }
 }
 
-public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult {
-    compile_with_selections(
-        artifact_bytes,
-        load_limits,
-        selected_profile,
-        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
-        workspace,
-        image_output
-    )
-}
-
 // Build the import roster before submitting a saved artifact. The emitter
 // consumes it with the request, so a reused workspace never supplies inputs.
 public data ExternalImports {
@@ -184,58 +167,37 @@ machine register_external(
     }
 }
 
-public machine compile_with_selections(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    optimizations: |selections|::OptimizationSelections,
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult {
-    mutable scratch: |scalar_inspection|::InspectionWorkspace;
-    mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
-    inspect_and_emit(artifact_bytes, load_limits, selected_profile, optimizations, no_imports(), workspace, image_output, @mutable ids[..], @mutable scratch)
+public data SavedPsiRequest {
+    selected_profile: u8;
+    load_limits: |closed_module|::PsiLoadLimits;
+    optimizations: |selections|::OptimizationSelections;
+    imports: ExternalImports;
+}
+
+public machine saved_psi_request(
+    selected_profile: u8
+) -> SavedPsiRequest {
+    SavedPsiRequest {
+        selected_profile: selected_profile,
+        load_limits: |closed_module|::default_load_limits(),
+        optimizations: |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        imports: no_imports()
+    }
 }
 
 public machine compile_saved_psi(
     artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    imports: ExternalImports,
+    request: SavedPsiRequest,
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult {
-    inspect_and_emit(
-        artifact_bytes,
-        load_limits,
-        selected_profile,
-        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
-        imports,
-        workspace,
-        image_output,
-        ids,
-        scratch
-    )
-}
-
-machine inspect_and_emit(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    optimizations: |selections|::OptimizationSelections,
-    imports: ExternalImports,
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult {
-    workspace.pipeline_workspace.emit_workspace.state.external_imports = imports.table;
+    workspace.pipeline_workspace.emit_workspace.state.external_imports = request.imports.table;
     let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_and_lower_to_admitted_with_externals(
         artifact_bytes,
-        load_limits,
-        selected_profile,
+        request.load_limits,
+        request.selected_profile,
         @workspace.pipeline_workspace.emit_workspace.state.external_imports,
         @mutable workspace.parameters[..],
         @mutable workspace.operations[..],
@@ -245,12 +207,12 @@ machine inspect_and_emit(
         scratch
     );
     transition lowered.ok {
-        false -> failed_bridge(lowered.error_code, lowered.error_site, selected_profile),
+        false -> failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile),
         true ->
             |driver|::run_canonical_native_pipeline(
                 @workspace.input_program,
-                selected_profile,
-                optimizations,
+                request.selected_profile,
+                request.optimizations,
                 @mutable workspace.pipeline_workspace,
                 image_output
             )
@@ -286,19 +248,4 @@ public machine compile_program(
                 image_output
             )
     }
-}
-
-public machine compile_psiart_v4_via_canonical_native_pipeline(
-    artifact_bytes: @[u8],
-    selected_profile: u8,
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult {
-    compile_psiart_v4_via_canonical_native_pipeline_with_limits(
-        artifact_bytes,
-        |closed_module|::default_load_limits(),
-        selected_profile,
-        workspace,
-        image_output
-    )
 }

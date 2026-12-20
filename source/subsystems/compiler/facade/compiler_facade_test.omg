@@ -1552,23 +1552,19 @@ public machine test_saved_psi_bridge_rejects_corruption_and_over_budget_input(
     buffers.corrupt_artifact_bytes[corrupt_offset] = buffers.corrupt_artifact_bytes[corrupt_offset] ^ 255u8;
     let corrupt: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.corrupt_artifact_bytes[..artifact_length],
-        |psi_closed|::default_load_limits(),
-        |backend_target_profile|::PROFILE_LINUX_X64,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(|backend_target_profile|::PROFILE_LINUX_X64),
         @mutable buffers.emission,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
         @mutable buffers.inspection
     );
     require_true(!corrupt.admitted && corrupt.failed_stage == |bridge|::BRIDGE_STAGE_DECODE);
-    mutable limits: |psi_closed|::PsiLoadLimits = |psi_closed|::default_load_limits();
-    limits.has_max_input_bytes = true;
-    limits.max_input_bytes = artifact_length - 1;
+    mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(|backend_target_profile|::PROFILE_LINUX_X64);
+    request.load_limits.has_max_input_bytes = true;
+    request.load_limits.max_input_bytes = artifact_length - 1;
     let limited: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..artifact_length],
-        limits,
-        |backend_target_profile|::PROFILE_LINUX_X64,
-        |bridge|::no_imports(),
+        request,
         @mutable buffers.emission,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
@@ -1585,7 +1581,6 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     let published: |psi_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64);
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
-    let default_limits: |psi_closed|::PsiLoadLimits = |psi_closed|::default_load_limits();
     let plan_request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
     let accepted_consent: |facade|::RuntimeConsentDecision = evaluate_sample_runtime_consent(true);
     require_true(!|outcome|::diagnostic_is_error(|facade|::evaluate_runtime_consent_decision(accepted_consent)));
@@ -1602,9 +1597,7 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     require_true(elf_plan.ok && |facade|::admit_saved_psi_target(elf_plan.selected_target_profile, true));
     let elf_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..artifact_length],
-        default_limits,
-        elf_plan.selected_target_profile,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(elf_plan.selected_target_profile),
         @mutable buffers.emission,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
@@ -1632,9 +1625,7 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     require_true(pe_plan.ok && |facade|::admit_saved_psi_target(pe_plan.selected_target_profile, true));
     let pe_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..artifact_length],
-        default_limits,
-        pe_plan.selected_target_profile,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(pe_plan.selected_target_profile),
         @mutable buffers.emission,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
@@ -1659,9 +1650,7 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     require_true(macho_plan.ok && |facade|::admit_saved_psi_target(macho_plan.selected_target_profile, true));
     let macho_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..artifact_length],
-        default_limits,
-        macho_plan.selected_target_profile,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(macho_plan.selected_target_profile),
         @mutable buffers.emission,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
@@ -1687,16 +1676,13 @@ public machine test_canonical_end_to_end_negative_twins_fail_closed(
     let published: |psi_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 7u64, 35u64);
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
-    let default_limits: |psi_closed|::PsiLoadLimits = |psi_closed|::default_load_limits();
     let refused: |outcome|::DiagnosticRecord = |facade|::evaluate_runtime_consent_decision(evaluate_sample_runtime_consent(false));
     require_true(refused.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID);
     require_true(refused.message_code == |consent|::CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY);
     require_true(!|facade|::admit_saved_psi_target(|backend_target_profile|::PROFILE_LINUX_X64, false));
     let truncated: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..artifact_length - 1],
-        default_limits,
-        |backend_target_profile|::PROFILE_LINUX_X64,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(|backend_target_profile|::PROFILE_LINUX_X64),
         @mutable buffers.emission,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
@@ -1705,9 +1691,7 @@ public machine test_canonical_end_to_end_negative_twins_fail_closed(
     require_true(!truncated.admitted && truncated.failed_stage == |bridge|::BRIDGE_STAGE_DECODE);
     let too_small: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..artifact_length],
-        default_limits,
-        |backend_target_profile|::PROFILE_LINUX_X64,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(|backend_target_profile|::PROFILE_LINUX_X64),
         @mutable buffers.emission,
         @mutable buffers.small_image_output[..],
         @mutable buffers.ids[..],

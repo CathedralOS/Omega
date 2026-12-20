@@ -1,6 +1,5 @@
 // Saved Psi goes through the same inspection, lowering and emission as a project build.
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -57,13 +56,15 @@ machine compile(
 ) -> |driver|::CanonicalNativeResult
     requires length <= 16384
     crashes? Trap {
-    let image: |driver|::CanonicalNativeResult = |bridge|::compile_with_selections(
+    mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(target);
+    request.optimizations = optimizations;
+    let image: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
-        |closed_module|::default_load_limits(),
-        target,
-        optimizations,
+        request,
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     |fixtures|::require_ok(image.admitted && image.failed_stage == |driver|::STAGE_NONE && image.target_profile == target);
     |fixtures|::require_ok(image.encoded_instruction_count > 0 && image.text_byte_length > 0 && image.image_byte_length > 64);
@@ -169,11 +170,13 @@ public machine test_saved_expression_on_all_hosted_targets(
     check_elf(@linux, @bufs.image_output[..], 62);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.immediate_folds > 0);
     mutable repeat: [u8; 65536];
-    let again: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
+    let again: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
-        |profile|::PROFILE_LINUX_X64,
+        |bridge|::saved_psi_request(|profile|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable repeat[..]
+        @mutable repeat[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     |fixtures|::require_ok(again.admitted && again.image_byte_length == linux.image_byte_length && again.image_byte_length <= 65536);
     |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
@@ -254,11 +257,13 @@ public machine test_runtime_calls_after_constant_and_missing_entry(
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::None;
     let missing_length: u64 = publish(bufs);
     bufs.image_output[0] = 99;
-    let missing: |driver|::CanonicalNativeResult = |bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let missing: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..missing_length],
-        |profile|::PROFILE_WINDOWS_X64,
+        |bridge|::saved_psi_request(|profile|::PROFILE_WINDOWS_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     |fixtures|::require_ok(!missing.admitted && missing.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && missing.status_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY);
     |fixtures|::require_ok(missing.image_byte_length == 0 && bufs.image_output[0] == 99);

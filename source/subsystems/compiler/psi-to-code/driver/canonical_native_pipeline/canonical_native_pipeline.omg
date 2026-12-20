@@ -19,7 +19,6 @@ use {psiart_to_admitted_input}/lowering/dense_values.omg as dv;
 use lowering/stack.omg;
 use {psiart_to_admitted_input}/lowering/value_types.omg as vt;
 use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg as zrf;
-use psiart_to_canonical_native.omg as psiart_bridge;
 use {backend_wasm}/emit.omg as wasm;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -342,15 +341,6 @@ public machine dense_value_width(
     row: |inputs|::Input
 ) -> u64 {
     |dv|::width(row)
-}
-
-public machine compile_psiart_v4(
-    artifact_bytes: @[u8],
-    selected_profile: u8,
-    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> CanonicalNativeResult {
-    |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(artifact_bytes, selected_profile, workspace, image_output)
 }
 
 public machine compile_wasm_module(
