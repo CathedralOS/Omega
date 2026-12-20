@@ -159,6 +159,9 @@ pub(super) fn errno(error: io::Error) -> i64 {
     i64::from(error.raw_os_error().unwrap_or(match error.kind() {
         io::ErrorKind::PermissionDenied => libc::EACCES,
         io::ErrorKind::NotFound => libc::ENOENT,
+        io::ErrorKind::AlreadyExists => libc::EEXIST,
+        io::ErrorKind::NotADirectory => libc::ENOTDIR,
+        io::ErrorKind::IsADirectory => libc::EISDIR,
         io::ErrorKind::InvalidInput => libc::EINVAL,
         io::ErrorKind::Unsupported => libc::EOPNOTSUPP,
         _ => libc::EIO,
@@ -767,6 +770,38 @@ mod tests {
             entries[..count as usize]
                 .windows(b"ledger-entry\0".len())
                 .any(|name| name == b"ledger-entry\0")
+        );
+    }
+
+    #[test]
+    fn mapped_openat_reports_eexist_and_enotdir_from_pinned_checks() {
+        let temp = TemporaryDirectory::create("guest-open-errno", false).unwrap();
+        std::fs::write(temp.path().join("existing"), b"data").unwrap();
+        let mut grants = DirectoryMappings::default();
+        grants
+            .grant(temp.path(), "/", DirectoryAccess::ReadWrite)
+            .unwrap();
+        let mut fs = LinuxFilesystem::mapped(grants).unwrap();
+        let open = |fs: &mut LinuxFilesystem, flags: i32| {
+            fs.call(
+                libc::SYS_openat,
+                &mut [
+                    Arg::Directory(LINUX_AT_FDCWD),
+                    Arg::Path(c"/existing"),
+                    Arg::Value(i64::from(flags)),
+                    Arg::Value(0o600),
+                ],
+                KernelResult::Descriptor,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            open(&mut fs, libc::O_CREAT | libc::O_EXCL | libc::O_RDWR),
+            -i64::from(libc::EEXIST)
+        );
+        assert_eq!(
+            open(&mut fs, libc::O_RDONLY | libc::O_DIRECTORY),
+            -i64::from(libc::ENOTDIR)
         );
     }
 }

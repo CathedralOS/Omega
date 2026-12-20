@@ -34,6 +34,7 @@ const FILE_APPEND_DATA: u32 = 0x0004;
 const FILE_READ_EA: u32 = 0x0008;
 const FILE_WRITE_EA: u32 = 0x0010;
 const FILE_EXECUTE: u32 = 0x0020;
+const FILE_DELETE_CHILD: u32 = 0x0040;
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
 const DELETE_ACCESS: u32 = 0x0001_0000;
@@ -67,6 +68,7 @@ const WRITE_ACCESS_MASK: u32 = GENERIC_WRITE
     | FILE_WRITE_DATA
     | FILE_APPEND_DATA
     | FILE_WRITE_EA
+    | FILE_DELETE_CHILD
     | FILE_WRITE_ATTRIBUTES
     | DELETE_ACCESS
     | WRITE_DAC
@@ -79,6 +81,7 @@ const REPARSE_MUTATING_ACCESS_MASK: u32 = GENERIC_WRITE
     | FILE_WRITE_DATA
     | FILE_APPEND_DATA
     | FILE_WRITE_EA
+    | FILE_DELETE_CHILD
     | FILE_WRITE_ATTRIBUTES
     | WRITE_DAC
     | WRITE_OWNER;
@@ -125,6 +128,7 @@ const STATUS_INVALID_HANDLE: i32 = -1073741816; // 0xC0000008
 const STATUS_INVALID_PARAMETER: i32 = -1073741811; // 0xC000000D
 const STATUS_OBJECT_PATH_NOT_FOUND: i32 = -1073741766; // 0xC000003A
 const STATUS_NOT_SAME_DEVICE: i32 = -1073741612; // 0xC00000D4
+const STATUS_TOO_MANY_OPENED_FILES: i32 = -1073741537; // 0xC000011F
 
 const FILE_BASIC_INFO_CLASS: i32 = 0;
 const FILE_STANDARD_INFO_CLASS: u32 = 1;
@@ -251,6 +255,9 @@ unsafe extern "system" {
 
 // Guest handles start at 3 so 0..=2 stay reserved for modeled standard streams.
 const FIRST_GUEST_HANDLE: i64 = 3;
+// Bound simultaneous open guest handles so a guest cannot exhaust host handle tables.
+const DESCRIPTOR_LIMIT: usize = 1024;
+const ERROR_TOO_MANY_OPEN_FILES: u32 = 4;
 
 pub struct WindowsFilesystem {
     roots: DirectoryMappings,
@@ -360,6 +367,9 @@ impl WindowsFilesystem {
             return Ok(guest);
         }
         let slot_index = self.handles.len();
+        if slot_index >= DESCRIPTOR_LIMIT {
+            return Err(ERROR_TOO_MANY_OPEN_FILES);
+        }
         let guest = FIRST_GUEST_HANDLE
             .checked_add(i64::try_from(slot_index).map_err(|_| ERROR_GEN_FAILURE)?)
             .ok_or(ERROR_GEN_FAILURE)?;
@@ -1240,7 +1250,7 @@ impl WindowsFilesystem {
             root: false,
         }) {
             Ok(guest) => (0, guest, i64::from(iosb_status), iosb.information as u64),
-            Err(_) => nt_open_error(STATUS_ACCESS_DENIED),
+            Err(code) => nt_open_error(win32_to_nt_status(code)),
         }
     }
 
@@ -1734,6 +1744,7 @@ fn win32_to_nt_status(code: u32) -> i32 {
         ERROR_ACCESS_DENIED => STATUS_ACCESS_DENIED,
         ERROR_INVALID_HANDLE => STATUS_INVALID_HANDLE,
         ERROR_NOT_SAME_DEVICE => STATUS_NOT_SAME_DEVICE,
+        ERROR_TOO_MANY_OPEN_FILES => STATUS_TOO_MANY_OPENED_FILES,
         _ => STATUS_INVALID_PARAMETER,
     }
 }
@@ -2108,5 +2119,51 @@ mod tests {
             std::fs::read(outside.join("secret.txt")).unwrap(),
             b"outside"
         );
+    }
+
+    #[test]
+    fn readonly_directories_reject_delete_child_and_handle_table_enforces_limit() {
+        let temp = TemporaryDirectory::create("windows-handle-limit", false).unwrap();
+        let readonly_dir = temp.path().join("readonly");
+        std::fs::create_dir_all(readonly_dir.join("sub")).unwrap();
+        std::fs::write(readonly_dir.join("data.txt"), b"hello").unwrap();
+
+        let mut grants = DirectoryMappings::default();
+        grants
+            .grant(&readonly_dir, "/in", DirectoryAccess::ReadOnly)
+            .unwrap();
+        let mut fs = WindowsFilesystem::mapped(grants);
+
+        // Requesting FILE_DELETE_CHILD on a non-root read-only directory must be denied.
+        assert_eq!(
+            fs.create_file(
+                &wide("/in/sub"),
+                FILE_DELETE_CHILD | FILE_READ_ATTRIBUTES,
+                7,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS
+            ),
+            -1
+        );
+        assert_eq!(fs.last_error(), ERROR_ACCESS_DENIED);
+
+        // Fill all slots below `DESCRIPTOR_LIMIT` except slot 0 to verify handle-limit enforcement.
+        fs.handles
+            .resize_with(DESCRIPTOR_LIMIT, || HandleState::Uncertain);
+        fs.handles[0] = HandleState::Free;
+        fs.first_free_slot = 0;
+
+        let last = fs.create_file(&wide("/in/data.txt"), GENERIC_READ, 7, OPEN_EXISTING, 0);
+        assert_eq!(last, FIRST_GUEST_HANDLE);
+        assert_eq!(
+            fs.create_file(&wide("/in/data.txt"), GENERIC_READ, 7, OPEN_EXISTING, 0),
+            -1
+        );
+        assert_eq!(fs.last_error(), ERROR_TOO_MANY_OPEN_FILES);
+
+        assert_eq!(fs.close_handle(last), 1);
+        let reused = fs.create_file(&wide("/in/data.txt"), GENERIC_READ, 7, OPEN_EXISTING, 0);
+        assert_eq!(reused, FIRST_GUEST_HANDLE);
+        assert_eq!(fs.close_handle(reused), 1);
     }
 }

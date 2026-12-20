@@ -37,7 +37,11 @@ pub fn exchange(stream: &mut dyn Duplex, bytes: &[u8]) -> io::Result<Vec<u8>> {
                 cursor.finish()?;
                 (true, len)
             }
-            1 => return Err(io::Error::other(cursor.text()?.to_owned())),
+            1 => {
+                let message = cursor.text()?.to_owned();
+                cursor.finish()?;
+                return Err(io::Error::other(message));
+            }
             _ => return Err(invalid("native worker response is malformed")),
         }
     };
@@ -218,5 +222,80 @@ impl Geometry {
             alignment,
             referent,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Packet, exchange};
+    use std::io::{self, Read, Write};
+
+    struct MockDuplex {
+        incoming: Vec<u8>,
+        offset: usize,
+        outgoing: Vec<u8>,
+    }
+
+    impl MockDuplex {
+        fn with_frame(payload: &[u8]) -> Self {
+            let mut incoming = Vec::with_capacity(4 + payload.len());
+            incoming.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            incoming.extend_from_slice(payload);
+            Self {
+                incoming,
+                offset: 0,
+                outgoing: Vec::new(),
+            }
+        }
+    }
+
+    impl Read for MockDuplex {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let remaining = &self.incoming[self.offset..];
+            let count = remaining.len().min(buf.len());
+            buf[..count].copy_from_slice(&remaining[..count]);
+            self.offset += count;
+            Ok(count)
+        }
+    }
+
+    impl Write for MockDuplex {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.outgoing.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn exchange_rejects_trailing_bytes_on_both_ok_and_error_responses() {
+        let mut ok_packet = Packet::new(0);
+        ok_packet.bytes(b"payload").unwrap();
+        let mut ok_stream = MockDuplex::with_frame(ok_packet.as_bytes());
+        assert_eq!(exchange(&mut ok_stream, b"req").unwrap(), b"payload");
+
+        let mut ok_trailing = Packet::new(0);
+        ok_trailing.bytes(b"payload").unwrap();
+        ok_trailing.byte(0xff);
+        let mut ok_trailing_stream = MockDuplex::with_frame(ok_trailing.as_bytes());
+        let error = exchange(&mut ok_trailing_stream, b"req").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let mut err_packet = Packet::new(1);
+        err_packet.text("worker rejected").unwrap();
+        let mut err_stream = MockDuplex::with_frame(err_packet.as_bytes());
+        let error = exchange(&mut err_stream, b"req").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert_eq!(error.to_string(), "worker rejected");
+
+        let mut err_trailing = Packet::new(1);
+        err_trailing.text("worker rejected").unwrap();
+        err_trailing.byte(0xff);
+        let mut err_trailing_stream = MockDuplex::with_frame(err_trailing.as_bytes());
+        let error = exchange(&mut err_trailing_stream, b"req").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }
