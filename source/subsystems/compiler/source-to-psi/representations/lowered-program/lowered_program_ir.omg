@@ -426,6 +426,16 @@ public data FieldBound [copy] {
 
 // Machine `requires` bound on a nested record-field projection of a parameter.
 // Checked at every call site (`check_preconditions`) and assumed inside the callee.
+public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
+
+public data ResultLowerBound [copy] {
+    owner: u64;
+    param_local: u32;
+    allow_zero_param: bool;
+    has_zero_or_const: bool;
+    zero_or_const_min: u64;
+}
+
 public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 16384u64;
 public const MAX_BOUNDARY_REQUIRES: u64 = 4096u64;
 public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
@@ -783,6 +793,8 @@ public data LoweredProgram {
     guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     result_upper_param: [u32; MAX_LOWERED_MACHINES];
+    result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
+    result_lower_bound_count: u64;
     deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
     boundary_result_ranges: [BoundaryResultRange; MAX_BOUNDARY_RESULT_RANGES];
     boundary_result_range_count: u64;
@@ -1269,6 +1281,7 @@ public machine init_lowered_program(
     program.comparison_indexed_count = 0u64;
     program.comparison_max_owner = 0u64;
     program.boundary_result_range_count = 0u64;
+    program.result_lower_bound_count = 0u64;
     program.boundary_result_range_indexed_count = 0u64;
     program.field_bound_count = 0;
     program.field_bound_indexed_count = 0u64;
@@ -1328,6 +1341,7 @@ public machine init_lowered_program(
             program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
             program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
             program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.result_lower_bounds = zero_value::<[ResultLowerBound; MAX_RESULT_LOWER_BOUNDS]>();
             program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
             program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
             program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
