@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Restored bundled packages can reach product opening without a planning source
+- Category: Verifying costs more than writing.
+- Where: [project_build.rs:244](source-rust/subsystems/compiler/build/project_build.rs#L244), [package-manager project.rs:173](source-rust/subsystems/package-manager/project/project.rs#L173)
+- Saw: `omega build --target linux_x86_64 source-rust/application/tests/fixtures/linux_window/run/portable/build.omg` repeatedly refused “restored bundled Build has no live planning source” with the existing worker-78 `OMEGA_CACHE_DIR=target/xfinal` after selection/paste builds. The input fixtures failed there too. Fresh caches passed cold, warm, sequential and concurrent builds; the offending cache creation sequence is unconfirmed.
+- Cost: Reusing a cache can break valid projects. Replan when restoration cannot support the requested product opening; preserve admission checks.
+- Reported: 2026-12-20, Codex, while checking Linux clipboard transfers.
+
 ### Native selection refuses an inline zero record with a nested u128
 - Category: Branch per shape.
 - Where: [clear_plan_outputs](source/subsystems/compiler/build/manifest-planner/manifest_planner.omg#L2101), [instruction selection](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/model.rs#L46).
