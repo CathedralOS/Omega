@@ -165,7 +165,9 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine provider(index: i32, row: OmegaImplementationSyntax) {
         let trait_id: i32 = self.implementation_service(source, row);
-        transition (self.exit_primitive >= 0) && (trait_id == self.exit_service) {
+        // The provider can be the only importer of the primitive. Check its
+        // forwarding target so ordinary declaration demand can load that unit.
+        transition (self.exit_service >= 0) && (trait_id == self.exit_service) {
             true -> member_count(index, row)
             _ -> console_provider(index, row, trait_id)
         }
@@ -379,7 +381,8 @@ machine OmegaScalarCompiler::forwards_exit_status(
 // treating this body as a primitive call.
 machine OmegaScalarCompiler::forwarded_primitive(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     return (self.resolve_machine(source, start, end) == -1) &&
-        (self.resolve_declaration(source, start, end, OmegaDeclarationKind::BoundaryMachine) == self.exit_primitive);
+        (self.resolve_declaration(source, start, end, OmegaDeclarationKind::BoundaryMachine) == self.exit_primitive) &&
+        (self.exit_primitive >= 0);
 }
 
 // Boundary provider selection requires an exact service. Selecting a generic
