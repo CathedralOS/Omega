@@ -1,0 +1,106 @@
+use {omega}/language/core/authority/network_authority.omg as net_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/network/readiness.omg as poll;
+use {system}/network/network.omg as net;
+
+machine test_udp_loopback(
+) -> bool
+    blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+    let lo: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
+    let srv_res: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(lo);
+    transition srv_res {
+        |net|::DatagramSocketOutcome::Ok { socket } -> blocks? with_srv(socket),
+        |net|::DatagramSocketOutcome::Error { .. } -> false
+    }
+
+    machine with_srv(
+        listener: |net|::DatagramSocket
+    ) -> bool
+        blocks?
+        reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let server_endpoint: |net|::EndpointAddress = listener.local;
+        let cli_res: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(|net|::ipv4_endpoint(127, 0, 0, 1, 0));
+        transition cli_res {
+            |net|::DatagramSocketOutcome::Ok { socket } -> blocks? exchange(listener, socket, server_endpoint),
+            |net|::DatagramSocketOutcome::Error { .. } -> {
+                _ = blocks? |net|::NetworkService::close_datagram(listener);
+                false
+            }
+        }
+    }
+
+    machine exchange(
+        server: |net|::DatagramSocket,
+        client: |net|::DatagramSocket,
+        server_endpoint: |net|::EndpointAddress
+    ) -> bool
+        blocks?
+        reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        mutable listener: |net|::DatagramSocket = move server;
+        mutable slots: [|poll|::Slot; 2];
+        let switched: bool = |poll|::Readiness::set_nonblocking(@mutable listener.socket, true);
+        let watch_client: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
+        let watch_server: bool = |poll|::Readiness::watch(@mutable slots[..], 1, @listener.socket, true, false);
+        let idle: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 0) {
+            |net|::TransferOutcome::Ok { count } -> count == 0,
+            _ -> false
+        };
+        mutable empty: [u8; 8];
+        let blocked: bool = match switched {
+            true ->
+                match blocks? |net|::NetworkService::receive_datagram(@listener, @mutable empty[..], 8) {
+                    |net|::DatagramReceiveOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::WouldBlock,
+                    _ -> false
+                },
+            false -> false
+        };
+        let sres: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram_to(@client, server_endpoint, "ping");
+        let ready: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
+            |net|::TransferOutcome::Ok { count } -> count == 1,
+            _ -> false
+        };
+        let first: |poll|::Events = |poll|::Readiness::events(@slots[..], 0);
+        let second: |poll|::Events = |poll|::Readiness::events(@slots[..], 1);
+        mutable buf: [u8; 16];
+        let ok_send: bool = match sres {
+            |net|::TransferOutcome::Ok { count } -> count == 4,
+            _ -> false
+        };
+        let ok_recv: bool = match switched && ready && second.readable {
+            true ->
+                match blocks? |net|::NetworkService::receive_datagram(@listener, @mutable buf[..], 16) {
+                    |net|::DatagramReceiveOutcome::Ok { count, peer } ->
+                        count == 4 && buf[0] == 112 && buf[1] == 105 && buf[2] == 110 && buf[3] == 103 && peer.port == client.local.port,
+                    _ -> false
+                },
+            false -> false
+        };
+        let again: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1) {
+            |net|::TransferOutcome::Ok { count } -> count == 0,
+            _ -> false
+        };
+        let after: |poll|::Events = |poll|::Readiness::events(@slots[..], 1);
+        let configured: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, false, true);
+        let writable: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
+            |net|::TransferOutcome::Ok { count } -> count == 1,
+            _ -> false
+        };
+        let output: |poll|::Events = |poll|::Readiness::events(@slots[..], 0);
+        let restored: bool = |poll|::Readiness::set_nonblocking(@mutable listener.socket, false);
+        let c1: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(client);
+        let c2: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(listener);
+        let ok_c: bool = (c1 in |net|::NetworkUnitOutcome::Ok) && (c2 in |net|::NetworkUnitOutcome::Ok);
+        configured && writable && output.writable && watch_client && watch_server && switched && idle && blocked && ready && !first.readable && second.readable
+            && !second.failed && again && !after.readable && restored && server_endpoint.port > 0 && ok_send && ok_recv && ok_c
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |proc_exit|::ProcessExit {
+    transition blocks? test_udp_loopback() {
+        true -> |proc_exit|::ProcessExit::exit_process(0),
+        false -> |proc_exit|::ProcessExit::exit_process(1)
+    }
+}

@@ -8,7 +8,7 @@ Use the platform directory directly when you need a native API.
 | --- | --- | --- |
 | Files and directories | [Filesystem](filesystem/filesystem.omg) and [paths](filesystem/filesystem_host.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
 | Random bytes | [Random](random/random.omg) | [Linux](random/platforms/linux/random.omg), [macOS](random/platforms/darwin/random.omg), [Windows](random/platforms/windows/random.omg) |
-| Network | [Streams and datagrams](network/network.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
+| Network | [Streams and datagrams](network/network.omg), [socket readiness](network/readiness.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
 | Child processes | [Spawn, pipes and wait](console_process/console_process.omg) | [POSIX](console_process/platforms/posix/console_process_adapter.omg), [Windows](console_process/platforms/windows/console_process_native.omg) |
 | Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [macOS snapshots](process_list/platforms/darwin/process_list.omg), [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
 | Console | [Standard streams](console/console.omg) and [standard error](console/stderr.omg) | [Darwin bindings](console/platforms/darwin/bindings.omg) |
@@ -38,3 +38,13 @@ Build bindings. Shared Unix code lives under `platforms/posix/`. Follow the
 imports for CPU-specific files, such as the [Linux x86-64 entry](entry/platforms/linux/x86_64/entry.omg).
 
 [Source libraries](../README.md)
+
+### Waiting on sockets
+
+Configure every entry of a caller-owned `[Slot]` with `Readiness::watch` and
+pass just the active slice to `Readiness::wait`. The timeout is in milliseconds;
+zero probes without waiting. A successful count of zero means timeout. Check
+`Readiness::events` for each index only after a successful wait. Slots are
+native scratch, not ownership: keep the sockets open until the wait finishes.
+Use `set_nonblocking` when an operation must not wait. Another reader may
+consume the data first, so a ready socket can still return `WouldBlock`.

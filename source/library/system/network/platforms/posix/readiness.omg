@@ -1,0 +1,96 @@
+use network/network.omg as net;
+use network/readiness.omg as poll;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+public SocketPoll satisfies |poll|::Readiness {
+    machine set_nonblocking(
+        socket: @mutable |net|::SocketHandle,
+        enabled: bool
+    ) -> bool
+        reaches |authority|::Network {
+        mutable mode: u32 = match enabled {
+            true -> 1,
+            false -> 0
+        };
+        transition socket.handle != 0 && socket.handle <= 2147483648 {
+            true -> |poll|::PollHost::set_mode(socket.handle, @mutable mode),
+            false -> false
+        }
+    }
+
+    machine watch(
+        slots: @mutable [|poll|::Slot],
+        index: u64,
+        socket: @|net|::SocketHandle,
+        read: bool,
+        write: bool
+    ) -> bool
+        requires index < slots.length
+        reaches none {
+        transition socket.handle != 0 && socket.handle <= 2147483648 && (read || write) {
+            true -> {
+                let input: u64 = match read {
+                    true -> 1,
+                    false -> 0
+                };
+                let output: u64 = match write {
+                    true -> 4,
+                    false -> 0
+                };
+                // pollfd is eight bytes on both hosted Unix families. Keep
+                // the native rows contiguous in the first half of the storage.
+                let row: u64 = index / 2;
+                let column: u64 = index % 2;
+                let value: u64 = (socket.handle - 1) | ((input | output) << 32);
+                match row < slots.length {
+                    true -> {
+                        match column == 0 {
+                            true -> {
+                                slots[row].first = value;
+                            },
+                            false -> {
+                                slots[row].second = value;
+                            }
+                        };
+                        true
+                    },
+                    false -> false
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine wait(
+        slots: @mutable [|poll|::Slot],
+        timeout_ms: u32
+    ) -> |net|::TransferOutcome
+        blocks?
+        reaches |authority|::Network {
+        blocks? |poll|::wait_for_activity(slots, timeout_ms)
+    }
+
+    machine events(
+        slots: @[|poll|::Slot],
+        index: u64
+    ) -> |poll|::Events
+        requires index < slots.length
+        reaches none {
+        let row: u64 = index / 2;
+        let column: u64 = index % 2;
+        let flags: u64 = match row < slots.length && column < 2 {
+            true ->
+                match column == 0 {
+                    true -> slots[row].first >> 48,
+                    false -> slots[row].second >> 48
+                },
+            false -> 32
+        };
+        |poll|::Events {
+            readable: (flags & 1) != 0,
+            writable: (flags & 4) != 0,
+            closed: (flags & 16) != 0,
+            failed: (flags & 40) != 0
+        }
+    }
+}
