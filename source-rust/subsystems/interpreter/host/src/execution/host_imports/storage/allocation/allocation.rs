@@ -101,10 +101,44 @@ impl AllocationValues {
         self.host_addresses[pos] < end
     }
 
-    // `allocate` is the only writer of `allocations`, and it places each new
-    // allocation at or above the previous one's aligned end. The table is
-    // therefore sorted by address with disjoint spans, so a range can belong
-    // only to the last allocation that starts at or below its base.
+    fn emulated_range_overlaps(&self, start: u64, end: u64) -> bool {
+        if start >= end || self.allocations.is_empty() {
+            return false;
+        }
+        let insertion_index = self
+            .allocations
+            .partition_point(|allocation| allocation.address < start);
+        if let Some(previous) = insertion_index
+            .checked_sub(1)
+            .and_then(|index| self.allocations.get(index))
+        {
+            let previous_end = previous.address.saturating_add(previous.length.max(1));
+            if previous_end > start {
+                return true;
+            }
+        }
+        if let Some(next) = self.allocations.get(insertion_index)
+            && next.address < end
+        {
+            return true;
+        }
+        false
+    }
+
+    fn insert_allocation_sorted(&mut self, allocation: Allocation) {
+        let insert_at = match self.allocations.last() {
+            None => 0,
+            Some(last) if last.address < allocation.address => self.allocations.len(),
+            Some(_) => self
+                .allocations
+                .partition_point(|existing| existing.address < allocation.address),
+        };
+        self.allocations.insert(insert_at, allocation);
+    }
+
+    // Both `allocate` and `wasm_grow_pages` insert into `allocations` in
+    // strictly increasing address order with disjoint spans, so a range can
+    // belong only to the last allocation that starts at or below its base.
     fn backing_for_range(&self, base: u64, length: u64) -> Option<&Allocation> {
         let end = base.checked_add(length)?;
         let first = self.allocations.first()?;
@@ -153,6 +187,11 @@ impl AllocationValues {
                 "emulated allocation would cover an opaque host address",
             ));
         }
+        if self.emulated_range_overlaps(address, next) {
+            return Err(TerminalEffectRejection::new(
+                "emulated allocation would overlap an existing virtual allocation",
+            ));
+        }
         let charge = match &self.account {
             Some(account) => match account.reserve_storage(1, length) {
                 Ok(lease) => Some(lease),
@@ -165,7 +204,7 @@ impl AllocationValues {
             return Ok(0);
         }
         bytes.resize(capacity, 0);
-        self.allocations.push(Allocation {
+        self.insert_allocation_sorted(Allocation {
             address,
             length,
             issuer,
@@ -214,6 +253,11 @@ impl AllocationValues {
                 "wasm memory growth would cover an opaque host address",
             ));
         }
+        if self.emulated_range_overlaps(address, end) {
+            return Err(TerminalEffectRejection::new(
+                "wasm memory growth would overlap an existing emulated allocation",
+            ));
+        }
         let charge = match &self.account {
             Some(account) => match account.reserve_storage(1, length) {
                 Ok(lease) => Some(lease),
@@ -226,34 +270,13 @@ impl AllocationValues {
             return Ok(-1);
         }
         bytes.resize(capacity, 0);
-        // Keep `allocations` sorted by `address` for `backing_for_range` binary search.
-        let insert_at = match self.allocations.last() {
-            None => 0,
-            Some(last) if last.address < address => self.allocations.len(),
-            Some(_) => {
-                if address <= self.allocations[0].address {
-                    0
-                } else {
-                    let last_index = self.allocations.len() - 1;
-                    if last_index <= 1 {
-                        1
-                    } else {
-                        1 + self.allocations[1..last_index]
-                            .partition_point(|allocation| allocation.address < address)
-                    }
-                }
-            }
-        };
-        self.allocations.insert(
-            insert_at,
-            Allocation {
-                address,
-                length,
-                issuer,
-                backing: terminal_interpreter::TerminalProviderBacking::new(bytes),
-                charge,
-            },
-        );
+        self.insert_allocation_sorted(Allocation {
+            address,
+            length,
+            issuer,
+            backing: terminal_interpreter::TerminalProviderBacking::new(bytes),
+            charge,
+        });
         self.wasm_next_page = new_pages;
         Ok(old_pages as i64)
     }
@@ -320,7 +343,9 @@ impl AllocationValues {
                 }
             }
         };
-        if (16..self.next_address).contains(&address) {
+        if (16..self.next_address).contains(&address)
+            || self.emulated_range_overlaps(address, address.saturating_add(1))
+        {
             return Err(TerminalEffectRejection::new(
                 "native import returned an address inside the emulated allocation span",
             ));
@@ -688,9 +713,10 @@ impl TerminalEffectHandler for AllocationImport {
                     return Err(invalid());
                 }
                 let address = u64::try_from(address).map_err(|_| invalid())?;
-                if values.backing_for_range(address, length).is_none() {
+                let Some(allocation) = values.backing_for_range(address, length) else {
                     return Err(invalid());
-                }
+                };
+                allocation.backing.byte_count()?;
                 Ok(TerminalEffectResult::Reference(
                     terminal_interpreter::TerminalReferenceResult {
                         referent: terminal_interpreter::TerminalReferencePayload::Zeroed,
@@ -852,5 +878,42 @@ mod tests {
             0,
             "every retained entry holds a cell"
         );
+    }
+
+    #[test]
+    fn mixed_wasm_growth_and_calloc_preserve_sorted_disjoint_and_host_address_invariants() {
+        let mut values = AllocationValues::default();
+        // Grow Wasm linear memory first (`0x10000..0x20000`), then allocate
+        // via `calloc` (`16..48`); the ledger must remain sorted and resolve both.
+        let old_pages = values.wasm_grow_pages(1, true, 1).unwrap();
+        assert_eq!(old_pages, 1);
+        let wasm_base = 65536u64;
+        let calloc_base = values.allocate(1, 32, 2).unwrap();
+        assert_eq!(calloc_base, 16);
+        assert!(
+            values
+                .allocations
+                .windows(2)
+                .all(|pair| pair[0].address < pair[1].address),
+            "allocations must remain strictly sorted"
+        );
+        assert_eq!(
+            values.backing_for_range(calloc_base, 32).unwrap().address,
+            calloc_base
+        );
+        assert_eq!(
+            values
+                .backing_for_range(wasm_base + 128, 64)
+                .unwrap()
+                .address,
+            wasm_base
+        );
+        // Host address colliding with a Wasm linear-memory page must be refused.
+        assert!(values.admit_host_address(wasm_base + 16).is_err());
+        // A `calloc` large enough to cross into the Wasm page range must be refused.
+        assert!(values.allocate(1, 65536, 2).is_err());
+        // Both existing allocations remain cleanly releasable.
+        values.release(calloc_base).unwrap();
+        values.release(wasm_base).unwrap();
     }
 }
