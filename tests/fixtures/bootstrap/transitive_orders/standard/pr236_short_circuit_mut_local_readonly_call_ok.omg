@@ -1,0 +1,32 @@
+public data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+public data Stream [copy] {
+    kinds: [u8; 16];
+}
+public machine is_head(kinds: @[u8], word: @[u8]) -> bool {
+    kinds.length > 0u64 && word.length > 0u64
+}
+public machine check_row(stream: @Stream, cursor: Cursor, word: @[u8], count: u32, flag: bool, offset: u64) -> bool {
+    mutable row: Cursor = cursor;
+    match flag && cursor.pos <= cursor.end && offset < cursor.end - cursor.pos {
+        true -> {
+            row.end = cursor.pos + offset;
+        },
+        false -> {}
+    };
+    transition {
+        count == 1u32 && row.pos < row.end && row.end <= stream.kinds.length && is_head(@stream.kinds[row.pos..row.end], word) -> true,
+        _ -> false
+    }
+}
+public machine main() -> u8 {
+    let s: Stream = Stream { kinds: [1u8, 2u8, 3u8, 4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] };
+    let c: Cursor = Cursor { pos: 1u64, end: 4u64 };
+    let w: [u8; 1] = [1u8];
+    match check_row(@s, c, @w[..], 1u32, true, 2u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

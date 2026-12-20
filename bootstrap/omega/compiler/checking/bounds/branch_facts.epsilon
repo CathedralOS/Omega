@@ -1348,7 +1348,9 @@ machine OmegaScalarCompiler::check_short_circuit_operand(@mutable self, source: 
     let outer: OmegaBranchFact = self.value_guard;
     let first: i32 = self.first_operand_fact;
     let count: i32 = self.operand_fact_count;
-    self.enter_branch_outcome(state, row.left, truth, self.pure_value(row.right));
+    self.enter_branch_outcome(state, row.left, truth,
+        (self.pure_value(row.right) == 1) ||
+        (self.syntax_no_mut_pass(source, state, before, row.right, 0, 64) == 1));
     let checked: i32 = self.check_value(source, owner, state, before, row.right, 1);
     self.restore_branch_scope(outer, first, count);
     return checked;
