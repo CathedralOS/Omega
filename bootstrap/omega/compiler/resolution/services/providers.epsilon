@@ -184,7 +184,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine collected(index: i32, row: OmegaImplementationSyntax) {
-        transition (self.construction.member_slots[index] != 0) &&
+        transition (self.construction.member_blocks[index].end > 0) &&
             (self.unique_supplier_name(source, row.name) == 1) &&
             (self.supplier_name_count(source, row.name, OmegaDeclarationKind::Alias) == 0) {
             true -> implementation(index + 1)
@@ -417,7 +417,7 @@ machine OmegaScalarCompiler::first_inline_binder(@mutable self, item: OmegaMachi
 
 // Only complete, subject-owned boundary implementations reach this join.
 // Their machine rows are contiguous in requirement order, in either parse.
-machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplementationSyntax, end: i32) {
+machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplementationSyntax, implementation: i32) {
     transition true { true -> scan(0) }
     machine scan(index: i32) {
         transition index < self.build.selected_provider_count {
@@ -432,8 +432,7 @@ machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplem
         }
     }
     machine bind(index: i32) {
-        self.construction.provider_blocks[index].first = end - row.member_count;
-        self.construction.provider_blocks[index].end = end;
+        self.construction.provider_implementations[index] = implementation;
     }
 }
 
@@ -446,7 +445,7 @@ machine OmegaScalarCompiler::product_providers_ready(@mutable self) -> i32 {
         }
     }
     machine check(index: i32, choice: GroundProductProvider) {
-        transition (choice.target != self.build.product_target) || (self.construction.provider_blocks[index].end > 0) {
+        transition (choice.target != self.build.product_target) || (self.construction.provider_implementations[index] >= 0) {
             true -> scan(index + 1)
             _ -> unsupported(choice.implementation.start)
         }
@@ -467,20 +466,8 @@ machine OmegaScalarCompiler::selected_service_member(@mutable self, source: @[u8
     }
     machine compare(index: i32, choice: GroundProductProvider) {
         transition (choice.target == self.build.product_target) && (choice.service.start == service.start) {
-            true -> member(self.construction.provider_blocks[index].first, self.construction.provider_blocks[index].end)
+            true -> self.block_member(source, self.construction.provider_implementations[index], operation, 0)
             _ -> scan(index + 1)
-        }
-    }
-    machine member(slot: i32, end: i32) {
-        transition slot < end {
-            true -> named(slot, end, self.declaration_name(OmegaDeclarationKind::Machine, slot))
-            _ -> -1
-        }
-    }
-    machine named(slot: i32, end: i32, name: OmegaRelativeSpan) {
-        transition self.parser.sources.equal_name(source, name, operation) {
-            1 -> slot
-            _ -> member(slot + 1, end)
         }
     }
 }

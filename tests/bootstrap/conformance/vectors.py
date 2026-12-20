@@ -1247,10 +1247,15 @@ def ocreq_multifile_cases():
 
     # psi_artifact_codec registers a requirement and a fixture adapter
     # from different files. Both parameters must denote the same record.
-    build = (b"use codec_test.omg as ctest; use measured_index_evidence_test.omg as measured;"
-             b"machine build(builder:@mutable BuildPlan) {"
-             b'builder.product = BuildProduct::Package { name: "psi_artifact_codec" };'
-             b"_ = builder.tests.group::<|measured|::MeasuredIndexTests::run, |ctest|::with_publish_bufs>(); }")
+    def codec_build(registrations, imports=b""):
+        return (b"use codec_test.omg as ctest;" + imports
+                + b"machine build(builder:@mutable BuildPlan) {"
+                b'builder.product = BuildProduct::Package { name: "psi_artifact_codec" };'
+                + registrations + b"}")
+
+    build = codec_build(
+        b"_ = builder.tests.group::<|measured|::MeasuredIndexTests::run, |ctest|::with_publish_bufs>(); ",
+        b" use measured_index_evidence_test.omg as measured;")
     record = b"public data PublishTestBufs { value:u8; }"
     adapter = (record + b"public data PublishTestFn = machine(bufs:@mutable PublishTestBufs) crashes? Trap;"
                b"public machine with_publish_bufs<const Test:PublishTestFn>() crashes? Trap {"
@@ -1271,6 +1276,49 @@ def ocreq_multifile_cases():
             dict(owner=2, build=2, role=2, snapshots=[(2, b"main.omg", (0, b"machine main()->u8 { 42 }"))]),
         ], edges=[(1, 1, b"psi_artifact_codec", 0)], root_package=1)
         yield label, request, expected
+
+    # One trait can register several operations with a shared adapter.
+    contract = (b"public trait PublishTests {machine run(bufs:@mutable PublishTestBufs) crashes? Trap;"
+                b"machine constructor_limits(bufs:@mutable PublishTestBufs) crashes? Trap;}")
+    run = b"_ = builder.tests.group::<|ctest|::PublishTests::run, |ctest|::with_publish_bufs>();"
+    limits = run.replace(b"::run,", b"::constructor_limits,")
+    for label, trait, registrations, expected in (
+        ("multi-operation-fixture", contract, limits + run, 42),
+        ("refuse-local-build-multi-operation-duplicate", contract.replace(b"constructor_limits", b"run"), run, None),
+        ("refuse-local-build-multi-operation-missing", contract, limits.replace(b"limits", b"missing"), None),
+        ("refuse-local-build-multi-operation-mismatch",
+         contract.replace(b"limits(bufs:@mutable PublishTestBufs", b"limits(bufs:@mutable u8"), run + limits, None),
+    ):
+        request, _ = ocreq_multi_package_request([
+            dict(name=b"psi_artifact_codec", lineage_payload=ws_lineage(b"codec"), build=1, role=1,
+                 snapshots=[(2, b"build.omg", (0, codec_build(registrations))),
+                            (2, b"codec_test.omg", (0, adapter + trait))]),
+            dict(owner=2, build=2, role=2, snapshots=[(2, b"main.omg", (0, b"machine main()->u8 { 42 }"))]),
+        ], edges=[(1, 1, b"psi_artifact_codec", 0)], root_package=1)
+        yield label, request, expected
+
+    # Both inline and named satisfactions resolve the requested operation,
+    # independent of member order. The second operation has a different result.
+    trait = b"public trait Values{machine flag()->bool;machine answer()->u8;}"
+    block = b"public Local satisfies Values{machine answer()->u8{42} machine flag()->bool{true}}"
+    inline = b"use values.omg;machine main()->u8{|values|::Local::answer()}"
+    named = (b"use values.omg;machine main()->u8{result()}"
+             b"machine result()->u8 satisfies |values|::Values::answer {42}")
+    for label, definition, caller, expected in (
+        ("multi-operation-inline", trait + block, inline, 42),
+        ("multi-operation-named", trait, named, 42),
+        ("multi-operation-indexed", trait + block + b" " * 32768, inline, 42),
+        ("multi-operation-named-indexed", trait + b" " * 32768, named, 42),
+        ("refuse-multi-operation-missing", trait + block.replace(b"machine flag()->bool{true}", b""), inline, None),
+        ("refuse-multi-operation-duplicate", trait + block.replace(b"flag", b"answer"), inline, None),
+        ("refuse-multi-operation-signature", trait + block.replace(b"bool{true}", b"u8{12}"), inline, None),
+        ("refuse-multi-operation-named", trait, named.replace(b"::answer", b"::flag"), None),
+    ):
+        payload, _ = ocreq_multi_package_request([{
+            "owner": 2, "build": 2, "role": 2,
+            "snapshots": [(2, b"main.omg", (0, caller)), (2, b"values.omg", (0, definition))],
+        }])
+        yield label, payload, expected
 
     # Validate the same group as a supplier and as the application.
     # The checks file is only imported by the Build in both requests.
