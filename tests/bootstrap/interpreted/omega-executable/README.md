@@ -12,9 +12,12 @@ sources, compiles them, and outputs the unwrapped tape on
 
 For a named application with a local `build.omg`, the compiler executes
 the Build and selects the exact Product file and machine bound to
-`alpha_bootstrap::ProgramEntry`. This currently covers one package with a
-single Build stage, without dependency registrations or service providers.
-An unresolved Build cannot fall back to `main`.
+`alpha_bootstrap::ProgramEntry`. A preparing Build can select a literal
+`InterpretedBuild` entry in the same snapshot. Each handoff takes that
+file out of Product scope and gives the next stage a fresh plan. Missing
+files, cycles and invalid stages cannot fall back to `main`. The local
+Build route currently covers one package without dependency registrations
+or service providers.
 
 Default-build applications use the sole source file or `main.omg` and can
 reach default-build dependencies through Product edges. The smoke program

@@ -855,6 +855,11 @@ def ocreq_multifile_cases():
                b"machine build(builder:@mutable BuildPlan){"
                b'builder.product=BuildProduct::Application{name:"app"};'
                b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::start);}")
+    # A preparing registration must have an admitted supplier. A valid
+    # successor in the same snapshot cannot satisfy that obligation.
+    registration = (b'let dep: DependencyDescription = |dependency|::from_source('
+                    b'Source::Bundled { name:"system" }); _ = |dependency|::add(builder, dep);')
+    unbound = b"use {omega}/build/dependency.omg;" + prepare(b"product.omg", registration)
     for label, next_stage, expected in (
         ("staged-build", prepare(b"product.omg"), 47),
         ("refuse-local-build-cycle", prepare(b"config/next.omg"), None),
@@ -862,6 +867,7 @@ def ocreq_multifile_cases():
         ("refuse-local-build-absent", prepare(b"absent.omg"), None),
         ("refuse-local-build-traversal", prepare(b"config/../product.omg"), None),
         ("refuse-local-build-invalid-stage", prepare(b"product.omg", b"Build::unknown(builder);"), None),
+        ("refuse-local-build-unbound-supplier", unbound, None),
     ):
         payload, _ = ocreq_multi_package_request([{
             "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,

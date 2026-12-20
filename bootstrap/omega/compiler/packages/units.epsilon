@@ -1649,20 +1649,51 @@ machine OmegaScalarCompiler::finish_ocreq_sources(
     }
 }
 
-// The request has no entry hint. Pop the temporary scope on
-// every outcome, then resolve the selected declaration in the Product.
+// The request has no entry hint. The preparing Build may select another
+// snapshot file. Remove each selected file from the Product inventory so
+// a cycle cannot select it again. Only the final Build binds the application.
 machine OmegaScalarCompiler::select_request_entry(@mutable self, request: @[u8], target: i32) -> i32 {
-    let config: i32 = self.parser.sources.unit_count;
-    let row: OmegaSourceUnit = self.parser.sources.request_build;
-    transition (config > 0) && (config < 16384) && (self.parser.sources.package_count == 1) {
-        true -> evaluate(config, row)
+    self.build.has_preparing_scope = 0;
+    transition self.parser.sources.package_count == 1 {
+        true -> stage(self.parser.sources.unit_count, self.parser.sources.request_build)
         _ -> 0
     }
-    machine evaluate(config: i32, row: OmegaSourceUnit) {
+    machine stage(config: i32, row: OmegaSourceUnit) {
+        transition (config > 0) && (config < 16384) {
+            true -> activate(config, row)
+            _ -> 0
+        }
+    }
+    machine activate(config: i32, row: OmegaSourceUnit) {
         self.parser.sources.units[config] = row;
         self.parser.sources.unit_count = config + 1;
-        self.build.has_preparing_scope = 0;
-        let ok: i32 = self.check_build_scope(request, config, 1, target, OmegaBuildScope::RequestApplication(row.package));
+        transition self.prepare_current_build(request, row.start, row.end, row.package) {
+            1 -> prepared(config, row.package)
+            _ -> application(config, row.package)
+        }
+    }
+    machine prepared(config: i32, package: i32) {
+        self.parser.sources.unit_count = config;
+        // No Build-purpose suppliers are admitted for this single package.
+        transition (self.build.registration_count == 0) && (self.build.service_count == 0) {
+            true -> successor(package, self.package_file(request, package, self.build.successor))
+            _ -> 0
+        }
+    }
+    machine successor(package: i32, unit: i32) {
+        transition unit >= 0 {
+            true -> advance(package, unit)
+            _ -> 0
+        }
+    }
+    machine advance(package: i32, unit: i32) {
+        self.build.has_preparing_scope = 1;
+        self.build.stage_inputs[package] = 0;
+        self.parser.sources.take_request_build(unit);
+        transition true { true -> stage(self.parser.sources.unit_count, self.parser.sources.request_build) }
+    }
+    machine application(config: i32, package: i32) {
+        let ok: i32 = self.check_build_scope(request, config, 1, target, OmegaBuildScope::RequestApplication(package));
         self.parser.sources.unit_count = config;
         transition (ok == 1) && (self.build.registration_count == 0) &&
             (self.build.service_count == 0) && (self.build.test_group_count == 0) &&

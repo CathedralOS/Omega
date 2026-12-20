@@ -48,7 +48,8 @@ data ConstructionBuildResult {
     first_machine: i32;
     is_application: i32;
     preparing_stage: i32;
-    successor_expression: i32;
+    // A selected successor remains valid after parser storage is reused.
+    successor: OmegaRelativeSpan;
     checking_scope: i32;
     product_parse_failed: i32;
     // Indexed by the current Build's checked Product implementation rows.
@@ -228,7 +229,7 @@ machine OmegaScalarCompiler::ground_build_product(@mutable self, source: @[u8], 
 machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     package: i32, assignment: OmegaAssignmentStatementSyntax, execute: i32) -> i32 {
     let index: i32 = self.ground_build_product(source, handle, assignment);
-    transition (index >= 0) && ((execute == 0) || ((self.build.name.end == 0) && (self.build.successor_expression < 0))) {
+    transition (index >= 0) && ((execute == 0) || ((self.build.name.end == 0) && (self.build.successor.end == 0))) {
         true -> product(self.parser.struct_literals[index])
         _ -> 0
     }
@@ -242,17 +243,30 @@ machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], 
     }
     machine successor(name: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
         transition (self.build_spelling(source, name, "InterpretedBuild") == 1) && (self.build_spelling(source, field.name, "entry") == 1) {
-            true -> successor_entry(field.value, self.parser.expressions[field.value])
+            true -> successor_entry(self.parser.expressions[field.value])
             _ -> 0
         }
     }
-    machine successor_entry(index: i32, row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::String -> checked_entry(index) _ -> 0 }
+    machine successor_entry(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::String -> checked_entry(row.payload0 + 1, row.payload1 - 1)
+            _ -> 0
+        }
     }
-    machine checked_entry(index: i32) {
-        transition execute { 1 -> save_entry(index) _ -> 1 }
+    machine checked_entry(start: i32, end: i32) {
+        transition execute { 1 -> select_entry(start, end) _ -> 1 }
     }
-    machine save_entry(index: i32) { self.build.successor_expression = index; return 1; }
+    machine select_entry(start: i32, end: i32) {
+        transition omega_request_relative(source[start..end]) {
+            1 -> save_entry(start, end)
+            _ -> 0
+        }
+    }
+    machine save_entry(start: i32, end: i32) {
+        self.build.successor.start = start;
+        self.build.successor.end = end;
+        return 1;
+    }
     machine variant(name: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
         transition (self.build_spelling(source, field.name, "name") == 1) &&
             (((self.build.is_application == 1) && (self.build_spelling(source, name, "Application") == 1)) ||
@@ -613,25 +627,32 @@ machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i3
 // Parse and execute the preparing entry in isolation. Its selected successor
 // and issued registrations belong only to the immediate next Build.
 machine OmegaScalarCompiler::prepare_current_build(@mutable self, source: @[u8], start: i32, end: i32, package: i32) -> i32 {
+    self.build.successor.end = 0;
     transition self.single_ground_builder(source, start, end, 1) >= 0 {
         true -> prepare()
-        _ -> -1
+        _ -> 0
     }
     machine prepare() {
         self.build.is_application = 0;
         self.build.preparing_stage = 1;
         self.build.name.end = 0;
-        self.build.successor_expression = -1;
         self.build.registration_count = 0;
         self.build.service_count = 0;
         self.build.first_machine = 0;
         self.build.machine_end = 1;
         self.build.calls_active[0] = 0;
-        transition self.run_build_body(source, package, 0, 0) { 1 -> activate() _ -> -1 }
+        transition self.run_build_body(source, package, 0, 0) { 1 -> activate() _ -> 0 }
     }
     machine activate() {
         self.build.service_count = 0;
-        transition self.run_build_body(source, package, 0, 1) { 1 -> self.build.successor_expression _ -> -1 }
+        transition self.run_build_body(source, package, 0, 1) {
+            1 -> self.build.successor.end > 0
+            _ -> failed()
+        }
+    }
+    machine failed() {
+        self.build.successor.end = 0;
+        return 0;
     }
 }
 
@@ -700,7 +721,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.names.active = 0;
     self.build.is_application = application;
     self.build.preparing_stage = 0;
-    self.build.successor_expression = -1;
+    self.build.successor.end = 0;
     self.build.product_parse_failed = 0;
     self.build.terminal_failure_code = 0;
     self.build.test_group_count = 0;
