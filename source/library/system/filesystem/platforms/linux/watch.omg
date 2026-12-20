@@ -1,0 +1,229 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as calls;
+use filesystem/watch.omg;
+use filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use filesystem/platforms/posix/filesystem_host.omg as raw;
+domain[u8; 4096]::Terminated requires self [4095] == 0;
+data Timeout [copy] {
+    seconds: i64;
+    nanoseconds: i64;
+}
+
+// IN_ONLYDIR | IN_ONESHOT | MOVED_FROM | MOVED_TO | CREATE | DELETE | DELETE_SELF | MOVE_SELF.
+data Descriptor [copy] {
+    fd: i32;
+    events: i16;
+    returned: i16;
+}
+boundary trait Events {
+    machine create(
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        row: @mutable Descriptor,
+        duration: @mutable Timeout
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+}
+boundary trait X86Io: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
+    machine create(
+        flags: i32
+    ) -> i32
+        requires flags == 526336
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated,
+        mask: u32
+    ) -> i32
+        requires mask == 2164264896u32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        row: @mutable Descriptor,
+        count: u64,
+        duration: @mutable Timeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires count == 1 && mask == 0 && mask_size == 0
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+}
+
+X86Events satisfies Events {
+    machine create(
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? X86Io::create(526336)
+    }
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? X86Io::arm(fd, path, 2164264896u32)
+    }
+
+    machine wait(
+        row: @mutable Descriptor,
+        duration: @mutable Timeout
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? X86Io::wait(row, 1, duration, 0, 0)
+    }
+}
+
+boundary trait Arm64Io: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
+    machine create(
+        flags: i32
+    ) -> i32
+        requires flags == 526336
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated,
+        mask: u32
+    ) -> i32
+        requires mask == 2164264896u32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        row: @mutable Descriptor,
+        count: u64,
+        duration: @mutable Timeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires count == 1 && mask == 0 && mask_size == 0
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+}
+
+Arm64Events satisfies Events {
+    machine create(
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? Arm64Io::create(526336)
+    }
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? Arm64Io::arm(fd, path, 2164264896u32)
+    }
+
+    machine wait(
+        row: @mutable Descriptor,
+        duration: @mutable Timeout
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? Arm64Io::wait(row, 1, duration, 0, 0)
+    }
+}
+
+public Notifications satisfies |watch|::DirectoryChanges {
+    machine arm(
+        path: @[u8] in |paths|::Path
+    ) -> |watch|::ArmResult
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        mutable bytes: [u8; 4096];
+        let encoded: bool = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
+        bytes[4095] = 0;
+        let native_path: [u8; 4096] in Terminated = bytes as + Terminated;
+        transition encoded && path.length != 0 {
+            true -> { // IN_CLOEXEC | IN_NONBLOCK. Readability stays latched until close.
+                let fd: i32 = blocks? Events::create();
+                match fd >= 0 {
+                    true -> {
+                        let registered: i32 = blocks? Events::arm(fd, @native_path);
+                        match registered >= 0 {
+                            true ->
+                                |watch|::ArmResult::Ok {
+                                    watch: |watch|::Watch {
+                                        subscription: |watch|::Subscription { handle: 0, notification: fd, directory: -1, signalled: false } as + |watch|::Subscription::Open
+                                    }
+                                },
+                            false -> {
+                                _ = |raw|::PosixFilesystemHost::close(fd);
+                                |watch|::ArmResult::Error
+                            }
+                        }
+                    },
+                    false -> |watch|::ArmResult::Error
+                }
+            },
+            false -> |watch|::ArmResult::Error
+        }
+    }
+
+    machine wait(
+        watch: @mutable |watch|::Watch,
+        timeout_ms: u32
+    ) -> |watch|::Change
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        transition {
+            watch.subscription.signalled -> |watch|::Change::Rescan,
+            timeout_ms <= 2147483647 -> {
+                mutable duration: Timeout = Timeout {
+                    seconds: (timeout_ms / 1000) as i64,
+                    nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
+                };
+                mutable row: Descriptor = Descriptor { fd: watch.subscription.notification, events: 1, returned: 0 };
+                let ready: i64 = blocks? Events::wait(@mutable row, @mutable duration);
+                let status: i32 = match {
+                    ready == 0 -> 0,
+                    ready == 1 && row.returned == 1 -> 1,
+                    _ -> -1
+                };
+                match status {
+                    0 -> |watch|::Change::Timeout,
+                    1 -> {
+                        watch.subscription.signalled = true;
+                        |watch|::Change::Rescan
+                    },
+                    _ -> |watch|::Change::Error
+                }
+            },
+            _ -> |watch|::Change::Error
+        }
+    }
+
+    machine close(
+        watch: |watch|::Watch
+    ) -> bool
+        blocks?
+        reaches none {
+        let descriptor: i32 = watch.subscription.notification;
+        let |watch|::Watch { subscription } = move watch;
+        |raw|::PosixFilesystemHost::close(descriptor) == 0
+    }
+}

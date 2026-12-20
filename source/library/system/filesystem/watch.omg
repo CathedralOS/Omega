@@ -1,0 +1,67 @@
+use filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Subscription {
+    handle: u64;
+    notification: i32;
+    directory: i32;
+    signalled: bool;
+}
+
+public domain Subscription::Open access WatchAccess;
+WatchAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(DirectoryChanges::arm)] });
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(DirectoryChanges::wait)]);
+        |access|::allow_writers(@mutable plan, |reflect|::field(Subscription::handle), []);
+        |access|::allow_writers(@mutable plan, |reflect|::field(Subscription::notification), []);
+        |access|::allow_writers(@mutable plan, |reflect|::field(Subscription::directory), []);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(DirectoryChanges::wait), |reflect|::callable(DirectoryChanges::close)]);
+        plan
+    }
+}
+
+public data Watch [linear] {
+    subscription: Subscription in Subscription::Open;
+}
+
+public data ArmResult {
+    case Error;
+    case Ok(watch: Watch);
+}
+
+public data Change [copy] {
+    case Error;
+    case Timeout;
+    case Rescan;
+}
+
+// One notification for changes to entries immediately in the directory.
+// Arm before scanning. Timeout leaves the watch armed. After Rescan or Error,
+// close it and arm a fresh watch before the next scan.
+public boundary trait DirectoryChanges {
+    machine arm(
+        path: @[u8] in |paths|::Path
+    ) -> ArmResult
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        watch: @mutable Watch,
+        timeout_ms: u32
+    ) -> Change
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine close(
+        watch: Watch
+    ) -> bool
+        blocks?
+        reaches none;
+}

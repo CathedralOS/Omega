@@ -1,0 +1,38 @@
+use {system}/filesystem/watch.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg as exit;
+
+machine exercise(
+    armed: |watch|::Watch
+) -> bool
+    blocks?
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+    mutable pending: |watch|::Watch = move armed;
+    let initial: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
+    let made: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir("omega-watch-entry" as + |paths|::Path);
+    let changed: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 1000);
+    let latched: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
+    let closed: bool = blocks? |watch|::DirectoryChanges::close(pending);
+    transition made {
+        |fs|::UnitResult::Ok -> {
+            let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove_dir("omega-watch-entry" as + |paths|::Path);
+            (initial in |watch|::Change::Timeout) && (changed in |watch|::Change::Rescan) && (latched in |watch|::Change::Rescan) && closed && (removed in |fs|::UnitResult::Ok)
+        },
+        _ -> false
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |exit|::ProcessExit + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+    let passed: bool = match blocks? |watch|::DirectoryChanges::arm("." as + |paths|::Path) {
+        |watch|::ArmResult::Ok { watch } -> blocks? exercise(watch),
+        _ -> false
+    };
+    transition passed {
+        true -> |exit|::ProcessExit::exit_process(0),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+}

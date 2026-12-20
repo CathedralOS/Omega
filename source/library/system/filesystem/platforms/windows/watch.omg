@@ -1,0 +1,101 @@
+use filesystem/watch.omg;
+use filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use text/platforms/windows/utf8.omg;
+use filesystem/platforms/windows/raw/native.omg as win_io;
+
+boundary trait Events {
+    machine open(
+        path: @[u16; 32768] in |win_io|::WindowsNativePath,
+        subtree: i32,
+        filter: u32
+    ) -> u64
+        requires subtree == 0 && filter == 3
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        handle: u64,
+        timeout_ms: u32
+    ) -> u32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches none;
+}
+
+public Notifications satisfies |watch|::DirectoryChanges {
+    machine arm(
+        path: @[u8] in |paths|::Path
+    ) -> |watch|::ArmResult
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        mutable wide: [u16; 32768];
+        let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
+        wide[32767] = 0;
+        let native_path: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
+        transition count > 0 && path.length != 0 {
+            true -> {
+                // FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME.
+                let handle: u64 = blocks? Events::open(@native_path, 0, 3);
+                match handle != 0 && handle != 18446744073709551615u64 {
+                    true ->
+                        |watch|::ArmResult::Ok {
+                            watch: |watch|::Watch {
+                                subscription: |watch|::Subscription {
+                                    handle: handle,
+                                    notification: -1,
+                                    directory: -1,
+                                    signalled: false
+                                } as + |watch|::Subscription::Open
+                            }
+                        },
+                    false -> |watch|::ArmResult::Error
+                }
+            },
+            false -> |watch|::ArmResult::Error
+        }
+    }
+
+    machine wait(
+        watch: @mutable |watch|::Watch,
+        timeout_ms: u32
+    ) -> |watch|::Change
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        transition {
+            watch.subscription.signalled -> |watch|::Change::Rescan,
+            timeout_ms <= 2147483647 -> {
+                let outcome: u32 = blocks? Events::wait(watch.subscription.handle, timeout_ms);
+                let status: i32 = match outcome {
+                    0 -> 1,
+                    258 -> 0,
+                    _ -> -1
+                };
+                match status {
+                    0 -> |watch|::Change::Timeout,
+                    1 -> {
+                        watch.subscription.signalled = true;
+                        |watch|::Change::Rescan
+                    },
+                    _ -> |watch|::Change::Error
+                }
+            },
+            _ -> |watch|::Change::Error
+        }
+    }
+
+    machine close(
+        watch: |watch|::Watch
+    ) -> bool
+        blocks?
+        reaches none {
+        let closed: i32 = blocks? Events::close(watch.subscription.handle);
+        let |watch|::Watch { subscription } = move watch;
+        closed != 0
+    }
+}
