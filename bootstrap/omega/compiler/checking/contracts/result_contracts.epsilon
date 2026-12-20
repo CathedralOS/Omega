@@ -3354,7 +3354,23 @@ machine OmegaScalarCompiler::prove_result_predicate(
         transition (choice.condition < 0) || (self.pure_value(choice.condition) == 1) ||
             (self.read_only_value(choice.condition, 16) == 1) {
             true -> split_match_arm(mrow, choice, m_outer, m_first, m_count, did_mask)
-            _ -> split_match_finish(m_outer, m_first, m_count, did_mask, 0)
+            _ -> split_match_arm_impure(mrow, choice, m_outer, m_first, m_count, did_mask)
+        }
+    }
+    // An impure match guard cannot contribute branch facts, and any effects it
+    // performs must remain visible while checking every arm and fallback.
+    machine split_match_arm_impure(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        m_outer: OmegaBranchFact, m_first: i32, m_count: i32, did_mask: i32) {
+        transition did_mask == 1 {
+            true -> split_match_arm_impure_unmask(mrow, choice, m_outer, m_first, m_count)
+            _ -> split_match_arm_check(mrow, choice, -1, 0, 0, m_outer, m_first, m_count, 0)
+        }
+    }
+    machine split_match_arm_impure_unmask(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        m_outer: OmegaBranchFact, m_first: i32, m_count: i32) {
+        self.call_effects.unmask_effects_at(state_index, before);
+        transition true {
+            true -> split_match_arm_check(mrow, choice, -1, 0, 0, m_outer, m_first, m_count, 0)
         }
     }
     machine split_match_arm(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm,

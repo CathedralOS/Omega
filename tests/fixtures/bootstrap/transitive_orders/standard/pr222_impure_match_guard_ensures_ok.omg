@@ -1,0 +1,65 @@
+data Node [copy] { a: u64; }
+data Res [copy] { next_inst: u64; ok: bool; }
+machine check_eq(n: Node, cand: Node, cap: u64, parent: @mutable [u16]) -> bool
+    requires cap >= 1u64 && cap <= 65535u64 && parent.length >= cap {
+    parent[0u64] = 0u16;
+    n.a == cand.a
+}
+machine find_or_push(
+    nodes: @mutable [Node], nlen: u64, cap: u64, parent: @mutable [u16], cand: Node, i: u64
+) -> u64
+    requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap && parent.length >= cap && nlen <= cap && i <= nlen
+    ensures result <= cap
+    terminates by nlen - i {
+    transition i < nlen {
+        true -> match check_eq(nodes[i], cand, cap, parent) {
+            true -> i,
+            _ -> find_or_push(nodes, nlen, cap, parent, cand, i + 1u64)
+        },
+        _ -> match nlen < cap {
+            true -> {
+                nodes[nlen] = cand;
+                nlen
+            },
+            _ -> cap
+        }
+    }
+}
+machine renum(arr: @mutable [u32], len: u64, v: u32) -> bool
+    requires len <= arr.length {
+    match len > 0u64 {
+        true -> {
+            arr[0u64] = v;
+            true
+        },
+        false -> true
+    }
+}
+machine assign(
+    arr: @mutable [u32], len: u64, cnt: u64, off: u64, next_id: u64
+) -> Res
+    requires off <= cnt && len <= arr.length && next_id <= 4294967295u64
+    ensures result.next_inst <= 4294967295u64
+    terminates by cnt - off {
+    transition off < cnt {
+        true -> match next_id < 4294967295u64 {
+            true -> match renum(arr, len, next_id as u32) {
+                true -> assign(arr, len, cnt, off + 1u64, next_id + 1u64),
+                _ -> Res { next_inst: next_id, ok: false }
+            },
+            _ -> Res { next_inst: next_id, ok: false }
+        },
+        _ -> Res { next_inst: next_id, ok: true }
+    }
+}
+public machine main() -> u8 {
+    mutable nodes: [Node; 4] = [Node { a: 1u64 }, Node { a: 2u64 }, Node { a: 3u64 }, Node { a: 0u64 }];
+    mutable parent: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    mutable arr: [u32; 2] = [0u32, 0u32];
+    let idx: u64 = find_or_push(@mutable nodes[..], 3u64, 4u64, @mutable parent[..], Node { a: 2u64 }, 0u64);
+    let r: Res = assign(@mutable arr[..], 2u64, 2u64, 0u64, 39u64);
+    match idx == 1u64 && r.ok && r.next_inst == 41u64 && arr[0u64] == 40u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

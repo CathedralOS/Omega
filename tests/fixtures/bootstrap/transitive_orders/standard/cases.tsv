@@ -1778,3 +1778,7 @@ pr222_sum_ceiling_const_expr_underflow_bad	refuse	2	0	<= 4u64 - 8u64
 pr222_impure_match_mutates_bound_param_bad	refuse	2	0	ensures result.count <= b.limit || !result.ok
 pr222_impure_match_bad_arm_bad	refuse	2	0	ensures result.state.row_count <= rows.length || !result.ok
 pr222_impure_match_uses_subject_guard_bad	refuse	2	0	ensures result.count <= rows.length || !result.ok
+pr222_impure_match_guard_ensures_ok	exit	42
+pr222_impure_match_guard_assumes_true_bad	refuse	2	0	ensures result < lim
+pr222_impure_match_guard_unbounded_fallback_bad	refuse	2	0	ensures result <= cap
+pr222_impure_match_guard_mutated_field_bad	refuse	2	0	ensures r.v <= 10u64

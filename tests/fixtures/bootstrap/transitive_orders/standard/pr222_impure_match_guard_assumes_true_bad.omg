@@ -1,0 +1,14 @@
+machine impure_lt(x: u64, lim: u64, buf: @mutable [u64]) -> bool
+    requires lim >= 1u64 && buf.length >= 1u64 {
+    buf[0u64] = x;
+    x < lim
+}
+machine bad_assume(x: u64, lim: u64, buf: @mutable [u64]) -> u64
+    requires lim >= 1u64 && buf.length >= 1u64
+    ensures result < lim {
+    match impure_lt(x, lim, buf) {
+        true -> x,
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { 42u8 }
