@@ -957,6 +957,28 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_environment_reads_exact_names_and_executable_path() {
+    let scratch = TemporaryDirectory::create("omega_linux_environment", false).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/arguments/run/linux_environment");
+    let executable = build_target(&fixture, host_target(), scratch.path());
+    let output = Command::new(executable)
+        .env_clear()
+        .env("OMEGA_TEST_EMPTY", "")
+        // Start OMEGA_TEST_VALUE at byte 1015, crossing a 1024-byte read.
+        .env("OMEGA_TEST_PAD", "x".repeat(981))
+        .env("OMEGA_TEST_VALUE", format!("{}=z", "a".repeat(1024)))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Linux environment: {}",
+        show(&output)
+    );
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn posix_indexed_arguments_preserve_original_bytes_across_reads() {

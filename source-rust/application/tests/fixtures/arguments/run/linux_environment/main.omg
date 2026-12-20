@@ -1,0 +1,91 @@
+use {system}/arguments/arguments.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+machine require(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine main()
+    reaches |process|::ProcessArguments
+    crashes? Trap {
+    long_value();
+    short_output();
+    empty_value();
+    absent_name();
+    invalid_name();
+    path();
+}
+
+machine long_value()
+    reaches |process|::ProcessArguments
+    crashes? Trap {
+    mutable bytes: [u8; 4096];
+    transition |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_TEST_VALUE", @mutable bytes[..]) {
+        |arguments|::EnvironmentRead::Ok { length } -> require(length == 1026 && bytes[0] == 97 && bytes[1024] == 61 && bytes[1025] == 122),
+        _ -> require(false)
+    }
+}
+
+machine short_output()
+    reaches |process|::ProcessArguments
+    crashes? Trap {
+    mutable bytes: [u8; 4096];
+    transition |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_TEST_VALUE", @mutable bytes[0..1]) {
+        |arguments|::EnvironmentRead::InsufficientStorage { required } -> require(required == 1026),
+        _ -> require(false)
+    }
+}
+
+machine empty_value()
+    reaches |process|::ProcessArguments
+    crashes? Trap {
+    mutable bytes: [u8; 4096];
+    transition |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_TEST_EMPTY", @mutable bytes[0..0]) {
+        |arguments|::EnvironmentRead::Ok { length } -> require(length == 0),
+        _ -> require(false)
+    }
+}
+
+machine absent_name()
+    reaches |process|::ProcessArguments
+    crashes? Trap {
+    mutable bytes: [u8; 4096];
+    transition |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_TEST", @mutable bytes[..]) {
+        |arguments|::EnvironmentRead::Missing -> {},
+        _ -> require(false)
+    }
+}
+
+machine invalid_name()
+    reaches |process|::ProcessArguments
+    crashes? Trap {
+    mutable bytes: [u8; 4096];
+    transition |arguments|::ProcessEnvironmentReader::read_variable("A=B", @mutable bytes[..]) {
+        |arguments|::EnvironmentRead::InvalidEncoding -> {},
+        _ -> require(false)
+    }
+}
+
+machine path()
+    reaches |process|::ProcessArguments
+    crashes? Trap {
+    mutable bytes: [u8; 4096];
+    transition |arguments|::ProcessEnvironmentReader::read_executable_path(@mutable bytes[..]) {
+        |arguments|::EnvironmentRead::Ok { length } -> {
+            require(length > 1 && bytes[0] == 47);
+            transition |arguments|::ProcessEnvironmentReader::read_executable_path(@mutable bytes[..1]) {
+                |arguments|::EnvironmentRead::InsufficientStorage { required } -> require(required == length),
+                _ -> require(false)
+            }
+        },
+        _ -> require(false)
+    }
+}
