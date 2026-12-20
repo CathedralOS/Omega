@@ -1,0 +1,156 @@
+// Shared by --list-profiles and initial Build selection. Both inspect the
+// same parsed roots, validate the whole catalog and use declaration order.
+// Only selection supplies a machine to the target planner.
+use {build_entry}/profiles.omg as discovery;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/stderr.omg as err;
+
+public data Command [copy] {
+    case List;
+    case Build;
+    case Run;
+}
+
+public data Catalog [copy] {
+    case Ready(count: u64);
+    case Refused;
+}
+
+public machine inspect(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    names: @mutable [|discovery|::Name]
+) -> Catalog
+    reaches |process|::StandardError
+{
+    mutable catalog: |discovery|::Catalog;
+    transition collect(source, roots, 0, names, @mutable catalog) {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: invalid Build profile declaration");
+            Catalog::Refused
+        },
+        true -> {
+            transition |discovery|::finish(@catalog) {
+                |discovery|::Listing::DuplicateBuild -> {
+                    report_error(command);
+                    |err|::ErrorConsole::write("multiple free build machines in ");
+                    |err|::ErrorConsole::write_line(path);
+                    Catalog::Refused
+                },
+                |discovery|::Listing::InvalidProfile { name } -> {
+                    report_error(command);
+                    |err|::ErrorConsole::write("invalid or duplicate Build profile `");
+                    match name.start <= name.end && name.end <= source.length {
+                        true -> |err|::ErrorConsole::write(@source[name.start..name.end]),
+                        false -> {}
+                    };
+                    |err|::ErrorConsole::write("` in ");
+                    |err|::ErrorConsole::write_line(path);
+                    Catalog::Refused
+                },
+                |discovery|::Listing::Ready { count } -> Catalog::Ready { count: count }
+            }
+        }
+    }
+}
+
+machine collect(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    names: @mutable [|discovery|::Name],
+    catalog: @mutable |discovery|::Catalog
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> true,
+        index >= roots.items.length -> false,
+        _ -> {
+            let item: |parser|::Root = roots.items[index];
+            let ok: bool = match item {
+                |parser|::Root::Machine { declaration } -> |discovery|::record(source, @roots.members[..], declaration, names, catalog),
+                _ -> true
+            };
+            transition ok {
+                false -> false,
+                true -> collect(source, roots, index + 1, names, catalog)
+            }
+        }
+    }
+}
+
+public machine select_initial(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    requested: @[u8],
+    entries: @mutable |planner|::EntryDeclarations
+) -> bool
+    reaches |process|::StandardError
+{
+    mutable names: [|discovery|::Name; |parser|::ROOT_ITEM_CAPACITY];
+    transition inspect(command, path, source, roots, @mutable names[..]) {
+        Catalog::Refused -> false,
+        Catalog::Ready { count } -> {
+            transition {
+                count > names.length -> false,
+                |discovery|::select(source, @names[..count], requested, entries) -> true,
+                _ -> {
+                    report_error(command);
+                    |err|::ErrorConsole::write("unknown Build profile `");
+                    |err|::ErrorConsole::write(requested);
+                    |err|::ErrorConsole::write("` in ");
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write(" (available: default");
+                    report_names(source, @names[..count], 0);
+                    |err|::ErrorConsole::write_line(")");
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine report_error(
+    command: Command
+)
+    reaches |process|::StandardError
+{
+    match command {
+        Command::List -> |err|::ErrorConsole::write("error: "),
+        Command::Build -> |err|::ErrorConsole::write("\n  error: "),
+        Command::Run -> |err|::ErrorConsole::write("Psi compile FAILED:\n  error: ")
+    }
+}
+
+machine report_names(
+    source: @[u8],
+    names: @[|discovery|::Name],
+    index: u64
+)
+    reaches |process|::StandardError
+    requires index <= names.length
+    terminates by names.length - index
+{
+    transition index < names.length {
+        false -> {},
+        true -> {
+            let span: |discovery|::Name = names[index];
+            match span.suffix.start <= span.suffix.end && span.suffix.end <= source.length {
+                true -> {
+                    |err|::ErrorConsole::write(", ");
+                    |err|::ErrorConsole::write(@source[span.suffix.start..span.suffix.end]);
+                },
+                false -> {}
+            };
+            report_names(source, names, index + 1)
+        }
+    }
+}

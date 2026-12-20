@@ -632,6 +632,7 @@ machine preserve_root(
 }
 
 public machine stage_entry(
+    requested: @[u8],
     inputs: @Workspace
 ) -> |entered|::Evidence {
     let size: u64 = inputs.prepared.byte_count;
@@ -642,6 +643,7 @@ public machine stage_entry(
         _ ->
             |entered|::local(
                 @inputs.pool[path.start..path.start + path.len],
+                requested,
                 inputs.selected,
                 inputs.entered_machine,
                 inputs.entered_kind,
@@ -652,6 +654,7 @@ public machine stage_entry(
 }
 
 public machine entered_stages(
+    requested: @[u8],
     root: @[u8],
     next: @[u8],
     first: |entered|::Evidence,
@@ -667,9 +670,10 @@ public machine entered_stages(
         size == 0 || size > after || after > inputs.pool.length || size > inputs.pool.length -> false,
         inputs.requests.package_count != 0 || inputs.original.requests.package_count != 0 -> false,
         _ ->
-            |entered|::matches(first, root, @inputs.original.pool[..before], @inputs.original.pool[..length]) && |entered|::matches(
+            |entered|::matches(first, root, requested, @inputs.original.pool[..before], @inputs.original.pool[..length]) && |entered|::matches(
                 last,
                 next,
+                "",
                 @inputs.pool[..after],
                 @inputs.pool[..size]
             )

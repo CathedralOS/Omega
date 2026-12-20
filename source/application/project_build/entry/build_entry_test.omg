@@ -174,7 +174,7 @@ public machine test_profiles_follow_free_declarations_in_source_order()
         make_source_ident(31, 36),
         make_source_ident(37, 53)
     ];
-    mutable names: [|reloc|::SyntaxSpan; 4];
+    mutable names: [|profiles|::Name; 4];
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
     let attached: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 2), .. };
     let qualified: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 1), file_qualifier: members[1], .. };
@@ -187,8 +187,8 @@ public machine test_profiles_follow_free_declarations_in_source_order()
     require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
     require_true(|profiles|::record(source, @members[..], free_machine(4), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 2));
-    require_true(names[0].start == 14 && names[0].end == 17);
-    require_true(names[1].start == 51 && names[1].end == 53);
+    require_true(names[0].suffix.start == 14 && names[0].suffix.end == 17);
+    require_true(names[1].suffix.start == 51 && names[1].suffix.end == 53);
     require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
     require_true(|profiles|::finish(@catalog) in |profiles|::Listing::InvalidProfile);
     require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
@@ -209,7 +209,7 @@ machine reject_suffix(
     crashes? Trap
 {
     let members: [|ids|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
-    mutable names: [|reloc|::SyntaxSpan; 2];
+    mutable names: [|profiles|::Name; 2];
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
     require_true(|profiles|::record(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 0));
@@ -231,4 +231,42 @@ machine listed(
         |profiles|::Listing::Ready { count } -> count == expected,
         _ -> false
     }
+}
+
+public machine test_named_profile_selects_the_full_declaration_before_planning()
+    satisfies BuildEntryTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "build_profile_Zed build build_profile_ci";
+    let members: [|ids|::Identifier; 3] = [
+        make_source_ident(0, 17),
+        make_source_ident(18, 23),
+        make_source_ident(24, 40)
+    ];
+    mutable names: [|profiles|::Name; 3];
+    mutable catalog: |profiles|::Catalog;
+    mutable tables: |trees|::SyntaxTreeTables;
+    mutable roots: |planner|::EntryDeclarations;
+    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(listed(@catalog, 0));
+    require_true(|profiles|::select(source, @names[..0], "default", @mutable roots));
+    require_true(!|profiles|::select(source, @names[..0], "Zed", @mutable roots));
+    |entry|::record_machine(source, @tables, @members[..], free_machine(2), @mutable roots);
+    require_true(|profiles|::record(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
+    require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
+    require_true(listed(@catalog, 2));
+    require_true(|profiles|::select(source, @names[..2], "", @mutable roots));
+    require_true(|profiles|::select(source, @names[..2], "default", @mutable roots));
+    require_true(!|profiles|::select(source, @names[..2], "CI", @mutable roots));
+    require_true(!|profiles|::select(source, @names[..2], "c", @mutable roots));
+    require_true(!|profiles|::select(source, @names[..2], "build_profile_ci", @mutable roots));
+    require_true(roots.authored_entry.span_start == 18 && roots.authored_entry.span_end == 23);
+    require_true(|profiles|::select(source, @names[..2], "ci", @mutable roots));
+    require_true(roots.free_build_machine_count == 1 && roots.authored_entry.source_id == 4294967301u64);
+    require_true(roots.authored_entry.span_start == 24 && roots.authored_entry.span_end == 40);
+    require_true(|profiles|::select(source, @names[..2], "Zed", @mutable roots));
+    require_true(roots.authored_entry.span_start == 0 && roots.authored_entry.span_end == 17);
+    require_true(|profiles|::matches_entry("build", "") && |profiles|::matches_entry("build", "default"));
+    require_true(!|profiles|::matches_entry("build_profile_default", "default"));
+    require_true(!|profiles|::matches_entry("build_profile_ci", "") && !|profiles|::matches_entry("build", "ci"));
 }

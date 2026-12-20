@@ -894,7 +894,7 @@ machine inspect_build_with_slabs(
             let outcome: |project|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,
-                @inventory.arguments,
+                inventory,
                 @mutable scratch.build_inputs,
                 @mutable slabs.root,
                 @mutable scratch.frontend_workspace,

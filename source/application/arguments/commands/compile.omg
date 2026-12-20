@@ -1,5 +1,6 @@
 use arguments/cursor.omg;
 use {cli_options}/build_section.omg as section;
+use {cli_options}/build_profile.omg;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
 use project_build/staged_entry.omg as staged;
@@ -346,7 +347,7 @@ machine accept_build_value(
         BuildValue::Input { .. } -> |policies|::option_value_admissible(value),
         BuildValue::Directory -> |policies|::option_value_admissible(value),
         BuildValue::Report -> |policies|::option_value_admissible(value),
-        BuildValue::Profile -> |policies|::option_value_admissible(value) && |tokens|::is_trimmed_non_empty(value),
+        BuildValue::Profile -> |build_profile|::retain(@mutable inputs.profile, value),
         BuildValue::Group -> |policies|::option_value_admissible(value),
         BuildValue::Tag -> |policies|::option_value_admissible(value),
         BuildValue::ExcludeTag -> |policies|::option_value_admissible(value),

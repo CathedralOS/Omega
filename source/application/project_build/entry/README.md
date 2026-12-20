@@ -7,6 +7,7 @@ invocation you are investigating.
 
 | Question | Start here | Next decision |
 | --- | --- | --- |
+| Which Build profile runs? | [Initial selection](../profiles.omg) and [listing](../../commands/compile/profiles.omg) read the same [free declarations](profiles.omg). | The selected name span identifies the typed machine. [Stage evidence](host/bundled_entry.omg) checks its name, path and file digest. Successors and dependencies choose their own default. |
 | Which requirement did a native binding name? | [Returned native bindings](activation/returned_native.omg) | [Native imports](product/native/native_imports.omg) identify the local file from the Build that ran. [Native declarations](product/native/native_declarations.omg) check the unique boundary requirement against the selected Product page. |
 | What ran? | [Start an activation](../activation.omg) | [Prepare the receiver](activation/receiver_inputs.omg), then read the [returned Product](activation/returned_product.omg) and [test settings](activation/returned_tests.omg). |
 | What did the Build request? | [Dependency requests](host/dependency_requests.omg), [provider requests](host/provider_requests.omg) or [service descriptions](host/service_requests.omg) | For a bundled dependency, follow the [captured input](../bundled_input.omg) to [acquisition](host/bundled_requests.omg). Check [child registrations](host/staged_children.omg) before using a completed name. |

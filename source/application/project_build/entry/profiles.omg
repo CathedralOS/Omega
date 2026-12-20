@@ -2,10 +2,19 @@
 // file's free machines. Keep suffix spans in declaration order until we know
 // whether this is an authored Build. In an implicit Build they are helpers.
 use build_entry.omg as entry;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {backend_target}/target_profile.omg as text;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {syntax_trees_text}/storage/relocation.omg as spans;
+
+// The CLI displays the suffix. The planner needs the exact name span used
+// by resolution, including the prefix and the original source identity.
+public data Name [copy] {
+    declaration: |spans|::SyntaxSourceSpan;
+    suffix: |spans|::SyntaxSpan;
+}
 
 public data Catalog {
     authored: bool;
@@ -38,7 +47,7 @@ public machine record(
     source: @[u8],
     members: @[|ids|::Identifier],
     declaration: |declarations|::Machine,
-    names: @mutable [|spans|::SyntaxSpan],
+    names: @mutable [Name],
     catalog: @mutable Catalog
 ) -> bool {
     let slot: u64 = declaration.path.start.arena_index as u64;
@@ -68,7 +77,7 @@ public machine record(
                             catalog.rejected = suffix;
                         },
                         false -> {
-                            names[catalog.count] = suffix;
+                            names[catalog.count] = Name { declaration: name.source_span, suffix: suffix };
                             catalog.count = catalog.count + 1;
                         }
                     };
@@ -81,7 +90,7 @@ public machine record(
 
 machine already_listed(
     source: @[u8],
-    names: @[|spans|::SyntaxSpan],
+    names: @[Name],
     remaining: u64,
     value: @[u8]
 ) -> bool
@@ -91,10 +100,72 @@ machine already_listed(
     transition remaining == 0 {
         true -> false,
         false -> {
-            let prior: |spans|::SyntaxSpan = names[remaining - 1];
+            let prior: |spans|::SyntaxSpan = names[remaining - 1].suffix;
             transition prior.start <= prior.end && prior.end <= source.length && |text|::bytes_eq(@source[prior.start..prior.end], value) {
                 true -> true,
                 false -> already_listed(source, names, remaining - 1, value)
+            }
+        }
+    }
+}
+
+machine is_default(
+    requested: @[u8]
+) -> bool {
+    requested.length == 0 || |text|::bytes_eq(requested, "default")
+}
+
+// Use after identifying the free declaration. Prefixes in comments,
+// attached machines and imported names cannot establish an entry.
+public machine matches_entry(
+    name: @[u8],
+    requested: @[u8]
+) -> bool {
+    let prefix: @[u8] = "build_profile_";
+    transition {
+        is_default(requested) -> |text|::bytes_eq(name, "build"),
+        prefix.length >= name.length -> false,
+        _ -> |text|::bytes_eq(@name[..prefix.length], prefix) && |text|::bytes_eq(@name[prefix.length..], requested)
+    }
+}
+
+// Pass exactly the live names returned by finish. A default request keeps
+// both the authored 'build' and the implicit Product paths unchanged.
+public machine select(
+    source: @[u8],
+    names: @[Name],
+    requested: @[u8],
+    entries: @mutable |planner|::EntryDeclarations
+) -> bool {
+    transition {
+        is_default(requested) -> true,
+        entries.free_build_machine_count != 1 || entries.malformed -> false,
+        _ -> find(source, names, requested, entries, 0)
+    }
+
+    machine find(
+        source: @[u8],
+        names: @[Name],
+        requested: @[u8],
+        entries: @mutable |planner|::EntryDeclarations,
+        index: u64
+    ) -> bool
+        requires index <= names.length
+        terminates by names.length - index
+    {
+        transition index < names.length {
+            false -> false,
+            true -> {
+                let declaration: |spans|::SyntaxSourceSpan = names[index].declaration;
+                let span: |spans|::SyntaxSpan = declaration.span;
+                transition {
+                    span.start >= span.end || span.end > source.length -> false,
+                    matches_entry(@source[span.start..span.end], requested) -> {
+                        entries.authored_entry = |build_source|::build_source_authored(declaration.source_id, span.start, span.end);
+                        true
+                    },
+                    _ -> find(source, names, requested, entries, index + 1)
+                }
             }
         }
     }
