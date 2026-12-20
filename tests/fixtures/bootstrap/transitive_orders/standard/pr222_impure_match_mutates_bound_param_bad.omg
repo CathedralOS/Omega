@@ -1,0 +1,29 @@
+data Box [copy] {
+    limit: u64;
+}
+
+data Out [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine corrupt_box(b: @mutable Box) -> bool {
+    b.limit = 0u64;
+    true
+}
+
+machine bad_mutated_bound(b: @mutable Box, count: u64) -> Out
+    requires count < b.limit
+    ensures result.count <= b.limit || !result.ok {
+    let next_count: u64 = count + 1u64;
+    match corrupt_box(b) {
+        true -> Out { ok: true, count: next_count },
+        false -> Out { ok: false, count: 0u64 }
+    }
+}
+
+public machine main() -> u8 {
+    mutable b: Box = Box { limit: 4u64 };
+    let r: Out = bad_mutated_bound(@mutable b, 1u64);
+    match r.ok { true -> 42u8, false -> 1u8 }
+}

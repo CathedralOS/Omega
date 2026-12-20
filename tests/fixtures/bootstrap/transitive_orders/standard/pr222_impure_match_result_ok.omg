@@ -1,0 +1,46 @@
+data State [copy] {
+    row_count: u64;
+    flag: bool;
+}
+
+data Out [copy] {
+    ok: bool;
+    state: State;
+}
+
+machine rebuild_aux(rows: @[u64], aux: @mutable [u64], next_count: u64) -> bool
+    requires next_count <= rows.length {
+    match aux.length > 0u64 {
+        true -> {
+            aux[0u64] = next_count;
+            true
+        },
+        false -> false
+    }
+}
+
+machine insert_checked(rows: @mutable [u64], aux: @mutable [u64], st: State) -> Out
+    ensures result.state.row_count <= rows.length || !result.ok {
+    match st.row_count < rows.length {
+        false -> Out { ok: false, state: st },
+        true -> {
+            let next_count: u64 = st.row_count + 1u64;
+            rows[st.row_count] = 7u64;
+            match rebuild_aux(@rows[..], aux, next_count) {
+                true -> Out { ok: true, state: State { row_count: next_count, flag: true } },
+                false -> Out { ok: false, state: st }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable aux: [u64; 2] = [0u64, 0u64];
+    let r1: Out = insert_checked(@mutable rows[..], @mutable aux[..], State { row_count: 1u64, flag: false });
+    let r2: Out = insert_checked(@mutable rows[..], @mutable aux[0..0], State { row_count: 2u64, flag: false });
+    match r1.ok && r1.state.row_count == 2u64 && aux[0u64] == 2u64 && !r2.ok && r2.state.row_count == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

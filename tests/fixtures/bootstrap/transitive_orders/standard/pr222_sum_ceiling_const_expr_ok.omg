@@ -1,0 +1,45 @@
+const U32_MAX: u64 = 4294967295u64;
+
+data Loc [copy] {
+    off: u64;
+    sz: u64;
+}
+
+machine checked_add8(base: u64, len: u64) -> u64
+    requires base <= U32_MAX && len <= U32_MAX - base
+    requires base + len <= U32_MAX - 8u64 {
+    (base + len) + 8u64
+}
+
+machine checked_field_sum(loc: Loc) -> u64
+    requires loc.off + loc.sz <= U32_MAX - 8u64 {
+    (loc.off + loc.sz) + 8u64
+}
+
+machine call_le(loc: Loc) -> u64 {
+    match loc.off <= U32_MAX && loc.sz <= U32_MAX - loc.off && loc.off + loc.sz <= U32_MAX - 8u64 {
+        true -> checked_add8(loc.off, loc.sz),
+        false -> 0u64
+    }
+}
+
+machine call_lt(loc: Loc) -> u64 {
+    match loc.off <= U32_MAX && loc.sz <= U32_MAX - loc.off && loc.off + loc.sz < U32_MAX - 7u64 {
+        true -> checked_add8(loc.off, loc.sz),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let a: Loc = Loc { off: 10u64, sz: 24u64 };
+    let r1: u64 = call_le(a);
+    let r2: u64 = call_lt(a);
+    let r3: u64 = match a.off + a.sz <= U32_MAX - 8u64 {
+        true -> checked_field_sum(a),
+        false -> 0u64
+    };
+    match r1 == 42u64 && r2 == 42u64 && r3 == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
