@@ -1,5 +1,6 @@
 use {omega_source_text}/source_text.omg as text;
 use comparison_diagnostic.omg as problem;
+use stream_difference.omg as streams;
 use {build_registered_tests_observations}/result_assessment.omg as ra;
 use {build_registered_tests_observations}/plan_and_wasm.omg as pw;
 use {build_registered_tests_observations}/file_observations.omg as fo;
@@ -100,4 +101,40 @@ public machine test_termination_has_no_offset()
     satisfies ComparisonDiagnosticTests::run
     crashes? Trap {
     verify(|problem|::Failure::TerminationDiffers, "native/Psi comparison differs in termination")
+}
+
+public machine test_no_leading_separator_when_no_engine_failed()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap {
+    let passed: |streams|::Report = |streams|::Report {
+        termination: |streams|::End::Returned,
+        stdout: |streams|::Difference::Equal,
+        stderr: |streams|::Difference::Equal
+    };
+    let absent: |streams|::Report = |streams|::Report {
+        termination: |streams|::End::Absent,
+        stdout: |streams|::Difference::Equal,
+        stderr: |streams|::Difference::Equal
+    };
+    mutable buffer: [u8; 128];
+    let both_len: u64 = |streams|::write(@mutable buffer[..], passed, passed);
+    let psi_only_len: u64 = |streams|::write(@mutable buffer[..], passed, absent);
+    let native_only_len: u64 = |streams|::write(@mutable buffer[..], absent, passed);
+    match both_len == 0 && psi_only_len == 0 && native_only_len == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    verify(
+        |problem|::Failure::Expectations {
+            psi: passed,
+            native: passed,
+            compared: true,
+            verdict: |ra|::OBS_CMP_AGREES,
+            offset: 0
+        },
+        "native/Psi comparison agrees"
+    );
+    verify(|problem|::Failure::Expectations { psi: passed, native: passed, compared: false, verdict: 0u8, offset: 0 }, "")
 }
