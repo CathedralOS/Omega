@@ -4,7 +4,6 @@ use effects/storage_and_writes.omg as storage_writes;
 use blocks/terminators.omg as term_flow;
 use effects/calls.omg as call_flow;
 use effects/operations.omg as operation_flow;
-use terminal_flow.omg as tfe;
 
 public trait PsiSemanticsDescriptorTerminalFlowTests {
     machine run()
@@ -295,60 +294,48 @@ public machine test_storage_and_writes_consumption_escape_and_invalidations()
             parameter_contains_reference: false
         }
     ];
-    mutable consumed: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let arity_mismatch: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 4u64, @mutable consumed[..]);
-    require_true(!arity_mismatch.arity_valid);
+    mutable consumed: [u64; 3];
+    let mismatch: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 4u64, @mutable consumed[..]);
+    require_true(
+        match mismatch {
+            |storage_writes|::CallConsumptionOutcome::ArityMismatch -> true,
+            _ -> false
+        }
+    );
+    let short: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 5u64, @mutable consumed[..2u64]);
+    require_true(
+        match short {
+            |storage_writes|::CallConsumptionOutcome::InsufficientSpace -> true,
+            _ -> false
+        }
+    );
+    let complete: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 5u64, @mutable consumed[..]);
+    require_true(
+        match complete {
+            |storage_writes|::CallConsumptionOutcome::Consumed { count } -> count == 3u64,
+            _ -> false
+        }
+    );
+    require_true(consumed[0] == 1u64 && consumed[1] == 2u64 && consumed[2] == 4u64);
 
-    let consumed_outcome: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 5u64, @mutable consumed[..]);
-    require_true(consumed_outcome.arity_valid && consumed_outcome.consumed_count == 3u64);
-    require_true(consumed[0u64] == 1u64 && consumed[1u64] == 2u64 && consumed[2u64] == 4u64);
-
-    // 2. Storage-use flow classification: StorageAddress hides projection,
-    // initializing local store / owned move / scalar read keep local home private,
-    // and unresolved non-primitive uses escape except StructuralLeafCopy.
-    let addr_use: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
-        |storage_writes|::OP_STORAGE_ADDRESS,
+    let address: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::StorageOperation::StorageAddress,
         true,
-        false,
-        false,
-        false,
+        false
+    );
+    require_true(!address.exposes_projection_to_private_tags && address.observes_local_home && !address.may_escape);
+    let copy: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::StorageOperation::StructuralLeafCopy { inline_owned_root: true },
         false,
         false
     );
-    require_true(!addr_use.exposes_projection_to_private_tags && addr_use.observes_local_home && !addr_use.may_escape);
-
-    let init_store: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
-        |storage_writes|::OP_STORE_STRUCTURAL_FIELD,
-        true,
-        true,
-        false,
-        true,
+    require_true(!copy.may_escape && !copy.observes_local_home);
+    let opaque: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::StorageOperation::Unknown,
         false,
         false
     );
-    require_true(init_store.exposes_projection_to_private_tags && !init_store.observes_local_home && !init_store.may_escape);
-
-    let leaf_copy: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
-        |storage_writes|::OP_STRUCTURAL_LEAF_COPY,
-        false,
-        true,
-        false,
-        false,
-        false,
-        false
-    );
-    require_true(!leaf_copy.may_escape);
-
-    let opaque_use: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
-        |storage_writes|::OP_OTHER,
-        false,
-        true,
-        false,
-        false,
-        false,
-        false
-    );
-    require_true(opaque_use.may_escape);
+    require_true(opaque.may_escape);
 
     // 3. Payload query rewriting: inline FixedArray runtime index folds to prefix,
     // non-inline tail keeps full query, ElementView appends any_element, ByteSequence descriptor refuses.
@@ -403,10 +390,30 @@ public machine test_storage_and_writes_consumption_escape_and_invalidations()
     require_true(byte_desc.action == |storage_writes|::PAYLOAD_QUERY_REFUSED);
 
     // 4. Call argument invalidation frames.
-    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_NONE) == |storage_writes|::INVALIDATION_SKIP);
-    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_BOUNDED) == |storage_writes|::INVALIDATION_QUERY);
-    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_MUTABLE_BORROW, |storage_writes|::SHARED_MUTATION_NONE) == |storage_writes|::INVALIDATION_QUERY);
-    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_UNBOUNDED) == |storage_writes|::INVALIDATION_OPAQUE);
+    require_true(
+        match |storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_NONE) {
+            |storage_writes|::Invalidation::Skip -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_BOUNDED) {
+            |storage_writes|::Invalidation::Payload -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_MUTABLE_BORROW, |storage_writes|::SHARED_MUTATION_NONE) {
+            |storage_writes|::Invalidation::Payload -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_UNBOUNDED) {
+            |storage_writes|::Invalidation::Opaque -> true,
+            _ -> false
+        }
+    );
 }
 
 public machine test_terminators_process_exit_arrivals_returns_and_handbacks()
@@ -782,19 +789,19 @@ public machine test_shifted_dense_block_lookup_and_provider_slot_coverage()
     require_true(!|flow_core|::sorted_outputs_cover_unique_slots_u64(@required_slots[..], @missing_outputs[..]));
 }
 
-public machine test_wired_terminal_flow_entrypoints()
+public machine test_empty_selections_and_carrier_permissions()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
     crashes? Trap {
     let bids: [u64; 2] = [0u64, 1u64];
-    require_true(|tfe|::tf_classify_block_lookup_mode(@bids[..]) <= 2u32);
+    require_true(|flow_core|::classify_block_lookup_mode(@bids[..]) <= 2u32);
     let empty_sel: [|call_flow|::BoundarySelectionRow; 0] = [];
-    let sel_res: |call_flow|::BoundarySelectionOutcome = |tfe|::tf_resolve_boundary_call_selection(@empty_sel[..], 1u32);
+    let sel_res: |call_flow|::BoundarySelectionOutcome = |call_flow|::resolve_boundary_call_selection(@empty_sel[..], 1u32);
     require_true(sel_res.status == |call_flow|::BOUNDARY_SELECTION_NONE);
     let empty_u32: [u32; 0] = [];
     let pfx_z: |borrows|::PrefixShapeFacts = zero_value::<|borrows|::PrefixShapeFacts>();
-    let cap_res: |borrows|::CaptureClassification = |tfe|::tf_classify_captured_storage_source(@empty_u32[..], pfx_z);
+    let cap_res: |borrows|::CaptureClassification = |borrows|::classify_captured_storage_source(@empty_u32[..], pfx_z);
     require_true(cap_res.prefix_length == 0u64);
-    require_true(|tfe|::tf_operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_GENERAL) && !|tfe|::tf_operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_REFERENCE));
+    require_true(|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_GENERAL) && !|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_REFERENCE));
     let spec_own: |storage_writes|::CallArgumentConsumeSpec = |storage_writes|::CallArgumentConsumeSpec {
         argument_access: |storage_writes|::ACCESS_OWNED,
         parameter_access: |storage_writes|::ACCESS_OWNED,
@@ -807,7 +814,124 @@ public machine test_wired_terminal_flow_entrypoints()
         parameter_multiplicity: |storage_writes|::MULTIPLICITY_UNRESTRICTED,
         parameter_contains_reference: false
     };
-    require_true(|tfe|::tf_call_argument_consumes_carrier(spec_own) && !|tfe|::tf_call_argument_consumes_carrier(spec_shr));
+    require_true(|storage_writes|::call_argument_consumes_carrier(spec_own) && !|storage_writes|::call_argument_consumes_carrier(spec_shr));
     let empty_exit: [|term_flow|::ScalarExitOperandSpec; 0] = [];
-    require_true(!|tfe|::tf_is_scalar_process_exit_valid(1u64, false, false, 0u64, false, 0u64, @empty_exit[..]));
+    require_true(!|term_flow|::is_scalar_process_exit_valid(1u64, false, false, 0u64, false, 0u64, @empty_exit[..]));
+}
+
+public machine test_consumption_and_payload_are_distinct()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap {
+    let decompose: |storage_writes|::StorageOperation = |storage_writes|::StorageOperation::Decompose { valid_unit: true };
+    let partition: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(decompose, true, false);
+    require_true(partition.exposes_projection_to_private_tags && !partition.may_escape);
+    let moved: |storage_writes|::StorageOperation = |storage_writes|::StorageOperation::Move { source_is_root: true, access: |storage_writes|::ACCESS_OWNED };
+    let store: |storage_writes|::StorageOperation = |storage_writes|::StorageOperation::Store {
+        destination_is_root: true,
+        value_is_root: false,
+        access: |storage_writes|::ACCESS_OWNED,
+        plain_owned: true,
+        exact_slots: false
+    };
+    let descriptor: |storage_writes|::StorageOperation = |storage_writes|::StorageOperation::Store {
+        destination_is_root: true,
+        value_is_root: false,
+        access: |storage_writes|::ACCESS_OWNED,
+        plain_owned: false,
+        exact_slots: false
+    };
+    let indexed: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(store, true, false);
+    let missing: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(store, false, false);
+    let escaped: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(descriptor, true, false);
+    require_true(indexed.exposes_projection_to_private_tags && !indexed.observes_local_home && !indexed.may_escape);
+    require_true(missing.may_escape && escaped.may_escape);
+    require_true(
+        match |storage_writes|::classify_owned_consumption(decompose, true, true, false) {
+            |storage_writes|::OwnedConsumption::Retained -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_owned_consumption(moved, false, true, false) {
+            |storage_writes|::OwnedConsumption::Exact -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_owned_consumption(moved, false, false, false) {
+            |storage_writes|::OwnedConsumption::IndexedPlain -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_owned_consumption(moved, false, false, true) {
+            |storage_writes|::OwnedConsumption::UnresolvedDescriptor -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_owned_consumption(store, false, true, false) {
+            |storage_writes|::OwnedConsumption::Retained -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_owned_consumption(store, true, true, false) {
+            |storage_writes|::OwnedConsumption::Exact -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_owned_consumption(
+                |storage_writes|::StorageOperation::Constructor { access: |storage_writes|::ACCESS_SHARED_BORROW },
+                true,
+                true,
+                true
+            ) {
+            |storage_writes|::OwnedConsumption::Retained -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_op_payload_invalidation(decompose) {
+            |storage_writes|::Invalidation::Skip -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_op_payload_invalidation(|storage_writes|::StorageOperation::Decompose { valid_unit: false }) {
+            |storage_writes|::Invalidation::InvalidDecomposition -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_op_payload_invalidation(moved) {
+            |storage_writes|::Invalidation::Value -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_op_payload_invalidation(store) {
+            |storage_writes|::Invalidation::Value -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_op_payload_invalidation(|storage_writes|::StorageOperation::PayloadWrite) {
+            |storage_writes|::Invalidation::Payload -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_op_payload_invalidation(|storage_writes|::StorageOperation::ByteSequenceWrite) {
+            |storage_writes|::Invalidation::ByteWrite -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |storage_writes|::classify_op_payload_invalidation(|storage_writes|::StorageOperation::Unknown) {
+            |storage_writes|::Invalidation::Opaque -> true,
+            _ -> false
+        }
+    );
 }
