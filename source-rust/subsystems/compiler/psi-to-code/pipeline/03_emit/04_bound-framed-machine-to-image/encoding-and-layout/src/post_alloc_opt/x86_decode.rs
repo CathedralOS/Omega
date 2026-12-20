@@ -10,9 +10,24 @@ const fn x86_gpr(reg: u8) -> RegMask {
     1_u128 << (reg & 15)
 }
 
-/// Register-only BMI2 shifts preserve flags. Keep the scheduling barrier
-/// for VEX, but allow liveness to see the count, source and full overwrite.
+/// Track register effects even for spans that must remain scheduling barriers.
 pub(super) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
+    // The selector can emit a destructive ALU operation and the copy
+    // that initializes its destination as a single span. Compose the
+    // effects only for two exactly decoded register instructions.
+    if let [0x48..=0x4f, 0x89 | 0x8b, 0xc0..=0xff, suffix @ ..] = bytes
+        && !suffix.is_empty()
+    {
+        let copy = decode_x86_64(&bytes[..3]);
+        let operation = decode_x86_64(suffix);
+        if !operation.is_barrier && operation.mem == MemAccess::None {
+            return DecodedInsn::pure(
+                copy.reads | (operation.reads & !copy.writes),
+                copy.writes | operation.writes,
+                copy.latency + operation.latency,
+            );
+        }
+    }
     // MUL/IMUL consume RAX and r/m64, define RDX:RAX, and kill incoming
     // flags.
     if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
@@ -327,6 +342,22 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::pure(x86_gpr(rm_reg), REG_FLAGS, 1);
         }
         return DecodedInsn::BARRIER;
+    }
+
+    // SHL/SHR/SAR by one or CL. A zero masked count preserves flags.
+    // For CL retain the incoming flags dependency and model a possible
+    // write so the scheduler cannot move flag users across the shift.
+    if matches!(op, 0xd1 | 0xd3)
+        && let [modrm] = bytes[idx..]
+        && matches!(modrm & 0xf8, 0xe0 | 0xe8 | 0xf8)
+    {
+        let destination = x86_gpr((modrm & 7) | rex_b);
+        let count_reads = if op == 0xd3 {
+            x86_gpr(1) | REG_FLAGS
+        } else {
+            0
+        };
+        return DecodedInsn::pure(destination | count_reads, destination | REG_FLAGS, 1);
     }
 
     // Immediate ALU (`0x81` imm32, `0x83` imm8) and shifts (`0xc1` imm8) on registers only.

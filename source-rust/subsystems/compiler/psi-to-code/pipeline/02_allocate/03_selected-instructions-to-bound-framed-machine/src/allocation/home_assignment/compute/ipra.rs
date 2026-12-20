@@ -384,8 +384,31 @@ pub(crate) struct IpraContext {
     frame_scratch_units: UnitBitSet,
     available_offsets: Vec<usize>,
     available_views: Vec<AvailableViewUnits>,
-    arg_views_mask: u128,
-    arg_views: Vec<bool>,
+    native_arguments: ArgumentViews,
+    private_windows_arguments: Option<ArgumentViews>,
+}
+
+#[derive(Debug, Clone)]
+struct ArgumentViews {
+    mask: u128,
+    views: Vec<bool>,
+}
+
+impl ArgumentViews {
+    fn new(environment: &ValidatedTargetRegisterEnvironment, private_windows_x64: bool) -> Self {
+        let model = environment.physical().model();
+        let mut mask = 0;
+        let mut views = vec![false; model.views.len()];
+        for (index, view) in model.views.iter().enumerate() {
+            if is_abi_argument_view_name(environment.target(), private_windows_x64, &view.name) {
+                views[index] = true;
+                if index < 128 {
+                    mask |= 1u128 << index;
+                }
+            }
+        }
+        Self { mask, views }
+    }
 }
 
 impl IpraContext {
@@ -505,25 +528,16 @@ impl IpraContext {
         }
         available_offsets.push(available_views.len());
 
-        let mut arg_views_mask = 0u128;
-        let mut arg_views = vec![false; model.views.len()];
-        for (index, view) in model.views.iter().enumerate() {
-            if is_abi_argument_view_name(environment.target(), view.name.as_str()) {
-                arg_views[index] = true;
-                if index < 128 {
-                    arg_views_mask |= 1u128 << index;
-                }
-            }
-        }
-
         Some(Self {
             callee_saved,
             allocatable_units,
             frame_scratch_units,
             available_offsets,
             available_views,
-            arg_views_mask,
-            arg_views,
+            native_arguments: ArgumentViews::new(environment, false),
+            private_windows_arguments: (environment.target()
+                == target::NativeTarget::windows_x64())
+            .then(|| ArgumentViews::new(environment, true)),
         })
     }
 
@@ -538,14 +552,19 @@ impl IpraContext {
             [self.available_offsets[class_idx]..self.available_offsets[class_idx + 1]]
     }
 
-    #[inline]
-    pub(crate) fn arg_views_mask(&self) -> u128 {
-        self.arg_views_mask
-    }
-
-    #[inline]
-    pub(crate) fn arg_views(&self) -> &[bool] {
-        &self.arg_views
+    /// Scratch preferences must follow the same per-machine calling plan
+    /// as the clobber summary, including direct-only Windows callees.
+    pub(crate) fn argument_views(
+        &self,
+        plan: &SelectedInstructionPlan,
+        machine: MachineId,
+    ) -> (u128, &[bool]) {
+        let arguments = self
+            .private_windows_arguments
+            .as_ref()
+            .filter(|_| plan.uses_private_windows_x64(machine))
+            .unwrap_or(&self.native_arguments);
+        (arguments.mask, &arguments.views)
     }
 
     #[inline]
@@ -554,7 +573,11 @@ impl IpraContext {
     }
 }
 
-fn is_abi_argument_view_name(target: target::NativeTarget, name: &str) -> bool {
+fn is_abi_argument_view_name(
+    target: target::NativeTarget,
+    private_windows_x64: bool,
+    name: &str,
+) -> bool {
     match target.architecture {
         Architecture::Aarch64 => matches!(
             name,
@@ -607,7 +630,7 @@ fn is_abi_argument_view_name(target: target::NativeTarget, name: &str) -> bool {
                 | "s7"
         ),
         Architecture::X86_64 => {
-            if target.object_format == target::ObjectFormat::Coff {
+            if target.object_format == target::ObjectFormat::Coff && !private_windows_x64 {
                 matches!(
                     name,
                     "rcx"
@@ -1882,6 +1905,22 @@ mod tests {
     }
 
     #[test]
+    fn private_windows_argument_preferences_match_system_v() {
+        let windows = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+        let linux = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let private = ArgumentViews::new(&windows, true);
+        let native = ArgumentViews::new(&windows, false);
+        let system_v = ArgumentViews::new(&linux, false);
+        assert_eq!(private.mask, system_v.mask);
+        assert_eq!(private.views, system_v.views);
+        for name in ["rdi", "edi", "rsi", "esi", "xmm4", "xmm7"] {
+            let index = usize::from(windows.physical().model().view_named(name).unwrap().id.0);
+            assert!(private.views[index], "{name}");
+            assert!(!native.views[index], "{name}");
+        }
+    }
+
+    #[test]
     fn private_internal_callee_preserves_arg_registers_and_eliminates_caller_shuffles_on_arm64_and_x86_64()
      {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
@@ -2031,7 +2070,7 @@ mod tests {
                     .view;
                 let name = &env.physical().model().views[usize::from(view.0)].name;
                 assert!(
-                    !is_abi_argument_view_name(target, name),
+                    !is_abi_argument_view_name(target, false, name),
                     "{target:?}: private internal callee scratch {scratch_id:?} should use non-argument scratch reg, got {name}"
                 );
             }
