@@ -1,0 +1,78 @@
+use {omega}/language/core/memory/run.omg as runs;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/pages.omg;
+
+data TestCell {
+    first: u8;
+    padding: [u8; 1048576];
+    second: u8;
+}
+domain TestCell::TestStorage;
+
+machine check(
+    count: u64
+) -> bool
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |pages|::allocate_zeroed::<TestCell in TestCell::TestStorage, TestCell>(count) {
+        |pages|::ZeroedAllocation::Failed -> count != 3,
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable run: |runs|::Run<TestCell in TestCell::TestStorage, TestCell> in |runs|::Run::Live<TestCell in TestCell::TestStorage, TestCell> = move storage;
+            let bytes: @mutable [TestCell] = |runs|::Run::as_mut_slice::<TestCell in TestCell::TestStorage, TestCell>(@mutable run);
+            let valid: bool = match bytes.length == 3 {
+                true -> {
+                    bytes[0].second = 73;
+                    bytes[2].first = 41;
+                    bytes[1].first == 0 && bytes[1].padding[8192] == 0 && bytes[1].second == 0 && bytes[0].second == 73 && bytes[2].first == 41
+                },
+                false -> false
+            };
+            |vm|::VirtualMemoryHost::deallocate(|runs|::Run::retire_plain::<TestCell in TestCell::TestStorage, TestCell>(move run));
+            valid && count == 3
+        }
+    }
+}
+
+trait PageGeometryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine test_shared_edges()
+    satisfies PageGeometryTests::run
+    crashes? Trap {
+    let interior: |pages|::Range = |pages|::whole_pages(4097, 12288, 4096);
+    let aligned: |pages|::Range = |pages|::whole_pages(4096, 8192, 4096);
+    transition interior.base == 8192 && interior.length == 8192 && aligned.base == 4096 && aligned.length == 8192 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_invalid_geometry()
+    satisfies PageGeometryTests::run
+    crashes? Trap {
+    let overflow: |pages|::Range = |pages|::whole_pages(18446744073709551615u64, 4096, 4096);
+    let empty: |pages|::Range = |pages|::whole_pages(1, 4096, 4096);
+    let invalid: |pages|::Range = |pages|::whole_pages(0, 4096, 0);
+    transition overflow.length == 0 && empty.length == 0 && invalid.length == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main()
+    reaches |vm|::OsPageMemory + |proc_exit|::ProcessExit
+    crashes? Trap
+    crashes? Abort {
+    transition check(0) && check(18446744073709551615u64) && check(3) {
+        true -> |proc_exit|::ProcessExit::exit_process(0),
+        false -> |proc_exit|::ProcessExit::exit_process(1)
+    }
+}

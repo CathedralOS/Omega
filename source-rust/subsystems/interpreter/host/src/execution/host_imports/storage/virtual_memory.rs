@@ -21,6 +21,7 @@ use super::allocation::AllocationValues;
 enum VirtualMemoryOperation {
     LinuxMmap,
     LinuxMunmap,
+    LinuxMadvise,
     DarwinMmap,
     DarwinMunmap,
     WindowsVirtualAlloc,
@@ -66,6 +67,9 @@ fn select_operation(
             }
             (TargetProfile::LinuxX64, 11) | (TargetProfile::LinuxArm64, 215) => {
                 Some(VirtualMemoryOperation::LinuxMunmap)
+            }
+            (TargetProfile::LinuxX64, 28) | (TargetProfile::LinuxArm64, 233) => {
+                Some(VirtualMemoryOperation::LinuxMadvise)
             }
             _ => None,
         });
@@ -127,6 +131,7 @@ fn validate_signature(
 
     let expected_params: &[ScalarType] = match operation {
         VirtualMemoryOperation::LinuxMmap => &[u64_t, u64_t, u64_t, u64_t, i64_t, u64_t],
+        VirtualMemoryOperation::LinuxMadvise => &[u64_t, u64_t, i32_t],
         VirtualMemoryOperation::LinuxMunmap => &[u64_t, u64_t],
         VirtualMemoryOperation::DarwinMmap => &[u64_t, u64_t, i32_t, i32_t, i32_t, i64_t],
         VirtualMemoryOperation::DarwinMunmap => &[u64_t, u64_t],
@@ -134,7 +139,9 @@ fn validate_signature(
         VirtualMemoryOperation::WindowsVirtualFree => &[u64_t, u64_t, u32_t],
     };
     let expected_result = match operation {
-        VirtualMemoryOperation::LinuxMmap | VirtualMemoryOperation::LinuxMunmap => i64_t,
+        VirtualMemoryOperation::LinuxMmap
+        | VirtualMemoryOperation::LinuxMunmap
+        | VirtualMemoryOperation::LinuxMadvise => i64_t,
         VirtualMemoryOperation::DarwinMmap | VirtualMemoryOperation::WindowsVirtualAlloc => u64_t,
         VirtualMemoryOperation::DarwinMunmap | VirtualMemoryOperation::WindowsVirtualFree => i32_t,
     };
@@ -156,6 +163,14 @@ fn validate_signature(
     let native_signature = match operation {
         VirtualMemoryOperation::LinuxMmap => CallSignature {
             parameters: vec![ValueShape::integer(8, 8); 6],
+            result: Some(ValueShape::integer(8, 8)),
+        },
+        VirtualMemoryOperation::LinuxMadvise => CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(4, 4),
+            ],
             result: Some(ValueShape::integer(8, 8)),
         },
         VirtualMemoryOperation::LinuxMunmap => CallSignature {
@@ -323,6 +338,17 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                     scalar_type: result_type,
                     value: IntegerValue::Unsigned(u128::from(base)),
+                }))
+            }
+            VirtualMemoryOperation::LinuxMadvise => {
+                let _arguments = (u64_arg(0)?, u64_arg(1)?, scalar(2)?);
+                // Psi storage has no kernel page mappings. Return -ENOSYS without
+                // passing guest addresses to the host or claiming a successful discard.
+                let result_type =
+                    IntegerType::new(IntegerSign::Signed, 64).map_err(|_| invalid())?;
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: result_type,
+                    value: IntegerValue::Signed(-38),
                 }))
             }
             VirtualMemoryOperation::LinuxMunmap => {
