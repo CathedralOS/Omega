@@ -922,7 +922,6 @@ fn matches_composed_artifact(
         hosted_entry: _,
         physical_entry: _,
         retained_entry_storage,
-        requires_graph_storage_replay,
         fragment_replay,
         composition_source,
         psi,
@@ -955,7 +954,6 @@ fn matches_composed_artifact(
         && *entry == expected.entry
         && *cohort_primary_entry == expected.cohort_primary_entry
         && *retained_entry_storage == expected.retained_entry_storage
-        && *requires_graph_storage_replay == expected.requires_graph_storage_replay
         && *emission_input == expected.emission_input
         && *image_data == expected.image_data
         && *foreign_call_plans == expected.foreign_call_plans

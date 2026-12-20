@@ -99,7 +99,6 @@ public data InstructionSpanObligation [copy] {
 public data PhysicalFunctionInternalCalls [copy] {
     machine: u64;
 
-    unpublished_calls: |lay|::SliceRange;
     publication_ok: bool;
 }
 

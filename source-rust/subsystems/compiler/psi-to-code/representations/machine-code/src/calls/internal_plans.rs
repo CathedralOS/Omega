@@ -25,7 +25,6 @@ pub struct PhysicalInternalCallPlans {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalFunctionInternalCalls {
     pub machine: MachineId,
-    pub unpublished_calls: Vec<SelectedInstructionId>, // Call instructions intentionally excluded from publication.
     pub publication: Result<InternalCallPublication, InternalCallPlanError>, // Deferred per-function error until queried.
 }
 

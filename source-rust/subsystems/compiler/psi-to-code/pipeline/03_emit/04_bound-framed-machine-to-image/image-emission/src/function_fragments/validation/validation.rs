@@ -179,20 +179,7 @@ fn validate(
     super::code_descriptors::validate_selections(artifact, image_data.selections.as_ref())?;
     super::native_code_layouts::validate_selections(artifact, image_data.selections.as_ref())?;
     let facts_index = source::function_facts_index(source);
-    let requires_graph_storage_replay =
-        text.functions
-            .iter()
-            .try_fold(false, |required, placed| -> Result<bool, Error> {
-                let abstracted = facts_index.unique(
-                    placed.machine,
-                    "shared function has no unique current source",
-                )?;
-                Ok(required
-                    || abstracted.requires_graph_storage_replay
-                    || super::structural::requires_call_graph_replay(source, placed.machine)?)
-            })?;
-    if artifact.requires_graph_storage_replay != requires_graph_storage_replay
-        || artifact.psi != text.psi
+    if artifact.psi != text.psi
         || artifact.target != text.target
         || artifact.compiled_root_entry() != text.semantic_entry
         || artifact.object.target != text.target

@@ -57,7 +57,6 @@ fn final_plan(terminal: TerminalPsiIdentity) -> EmissionProgramFacts {
                     boundary: None,
                 },
             ],
-            requires_graph_storage_replay: false,
             descriptors: Vec::new(),
             primitive_locals: Vec::new(),
             scalar_call_results: Vec::new(),

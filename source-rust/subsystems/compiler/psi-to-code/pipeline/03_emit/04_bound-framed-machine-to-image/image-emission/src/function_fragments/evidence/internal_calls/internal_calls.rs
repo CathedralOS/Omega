@@ -39,23 +39,16 @@ pub(super) fn error(error: InternalCallPlanError) -> Error {
     }
 }
 
-pub(super) fn plan(
+pub(super) fn publication(
     source: &ObjectEmissionInput,
     machine: MachineId,
-) -> Result<&PhysicalFunctionInternalCalls, Error> {
+) -> Result<&InternalCallPublication, Error> {
     source
         .emission_facts()
         .physical
         .internal_calls
         .function(machine)
-        .map_err(error)
-}
-
-pub(super) fn publication(
-    source: &ObjectEmissionInput,
-    machine: MachineId,
-) -> Result<&InternalCallPublication, Error> {
-    plan(source, machine)?
+        .map_err(error)?
         .publication
         .as_ref()
         .map_err(|reason| error(*reason))
@@ -407,12 +400,10 @@ impl<'a> AttributionSiteLookup<'a> {
 }
 
 pub(super) fn place_calls(
-    source: &ObjectEmissionInput,
-    machine: MachineId,
+    plan: &InternalCallPublication,
+    fragment: &machine_code::FunctionFragment,
     rows: &[SemanticCodeAttribution],
 ) -> Result<Vec<InternalUnitCallRecord>, Error> {
-    let plan = publication(source, machine)?;
-    let fragment = super::structural::fragment(source, machine)?;
     if plan.calls.is_empty() {
         return Ok(Vec::new());
     }
