@@ -1153,7 +1153,7 @@ machine scalar_bit(
         false -> 0
     };
     let op: u8 = match {
-        ty == |tside|::TYPE_BOOL -> |lpir|::OP_CONST_BOOL,
+        |tside|::is_boolean_type(@typed.pool, ty) -> |lpir|::OP_CONST_BOOL,
         |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::OP_NONE,
         |tside|::type_data_b(@typed.pool, ty) == 128 -> |lpir|::OP_CONST_INTEGER128,
         |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::OP_CONST_INT,
@@ -3073,7 +3073,7 @@ machine expand_cast(
     let source: u32 = |instance_types|::lookup(bindings, get_expr_type(typed, expression.value));
     let target: u32 = |instance_types|::lookup(bindings, get_expr_type(typed, result));
     transition {
-        expression.form.tag != |semantics|::CAST_FORM_VALUE || source != |tside|::TYPE_BOOL || |tside|::type_kind(@typed.pool, target) != |tside|::TY_KIND_INT -> {
+        expression.form.tag != |semantics|::CAST_FORM_VALUE || !|tside|::is_boolean_type(@typed.pool, source) || |tside|::type_kind(@typed.pool, target) != |tside|::TY_KIND_INT -> {
             push_work(stack, WORK_EXPR_FINISH, result, 0, program);
             push_work(stack, WORK_EXPR_EXPAND, expression.value, 0, program);
         },
@@ -4008,8 +4008,20 @@ machine drain_lower_worklist(
                                                 |exprs|::ExpressionNode::Binary { expression } -> {
                                                     match {
                                                         folded.kind != |pside|::CONST_NONE -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program),
-                                                        expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or ->
-                                                            expand_boolean_value(work.handle, work.handle, |tside|::TYPE_BOOL, stack, program),
+                                                        expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
+                                                            let result: u32 = instance_type(@val_map.substitutions, typed.expr_types[slot], program);
+                                                            match |tside|::is_boolean_type(@typed.pool, result) {
+                                                                true -> expand_boolean_value(work.handle, work.handle, result, stack, program),
+                                                                false ->
+                                                                    |lpir|::record_refusal(
+                                                                        program,
+                                                                        |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                                        tables.expressions.spans[slot].span.start,
+                                                                        tables.expressions.spans[slot].span.end,
+                                                                        result
+                                                                    )
+                                                            };
+                                                        },
                                                         _ -> {
                                                             push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program);
                                                             push_work(stack, WORK_EXPR_EXPAND, expression.right, 0, program);
