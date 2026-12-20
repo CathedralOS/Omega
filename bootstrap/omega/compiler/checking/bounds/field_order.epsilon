@@ -528,14 +528,15 @@ machine OmegaScalarCompiler::scalar_field_order(@mutable self, source: @[u8], st
         _ -> direct()
     }
     machine direct() {
-        transition self.shifted_field_order(source, state, before, left, left, root, offset, field, guard, truth, strict) {
-            1 -> 1
+        transition (self.shifted_field_order(source, state, before, left, left, root, offset, field, guard, truth, strict, 1) == 1) ||
+            (self.shifted_field_order(source, state, before, left, left, root, offset, field, guard, truth, strict, 0) == 1) {
+            true -> 1
             _ -> snapshot(self.immutable_value_source(left))
         }
     }
     machine snapshot(value: i32) {
         transition (value != left) && (self.shifted_field_order(source, state, before, left, value, root,
-            offset, field, guard, truth, strict) == 1) {
+            offset, field, guard, truth, strict, 1) == 1) {
             true -> 1
             _ -> snapshot_same_field(value)
         }
@@ -560,16 +561,28 @@ machine OmegaScalarCompiler::scalar_field_order(@mutable self, source: @[u8], st
 }
 
 machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], state: i32, before: i32,
-    left: i32, value: i32, root: i32, offset: i32, field: i32, guard: i32, truth: i32, strict: i32) -> i32 {
-    let base: i32 = self.order_base(value);
-    let need: i32 = strict + (base != value);
-    transition need <= 1 {
-        true -> operand(base, need)
-        _ -> 0
+    left: i32, value: i32, root: i32, offset: i32, field: i32, guard: i32, truth: i32, strict: i32,
+    allow_shift: i32) -> i32 {
+    transition allow_shift {
+        1 -> start(self.order_base(value))
+        _ -> start(value)
+    }
+    machine start(base: i32) {
+        let need: i32 = strict + (base != value);
+        transition need <= 1 {
+            true -> operand(base, need)
+            _ -> 0
+        }
     }
     machine operand(base: i32, need: i32) {
         transition value == left {
-            true -> cell(need, self.ordered_scalar_cell(source, state, before, base, 1, 1))
+            true -> direct_cell(base, need, self.ordered_scalar_cell(source, state, before, base, 1, 1))
+            _ -> captured(base, need)
+        }
+    }
+    machine direct_cell(base: i32, need: i32, index: i32) {
+        transition index >= 0 {
+            true -> cell(need, index)
             _ -> captured(base, need)
         }
     }

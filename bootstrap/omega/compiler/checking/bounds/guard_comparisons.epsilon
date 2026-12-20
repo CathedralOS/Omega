@@ -124,6 +124,28 @@ machine OmegaScalarCompiler::is_bool_literal(@mutable self, expression: i32, exp
     }
 }
 
+machine OmegaScalarCompiler::record_field_bool_literal(
+    @mutable self, record: i32, offset: i32, field: i32, expected: i32
+) -> i32 {
+    transition record >= 0 {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[record] {
+            OmegaCheckedValueKind::ZeroValue -> expected == 0
+            OmegaCheckedValueKind::RecordLiteral -> lit(self.order_initializer(record, offset, field))
+            _ -> 0
+        }
+    }
+    machine lit(fval: i32) {
+        transition fval >= 0 {
+            true -> self.is_bool_literal(fval, expected)
+            _ -> (expected == 0) && (self.parser.struct_literals[self.parser.expressions[record].payload0].has_omission == 1)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::predicate_implies_in_scope(
     @mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32,
     scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
@@ -273,13 +295,80 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     machine unfold(origin: i32) {
         transition (origin != expression) && (self.cell_types[98304 + origin] == 1) {
             true -> unfold_scoped(origin)
-            _ -> 0
+            _ -> unfold_record_field()
         }
     }
     machine unfold_scoped(origin: i32) {
         transition scope < 0 {
             true -> self.predicate_implies_in_scope(goal, origin, truth, -1, 0, depth, use_active, 1)
             _ -> self.predicate_implies_in_scope(goal, origin, truth, origin, truth, depth, use_active, 1)
+        }
+    }
+    machine unfold_record_field() {
+        let root: i32 = self.place_roots[expression];
+        transition (self.place_indirect[expression] == 0) &&
+            (self.place_fields[expression] >= 0) && (self.place_offsets[expression] >= 0) &&
+            (root >= 65536) && (root < 81920) {
+            true -> unfold_record_local(self.parser.local_data_statements[root - 65536],
+                self.place_offsets[expression], self.place_fields[expression])
+            _ -> 0
+        }
+    }
+    machine unfold_record_local(lrow: OmegaLocalDataStatementSyntax, foff: i32, fslot: i32) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+            true -> unfold_record_init(lrow.initial_value, foff, fslot)
+            _ -> 0
+        }
+    }
+    machine unfold_record_init(init: i32, foff: i32, fslot: i32) {
+        transition self.value_kinds[init] {
+            OmegaCheckedValueKind::RecordLiteral -> unfold_record_lit(self.order_initializer(init, foff, fslot))
+            OmegaCheckedValueKind::MatchExpr -> unfold_record_match(self.parser.expressions[init], foff, fslot)
+            _ -> 0
+        }
+    }
+    machine unfold_record_lit(fval: i32) {
+        transition (fval >= 0) && (fval != expression) && (self.cell_types[98304 + fval] == 1) {
+            true -> unfold_scoped(fval)
+            _ -> 0
+        }
+    }
+    machine unfold_record_match(mrow: OmegaExpressionSyntax, foff: i32, fslot: i32) {
+        transition (mrow.payload2 < 0) && (mrow.payload0 >= 0) && (mrow.payload1 >= 0) {
+            true -> unfold_record_match_arm(mrow, self.parser.match_arms[mrow.payload0], foff, fslot)
+            _ -> 0
+        }
+    }
+    machine unfold_record_match_arm(mrow: OmegaExpressionSyntax, arm: OmegaValueMatchArm, foff: i32, fslot: i32) {
+        transition arm.next_arm < 0 {
+            true -> unfold_record_match_check(arm.condition, arm.value, mrow.payload1, foff, fslot, 1 - truth)
+            _ -> 0
+        }
+    }
+    machine unfold_record_match_check(cond: i32, body: i32, fallback: i32, foff: i32, fslot: i32, dead_lit: i32) {
+        transition self.record_field_bool_literal(fallback, foff, fslot, dead_lit) {
+            1 -> unfold_record_match_live(cond, 1, body, foff, fslot)
+            _ -> unfold_record_match_alt(cond, body, fallback, foff, fslot, dead_lit)
+        }
+    }
+    machine unfold_record_match_alt(cond: i32, body: i32, fallback: i32, foff: i32, fslot: i32, dead_lit: i32) {
+        transition self.record_field_bool_literal(body, foff, fslot, dead_lit) {
+            1 -> unfold_record_match_live(cond, 0, fallback, foff, fslot)
+            _ -> 0
+        }
+    }
+    machine unfold_record_match_live(cond: i32, cond_truth: i32, live: i32, foff: i32, fslot: i32) {
+        transition scope < 0 {
+            true -> unfold_record_match_cond(cond, cond_truth, live, foff, fslot,
+                self.predicate_implies_in_scope(goal, cond, cond_truth, -1, 0, depth, use_active, 1))
+            _ -> unfold_record_match_cond(cond, cond_truth, live, foff, fslot,
+                self.predicate_implies_in_scope(goal, cond, cond_truth, cond, cond_truth, depth, use_active, 1))
+        }
+    }
+    machine unfold_record_match_cond(cond: i32, cond_truth: i32, live: i32, foff: i32, fslot: i32, ok: i32) {
+        transition ok {
+            1 -> 1
+            _ -> unfold_record_lit(self.order_initializer(live, foff, fslot))
         }
     }
     machine signed() {

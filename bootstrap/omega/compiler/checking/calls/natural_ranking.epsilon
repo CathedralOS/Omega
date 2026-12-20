@@ -2602,14 +2602,33 @@ machine OmegaScalarCompiler::prove_expr_le_cell(
     @mutable self, source: @[u8], caller: i32, before: i32, expr: i32,
     root: i32, offset: i32, guard: i32, truth: i32
 ) -> i32 {
-    let val: i32 = self.immutable_value_source(expr);
-    transition self.value_kinds[val] {
-        OmegaCheckedValueKind::Place -> place_le(val)
-        OmegaCheckedValueKind::Literal -> lit_le(self.value_payloads[val])
-        _ -> guard_le()
+    transition expr >= 0 {
+        true -> direct_kind()
+        _ -> 0
+    }
+    machine direct_kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> direct_place()
+            _ -> unwrapped(self.immutable_value_source(expr))
+        }
+    }
+    machine direct_place() {
+        transition (self.place_indirect[expr] == 0) && (self.immutable_integer_place(caller, expr) == 1) &&
+            (self.parameter_order(source, caller, before, self.place_roots[expr], self.place_offsets[expr],
+                root, offset, guard, truth, 0) == 1) {
+            true -> 1
+            _ -> unwrapped(self.immutable_value_source(expr))
+        }
+    }
+    machine unwrapped(val: i32) {
+        transition self.value_kinds[val] {
+            OmegaCheckedValueKind::Place -> place_le(val)
+            OmegaCheckedValueKind::Literal -> lit_le(self.value_payloads[val])
+            _ -> guard_le()
+        }
     }
     machine place_le(val: i32) {
-        transition (self.place_indirect[val] == 0) && (self.immutable_integer_place(caller, val) == 1) &&
+        transition (val != expr) && (self.place_indirect[val] == 0) && (self.immutable_integer_place(caller, val) == 1) &&
             (self.parameter_order(source, caller, before, self.place_roots[val], self.place_offsets[val],
                 root, offset, guard, truth, 0) == 1) {
             true -> 1
@@ -2635,13 +2654,32 @@ machine OmegaScalarCompiler::prove_expr_lt_cell(
     @mutable self, source: @[u8], caller: i32, before: i32, expr: i32,
     root: i32, offset: i32, guard: i32, truth: i32
 ) -> i32 {
-    let val: i32 = self.immutable_value_source(expr);
-    transition self.value_kinds[val] {
-        OmegaCheckedValueKind::Place -> place_lt(val)
-        _ -> slice_lt()
+    transition expr >= 0 {
+        true -> direct_kind()
+        _ -> 0
+    }
+    machine direct_kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> direct_place()
+            _ -> unwrapped(self.immutable_value_source(expr))
+        }
+    }
+    machine direct_place() {
+        transition (self.place_indirect[expr] == 0) && (self.immutable_integer_place(caller, expr) == 1) &&
+            (self.parameter_order(source, caller, before, self.place_roots[expr], self.place_offsets[expr],
+                root, offset, guard, truth, 1) == 1) {
+            true -> 1
+            _ -> unwrapped(self.immutable_value_source(expr))
+        }
+    }
+    machine unwrapped(val: i32) {
+        transition self.value_kinds[val] {
+            OmegaCheckedValueKind::Place -> place_lt(val)
+            _ -> slice_lt()
+        }
     }
     machine place_lt(val: i32) {
-        transition (self.place_indirect[val] == 0) && (self.immutable_integer_place(caller, val) == 1) &&
+        transition (val != expr) && (self.place_indirect[val] == 0) && (self.immutable_integer_place(caller, val) == 1) &&
             (self.parameter_order(source, caller, before, self.place_roots[val], self.place_offsets[val],
                 root, offset, guard, truth, 1) == 1) {
             true -> 1

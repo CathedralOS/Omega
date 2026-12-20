@@ -2664,8 +2664,11 @@ machine OmegaScalarCompiler::prove_record_arg_word_ceiling(
         }
     }
     machine owned_place(origin: i32) {
-        transition self.owned_record_place(state_index, origin) {
-            1 -> place(origin)
+        transition (self.owned_record_place(state_index, origin) == 1) ||
+            ((self.place_indirect[origin] == 1) && (self.place_offsets[origin] >= 0) &&
+             (self.index_plans[origin].schema == 0) &&
+             (self.place_types[origin] >= 100000) && (self.place_types[origin] < 400000)) {
+            true -> place(origin)
             _ -> 0
         }
     }
@@ -2696,7 +2699,14 @@ machine OmegaScalarCompiler::prove_record_arg_word_ceiling(
         }
     }
     machine local_decl(slot: i32, lrow: OmegaLocalDataStatementSyntax) {
-        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+        let fsize: i32 = self.field_extents[bound.field];
+        transition (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            ((lrow.is_mutable == 0) ||
+             ((self.local_befores[slot] >= 0) && (self.local_befores[slot] < before) && (fsize > 0) &&
+              (self.call_effects.preserves_range_since(state_index, self.local_befores[slot], before - 1,
+                  65536 + slot, bound.offset, fsize) == 1) &&
+              (self.place_unchanged_between(state_index, self.local_befores[slot], before,
+                  65536 + slot, bound.offset, fsize) == 1))) {
             true -> self.prove_record_arg_word_ceiling(source, state_index, self.local_befores[slot],
                 bound, lrow.initial_value, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], depth - 1)
             _ -> 0
@@ -2794,8 +2804,11 @@ machine OmegaScalarCompiler::prove_record_arg_interval(
         }
     }
     machine owned_place(origin: i32) {
-        transition self.owned_record_place(state_index, origin) {
-            1 -> place(origin)
+        transition (self.owned_record_place(state_index, origin) == 1) ||
+            ((self.place_indirect[origin] == 1) && (self.place_offsets[origin] >= 0) &&
+             (self.index_plans[origin].schema == 0) &&
+             (self.place_types[origin] >= 100000) && (self.place_types[origin] < 400000)) {
+            true -> place(origin)
             _ -> 0
         }
     }
@@ -2833,7 +2846,14 @@ machine OmegaScalarCompiler::prove_record_arg_interval(
         }
     }
     machine local_decl(slot: i32, lrow: OmegaLocalDataStatementSyntax) {
-        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+        let fsize: i32 = self.field_extents[bound.field];
+        transition (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            ((lrow.is_mutable == 0) ||
+             ((self.local_befores[slot] >= 0) && (self.local_befores[slot] < before) && (fsize > 0) &&
+              (self.call_effects.preserves_range_since(state_index, self.local_befores[slot], before - 1,
+                  65536 + slot, bound.offset, fsize) == 1) &&
+              (self.place_unchanged_between(state_index, self.local_befores[slot], before,
+                  65536 + slot, bound.offset, fsize) == 1))) {
             true -> self.prove_record_arg_interval(source, state_index, self.local_befores[slot],
                 bound, lrow.initial_value, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], depth - 1)
             _ -> 0
