@@ -30,6 +30,11 @@ and selects a handler or prints [usage](arguments/usage.omg).
 | `source rewrite` | [Parse options](arguments/commands/rewrite.omg) and [select rules](arguments/options/rewrite.omg) | [run](commands/rewrite/rewrite.omg) | [Plan edits](../subsystems/source/rewrite/plan.omg) and recheck the staged source |
 | `packages` | [packages](arguments/commands/packages.omg) | [packages](commands/packages/packages.omg) | [Package manager](../subsystems/package-manager/README.md) |
 
+`psi inspect` and `source complexity` use the same [machine selection](inspection/machine_selection.omg).
+It takes the resolved symbols, lowered program and requested path. A match
+identifies one declaration and its first executable specialization. Two
+different declarations with that path are ambiguous.
+
 The [Rust application](../../source-rust/application/README.md) follows the
 same division of work. Shared token rules, validation and compile options
 have [one test plan](arguments/options/build.omg). Exit policy belongs to

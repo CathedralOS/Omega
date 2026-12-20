@@ -797,6 +797,13 @@ fn named_inspection_refuses_missing_or_ambiguous_names_before_writing() {
     ] {
         let artifact = project.join("inspection.psi");
         let output = inspect(project, "main.omg", name, &artifact);
+        let complexity = omega(project)
+            .args(["source", "complexity", "--machine", name, "main.omg"])
+            .output()
+            .unwrap();
+        assert_eq!(complexity.status, output.status);
+        assert!(complexity.stdout.is_empty());
+        assert_eq!(complexity.stderr, output.stderr);
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(1), "{stderr}");
         assert!(

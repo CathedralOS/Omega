@@ -20,6 +20,11 @@ calls the [project runner](src/project_build/project_build.rs), exported as
 `omega::build` by [lib.rs](src/lib.rs). [Inspection](src/commands/inspect/inspect.rs)
 shares the [saved program reader](src/saved_program/input.rs) with execution.
 
+For `psi inspect` and `source complexity`, [inspect_source](src/inspection/inspection.rs)
+opens the product and passes the requested machine to the compiler. The
+[hosted selector](../../source/application/inspection/machine_selection.omg)
+uses the resolved symbols and lowered program for the same two commands.
+
 For source inputs, the CLI asks the package manager to prepare the project and resolve the dependencies its Build requests. Project planning opens the Product and hands its compiler request to the source pipeline. The saved-Psi reader decodes and authorizes an existing artifact for the native or interpreter entry. [Project preparation](../subsystems/package-manager/project/project.rs) · [Build planning](../subsystems/compiler/build/project_build.rs) · [Saved Psi](src/saved_program/saved_program.rs)
 
 | Operation | Request and result |
