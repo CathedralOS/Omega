@@ -150,6 +150,53 @@ machine imported_test() satisfies |cases|::Tests::run crashes? Trap { }"#;
 }
 
 #[test]
+fn a_registered_test_can_call_a_bundled_helper_without_selecting_test_prefixed_machines() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "library" };
+    _ = builder.tests.group::<|app|::Tests::arithmetic>();
+}"#;
+    let helper = r#"use {omega}/language/core/numeric/integer.omg;
+public machine count(value: u64) -> u64 reaches none {
+    |integer|::trailing_zeros_u64(value)
+}"#;
+    let source = r#"use helper.omg;
+trait Tests { machine arithmetic() crashes? Trap; }
+machine test_decoy() crashes Trap { crash Trap; }
+machine test_parameterized(value: u64) -> u64 { value }
+machine count_bits() satisfies Tests::arithmetic crashes? Trap {
+    transition |helper|::count(8) == 3 {
+        true -> passed(),
+        _ -> failed()
+    }
+    machine failed() crashes Trap { crash Trap; }
+    machine passed() { }
+}"#;
+    let scratch = project::stage(
+        "registered-library-helper",
+        &[
+            ("build.omg", build),
+            ("main.omg", source),
+            ("helper.omg", helper),
+        ],
+    );
+    let (success, report) = project::status(&project::omega(
+        scratch.path(),
+        &["run", "--tests", "--target", "linux_x86_64", "build.omg"],
+    ));
+    assert!(success, "{report}");
+    assert!(report.contains("test `count_bits`"), "{report}");
+    assert_eq!(
+        report.matches("passed on Psi interpreter").count(),
+        1,
+        "{report}"
+    );
+    for name in ["test_decoy", "test_parameterized"] {
+        assert!(!report.contains(&format!("test `{name}`")), "{report}");
+    }
+}
+
+#[test]
 fn a_group_cannot_use_an_alias_imported_by_another_file() {
     let build = r#"use selected.omg;
 use imported.omg;
