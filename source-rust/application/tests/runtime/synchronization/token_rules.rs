@@ -262,25 +262,20 @@ machine exercise"#,
 
 #[test]
 fn an_unverified_callback_cannot_run_with_a_live_guard() {
-    let source = r#"
-use {omega}/language/core/concurrency/synchronization.omg;
-use {omega}/language/core/concurrency/wait_wake.omg;
-
-data Callback = machine() reaches none;
-public machine work<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, callback: Callback)
-    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
-    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
-    callback();
-    |synchronization|::release::<u64>(move guard);
-}
-machine main() {}
-"#;
-    inspect(source, None);
-    let blocking = source
-        .replace("machine() reaches none;", "machine() reaches none blocks?;")
-        .replace("callback();", "blocks? callback();");
+    let open = GUARD
+        .replace(
+            "public boundary trait Device",
+            "data Callback = machine() reaches none blocks?;\npublic boundary trait Device",
+        )
+        .replace("remaining: u64", "callback: Callback")
+        .replace("Device::write(remaining)", "callback()");
+    let known = open.replace(", callback: Callback", "").replace(
+        "blocks? callback();",
+        "let callback: Callback = noop;\n    blocks? callback();",
+    ) + "\nmachine noop() reaches none blocks? {}";
+    inspect(&known, None);
     inspect(
-        &blocking,
+        &open,
         Some("callback has no checked synchronization contract"),
     );
 }

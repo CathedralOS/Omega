@@ -52,34 +52,26 @@ fn check_protocol(mode: &str) {
 }
 
 #[test]
-fn a_returned_lock_borrow_preserves_the_selected_input() {
-    let provider = r#"
-public data BorrowedLock<'storage> {
-    selected: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>;
-}
-public boundary trait Loan {
-    machine lend<'storage>(left: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, right: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>) -> BorrowedLock<'storage> reaches none;
-}
-public Loans satisfies Loan {
-    machine lend<'storage>(left: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, right: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>) -> BorrowedLock<'storage> {
-        BorrowedLock { selected: right }
-    }
-}
-"#;
-    let caller = r#"
-    let borrowed: |signals|::BorrowedLock<'storage> = |signals|::Loan::lend(first, second);
-    let outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(first);
-    let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(borrowed.selected);
-    |synchronization|::release::<u64>(move inner);
-    |synchronization|::release::<u64>(move outer);"#;
-    let alias = provider.replace("selected: right", "selected: left");
-    let release = "|synchronization|::release::<u64>(move outer);";
-    let early = caller
+fn a_fallible_factory_call_requires_releasing_the_first_guard() {
+    // The provider may trap. Even a distinct second lock cannot make
+    // that call safe while the first guard is outstanding.
+    let nested = CALLER.replace(
+        "|synchronization|::acquire::<u64>",
+        "|signals|::Protect::hold",
+    );
+    let release = "|synchronization|::release::<u64>(move kept);";
+    let sequential = nested
         .replace(release, "")
         .replace("let inner:", &format!("{release}\n    let inner:"));
     for mode in ["Independent", "Fused"] {
-        verify(mode, "Loan", "Loans", provider, caller, None);
-        verify(mode, "Loan", "Loans", &alias, caller, Some("deadlock"));
-        verify(mode, "Loan", "Loans", &alias, &early, None);
+        verify(mode, "Protect", "Factory", PROVIDER, &sequential, None);
+        verify(
+            mode,
+            "Protect",
+            "Factory",
+            PROVIDER,
+            &nested,
+            Some("recoverable crash"),
+        );
     }
 }
