@@ -4085,7 +4085,35 @@ machine OmegaScalarCompiler::prove_projected_word_ceiling(
     machine check_base(base_expr: i32, bsyn: OmegaExpressionSyntax) {
         transition bsyn.kind {
             OmegaExpressionKind::Indexed -> try_active(base_expr, self.parser.indexed_expressions[bsyn.payload0])
+            OmegaExpressionKind::Call -> try_call_kind(base_expr, self.value_payloads[expression])
             _ -> 0
+        }
+    }
+    machine try_call_kind(base_expr: i32, field: i32) {
+        transition self.value_kinds[base_expr] {
+            OmegaCheckedValueKind::Call -> try_call_callee(self.value_payloads[base_expr], field)
+            _ -> 0
+        }
+    }
+    machine try_call_callee(callee: i32, field: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) && (field >= 0) {
+            true -> try_call_scan(callee, field, 0)
+            _ -> 0
+        }
+    }
+    machine try_call_scan(callee: i32, field: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> try_call_row(callee, field, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine try_call_row(callee: i32, field: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == field) &&
+            (((b.is_slice_len == 18) && (omega_word_at_most(b.param_offset, b.guard_value, maximum, cap_high) == 1)) ||
+             ((b.is_slice_len == 2) && (b.param_offset >= 0) && (omega_word_at_most(b.param_offset, 0, maximum, cap_high) == 1))) {
+            true -> 1
+            _ -> try_call_scan(callee, field, offset + 1)
         }
     }
     machine try_active(base_expr: i32, irow: OmegaIndexedExpressionSyntax) {

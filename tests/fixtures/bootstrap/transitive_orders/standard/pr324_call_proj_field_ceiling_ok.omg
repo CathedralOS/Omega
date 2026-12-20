@@ -1,0 +1,28 @@
+data Layout [copy] {
+    size: u64;
+    offset: u64;
+}
+
+machine make_layout(
+    n: u64
+) -> Layout
+    requires n <= 1000u64
+    ensures result.size <= 4096u64 {
+    Layout { size: n + 16u64, offset: n }
+}
+
+machine layout_size(
+    n: u64
+) -> u64
+    requires n <= 1000u64
+    ensures result <= 4096u64 {
+    make_layout(n).size
+}
+
+public machine main(
+) -> u8 {
+    match layout_size(100u64) == 116u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
