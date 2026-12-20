@@ -5,8 +5,8 @@ use super::{SideTableContext, SpecId, resolve_callback_bound_signature};
 use prepared_source::side_table::{ClosedCallEntry, PreparedCallTarget, PreparedSideTable};
 use syntax_trees::expression::{ExpressionNode, TableCallExpression};
 use syntax_trees::item::{
-    CapabilityContractKind, CrashCause, Machine, MachineParameterContract, StateSignature,
-    TypeParameter, TypeParameterKind,
+    CapabilityContractKind, CrashCause, MachineParameterContract, StateSignature, TypeParameter,
+    TypeParameterKind,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -177,30 +177,6 @@ impl CallbackDependencies {
     }
 }
 
-fn machine_has_crash_contracts(context: &SideTableContext<'_>, machine: &Machine) -> bool {
-    let syntax = context.syntax;
-    if syntax
-        .items
-        .capability_contracts(machine.contracts)
-        .iter()
-        .any(|contract| matches!(contract.kind, CapabilityContractKind::Crashes { .. }))
-    {
-        return true;
-    }
-    syntax
-        .items
-        .state_handles(machine.states)
-        .first()
-        .is_some_and(|&state_handle| {
-            let state = syntax.items.state(state_handle);
-            syntax
-                .items
-                .capability_contracts(state.contracts)
-                .iter()
-                .any(|contract| matches!(contract.kind, CapabilityContractKind::Crashes { .. }))
-        })
-}
-
 pub(in super::super) fn state_signature_crash_causes(
     syntax: &syntax_trees::SyntaxTrees,
     signature: &StateSignature,
@@ -233,13 +209,9 @@ fn generic_call<'syntax>(
     }
     let source = context.machine_source_for_symbol(caller.declaration_symbol_id)?;
     let machine = context.machine_decl(source)?;
-    if !machine.suspends
-        && !machine.blocks
-        && !machine.terminates_guarantee
-        && !machine_has_crash_contracts(context, machine)
-    {
-        return None;
-    }
+    // Do not skip `terminates?` wrappers here: a terminating callback selection
+    // discharges their callback termination premise and yields a terminating
+    // specialization.
     let parameters = context
         .syntax
         .items

@@ -286,6 +286,44 @@ impl Analysis<'_> {
         (selected.contract == call.contract).then_some(selected.machine)
     }
 
+    fn pure_callback_contract(&self, contract_id: semantic_vocabulary::CallableContractId) -> bool {
+        let Some(contract) = self.module.execution.callables.contract(contract_id) else {
+            return false;
+        };
+        let envelope = &contract.envelope;
+        let proof = &contract.proof;
+        // A pure callback contract guarantees termination, never blocks/suspends,
+        // reaches or invokes no services, carries no recoverable trap crashes, and
+        // neither accepts nor returns linear synchronization tokens.
+        !envelope.suspends
+            && !envelope.blocks
+            && envelope.service_reach.is_empty()
+            && envelope.invocations.is_empty()
+            && matches!(
+                envelope.termination,
+                terminal_psi::TerminalCallableTermination::Terminates { .. }
+            )
+            && !proof.published_may_suspend
+            && !proof.published_may_block
+            && proof.published_service_ceiling.is_empty()
+            && proof.published_synchronous_entries.is_empty()
+            && proof.termination == Termination::Terminates
+            && proof.termination_premises.is_empty()
+            && proof
+                .crash_routes
+                .iter()
+                .all(|route| route.cause != CrashCause::Trap)
+            && contract
+                .structural_parameters
+                .iter()
+                .all(|param| !carries_token(self.module, param.structural_type))
+            && !matches!(
+                &contract.proof_result,
+                terminal_psi::TerminalMachineResult::Structural(result)
+                    if carries_token(self.module, result.structural_type)
+            )
+    }
+
     fn body(&self, machine: &TerminalMachine) -> TokenSummary {
         let mut summary = TokenSummary {
             inputs: machine.structural_parameters.len(),
@@ -430,6 +468,15 @@ impl Analysis<'_> {
                                 site.action = Action::Callback(target.clone());
                             }
                         }
+                    } else if self.pure_callback_contract(call.contract)
+                        && call.structural_arguments.iter().all(|argument| {
+                            machine
+                                .structural_place_type(argument.place)
+                                .is_some_and(|ty| !carries_token(self.module, ty))
+                        })
+                    {
+                        // Verified pure callback contract cannot wait, block, suspend,
+                        // crash recoverably, or manipulate synchronization tokens.
                     } else {
                         summary
                             .sites

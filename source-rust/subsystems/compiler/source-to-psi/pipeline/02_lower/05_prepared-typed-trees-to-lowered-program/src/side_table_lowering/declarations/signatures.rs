@@ -855,8 +855,12 @@ pub(super) fn lower_machine_signature_with_args(
 
     check_static_callback_reach_bounds(context, machine_id, machine_decl, &spec_type_args);
 
-    let base_terminates =
-        machine_decl.terminates_guarantee || !machine_decl.ranking_subjects.is_empty();
+    let dependencies = context
+        .callback_dependencies
+        .for_specialization(context.prepared, spec_id);
+    let base_terminates = machine_decl.terminates_guarantee
+        || !machine_decl.ranking_subjects.is_empty()
+        || dependencies.terminates_premise;
     let has_unmet_callback_term_premise = context
         .callback_dependencies
         .has_unmet_termination_premise(context, spec_id);
@@ -865,10 +869,6 @@ pub(super) fn lower_machine_signature_with_args(
     } else {
         Termination::Silent
     };
-
-    let dependencies = context
-        .callback_dependencies
-        .for_specialization(context.prepared, spec_id);
     let operational = OperationalCeilings {
         suspension: (!dependencies.suspends || !machine_decl.suspends)
             .then_some(machine_decl.suspends),
