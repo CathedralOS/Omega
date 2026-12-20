@@ -11476,7 +11476,8 @@ machine OmegaScalarCompiler::guard_proves_le_slice_minus(
         }
     }
     machine match_le(lo: i32, hi: i32) {
-        return (self.same_scalar_expr(lo, val_expr) == 1) &&
+        return ((self.same_scalar_expr(lo, val_expr) == 1) ||
+                (self.exact_add_contains_expr(lo, val_expr, 4) == 1)) &&
             (self.expr_is_slice_minus(self.immutable_value_source(hi), slice_slot, sub_expr) == 1);
     }
 }
@@ -14216,5 +14217,50 @@ machine OmegaScalarCompiler::eq_term_is_const(@mutable self, node: OmegaEquation
     transition node {
         OmegaEquationTerm::Constant{value} -> value == want
         _ -> 0
+    }
+}
+
+// Return 1 if val_expr equals container or is a direct unsigned exact-add sub-term
+// of container (unwrapping immutable locals up to depth), proving val_expr <= container.
+machine OmegaScalarCompiler::exact_add_contains_expr(
+    @mutable self, container: i32, val_expr: i32, depth: i32
+) -> i32 {
+    transition (container >= 0) && (val_expr >= 0) && (depth > 0) {
+        true -> check_same(self.immutable_value_source(container))
+        _ -> 0
+    }
+    machine check_same(csrc: i32) {
+        transition (self.same_scalar_expr(container, val_expr) == 1) ||
+            (self.same_scalar_expr(csrc, val_expr) == 1) {
+            true -> 1
+            _ -> check_kind(csrc)
+        }
+    }
+    machine check_kind(csrc: i32) {
+        transition omega_unsigned_width(self.cell_types[98304 + csrc]) > 0 {
+            true -> dispatch(csrc)
+            _ -> 0
+        }
+    }
+    machine dispatch(csrc: i32) {
+        transition self.value_kinds[csrc] {
+            OmegaCheckedValueKind::ExactAddition -> check_bin(self.parser.binary_expressions[self.value_payloads[csrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[csrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[csrc].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_bin(row)
+            _ -> 0
+        }
+    }
+    machine check_bin(row: OmegaBinaryExpressionSyntax) {
+        transition (self.exact_add_contains_expr(row.left, val_expr, depth - 1) == 1) ||
+            (self.exact_add_contains_expr(row.right, val_expr, depth - 1) == 1) {
+            true -> 1
+            _ -> 0
+        }
     }
 }
