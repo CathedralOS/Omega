@@ -402,6 +402,67 @@ public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
     );
     assert_true(app_to_pkg.broken_contract == |bpr|::CONTRACT_APPLICATION_ACTIVATION);
 
+    // Same root key, SharedLibrary transitions break the baseline contract.
+    let pkg_to_shared: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_PACKAGE,
+        |bpr|::ROLE_SHARED_LIBRARY,
+        777u64,
+        888u64,
+        false
+    );
+    assert_true(pkg_to_shared.broken_contract == |bpr|::CONTRACT_DEPENDENCY_COMPATIBILITY);
+
+    let app_to_shared: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_APPLICATION,
+        |bpr|::ROLE_SHARED_LIBRARY,
+        777u64,
+        888u64,
+        false
+    );
+    assert_true(app_to_shared.broken_contract == |bpr|::CONTRACT_APPLICATION_ACTIVATION);
+
+    let shared_to_pkg: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_SHARED_LIBRARY,
+        |bpr|::ROLE_PACKAGE,
+        777u64,
+        888u64,
+        false
+    );
+    assert_true(shared_to_pkg.broken_contract == |bpr|::CONTRACT_SHARED_LIBRARY_EXPORTS);
+
+    let shared_to_app: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_SHARED_LIBRARY,
+        |bpr|::ROLE_APPLICATION,
+        777u64,
+        888u64,
+        false
+    );
+    assert_true(shared_to_app.broken_contract == |bpr|::CONTRACT_SHARED_LIBRARY_EXPORTS);
+
+    let same_shared: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_SHARED_LIBRARY,
+        |bpr|::ROLE_SHARED_LIBRARY,
+        777u64,
+        777u64,
+        false
+    );
+    assert_true(!same_shared.root_changed && same_shared.broken_contract == |bpr|::CONTRACT_NONE);
+
     // Different root key -> NO role contract break even if roles differ.
     let diff_root: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
         true,

@@ -14,6 +14,7 @@ public const NONE_POS: u64 = 18446744073709551615u64;
 public const ROLE_PACKAGE: u8 = 0u8;
 public const ROLE_APPLICATION: u8 = 1u8;
 public const ROLE_WORKSPACE: u8 = 2u8;
+public const ROLE_SHARED_LIBRARY: u8 = 3u8;
 
 // DependencyPurpose tags.
 public const PURPOSE_PRODUCT: u8 = 0u8;
@@ -869,7 +870,7 @@ public machine validate_package_closure_slices(
 {
     let strictly_sorted: bool = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
     let mask_duplicates: u32 = check_duplicates_and_aliases_loop(nodes, edges, 0u64, node_count, strictly_sorted, 0u32);
-    let mask_role: u32 = match root_role != ROLE_PACKAGE && root_role != ROLE_APPLICATION {
+    let mask_role: u32 = match root_role != ROLE_PACKAGE && root_role != ROLE_APPLICATION && root_role != ROLE_SHARED_LIBRARY {
         true -> mask_duplicates | ERR_BIT_INVALID_ROOT_ROLE,
         false -> mask_duplicates
     };
@@ -1486,12 +1487,7 @@ public machine mutable_local_graph_matches(
 ) -> bool
     requires rec_count <= recorded.length && fresh_count <= fresh.length
 {
-    rec_root_role <= ROLE_WORKSPACE && rec_context_hash == fresh_context_hash && rec_target_profile == fresh_target_profile && rec_root_role == fresh_root_role
-        && rec_root_key == fresh_root_key && rec_count == fresh_count && dep_requests_equal && match_packages_loop(
-        recorded,
-        fresh,
-        0u64,
-        rec_count,
-        rec_root_key
-    )
+    (rec_root_role == ROLE_PACKAGE || rec_root_role == ROLE_APPLICATION || rec_root_role == ROLE_SHARED_LIBRARY) && rec_context_hash == fresh_context_hash
+        && rec_target_profile == fresh_target_profile && rec_root_role == fresh_root_role && rec_root_key == fresh_root_key && rec_count == fresh_count
+        && dep_requests_equal && match_packages_loop(recorded, fresh, 0u64, rec_count, rec_root_key)
 }

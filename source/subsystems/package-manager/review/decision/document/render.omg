@@ -49,6 +49,7 @@ public const ROLE_WORKSPACE: u8 = 3u8;
 
 public const ROOT_CONTRACT_DEPENDENCY_COMPATIBILITY: u8 = 0u8;
 public const ROOT_CONTRACT_APPLICATION_ACTIVATION: u8 = 1u8;
+public const ROOT_CONTRACT_SHARED_LIBRARY_EXPORTS: u8 = 2u8;
 
 public const REPLACEMENT_SITE_ROOT: u8 = 0u8;
 public const REPLACEMENT_SITE_DEPENDENCY: u8 = 1u8;
@@ -683,9 +684,10 @@ machine emit_broken_contract_name(
 )
     reaches none
 {
-    match contract == ROOT_CONTRACT_DEPENDENCY_COMPATIBILITY {
-        true -> emit_bytes(emitter, out_buf, "dependency-compatibility"),
-        false -> emit_bytes(emitter, out_buf, "application-activation")
+    match contract {
+        0u8 -> emit_bytes(emitter, out_buf, "dependency-compatibility"),
+        1u8 -> emit_bytes(emitter, out_buf, "application-activation"),
+        _ -> emit_bytes(emitter, out_buf, "shared-library-exports")
     }
 }
 

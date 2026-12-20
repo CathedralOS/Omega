@@ -574,6 +574,38 @@ machine test_bytes_eq(
     }
 }
 
+machine test_contains_subslice(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool
+    reaches none
+{
+    scan(haystack, needle, 0u64)
+
+    machine scan(
+        haystack: @[u8],
+        needle: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= haystack.length
+        reaches none
+        terminates by haystack.length - offset
+    {
+        transition needle.length <= haystack.length - offset {
+            false -> false,
+            true ->
+                match test_bytes_eq(@haystack[offset..offset + needle.length], needle) {
+                    true -> true,
+                    false ->
+                        match offset < haystack.length {
+                            true -> scan(haystack, needle, offset + 1u64),
+                            false -> false
+                        }
+                }
+        }
+    }
+}
+
 machine copy_pool_text(
     pool: @mutable [u8],
     offset: u64,
@@ -1159,6 +1191,45 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
         @mutable template_buf[..]
     );
     require_true(render_over.status == |doc|::DOC_ERR_BYTE_LIMIT);
+
+    // Positive: SharedLibraryExports root-role contract renders `shared-library-exports` and `shared_library`.
+    let shared_header: |dr|::ReviewChangeSetHeader = |dr|::ReviewChangeSetHeader {
+        comparison: comp_digest,
+        has_baseline_source_subject: true,
+        baseline_source_subject: base_subj,
+        candidate_source_subject: cand_subj,
+        audit_recommended: true,
+        root_role_change: |dr|::ReviewRootRoleChange {
+            present: true,
+            broken_contract: |dr|::ROOT_CONTRACT_SHARED_LIBRARY_EXPORTS,
+            root: root_key,
+            baseline_role: |dr|::ROLE_SHARED_LIBRARY,
+            candidate_role: |dr|::ROLE_PACKAGE
+        }
+    };
+    let rendered_shared: |dr|::RenderDocumentResult = |de|::dec_render_package_policy_review(
+        shared_header,
+        @pool[..],
+        @replacements[..],
+        @steps[..],
+        @contexts[..],
+        @empty_spans[0u64..0u64],
+        @empty_grants[0u64..0u64],
+        @empty_reqs[0u64..0u64],
+        @rows[..],
+        @packages[..],
+        4096u64,
+        @mutable template_buf[..]
+    );
+    require_true(rendered_shared.status == |doc|::DOC_OK && rendered_shared.written_bytes > 0u64 && rendered_shared.written_bytes <= 4096u64);
+    match rendered_shared.written_bytes <= 4096u64 {
+        false -> require_true(false),
+        true -> {
+            let shared_tpl: @[u8] = @template_buf[0u64..rendered_shared.written_bytes];
+            require_true(test_contains_subslice(shared_tpl, "root-role-change shared-library-exports\n"));
+            require_true(test_contains_subslice(shared_tpl, "- role shared_library\n+ role package\n"));
+        }
+    };
 
     // Re-render into template_buf so we can test all streaming recovery cases cleanly.
     let rendered2: |dr|::RenderDocumentResult = |de|::dec_render_package_policy_review(

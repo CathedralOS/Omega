@@ -500,6 +500,38 @@ public machine test_accepted_source_activation_and_mutable_local_match(
         true
     ));
 
+    // SharedLibrary root role is accepted; Workspace and unknown root roles must mismatch.
+    require_true(|cg|::mutable_local_graph_matches(
+        42u64,
+        42u64,
+        7u32,
+        7u32,
+        |cg|::ROLE_SHARED_LIBRARY,
+        |cg|::ROLE_SHARED_LIBRARY,
+        1u32,
+        1u32,
+        @bufs.locked_a[..],
+        2u64,
+        @bufs.locked_b[..],
+        2u64,
+        true
+    ));
+    require_true(!|cg|::mutable_local_graph_matches(
+        42u64,
+        42u64,
+        7u32,
+        7u32,
+        |cg|::ROLE_WORKSPACE,
+        |cg|::ROLE_WORKSPACE,
+        1u32,
+        1u32,
+        @bufs.locked_a[..],
+        2u64,
+        @bufs.locked_b[..],
+        2u64,
+        true
+    ));
+
     // Unknown root role and changed lineage_id must mismatch.
     require_true(!|cg|::mutable_local_graph_matches(42u64, 42u64, 7u32, 7u32, 99u8, 99u8, 1u32, 1u32, @bufs.locked_a[..], 2u64, @bufs.locked_b[..], 2u64, true));
     bufs.locked_b[0u64].lineage_id = 77u32;

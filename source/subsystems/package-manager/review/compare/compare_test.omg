@@ -1141,6 +1141,12 @@ public machine test_wired_compare_sibling_entrypoints(
     let ok: u8 = |cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_PACKAGE);
     assert_true(brk == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
     assert_true(ok == |asm|::BROKEN_CONTRACT_NONE);
+    assert_true(|cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_SHARED_LIBRARY) == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
+    assert_true(|cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_APPLICATION, |asm|::ROLE_SHARED_LIBRARY) == |asm|::BROKEN_CONTRACT_APPLICATION_ACTIVATION);
+    assert_true(|cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_SHARED_LIBRARY, |asm|::ROLE_PACKAGE) == |asm|::BROKEN_CONTRACT_SHARED_LIBRARY_EXPORTS);
+    assert_true(|cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_SHARED_LIBRARY, |asm|::ROLE_APPLICATION) == |asm|::BROKEN_CONTRACT_SHARED_LIBRARY_EXPORTS);
+    assert_true(|cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_SHARED_LIBRARY, |asm|::ROLE_SHARED_LIBRARY) == |asm|::BROKEN_CONTRACT_NONE);
+    assert_true(|cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_b, |asm|::ROLE_PACKAGE, |asm|::ROLE_SHARED_LIBRARY) == |asm|::BROKEN_CONTRACT_NONE);
     assert_true(bufs.pkg_summaries.length > 0u64);
 }
 

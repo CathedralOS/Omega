@@ -12,10 +12,12 @@ public const ERR_CAPACITY_EXCEEDED: u64 = 3u64;
 public const ROLE_PACKAGE: u64 = 0u64;
 public const ROLE_APPLICATION: u64 = 1u64;
 public const ROLE_WORKSPACE: u64 = 2u64;
+public const ROLE_SHARED_LIBRARY: u64 = 3u64;
 
 public const CONTRACT_NONE: u64 = 0u64;
 public const CONTRACT_DEPENDENCY_COMPATIBILITY: u64 = 1u64;
 public const CONTRACT_APPLICATION_ACTIVATION: u64 = 2u64;
+public const CONTRACT_SHARED_LIBRARY_EXPORTS: u64 = 3u64;
 
 public const NONE_IDX: u64 = 16u64;
 public const NONE_SENTINEL: u64 = 18446744073709551615u64;
@@ -1106,17 +1108,31 @@ machine broken_role_contract(
     old_role: u64,
     new_role: u64
 ) -> u64 {
-    transition (old_role == ROLE_PACKAGE && new_role == ROLE_APPLICATION) {
+    transition (old_role == new_role) {
         true -> {
-            CONTRACT_DEPENDENCY_COMPATIBILITY
+            CONTRACT_NONE
         },
         false -> {
-            transition (old_role == ROLE_APPLICATION && new_role == ROLE_PACKAGE) {
+            transition (old_role == ROLE_PACKAGE && (new_role == ROLE_APPLICATION || new_role == ROLE_SHARED_LIBRARY)) {
                 true -> {
-                    CONTRACT_APPLICATION_ACTIVATION
+                    CONTRACT_DEPENDENCY_COMPATIBILITY
                 },
                 false -> {
-                    CONTRACT_NONE
+                    transition (old_role == ROLE_APPLICATION && (new_role == ROLE_PACKAGE || new_role == ROLE_SHARED_LIBRARY)) {
+                        true -> {
+                            CONTRACT_APPLICATION_ACTIVATION
+                        },
+                        false -> {
+                            transition (old_role == ROLE_SHARED_LIBRARY && (new_role == ROLE_PACKAGE || new_role == ROLE_APPLICATION)) {
+                                true -> {
+                                    CONTRACT_SHARED_LIBRARY_EXPORTS
+                                },
+                                false -> {
+                                    CONTRACT_NONE
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
