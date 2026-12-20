@@ -1,0 +1,23 @@
+use {omega}/language/core/memory/run.omg;
+
+public data Entry {
+    index: u64;
+}
+public domain<T> T::Inbox;
+public domain<T> T::Outbox;
+public data Incoming = |run|::Run<Entry in Inbox, Entry> in |run|::Run::Live<Entry in Inbox, Entry>;
+public data Outgoing = |run|::Run<Entry in Outbox, Entry> in |run|::Run::Live<Entry in Outbox, Entry>;
+
+public data Delivery {
+    case Received(items: Incoming);
+    case Sent(items: Outgoing);
+}
+
+public machine main(
+    delivery: @Delivery
+) -> u64 {
+    match delivery {
+        Delivery::Received { items } -> |run|::Run::as_slice(@items).length,
+        Delivery::Sent { items } -> |run|::Run::as_slice(@items).length
+    }
+}
