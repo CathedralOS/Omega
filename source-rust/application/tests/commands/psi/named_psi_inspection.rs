@@ -865,6 +865,12 @@ fn assert_hosted_image(target: &str, path: &Path) {
                 "{target}: expected 64-bit arm64 Mach-O"
             );
         }
+        "macos_x86_64" => {
+            assert!(
+                image.starts_with(b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"),
+                "{target}: expected 64-bit x86_64 Mach-O"
+            );
+        }
         "windows_x86_64" => {
             assert!(image.starts_with(b"MZ"), "{target}: expected DOS signature");
             let offset = image.get(0x3c..0x40).expect("PE header offset");
@@ -888,6 +894,7 @@ fn reopened_program_can_be_interpreted_and_compiled_after_the_source_is_gone() {
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
+        "macos_x86_64",
         "windows_x86_64",
     ];
     let consumer = TemporaryDirectory::create("saved-psi-consumer", false).unwrap();
