@@ -399,6 +399,29 @@ public machine cursor_code(
     }
 }
 
+// A sub-parser can end before the backing stream does. As in
+// Input::current_word_spelling, inspect the bounded kind first. An empty
+// span has no spelling and can never name an identifier or keyword.
+public machine current_word_span(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> |cm|::TokenSpan {
+    let code: u8 = cursor_code(stream, cursor);
+    match code == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(code) {
+        true -> |cm|::stream_span(stream, cursor.pos),
+        false -> |cm|::TokenSpan { .. }
+    }
+}
+
+public machine at_contextual(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    word: @[u8]
+) -> bool {
+    word.length != 0 && |keywords|::lexeme_equals(|text|::spelling(source, current_word_span(stream, cursor)), word)
+}
+
 // Leave ::< for expression arguments, including when trivia precedes '<'.
 public machine at_path_member(
     stream: @|cm|::CompactTokenStream,
@@ -558,7 +581,7 @@ public machine take_reference_access(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> ReferenceAccess {
-    let word: @[u8] = |text|::spelling(source, |cm|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, current_word_span(stream, cursor));
     let access: u8 = match {
         |keywords|::lexeme_equals(word, "mutable") -> |semantics|::REF_MUTABLE,
         |keywords|::lexeme_equals(word, "write") -> |semantics|::REF_WRITE_ONLY,

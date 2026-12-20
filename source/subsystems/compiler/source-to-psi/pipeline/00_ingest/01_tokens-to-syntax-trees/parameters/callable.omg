@@ -182,7 +182,7 @@ machine parse_parameters(
         false -> Parameters::Incomplete,
         true -> {
             let runtime: u32 = ordinal - callbacks;
-            let native: bool = trait_requirement && at_word(source, stream, cursor, "native");
+            let native: bool = trait_requirement && |input|::at_contextual(source, stream, cursor, "native");
             let next_slot: Slot = match native {
                 true -> parse_callback(source, stream, cursor, generation, parameters, ordinal, callbacks),
                 false -> parse_parameter(source, stream, cursor, generation, parameters, runtime, table, stack)
@@ -252,7 +252,8 @@ machine parse_callback(
     let from: |input|::ParserCursor = |input|::cursor_advance(stream, name);
     let binder: |input|::ParserCursor = |input|::cursor_advance(stream, from);
     transition {
-        !at_word(source, stream, keyword, "callback") -> Slot::Stop {
+        !|input|::at_contextual(source, stream, keyword, "callback") ->
+            Slot::Stop {
                 result: Parameters::Refused { error: Error::ExpectedCallback, site: keyword }
             },
         _ -> {
@@ -260,7 +261,8 @@ machine parse_callback(
                 |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
                 |input|::IdentifierResult::Taken { member as destination,.. } -> {
                     transition {
-                        !at_word(source, stream, from, "from") -> Slot::Stop {
+                        !|input|::at_contextual(source, stream, from, "from") ->
+                            Slot::Stop {
                                 result: Parameters::Refused { error: Error::ExpectedFrom, site: from }
                             },
                         _ -> {
@@ -330,15 +332,6 @@ machine duplicate_callback(
     }
 }
 
-machine at_word(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    word: @[u8]
-) -> bool {
-    |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), word)
-}
-
 machine parse_parameter(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -352,7 +345,7 @@ machine parse_parameter(
     crashes? Trap
 {
     let slot: u64 = (parameters.used as u64) + (runtime as u64);
-    let is_const: bool = at_word(source, stream, cursor, "const");
+    let is_const: bool = |input|::at_contextual(source, stream, cursor, "const");
     let original: |input|::ParserCursor = match is_const {
         true -> |input|::cursor_advance(stream, cursor),
         false -> cursor
@@ -360,22 +353,17 @@ machine parse_parameter(
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, original);
     let next_code: u8 = |input|::cursor_code(stream, next);
     let at: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AT;
-    let leading_mutable: bool = at_word(source, stream, original, "mutable") && (next_code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(next_code)
+    let leading_mutable: bool = |input|::at_contextual(source, stream, original, "mutable") && (next_code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(next_code)
         || next_code == at);
     let head: |input|::ParserCursor = match leading_mutable {
         true -> next,
         false -> original
     };
-    let receiver: bool = |input|::cursor_code(stream, head) == at;
-    let access: |input|::ParserCursor = match receiver {
-        true -> |input|::cursor_advance(stream, head),
-        false -> head
+    let receiver: |input|::ReferenceAccess = match |input|::cursor_code(stream, head) == at {
+        true -> |input|::take_reference_access(source, stream, |input|::cursor_advance(stream, head)),
+        false -> |input|::ReferenceAccess { mode: |semantics|::REF_SHARED, rest: head }
     };
-    let exclusive: bool = receiver && (at_word(source, stream, access, "mutable") || at_word(source, stream, access, "write"));
-    let name: |input|::ParserCursor = match exclusive {
-        true -> |input|::cursor_advance(stream, access),
-        false -> access
-    };
+    let name: |input|::ParserCursor = receiver.rest;
     transition {
         slot >= parameters.items.length -> Slot::Stop { result: Parameters::Incomplete },
         |input|::cursor_code(stream, name) == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE ->
@@ -407,7 +395,7 @@ machine parse_parameter(
                                     parameters.items[slot] = |syntax|::StateParameterNode {
                                         name: member,
                                         is_const: is_const,
-                                        is_mutable: exclusive || borrowed_mutable,
+                                        is_mutable: |semantics|::ref_access_is_exclusive(receiver.mode) || borrowed_mutable,
                                         is_erased: erased,
                                         type_reference: handle,
                                         ..
@@ -473,7 +461,7 @@ public machine parse_relevance(
         false -> Relevance::Parsed { erased: false, rest: cursor },
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let erased: bool = at_word(source, stream, first, "erased");
+            let erased: bool = |input|::at_contextual(source, stream, first, "erased");
             let after: |input|::ParserCursor = match erased {
                 true -> |input|::cursor_advance(stream, first),
                 false -> first
@@ -487,7 +475,7 @@ public machine parse_relevance(
             transition {
                 |input|::cursor_code(stream, last) == |input|::PUNCT_RIGHT_BRACKET -> Relevance::Parsed { erased: erased, rest: rest },
                 erased && !comma -> expected_property(last, |input|::PUNCT_RIGHT_BRACKET),
-                at_word(source, stream, last, "erased") -> Relevance::Refused { error: Error::DuplicateErased, site: rest },
+                |input|::at_contextual(source, stream, last, "erased") -> Relevance::Refused { error: Error::DuplicateErased, site: rest },
                 |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, last)) ->
                     Relevance::Refused {
                         error: Error::UnknownProperty { name: |tokens|::stream_span(stream, last.pos) },

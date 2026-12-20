@@ -4,6 +4,30 @@ use crate::token_input::cursor::*;
 use std::sync::Arc;
 
 #[test]
+fn reference_access_stops_at_the_cursor_end() {
+    let tokens = crate::frontend_fixture::lex_retained(Arc::from("mutable write")).unwrap();
+    let source_id = SourceId(7);
+    let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
+    let start = Input::new(source_id, &tokens, &mut syntax);
+    let second = start.restarted_after_first();
+    let prefix = start.slice_before(second);
+
+    let (access, rest) = prefix.take_reference_access();
+    assert_eq!(access, ReferenceAccess::Mutable);
+    assert_eq!(rest.token_position(), second.token_position());
+    assert!(rest.is_empty());
+    assert!(!rest.at_contextual("write"));
+    let (at_end, unchanged) = rest.take_reference_access();
+    assert_eq!(at_end, ReferenceAccess::Shared);
+    assert_eq!(unchanged.token_position(), rest.token_position());
+    assert!(unchanged.is_empty());
+
+    let (next_access, tail) = second.take_reference_access();
+    assert_eq!(next_access, ReferenceAccess::WriteOnly);
+    assert!(tail.is_empty());
+}
+
+#[test]
 fn qualified_head_span_trims_only_the_outer_trivia() {
     let tokens =
         crate::frontend_fixture::lex_retained(Arc::from(" |wire|:: /* gap */ item /* tail */ "))
