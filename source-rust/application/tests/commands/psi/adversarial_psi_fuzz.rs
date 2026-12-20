@@ -171,13 +171,66 @@ fn emit_valid_psi_seed(scratch: &Path, name: &str, source: &str, entry: &str) ->
     bytes
 }
 
+/// Returns the byte range of the opaque 32-byte `input_semantic.program_fingerprint`
+/// inside `PSIOEXE\0` when pre-terminal optimization selections are non-empty (so
+/// `input_semantic != output_semantic` is valid on the wire and `PSIART\0\0` has no outer
+/// checksum over it).
+fn opaque_input_semantic_fingerprint_range(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+    if bytes.len() < 35 || &bytes[0..8] != b"PSIART\0\0" {
+        return None;
+    }
+    let semantic_len = usize::try_from(u64::from_le_bytes(bytes[10..18].try_into().ok()?)).ok()?;
+    let opt_len = usize::try_from(u64::from_le_bytes(bytes[18..26].try_into().ok()?)).ok()?;
+    let opt_start = match bytes[26] {
+        0 => 35usize,
+        1 => 43usize,
+        _ => return None,
+    }
+    .checked_add(semantic_len)?;
+    let opt_end = opt_start.checked_add(opt_len)?;
+    let opt = bytes.get(opt_start..opt_end)?;
+    if opt.len() < 18 || &opt[0..8] != b"PSIOEXE\0" {
+        return None;
+    }
+    let selection_len = usize::try_from(u64::from_le_bytes(opt[10..18].try_into().ok()?)).ok()?;
+    let decoded = CanonicalTerminalArtifact::from_bytes(bytes).ok()?;
+    if decoded.optimization().selections().is_empty() {
+        return None;
+    }
+    let fp_start = opt_start
+        .checked_add(18)?
+        .checked_add(selection_len)?
+        .checked_add(2)?;
+    let fp_end = fp_start.checked_add(32)?;
+    (fp_end <= opt_end).then_some(fp_start..fp_end)
+}
+
 fn assert_wire_decode_fails_closed(label: &str, bytes: &[u8]) {
+    assert_wire_decode_fails_closed_or_manifest_changes(label, bytes, None, None);
+}
+
+fn assert_wire_decode_fails_closed_or_manifest_changes(
+    label: &str,
+    bytes: &[u8],
+    original: Option<&CanonicalTerminalArtifact>,
+    mutated_in_opaque_input_fp: Option<bool>,
+) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         CanonicalTerminalArtifact::from_bytes(bytes)
     }));
     match outcome {
         Ok(Err(_)) => {}
-        Ok(Ok(_)) => {
+        Ok(Ok(decoded)) => {
+            if mutated_in_opaque_input_fp == Some(true)
+                && let Some(orig) = original
+            {
+                assert_ne!(
+                    decoded.manifest(),
+                    orig.manifest(),
+                    "{label}: mutation inside input_semantic fingerprint left manifest unchanged"
+                );
+                return;
+            }
             panic!(
                 "{label}: corrupted .psi artifact unexpectedly decoded as valid (len={})",
                 bytes.len()
@@ -231,6 +284,15 @@ machine branchy(flag: bool, n: u32) -> u32 crashes? Trap {
     );
 
     let seeds = [("seed_a", seed_a.as_slice()), ("seed_b", seed_b.as_slice())];
+    let seed_meta: Vec<_> = seeds
+        .iter()
+        .map(|(_, bytes)| {
+            (
+                CanonicalTerminalArtifact::from_bytes(bytes).expect("seed psi must decode"),
+                opaque_input_semantic_fingerprint_range(bytes),
+            )
+        })
+        .collect();
     let mut total_cases = 0usize;
     let mut cli_samples: Vec<(String, Vec<u8>)> = Vec::new();
 
@@ -289,15 +351,25 @@ machine branchy(flag: bool, n: u32) -> u32 crashes? Trap {
         &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01],
     ];
     for iteration in 0..50usize {
-        let (seed_name, seed) = seeds[iteration % seeds.len()];
+        let seed_idx = iteration % seeds.len();
+        let (seed_name, seed) = seeds[seed_idx];
+        let (ref orig_artifact, ref opaque_fp) = seed_meta[seed_idx];
         let mut mutated = seed.to_vec();
         let pattern = overflow_patterns[iteration % overflow_patterns.len()];
         if mutated.len() > pattern.len() + 8 {
             let offset = 8 + rng.next_usize(mutated.len() - pattern.len() - 8);
             mutated[offset..offset + pattern.len()].copy_from_slice(pattern);
+            let only_in_opaque_fp = opaque_fp
+                .as_ref()
+                .is_some_and(|range| offset >= range.start && offset + pattern.len() <= range.end);
             let label = format!("{seed_name}-len-overflow-{iteration}");
-            assert_wire_decode_fails_closed(&label, &mutated);
-            if iteration < 8 {
+            assert_wire_decode_fails_closed_or_manifest_changes(
+                &label,
+                &mutated,
+                Some(orig_artifact),
+                Some(only_in_opaque_fp),
+            );
+            if iteration < 8 && !only_in_opaque_fp {
                 cli_samples.push((label, mutated));
             }
             total_cases += 1;

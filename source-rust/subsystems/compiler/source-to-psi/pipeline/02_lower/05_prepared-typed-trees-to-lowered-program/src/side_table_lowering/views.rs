@@ -1487,6 +1487,34 @@ impl BodyLowerer<'_, '_> {
     }
 }
 
+fn boundary_reachable_from_entry(
+    module: &terminal_psi::TerminalModule,
+    entry: MachineId,
+    target: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    let mut visited = Vec::new();
+    let mut pending = vec![entry];
+    while let Some(machine_id) = pending.pop() {
+        if visited.contains(&machine_id) {
+            continue;
+        }
+        visited.push(machine_id);
+        let Some(machine) = module.machine(machine_id) else {
+            continue;
+        };
+        if machine
+            .boundary_invocations()
+            .any(|call| call.boundary == target)
+        {
+            return true;
+        }
+        for call in machine.module_invocations() {
+            pending.push(call.inputs.callee);
+        }
+    }
+    false
+}
+
 fn publish_access_lifecycles(
     context: &SideTableContext<'_>,
     entry: MachineId,
@@ -1767,6 +1795,9 @@ fn publish_access_lifecycles(
                 matching_entries.sort_by(|left, right| left.target_name.cmp(&right.target_name));
                 matching_entries.dedup_by(|left, right| left.target_name == right.target_name);
                 if matching_entries.is_empty() {
+                    if !boundary_reachable_from_entry(module, entry, lifecycle.boundary) {
+                        continue;
+                    }
                     return Err(malformed(
                         "access lifecycle has no fixed layout realization",
                     ));

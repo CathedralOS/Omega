@@ -1016,66 +1016,87 @@ public machine compute_right(seed: u64) -> u64 reaches |shared|::RightService {
         )
         .unwrap();
 
-        let app_build = if !reverse_order {
-            r#"
-use main.omg as app;
-use {omega}/build/dependency.omg;
-use {shared}/main.omg as shared;
-use {left}/main.omg as left;
-use {right}/main.omg as right;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "diamond_app" };
-    let allowed_left: [BoundaryServiceReference; 1] = [Build::service::<|shared|::LeftService>(builder)];
-    let allowed_right: [BoundaryServiceReference; 1] = [Build::service::<|shared|::RightService>(builder)];
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../shared" }),
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../left" }),
-        @allowed_left[..],
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../right" }),
-        @allowed_right[..],
-    );
-    Build::select_provider::<|shared|::LeftService, |left|::LeftCombiner>(builder, linux_x86_64);
-    Build::select_provider::<|shared|::RightService, |right|::RightCombiner>(builder, linux_x86_64);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-}
-"#
+        let host_target = if cfg!(target_os = "windows") {
+            if cfg!(target_arch = "aarch64") {
+                "windows_arm64"
+            } else {
+                "windows_x86_64"
+            }
+        } else if cfg!(target_os = "macos") {
+            if cfg!(target_arch = "aarch64") {
+                "macos_arm64"
+            } else {
+                "macos_x86_64"
+            }
+        } else if cfg!(target_arch = "aarch64") {
+            "linux_arm64"
         } else {
-            r#"
+            "linux_x86_64"
+        };
+        let app_build = if !reverse_order {
+            format!(
+                r#"
 use main.omg as app;
-use {omega}/build/dependency.omg;
-use {right}/main.omg as right;
-use {left}/main.omg as left;
-use {shared}/main.omg as shared;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "diamond_app" };
-    let allowed_right: [BoundaryServiceReference; 1] = [Build::service::<|shared|::RightService>(builder)];
+use {{omega}}/build/dependency.omg;
+use {{shared}}/main.omg as shared;
+use {{left}}/main.omg as left;
+use {{right}}/main.omg as right;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "diamond_app" }};
     let allowed_left: [BoundaryServiceReference; 1] = [Build::service::<|shared|::LeftService>(builder)];
+    let allowed_right: [BoundaryServiceReference; 1] = [Build::service::<|shared|::RightService>(builder)];
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../right" }),
-        @allowed_right[..],
+        |dependency|::from_source(Source::Path {{ location: "../shared" }}),
     );
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../left" }),
+        |dependency|::from_source(Source::Path {{ location: "../left" }}),
         @allowed_left[..],
     );
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../shared" }),
+        |dependency|::from_source(Source::Path {{ location: "../right" }}),
+        @allowed_right[..],
     );
-    Build::select_provider::<|shared|::RightService, |right|::RightCombiner>(builder, linux_x86_64);
-    Build::select_provider::<|shared|::LeftService, |left|::LeftCombiner>(builder, linux_x86_64);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-}
+    Build::select_provider::<|shared|::LeftService, |left|::LeftCombiner>(builder, {host_target});
+    Build::select_provider::<|shared|::RightService, |right|::RightCombiner>(builder, {host_target});
+    Build::bind(builder, {host_target}::ProgramEntry, |app|::main);
+}}
 "#
+            )
+        } else {
+            format!(
+                r#"
+use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{right}}/main.omg as right;
+use {{left}}/main.omg as left;
+use {{shared}}/main.omg as shared;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "diamond_app" }};
+    let allowed_right: [BoundaryServiceReference; 1] = [Build::service::<|shared|::RightService>(builder)];
+    let allowed_left: [BoundaryServiceReference; 1] = [Build::service::<|shared|::LeftService>(builder)];
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {{ location: "../right" }}),
+        @allowed_right[..],
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {{ location: "../left" }}),
+        @allowed_left[..],
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {{ location: "../shared" }}),
+    );
+    Build::select_provider::<|shared|::RightService, |right|::RightCombiner>(builder, {host_target});
+    Build::select_provider::<|shared|::LeftService, |left|::LeftCombiner>(builder, {host_target});
+    Build::bind(builder, {host_target}::ProgramEntry, |app|::main);
+}}
+"#
+            )
         };
         std::fs::write(app_dir.join("build.omg"), app_build).unwrap();
 
@@ -1121,7 +1142,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
                     "audit",
                     "--offline",
                     "--target",
-                    "linux_x86_64",
+                    host_target,
                     "--details",
                 ])
                 .output()
@@ -1170,7 +1191,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
                 "--emit-psi",
                 "product.psi",
                 "--target",
-                "linux_x86_64",
+                host_target,
                 "build.omg",
             ])
             .output()
@@ -1223,7 +1244,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             "--trusted-artifact",
             &manifest,
             "--target",
-            "linux_x86_64",
+            host_target,
             "product.psi",
         ]);
         let reopen_built = project::build_and_run_command(&mut reopen_native_cmd);

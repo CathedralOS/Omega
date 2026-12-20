@@ -269,6 +269,13 @@ fn render_build_file(name: &str, host: TargetProfile, optimizations: &[Optimizat
     let target_name = host.target_name();
     let system = match host {
         TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
+            r#"use {omega}/build/dependency.omg;
+"#
+        }
+        _ => "",
+    };
+    let system_setup = match host {
+        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
             r#"
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let allowed: [BoundaryServiceReference; 0] = [];
@@ -279,10 +286,10 @@ fn render_build_file(name: &str, host: TargetProfile, optimizations: &[Optimizat
     let binding = host_out_stream_binding(host);
     let mut text = format!(
         "use {{omega}}/language/core/process/external_binding.omg as native;\n\
-         use {{omega}}/build/dependency.omg;\n\
+         {system}\
          use main.omg as app;\n\n\
          machine build(builder: @mutable BuildPlan) {{\n\
-             builder.product = BuildProduct::Application {{ name: \"{name}\" }};{system}\n\
+             builder.product = BuildProduct::Application {{ name: \"{name}\" }};{system_setup}\n\
              Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
              Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n"
     );

@@ -106,9 +106,26 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
     cleanup_inner(function, 0, false, None);
 }
 
+fn effective_callee_saved_fp_registers(
+    function: &SelectedFunction,
+    target: target::NativeTarget,
+) -> usize {
+    let base = callee_saved_fp_registers(target);
+    if target.architecture == target::Architecture::X86_64
+        && target.object_format == target::ObjectFormat::Coff
+        && function.calls.iter().any(|site| {
+            site.call.call_plan.policy != calling_conventions::CallingPolicy::MicrosoftX64
+        })
+    {
+        return 0;
+    }
+    base
+}
+
 #[cfg(test)]
 pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target::NativeTarget) {
-    cleanup_inner(function, callee_saved_fp_registers(target), true, None);
+    let callee_saved_fp = effective_callee_saved_fp_registers(function, target);
+    cleanup_inner(function, callee_saved_fp, true, None);
 }
 
 pub(crate) fn cleanup_for_target_with_register_flags(
@@ -116,12 +133,8 @@ pub(crate) fn cleanup_for_target_with_register_flags(
     target: target::NativeTarget,
     register_flags: &mut Vec<bool>,
 ) {
-    cleanup_inner(
-        function,
-        callee_saved_fp_registers(target),
-        true,
-        Some(register_flags),
-    );
+    let callee_saved_fp = effective_callee_saved_fp_registers(function, target);
+    cleanup_inner(function, callee_saved_fp, true, Some(register_flags));
 }
 
 // Runs the six-stage cleanup pipeline right after `tail_call::promote`:
