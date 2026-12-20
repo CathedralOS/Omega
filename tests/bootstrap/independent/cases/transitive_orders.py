@@ -49675,6 +49675,301 @@ public machine main() -> u8 {
     return programs, refusals
 
 
+
+def local_ref_snapshot_neq_correlated_match_and_guarded_place_rank_pr209_cases():
+    """PR209: Preserved local snapshot of @mutable u64 in entry_guarded_strict_pred, correlated MatchExpr pair via resolve_match_arm_guard, and guarded Place progress in weighted slice-diff ranking."""
+    programs = []
+    refusals = []
+
+    def add_pos(name, src):
+        pkt, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        programs.append((name, pkt, 42))
+
+    def add_neg(name, src, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        rel = src.index(needle)
+        refusals.append((name, pkt, (2, rows[0][1] + rel)))
+
+    # 1. Preserved immutable local snapshot of @mutable u64 in entry_guarded_strict_pred
+    add_pos("pr209_local_scalar_ref_snapshot_neq_index_ok", b"""\
+machine read_unless_end(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count {
+    let cur_count: u64 = $count;
+    match pos == cur_count {
+        true -> 0u64,
+        false -> entries[pos]
+    }
+}
+machine run_read(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64 {
+    match ($count <= entries.length) && (pos <= $count) {
+        true -> read_unless_end(entries, count, pos),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable entries: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable count: u64 = 3u64;
+    let v: u64 = run_read(@mutable entries[..], @mutable count, 1u64);
+    match v == 42u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr209_local_scalar_ref_snapshot_mutated_bad", b"""\
+machine read_unless_end(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count {
+    let cur_count: u64 = $count;
+    match pos == cur_count {
+        true -> 0u64,
+        false -> {
+            $count = 0u64;
+            entries[pos]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable entries: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable count: u64 = 3u64;
+    let _v: u64 = read_unless_end(@mutable entries[..], @mutable count, 1u64);
+    42u8
+}
+""", b"entries[pos]")
+    add_neg("pr209_local_scalar_ref_snapshot_no_neq_bad", b"""\
+machine read_unless_end(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count {
+    let _cur_count: u64 = $count;
+    entries[pos]
+}
+public machine main() -> u8 {
+    mutable entries: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable count: u64 = 3u64;
+    let _v: u64 = read_unless_end(@mutable entries[..], @mutable count, 1u64);
+    42u8
+}
+""", b"entries[pos]")
+    add_neg("pr209_local_scalar_ref_snapshot_missing_len_bound_bad", b"""\
+machine read_unless_end(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires pos <= $count {
+    let cur_count: u64 = $count;
+    match pos == cur_count {
+        true -> 0u64,
+        false -> entries[pos]
+    }
+}
+public machine main() -> u8 {
+    mutable entries: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable count: u64 = 3u64;
+    let _v: u64 = read_unless_end(@mutable entries[..], @mutable count, 1u64);
+    42u8
+}
+""", b"entries[pos]")
+
+    # 2. Correlated boolean MatchExpr pair ordering via resolve_match_arm_guard
+    add_pos("pr209_correlated_bool_match_pair_order_ok", b"""\
+machine span_width(lo: u64, hi: u64) -> u64
+    requires lo <= hi {
+    hi - lo
+}
+machine update_span(extent: u64, aligned: u64, pad_start: u64, pad_end: u64) -> u64
+    requires pad_start <= pad_end {
+    let next_start: u64 = match extent < aligned {
+        true -> extent,
+        false -> pad_start
+    };
+    let next_end: u64 = match extent < aligned {
+        true -> aligned,
+        false -> pad_end
+    };
+    span_width(next_start, next_end)
+}
+public machine main() -> u8 {
+    let w: u64 = update_span(10u64, 52u64, 4u64, 8u64);
+    match w == 42u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr209_correlated_bool_match_mismatched_cond_bad", b"""\
+machine span_width(lo: u64, hi: u64) -> u64
+    requires lo <= hi {
+    hi - lo
+}
+machine update_span(extent: u64, aligned: u64, pad_start: u64, pad_end: u64) -> u64
+    requires pad_start <= pad_end {
+    let next_start: u64 = match extent < aligned {
+        true -> extent,
+        false -> pad_start
+    };
+    let next_end: u64 = match extent > aligned {
+        true -> aligned,
+        false -> pad_end
+    };
+    span_width(next_start, next_end)
+}
+public machine main() -> u8 {
+    let _w: u64 = update_span(10u64, 52u64, 4u64, 8u64);
+    42u8
+}
+""", b"span_width(next_start, next_end)")
+    add_neg("pr209_correlated_bool_match_reversed_true_arm_bad", b"""\
+machine span_width(lo: u64, hi: u64) -> u64
+    requires lo <= hi {
+    hi - lo
+}
+machine update_span(extent: u64, aligned: u64, pad_start: u64, pad_end: u64) -> u64
+    requires pad_start <= pad_end {
+    let next_start: u64 = match extent < aligned {
+        true -> aligned,
+        false -> pad_start
+    };
+    let next_end: u64 = match extent < aligned {
+        true -> extent,
+        false -> pad_end
+    };
+    span_width(next_start, next_end)
+}
+public machine main() -> u8 {
+    let _w: u64 = update_span(10u64, 52u64, 4u64, 8u64);
+    42u8
+}
+""", b"span_width(next_start, next_end)")
+    add_neg("pr209_correlated_bool_match_missing_entry_order_bad", b"""\
+machine span_width(lo: u64, hi: u64) -> u64
+    requires lo <= hi {
+    hi - lo
+}
+machine update_span(extent: u64, aligned: u64, pad_start: u64, pad_end: u64) -> u64 {
+    let next_start: u64 = match extent < aligned {
+        true -> extent,
+        false -> pad_start
+    };
+    let next_end: u64 = match extent < aligned {
+        true -> aligned,
+        false -> pad_end
+    };
+    span_width(next_start, next_end)
+}
+public machine main() -> u8 {
+    let _w: u64 = update_span(10u64, 52u64, 4u64, 8u64);
+    42u8
+}
+""", b"span_width(next_start, next_end)")
+
+    # 3. Guarded stable Place progress in weighted slice-diff ranking
+    add_pos("pr209_guarded_place_weighted_slice_rank_ok", b"""\
+public data InsRes [copy] {
+    len: u64;
+    ok: bool;
+}
+machine bump_visited(visited: @mutable [u64], vlen: u64) -> InsRes
+    requires vlen <= visited.length
+    ensures result.len <= visited.length {
+    match vlen < visited.length {
+        true -> InsRes { len: vlen + 1u64, ok: true },
+        false -> InsRes { len: vlen, ok: false }
+    }
+}
+machine dfs_step(visited: @mutable [u64], vlen: u64, calls: @mutable [u64], clen: u64) -> u64
+    requires visited.length <= 1048576u64
+    requires vlen <= visited.length
+    requires calls.length <= 1048576u64
+    requires clen <= calls.length
+    terminates by 1048577u64 * (visited.length - vlen) + clen {
+    match clen == 0u64 {
+        true -> vlen,
+        false -> {
+            let ins: InsRes = bump_visited(visited, vlen);
+            match ins.ok && ins.len == vlen + 1u64 {
+                false -> vlen,
+                true -> dfs_step(visited, ins.len, calls, clen)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable v: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable c: [u64; 2] = [0u64, 0u64];
+    let r: u64 = dfs_step(@mutable v[..], 0u64, @mutable c[..], 1u64);
+    match r == 3u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr209_guarded_place_rank_eq_no_progress_bad", b"""\
+public data InsRes [copy] {
+    len: u64;
+    ok: bool;
+}
+machine bump_visited(visited: @mutable [u64], vlen: u64) -> InsRes
+    requires vlen <= visited.length
+    ensures result.len <= visited.length {
+    match vlen < visited.length {
+        true -> InsRes { len: vlen + 1u64, ok: true },
+        false -> InsRes { len: vlen, ok: false }
+    }
+}
+machine dfs_step(visited: @mutable [u64], vlen: u64, calls: @mutable [u64], clen: u64) -> u64
+    requires visited.length <= 1048576u64
+    requires vlen <= visited.length
+    requires calls.length <= 1048576u64
+    requires clen <= calls.length
+    terminates by 1048577u64 * (visited.length - vlen) + clen {
+    match clen == 0u64 {
+        true -> vlen,
+        false -> {
+            let ins: InsRes = bump_visited(visited, vlen);
+            match ins.ok && ins.len == vlen {
+                false -> vlen,
+                true -> dfs_step(visited, ins.len, calls, clen)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable v: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable c: [u64; 2] = [0u64, 0u64];
+    let _r: u64 = dfs_step(@mutable v[..], 0u64, @mutable c[..], 1u64);
+    42u8
+}
+""", b"dfs_step(visited, ins.len, calls, clen)")
+    add_neg("pr209_guarded_place_rank_exceeds_weight_bad", b"""\
+public data InsRes [copy] {
+    len: u64;
+    ok: bool;
+}
+machine bump_visited(visited: @mutable [u64], vlen: u64) -> InsRes
+    requires vlen <= visited.length
+    ensures result.len <= visited.length {
+    match vlen < visited.length {
+        true -> InsRes { len: vlen + 1u64, ok: true },
+        false -> InsRes { len: vlen, ok: false }
+    }
+}
+machine dfs_step(visited: @mutable [u64], vlen: u64, calls: @mutable [u64], clen: u64) -> u64
+    requires visited.length <= 1048576u64
+    requires vlen <= visited.length
+    requires calls.length <= 2000000u64
+    requires clen <= calls.length
+    terminates by 1048577u64 * (visited.length - vlen) + clen {
+    match clen == 0u64 {
+        true -> vlen,
+        false -> {
+            let ins: InsRes = bump_visited(visited, vlen);
+            match ins.ok && ins.len == vlen + 1u64 {
+                false -> vlen,
+                true -> dfs_step(visited, ins.len, calls, calls.length)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable v: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable c: [u64; 2] = [0u64, 0u64];
+    let _r: u64 = dfs_step(@mutable v[..], 0u64, @mutable c[..], 1u64);
+    42u8
+}
+""", b"dfs_step(visited, ins.len, calls, calls.length)")
+
+    return programs, refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -50311,6 +50606,9 @@ if __name__ == "__main__":
     b12_pr208_pos, b12_pr208_neg = deep_match_delta_deref_guard_and_disjoint_diff_conjunct_pr208_cases()
     programs.extend(b12_pr208_pos)
     refusals.extend(b12_pr208_neg)
+    b13_pr209_pos, b13_pr209_neg = local_ref_snapshot_neq_correlated_match_and_guarded_place_rank_pr209_cases()
+    programs.extend(b13_pr209_pos)
+    refusals.extend(b13_pr209_neg)
     run_cases(__doc__, programs, refusals)
 
 

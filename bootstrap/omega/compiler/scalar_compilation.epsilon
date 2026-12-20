@@ -12142,6 +12142,7 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::SliceRead -> indexed()
             OmegaCheckedValueKind::ProjectedRead -> projected()
             OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::ForwardedReference -> forwarded_scalar(self.value_payloads[expression])
             OmegaCheckedValueKind::Call -> call_bound(self.value_payloads[expression])
             OmegaCheckedValueKind::WidthBoundArithmetic -> bit_ceiling(self.value_payloads[expression])
             OmegaCheckedValueKind::ExactWordArithmetic -> width_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
@@ -12157,6 +12158,19 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::WordOperation -> word_op_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::LowBits -> unsigned_upper()
             _ -> unsigned_upper()
+        }
+    }
+    machine forwarded_scalar(slot: i32) {
+        let rkind: i32 = self.scalar_referent(self.parameter_types[slot]);
+        transition omega_unsigned_width(rkind) > 0 {
+            true -> forwarded_scalar_check(slot, rkind)
+            _ -> 0
+        }
+    }
+    machine forwarded_scalar_check(slot: i32, rkind: i32) {
+        transition (minimum == 0) && (maximum == -1) {
+            true -> 1
+            _ -> self.prove_place_bound(source, state_index, before, slot, 0, -1, rkind, minimum, maximum, guard, truth)
         }
     }
     machine projected() {

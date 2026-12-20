@@ -1367,7 +1367,8 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             ((stable_only == 0) || ((self.pure_value(pred) == 1) && (self.stable_predicate(state_index, pred) == 1))) &&
             (omega_unsigned_width(self.cell_types[98304 + lo]) > 0) &&
             (self.cell_types[98304 + lo] == self.cell_types[98304 + hi]) {
-            true -> lo_place(lo, hi)
+            true -> lo_place(self.unwrap_preserved_local_place(state_index, before, lo),
+                self.unwrap_preserved_local_place(state_index, before, hi))
             _ -> 0
         }
     }
@@ -1376,7 +1377,8 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             ((stable_only == 0) || ((self.pure_value(pred) == 1) && (self.stable_predicate(state_index, pred) == 1))) &&
             (omega_unsigned_width(self.cell_types[98304 + lo]) > 0) &&
             (self.cell_types[98304 + lo] == self.cell_types[98304 + hi]) {
-            true -> neq_lo_place(lo, hi)
+            true -> neq_lo_place(self.unwrap_preserved_local_place(state_index, before, lo),
+                self.unwrap_preserved_local_place(state_index, before, hi))
             _ -> 0
         }
     }

@@ -6193,7 +6193,7 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine increasing_slice_actual(value: i32, current: i32, caller_slice: i32) {
         transition self.value_kinds[value] {
-            OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::Place -> increasing_slice_place(value, current, caller_slice)
             OmegaCheckedValueKind::Literal -> increasing_slice_lit(self.value_payloads[value], current, caller_slice)
             OmegaCheckedValueKind::ExactAddition -> increasing_slice_add(self.parser.binary_expressions[self.value_payloads[value]], current, caller_slice)
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
@@ -6203,9 +6203,16 @@ machine OmegaScalarCompiler::base_rank_change(
             _ -> OmegaRankChange::Unknown
         }
     }
+    machine increasing_slice_place(value: i32, current: i32, caller_slice: i32) {
+        transition self.entry_rank_operand(value, current) {
+            1 -> OmegaRankChange::Equal
+            _ -> increasing_slice_progress(current, caller_slice)
+        }
+    }
     machine increasing_slice_progress(current: i32, caller_slice: i32) {
         transition (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 1, 0) == 1) &&
-            (self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) {
+            ((self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) ||
+             (self.prove_index_at_length(source, caller, before, actual, caller_slice, guard, truth, 0) == 1)) {
             true -> OmegaRankChange::Strict
             _ -> OmegaRankChange::Unknown
         }
@@ -6567,6 +6574,8 @@ machine OmegaScalarCompiler::rank_at_least_entry(
     }
     machine kind(origin: i32) {
         transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> self.rank_place_at_least_from_guard(
+                source, caller, before, origin, current, guard, truth, strict, depth + 1)
             OmegaCheckedValueKind::ExactAddition -> add(self.parser.binary_expressions[self.value_payloads[origin]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word_add(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_add(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
@@ -6670,6 +6679,157 @@ machine OmegaScalarCompiler::rank_sum_at_least_entry(
         let need_right: i32 = (strict == 1) &&
             (self.operand_floor_at_read(source, caller, before, row.left, 1, guard, truth) == 0);
         return self.rank_at_least_entry(source, caller, before, row.right, current, guard, truth, need_right, depth);
+    }
+}
+
+// Prove a stable place (such as an immutable local struct field ins.len) is
+// >= or > entry parameter current using an active guard equality or order
+// (for example ins.len == visited_len + 1u64 or ins.len > visited_len).
+machine OmegaScalarCompiler::rank_place_at_least_from_guard(
+    @mutable self, source: @[u8], caller: i32, before: i32,
+    place: i32, current: i32, guard: i32, truth: i32, strict: i32, depth: i32
+) -> i32 {
+    transition (depth < 16) && (place >= 0) && (self.stable_predicate(caller, place) == 1) {
+        true -> try_guard()
+        _ -> 0
+    }
+    machine try_guard() {
+        transition (guard >= 0) &&
+            (self.rank_place_at_least_in_cond(source, caller, before, place, current, guard, truth, guard, truth, strict, depth, 12) == 1) {
+            true -> 1
+            _ -> try_facts(self.operand_fact_count)
+        }
+    }
+    machine try_facts(cnt: i32) {
+        transition cnt > self.first_operand_fact {
+            true -> check_fact(cnt - 1, self.operand_facts[cnt - 1])
+            _ -> try_enclosing()
+        }
+    }
+    machine check_fact(idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) && (self.pure_value(row.condition) == 1) &&
+            (self.rank_place_at_least_in_cond(source, caller, before, place, current, row.condition, row.truth, guard, truth, strict, depth, 12) == 1) {
+            true -> 1
+            _ -> try_facts(idx)
+        }
+    }
+    machine try_enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(caller)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(edge: i32) {
+        transition edge > 0 { true -> enc_check(edge - 1, 1) _ -> enc_neg(edge) }
+    }
+    machine enc_neg(edge: i32) {
+        transition edge < 0 { true -> enc_check(-1 - edge, 0) _ -> 0 }
+    }
+    machine enc_check(test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) && (self.stable_predicate(caller, cond) == 1) &&
+            (self.rank_place_at_least_in_cond(source, caller, before, place, current, cond, ctruth, guard, truth, strict, depth, 12) == 1) {
+            true -> 1
+            _ -> enc_next(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::rank_place_at_least_in_cond(
+    @mutable self, source: @[u8], caller: i32, before: i32,
+    place: i32, current: i32, cond: i32, ctruth: i32,
+    guard: i32, truth: i32, strict: i32, depth: i32, budget: i32
+) -> i32 {
+    transition (cond >= 0) && (budget > 0) {
+        true -> ckind()
+        _ -> 0
+    }
+    machine ckind() {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::LogicalNot -> self.rank_place_at_least_in_cond(
+                source, caller, before, place, current,
+                self.parser.unary_expressions[self.parser.expressions[cond].payload0].operand,
+                1 - ctruth, guard, truth, strict, depth, budget - 1)
+            OmegaCheckedValueKind::BooleanBinary -> cbin(
+                self.parser.binary_expressions[self.parser.expressions[cond].payload0])
+            OmegaCheckedValueKind::MatchPatternTest -> cpat(self.parser.expressions[cond])
+            _ -> 0
+        }
+    }
+    machine cpat(row: OmegaExpressionSyntax) {
+        let pat: OmegaExpressionSyntax = self.parser.expressions[row.payload1];
+        transition pat.kind {
+            OmegaExpressionKind::Boolean -> cpat_bool(row.payload0, pat.payload0)
+            _ -> 0
+        }
+    }
+    machine cpat_bool(subj: i32, want: i32) {
+        transition (ctruth == 1) == (want == 1) {
+            true -> self.rank_place_at_least_in_cond(source, caller, before, place, current, subj, 1, guard, truth, strict, depth, budget - 1)
+            _ -> self.rank_place_at_least_in_cond(source, caller, before, place, current, subj, 0, guard, truth, strict, depth, budget - 1)
+        }
+    }
+    machine cbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conj(row)
+            OmegaBinaryOperatorKind::Or -> disj(row)
+            OmegaBinaryOperatorKind::Equal -> eq_leaf(row)
+            OmegaBinaryOperatorKind::Greater -> ord_pos(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> ord_pos(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> ord_pos(row.right, row.left, 1)
+            OmegaBinaryOperatorKind::LessEqual -> ord_pos(row.right, row.left, 0)
+            _ -> 0
+        }
+    }
+    machine conj(row: OmegaBinaryExpressionSyntax) {
+        transition ctruth == 1 {
+            true -> (self.rank_place_at_least_in_cond(source, caller, before, place, current, row.left, 1, guard, truth, strict, depth, budget - 1) == 1) ||
+                (self.rank_place_at_least_in_cond(source, caller, before, place, current, row.right, 1, guard, truth, strict, depth, budget - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine disj(row: OmegaBinaryExpressionSyntax) {
+        transition ctruth == 0 {
+            true -> (self.rank_place_at_least_in_cond(source, caller, before, place, current, row.left, 0, guard, truth, strict, depth, budget - 1) == 1) ||
+                (self.rank_place_at_least_in_cond(source, caller, before, place, current, row.right, 0, guard, truth, strict, depth, budget - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine eq_leaf(row: OmegaBinaryExpressionSyntax) {
+        transition ctruth == 1 {
+            true -> eq_left(row)
+            _ -> 0
+        }
+    }
+    machine eq_left(row: OmegaBinaryExpressionSyntax) {
+        transition (self.same_unsigned_value(row.left, place) == 1) && (self.stable_predicate(caller, row.right) == 1) &&
+            (self.rank_at_least_entry(source, caller, before, row.right, current, guard, truth, strict, depth + 1) == 1) {
+            true -> 1
+            _ -> eq_right(row)
+        }
+    }
+    machine eq_right(row: OmegaBinaryExpressionSyntax) {
+        return (self.same_unsigned_value(row.right, place) == 1) && (self.stable_predicate(caller, row.left) == 1) &&
+            (self.rank_at_least_entry(source, caller, before, row.left, current, guard, truth, strict, depth + 1) == 1);
+    }
+    machine ord_pos(hi: i32, lo: i32, is_strict: i32) {
+        transition ctruth == 1 {
+            true -> ord_check(hi, lo, is_strict)
+            _ -> ord_check(lo, hi, 1 - is_strict)
+        }
+    }
+    machine ord_check(hi: i32, lo: i32, is_strict: i32) {
+        transition (self.same_unsigned_value(hi, place) == 1) && (self.stable_predicate(caller, lo) == 1) {
+            true -> ord_need(lo, is_strict)
+            _ -> 0
+        }
+    }
+    machine ord_need(lo: i32, is_strict: i32) {
+        transition (strict == 1) && (is_strict == 0) {
+            true -> self.rank_at_least_entry(source, caller, before, lo, current, guard, truth, 1, depth + 1)
+            _ -> self.rank_at_least_entry(source, caller, before, lo, current, guard, truth, 0, depth + 1)
+        }
     }
 }
 
