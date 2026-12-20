@@ -123,6 +123,43 @@ public machine test_provider_storage_liveness_and_prepare_view()
     assert_true(too_small.status == |ps|::VIEW_ERR_RANGE_TOO_SMALL);
     assert_true(misalign.status == |ps|::VIEW_ERR_MISALIGNED);
     assert_true(stale.status == |ps|::VIEW_ERR_NOT_LIVE);
+
+    // Wrapping allocation extent (`extent_base + extent_length` overflow) must fail closed even when
+    // `extent_base + window_offset` itself does not overflow.
+    let wrap_alloc: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta {
+        live: true,
+        extent_base: |ps|::U64_MAX_PS - 10u64,
+        extent_length: 100u64
+    };
+    let wrap_allocs: [|ps|::AllocationSlotMeta; 8] = [wrap_alloc, ea, ea, ea, ea, ea, ea, ea];
+    let wrap_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 4u64,
+        length: 20u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let wrap_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(wrap_allocs, residents, wrap_binding);
+    assert_true(!wrap_check.live && wrap_check.base_address == 0u64);
+    let wrap_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(wrap_allocs, residents, wrap_binding, 16u64, true, 1u64, 0u64, true, 1u64, 0u64);
+    assert_true(wrap_view.status == |ps|::VIEW_ERR_NOT_LIVE);
+
+    // Non-wrapping extent right up to `U64_MAX_PS` remains valid.
+    let max_alloc: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta {
+        live: true,
+        extent_base: |ps|::U64_MAX_PS - 63u64,
+        extent_length: 63u64
+    };
+    let max_allocs: [|ps|::AllocationSlotMeta; 8] = [max_alloc, ea, ea, ea, ea, ea, ea, ea];
+    let max_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 8u64,
+        length: 16u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let max_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(max_allocs, residents, max_binding);
+    assert_true(max_check.live && max_check.base_address == |ps|::U64_MAX_PS - 55u64);
 }
 
 public machine test_value_image_carrier_and_endian_codecs()
@@ -169,6 +206,26 @@ public machine test_replacement_receipt_sorted_validation()
     assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 1u64));
     assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_argument_receipts[..], 2u64));
     assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_path_receipts[..], 2u64));
+
+    // Duplicate and out-of-order claim identifiers must fail closed.
+    let duplicate_projected: [|ps|::ProjectedClaimRow; 2] = [
+        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
+        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 200u64 }
+    ];
+    let duplicate_receipts: [|ps|::CompletionReceiptRow; 2] = [
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 200u64 }
+    ];
+    let unsorted_projected: [|ps|::ProjectedClaimRow; 2] = [
+        |ps|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 },
+        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 }
+    ];
+    let unsorted_receipts: [|ps|::CompletionReceiptRow; 2] = [
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 },
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 }
+    ];
+    assert_true(!|ps|::validate_replacement_receipts_sorted(@duplicate_projected[..], 2u64, @duplicate_receipts[..], 2u64));
+    assert_true(!|ps|::validate_replacement_receipts_sorted(@unsorted_projected[..], 2u64, @unsorted_receipts[..], 2u64));
 }
 
 public machine test_wired_all_memory_providers_entrypoints()

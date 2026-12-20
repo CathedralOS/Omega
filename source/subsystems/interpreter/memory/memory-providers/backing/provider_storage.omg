@@ -74,7 +74,7 @@ public machine live_binding_and_base_slices(
             let allocation: AllocationSlotMeta = allocations[allocation_slot];
             let extent_base: u64 = allocation.extent_base;
             let extent_length: u64 = allocation.extent_length;
-            transition (!allocation.live || window_offset + window_length > extent_length || extent_base > U64_MAX_PS - window_offset) {
+            transition (!allocation.live || extent_base > U64_MAX_PS - extent_length || window_offset + window_length > extent_length || extent_base > U64_MAX_PS - window_offset) {
                 true -> LiveBindingCheck { live: false, base_address: 0u64 },
                 false -> {
                     transition (!binding.has_resident) {
@@ -201,7 +201,9 @@ machine receipts_match_projected_step(
     projected_claims: @[ProjectedClaimRow],
     supplied_receipts: @[CompletionReceiptRow],
     entry_count: u64,
-    entry_index: u64
+    entry_index: u64,
+    has_previous_claim: bool,
+    previous_claim_id: u64
 ) -> bool
     requires entry_count <= projected_claims.length
     requires entry_count <= supplied_receipts.length
@@ -212,9 +214,10 @@ machine receipts_match_projected_step(
         false -> {
             let expected_claim: ProjectedClaimRow = projected_claims[entry_index];
             let supplied_receipt: CompletionReceiptRow = supplied_receipts[entry_index];
-            transition (supplied_receipt.argument_index != 1u32 || supplied_receipt.claim_id != expected_claim.claim_id || supplied_receipt.path_tag != expected_claim.path_tag) {
+            let order_invalid: bool = has_previous_claim && expected_claim.claim_id <= previous_claim_id;
+            transition (order_invalid || supplied_receipt.argument_index != 1u32 || supplied_receipt.claim_id != expected_claim.claim_id || supplied_receipt.path_tag != expected_claim.path_tag) {
                 true -> false,
-                false -> receipts_match_projected_step(projected_claims, supplied_receipts, entry_count, entry_index + 1u64)
+                false -> receipts_match_projected_step(projected_claims, supplied_receipts, entry_count, entry_index + 1u64, true, expected_claim.claim_id)
             }
         }
     }
@@ -232,6 +235,6 @@ public machine validate_replacement_receipts_sorted(
     requires supplied_count <= supplied_receipts.length {
     transition (projected_count != supplied_count) {
         true -> false,
-        false -> receipts_match_projected_step(projected_claims, supplied_receipts, projected_count, 0u64)
+        false -> receipts_match_projected_step(projected_claims, supplied_receipts, projected_count, 0u64, false, 0u64)
     }
 }
