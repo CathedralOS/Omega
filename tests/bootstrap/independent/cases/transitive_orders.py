@@ -45360,6 +45360,326 @@ public machine main() -> u8 {
         ],
     )
 
+
+def byte_obs_fmt_match_min_affine_store_and_array_tail_pr197_cases():
+    """Live Alpha positive and exact-offset fail-closed negative cases for Batch 5:
+    1. Formatted `collections/byte_observation.omg` catalog recognition (#23994).
+    2. `MatchExpr` boolean arm patterns in `prove_expr_le_slice_minus`.
+    3. Overwriting affine discardable record/sum places via `check_owned_value`.
+    4. Guarded open-ended fixed-array tail subslices in `prove_actual_slice_length_order`.
+    """
+    bo_catalog = (ROOT / "source/library/core/collections/byte_observation.omg").read_bytes()
+    bo_edited = bo_catalog + b"// extra\n"
+    bo_driver = rb"""
+use {core}/collections/byte_observation.omg as obs;
+
+public machine main() -> u8 {
+    let ok: bool = |obs|::valid_utf8("omega") && |obs|::no_nul("omega") &&
+        |obs|::ascii_only("omega") && |obs|::non_empty("omega");
+    match ok { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    match_min_ok = rb"""
+machine copy_loop(
+    destination: @mutable [u8],
+    start_cursor: u64,
+    source_bytes: @[u8],
+    read_index: u64,
+    limit: u64
+) -> u64
+    requires read_index <= limit
+    requires limit <= source_bytes.length
+    requires start_cursor <= destination.length
+    requires limit <= destination.length - start_cursor
+    ensures result <= destination.length
+    terminates by limit - read_index
+{
+    transition read_index < limit {
+        true -> {
+            destination[start_cursor + read_index] = source_bytes[read_index];
+            copy_loop(destination, start_cursor, source_bytes, read_index + 1u64, limit)
+        },
+        false -> start_cursor + limit
+    }
+}
+
+machine append_bytes(output: @mutable [u8], cursor: u64, source: @[u8]) -> u64
+    requires cursor <= output.length
+    ensures result <= output.length
+{
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match source.length <= remaining {
+        true -> source.length,
+        false -> remaining
+    };
+    copy_loop(output, cursor, source, 0u64, copy_length)
+}
+
+machine append_bytes_cond(output: @mutable [u8], cursor: u64, source: @[u8]) -> u64
+    requires cursor <= output.length
+    ensures result <= output.length
+{
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match {
+        source.length <= remaining -> source.length,
+        _ -> remaining
+    };
+    copy_loop(output, cursor, source, 0u64, copy_length)
+}
+
+public machine main() -> u8 {
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 2] = [20u8, 22u8];
+    let n1: u64 = append_bytes(@mutable out[..], 1u64, @src[..]);
+    let n2: u64 = append_bytes_cond(@mutable out[..], 2u64, @src[..]);
+    match n1 == 3u64 && n2 == 4u64 && out[1u64] == 20u8 && out[2u64] == 20u8 && out[3u64] == 22u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    match_min_bad = rb"""
+machine need_dst(destination: @mutable [u8], start_cursor: u64, limit: u64) -> u64
+    requires start_cursor <= destination.length
+    requires limit <= destination.length - start_cursor
+{ limit }
+
+machine bad_append(output: @mutable [u8], cursor: u64, source: @[u8]) -> u64
+    requires cursor <= output.length
+{
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match source.length <= remaining {
+        true -> remaining,
+        false -> source.length
+    };
+    need_dst(output, cursor, copy_length)
+}
+
+public machine main() -> u8 {
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 2] = [1u8, 2u8];
+    let _n: u64 = bad_append(@mutable out[..], 1u64, @src[..]);
+    42u8
+}
+"""
+
+    affine_store_ok = rb"""
+data DomainSet {
+    words: [u64; 2];
+}
+
+data Graph {
+    crossing: DomainSet;
+    parameters: DomainSet;
+}
+
+data State {
+    graph: Graph;
+}
+
+machine reset_and_move(state: @mutable State) {
+    state.graph.crossing = DomainSet { .. };
+    let fresh: DomainSet = DomainSet { words: [20u64, 22u64] };
+    state.graph.parameters = fresh;
+}
+
+public machine main() -> u8 {
+    mutable s: State = State {
+        graph: Graph {
+            crossing: DomainSet { words: [99u64, 88u64] },
+            parameters: DomainSet { words: [1u64, 2u64] }
+        }
+    };
+    reset_and_move(@mutable s);
+    match s.graph.crossing.words[0u64] == 0u64 && s.graph.crossing.words[1u64] == 0u64 &&
+        s.graph.parameters.words[0u64] == 20u64 && s.graph.parameters.words[1u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    affine_double_move_bad = rb"""
+data DomainSet {
+    words: [u64; 2];
+}
+
+data State {
+    a: DomainSet;
+    b: DomainSet;
+}
+
+machine bad_double_move(state: @mutable State) {
+    let fresh: DomainSet = DomainSet { words: [1u64, 2u64] };
+    state.a = fresh;
+    state.b = fresh;
+}
+
+public machine main() -> u8 {
+    mutable s: State = State { .. };
+    bad_double_move(@mutable s);
+    42u8
+}
+"""
+
+    linear_store_bad = rb"""
+data Token [linear] {
+    id: u64;
+}
+
+data Holder [linear] {
+    tok: Token;
+}
+
+machine bad_overwrite_linear(h: @mutable Holder, t: Token) {
+    h.tok = t;
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    array_tail_ok = rb"""
+data Buf {
+    items: [u64; 8];
+}
+
+machine copy_entries(src: @[u64], dst: @mutable [u64], idx: u64)
+    requires idx <= src.length
+    requires src.length <= dst.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_entries(src, dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine concat_bufs(left: @Buf, right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool
+    requires left_count <= 8u64 && right_count <= 8u64
+{
+    let first: @[u64] = @left.items[..left_count];
+    let second: @[u64] = @right.items[..right_count];
+    transition right_count <= 8u64 - left_count {
+        false -> false,
+        true -> {
+            copy_entries(first, @mutable out.items[..left_count], 0u64);
+            copy_entries(second, @mutable out.items[left_count..], 0u64);
+            copy_entries(@right.items[..right_count], @mutable out.items[left_count..], 0u64);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: Buf = Buf { items: [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
+    let b: Buf = Buf { items: [22u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
+    mutable out: Buf = Buf { .. };
+    let ok: bool = concat_bufs(@a, @b, 1u64, 1u64, @mutable out);
+    match ok && out.items[0u64] == 20u64 && out.items[1u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    array_tail_overcap_bad = rb"""
+data Buf {
+    items: [u64; 8];
+}
+
+machine copy_entries(src: @[u64], dst: @mutable [u64])
+    requires src.length <= dst.length
+{}
+
+machine bad_overcap(right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool
+    requires left_count <= 8u64 && right_count <= 8u64
+{
+    let second: @[u64] = @right.items[..right_count];
+    transition right_count <= 9u64 - left_count {
+        false -> false,
+        true -> {
+            copy_entries(second, @mutable out.items[left_count..]);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    array_tail_wrong_branch_bad = rb"""
+data Buf {
+    items: [u64; 8];
+}
+
+machine copy_entries(src: @[u64], dst: @mutable [u64])
+    requires src.length <= dst.length
+{}
+
+machine bad_branch(right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool
+    requires left_count <= 8u64 && right_count <= 8u64
+{
+    let second: @[u64] = @right.items[..right_count];
+    transition right_count <= 8u64 - left_count {
+        true -> false,
+        false -> {
+            copy_entries(second, @mutable out.items[left_count..]);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode(
+        [("app", 0), ("core", 1)],
+        [(0, 1, "core")],
+        [(0, bo_driver), (1, bo_catalog)],
+        0,
+        b"main",
+        paths=["main.omg", "collections/byte_observation.omg"],
+    )[0]
+    p2 = encode([("app", 0)], [], [(0, match_min_ok)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, affine_store_ok)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, array_tail_ok)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode(
+        [("app", 0), ("core", 1)],
+        [(0, 1, "core")],
+        [(0, bo_driver), (1, bo_edited)],
+        0,
+        b"main",
+        paths=["main.omg", "collections/byte_observation.omg"],
+    )
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, match_min_bad)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, affine_double_move_bad)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, linear_store_bad)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, array_tail_overcap_bad)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, array_tail_wrong_branch_bad)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("formatted-byte-observation-catalog-pr197", p1, 42),
+            ("match-min-slice-minus-extent-pr197", p2, 42),
+            ("affine-record-field-overwrite-pr197", p3, 42),
+            ("guarded-fixed-array-tail-subslice-pr197", p4, 42),
+        ],
+        [
+            ("formatted-byte-observation-edited-refused-pr197", n1, (1, n1r[1][1] + bo_edited.index(b"public machine valid_utf8"))),
+            ("match-min-slice-minus-wrong-arm-refused-pr197", n2, (2, n2r[0][1] + match_min_bad.index(b"need_dst(output"))),
+            ("affine-record-double-move-store-refused-pr197", n3, (2, n3r[0][1] + affine_double_move_bad.index(b"machine bad_double_move"))),
+            ("linear-record-field-overwrite-refused-pr197", n4, (2, n4r[0][1] + linear_store_bad.index(b"t: Token"))),
+            ("guarded-fixed-array-tail-overcap-refused-pr197", n5, (2, n5r[0][1] + array_tail_overcap_bad.index(b"copy_entries(second"))),
+            ("guarded-fixed-array-tail-wrong-branch-refused-pr197", n6, (2, n6r[0][1] + array_tail_wrong_branch_bad.index(b"copy_entries(second"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -45960,6 +46280,9 @@ if __name__ == "__main__":
     rc_pr196_pos, rc_pr196_neg = reversed_result_field_ensures_call_rec_arg_proj_read_and_widened_const_pr196_cases()
     programs.extend(rc_pr196_pos)
     refusals.extend(rc_pr196_neg)
+    b5_pr197_pos, b5_pr197_neg = byte_obs_fmt_match_min_affine_store_and_array_tail_pr197_cases()
+    programs.extend(b5_pr197_pos)
+    refusals.extend(b5_pr197_neg)
     run_cases(__doc__, programs, refusals)
 
 
