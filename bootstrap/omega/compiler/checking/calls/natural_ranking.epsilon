@@ -4686,13 +4686,48 @@ machine OmegaScalarCompiler::base_rank_change(
     machine drf_root(arg: i32, caller_rec: i32, foff: i32, field: i32, b_root: i32) {
         transition b_root >= 0 {
             true -> drf_same(caller_rec, foff, field, b_root)
-            _ -> drf_root_src(caller_rec, foff, field,
+            _ -> drf_root_src(arg, caller_rec, foff, field,
                 self.rank_stable_record_root(caller, before, self.immutable_value_source(arg), foff))
         }
     }
-    machine drf_root_src(caller_rec: i32, foff: i32, field: i32, b_root: i32) {
+    machine drf_root_src(arg: i32, caller_rec: i32, foff: i32, field: i32, b_root: i32) {
         transition b_root >= 0 {
             true -> drf_same(caller_rec, foff, field, b_root)
+            _ -> drf_nested_place(arg, caller_rec, foff, field)
+        }
+    }
+    machine drf_nested_place(arg: i32, caller_rec: i32, foff: i32, field: i32) {
+        transition arg >= 0 {
+            true -> drf_nested_kind(arg, caller_rec, foff, field)
+            _ -> drf_result_upper(caller_rec, field)
+        }
+    }
+    machine drf_nested_kind(arg: i32, caller_rec: i32, foff: i32, field: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::Place ->
+                drf_nested_check(arg, caller_rec, foff, field, self.place_roots[arg], self.place_offsets[arg])
+            _ -> drf_result_upper(caller_rec, field)
+        }
+    }
+    machine drf_nested_check(arg: i32, caller_rec: i32, foff: i32, field: i32, b_root: i32, base_off: i32) {
+        transition (self.place_indirect[arg] == 0) && (self.place_fields[arg] >= 0) &&
+            (base_off >= 0) && (base_off <= 2147483647 - foff) &&
+            (self.index_plans[arg].schema == 0) &&
+            (((b_root >= 65536) && (b_root < 81920) &&
+              (self.parser.local_data_statements[b_root - 65536].is_mutable == 0)) ||
+             ((b_root >= 0) && (b_root < 65536) &&
+              (self.preserve_entry_place(caller, before, b_root, base_off + foff) == 1)) ||
+             ((b_root >= 98304) && (self.place_writable[arg] == 0))) {
+            true -> drf_nested_guard(caller_rec, foff, field, b_root, base_off + foff)
+            _ -> drf_result_upper(caller_rec, field)
+        }
+    }
+    machine drf_nested_guard(caller_rec: i32, foff: i32, field: i32, b_root: i32, b_off: i32) {
+        let pgoal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(
+            b_root, b_off, field, caller_rec, foff, field, 1);
+        transition ((guard >= 0) && (self.guard_implies(pgoal, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(caller, before, pgoal) == 1) {
+            true -> OmegaRankChange::Strict
             _ -> drf_result_upper(caller_rec, field)
         }
     }
