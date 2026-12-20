@@ -369,8 +369,7 @@ impl TerminalExecution<'_> {
                     encoding.source,
                 )?;
                 let bits = encoding::encode(encoding.source, stored)?;
-                let viewed = encoding::decode(encoding.view, bits)?;
-                return encoding::convert_scalar(viewed, expected);
+                return encoding::decode_observation(encoding.view, expected, bits);
             }
             return self.read_encoded_primitive(
                 source,

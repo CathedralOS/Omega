@@ -700,16 +700,108 @@ public machine test_encoded_reads_extend_by_view_sign()
     expect_true(writes.write_count == 0u64);
 }
 
+machine check_boolean_view_bytes(
+    encoding: |ps|::PrimitiveStorageEncoding,
+    next: u64
+)
+    requires next <= 256u64
+    terminates by 256u64 - next
+    crashes? Trap {
+    transition next < 256u64 {
+        false -> {},
+        true -> {
+            let result: |ps|::ScalarConvertOutcome = |ps|::primitive_storage_encoding_source_value(encoding, next);
+            let expected: u64 = match next == 0u64 {
+                true -> 0u64,
+                false -> 1u64
+            };
+            expect_true(result.status == |ps|::STORAGE_OK && result.raw_bits == expected);
+            check_boolean_view_bytes(encoding, next + 1u64)
+        }
+    }
+}
+
+public machine test_boolean_view_reads_and_assigns_bytes()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap {
+    let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_BOOL);
+    check_boolean_view_bytes(storage.encoding, 0u64);
+    expect_true(|ps|::primitive_storage_encoding_source_value(storage.encoding, 256u64).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, storage.endpoint, |ps|::SCALAR_TYPE_U8, 128u64) == |ps|::STORAGE_OK);
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@storage, @cells);
+    expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == 1u64);
+    expect_true(cells.cells[0u64].raw_bits == 128u64);
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    let live: |agp|::PendingValueOutcome = |agp|::pending_storage_value(@writes, @cells, storage.endpoint, storage.encoding);
+    expect_true(live.status == |agp|::PROJECTION_OK && !live.from_staged_write && live.raw_bits == 1u64);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_BOOL, 128u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    expect_true(writes.write_count == 0u64);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_BOOL, observed.raw_bits, 0u64) == |ps|::STORAGE_OK);
+    let pending: |agp|::PendingValueOutcome = |agp|::pending_storage_value(@writes, @cells, storage.endpoint, storage.encoding);
+    expect_true(pending.status == |agp|::PROJECTION_OK && pending.from_staged_write && pending.raw_bits == 1u64);
+    expect_true(cells.cells[0u64].raw_bits == 128u64);
+    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
+    expect_true(cells.cells[0u64].scalar_type == |ps|::SCALAR_TYPE_U8 && cells.cells[0u64].raw_bits == 1u64);
+}
+
+public machine test_boolean_projection_preserves_neighbor_byte()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap {
+    mutable endpoint: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    endpoint.endpoint_kind = |ps|::ENDPOINT_SCALAR_FIELD;
+    let field: |agp|::AggregateGeometryFragment = |agp|::AggregateGeometryFragment {
+        endpoint: endpoint,
+        stored_scalar_type: |ps|::SCALAR_TYPE_U16,
+        logical_scalar_type: |ps|::SCALAR_TYPE_U16,
+        bit_offset: 0u64,
+        bit_length: 16u8,
+        is_tag_byte: false,
+        addressable_cell: true
+    };
+    let geometry: [|agp|::AggregateGeometryFragment; 1] = [field];
+    let boolean: u8 = |ps|::SCALAR_TYPE_BOOL;
+    let invalid: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U16, boolean, 0u64, 2u64, true, @geometry[..], 1u64);
+    expect_true(invalid.status == |agp|::PROJECTION_SCALAR_MISMATCH);
+    mutable incompatible: |agp|::AggregateGeometryFragment = field;
+    incompatible.logical_scalar_type = boolean;
+    let invalid_geometry: [|agp|::AggregateGeometryFragment; 1] = [incompatible];
+    let invalid_field: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(boolean, boolean, 1u64, 1u64, true, @invalid_geometry[..], 1u64);
+    expect_true(invalid_field.status == |agp|::PROJECTION_SCALAR_MISMATCH);
+    let projection: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(boolean, boolean, 1u64, 1u64, true, @geometry[..], 1u64);
+    expect_true(projection.status == |agp|::PROJECTION_OK);
+    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    // The high byte of 0x80a5 is true. Assigning it writes 0x01a5.
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, endpoint, |ps|::SCALAR_TYPE_U16, 32933u64) == |ps|::STORAGE_OK);
+    let observed: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection(@projection.plan, @cells, boolean);
+    expect_true(observed.status == |agp|::PROJECTION_OK && observed.raw_bits == 1u64 && cells.cells[0u64].raw_bits == 32933u64);
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    let byte_slot: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U8, boolean, 1u64, 1u64, true, @geometry[..], 1u64);
+    expect_true(byte_slot.status == |agp|::PROJECTION_OK);
+    expect_true(|agp|::stage_projection(@mutable writes, @cells, @byte_slot.plan, 128u64, boolean, true, 0u64) == |agp|::PROJECTION_SCALAR_MISMATCH);
+    expect_true(writes.write_count == 0u64);
+    expect_true(|agp|::stage_projection(@mutable writes, @cells, @projection.plan, observed.raw_bits, boolean, true, 0u64) == |agp|::PROJECTION_OK);
+    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
+    expect_true(cells.cells[0u64].raw_bits == 421u64);
+    expect_true(|agp|::stage_projection(@mutable writes, @cells, @projection.plan, 0u64, boolean, true, 0u64) == |agp|::PROJECTION_OK);
+    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
+    expect_true(cells.cells[0u64].raw_bits == 165u64);
+}
+
 public machine test_encoded_boolean_and_width_checks()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap {
     let boolean: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL);
     mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
     expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 2u64) == |ps|::STORAGE_OK);
-    expect_true(|ps|::scalar_reference_observation(@boolean, @cells).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 1u64) == |ps|::STORAGE_OK);
+
     let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@boolean, @cells);
     expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == 1u64);
+    let direct: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(boolean.endpoint, |ps|::SCALAR_TYPE_BOOL, true);
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, direct.endpoint, |ps|::SCALAR_TYPE_BOOL, 128u64) == |ps|::STORAGE_OK);
+    let truth: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@direct, @cells);
+    expect_true(truth.status == |ps|::STORAGE_OK && truth.raw_bits == 1u64 && cells.cells[0u64].raw_bits == 128u64);
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 1u64) == |ps|::STORAGE_OK);
     let wider: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16);
     expect_true(|ps|::scalar_reference_observation(@wider, @cells).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
     let invalid: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_U16);

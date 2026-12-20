@@ -441,22 +441,54 @@ public machine primitive_storage_storage_scalar(
     }
 }
 
-// Mirrors `PrimitiveStorageEncoding::source_value`.
+// Reading a Boolean tests all eight storage bits. Keep logical values and
+// exact replacements of typed cells subject to scalar_raw_bits_valid.
+public machine decode_scalar_observation(
+    view: u8,
+    logical: u8,
+    raw_bits: u64
+) -> ScalarConvertOutcome {
+    let invalid: ScalarConvertOutcome = ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 };
+    match view == SCALAR_TYPE_BOOL || logical == SCALAR_TYPE_BOOL {
+        true ->
+            match scalar_bit_width(view) == 8u8 && scalar_bit_width(logical) == 8u8 && raw_bits <= 255u64 {
+                true ->
+                    ScalarConvertOutcome {
+                        status: STORAGE_OK,
+                        raw_bits: match raw_bits == 0u64 {
+                            true -> 0u64,
+                            false -> 1u64
+                        }
+                    },
+                false -> invalid
+            },
+        false ->
+            match scalar_raw_bits_valid(view, raw_bits) && scalar_raw_bits_valid(logical, raw_bits) {
+                true -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits },
+                false -> invalid
+            }
+    }
+}
+
+// Interpret the backing bits in the selected view for both live and staged reads.
 public machine primitive_storage_encoding_source_value(
     encoding: PrimitiveStorageEncoding,
     raw_bits: u64
 ) -> ScalarConvertOutcome {
-    match encoding.has_encoding && (reference_storage_byte_width(encoding.stored_scalar_type) != reference_storage_byte_width(encoding.view_scalar_type)
-            || !scalar_raw_bits_valid(encoding.stored_scalar_type, raw_bits) || !scalar_raw_bits_valid(encoding.view_scalar_type, raw_bits)) {
-        true -> ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 },
-        false -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits }
+    match encoding.has_encoding {
+        false -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits },
+        true ->
+            match reference_storage_byte_width(encoding.stored_scalar_type) == reference_storage_byte_width(encoding.view_scalar_type) {
+                true -> decode_scalar_observation(encoding.view_scalar_type, encoding.view_scalar_type, raw_bits),
+                false -> ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 }
+            }
     }
 }
 
 // Integer and Boolean subset of Psi's reference_storage_view_is_compatible.
 // Equal widths preserve bits. A wider logical integer must admit the full
 // range of the view, so signed values cannot widen into unsigned integers.
-machine scalar_view_compatible(
+public machine scalar_view_compatible(
     view: u8,
     logical: u8
 ) -> bool {
@@ -471,24 +503,25 @@ machine decode_storage_value(
     raw_bits: u64
 ) -> ScalarConvertOutcome {
     let source: ScalarConvertOutcome = primitive_storage_encoding_source_value(storage.encoding, raw_bits);
-    match !storage.encoding.has_encoding || source.status != STORAGE_OK {
-        true -> source,
+    let view: u8 = storage.encoding.view_scalar_type;
+    let logical: u8 = storage.logical_scalar_type;
+    match !storage.encoding.has_encoding || source.status != STORAGE_OK || view == logical {
+        true ->
+            match !storage.encoding.has_encoding && logical == SCALAR_TYPE_BOOL {
+                true -> decode_scalar_observation(logical, logical, raw_bits),
+                false -> source
+            },
         false -> {
-            let view: u8 = storage.encoding.view_scalar_type;
-            let logical: u8 = storage.logical_scalar_type;
             let width: u64 = scalar_bit_width(view) as u64;
             let logical_width: u64 = scalar_bit_width(logical) as u64;
             match width >= 1u64 && width <= 64u64 && scalar_view_compatible(view, logical) {
                 false -> ScalarConvertOutcome { status: STORAGE_ERROR_TYPE_MISMATCH, raw_bits: 0u64 },
                 true -> {
                     let extended: u64 = match view >= SCALAR_TYPE_I8 && width < logical_width {
-                        true -> |ranges|::i64_to_raw_u64(|ranges|::sign_extend_u64(raw_bits, width)) & |ranges|::bit_width_mask_u64(logical_width),
-                        false -> raw_bits
+                        true -> |ranges|::i64_to_raw_u64(|ranges|::sign_extend_u64(source.raw_bits, width)) & |ranges|::bit_width_mask_u64(logical_width),
+                        false -> source.raw_bits
                     };
-                    match scalar_raw_bits_valid(storage.logical_scalar_type, extended) {
-                        true -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: extended },
-                        false -> ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 }
-                    }
+                    decode_scalar_observation(logical, logical, extended)
                 }
             }
         }
@@ -515,7 +548,7 @@ machine encode_storage_value(
             match decoded.status != STORAGE_OK {
                 true -> decoded,
                 false ->
-                    match decoded.raw_bits == raw_bits {
+                    match decoded.raw_bits == raw_bits && scalar_raw_bits_valid(storage.encoding.stored_scalar_type, bits) {
                         true -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: bits },
                         false -> invalid
                     }
