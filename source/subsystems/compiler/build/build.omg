@@ -42,7 +42,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/package/compilation-inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/package/selection-and-generated" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/package/entries-and-bindings" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/build_execution/product-queries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/build_execution/program-launch" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/package/provider-identity-and-defaults" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/package/provider-and-native-bindings" }));

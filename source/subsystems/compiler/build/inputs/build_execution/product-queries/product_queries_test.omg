@@ -1,6 +1,4 @@
-use checked_sources.omg as cs;
 use product_queries.omg as pq;
-use product_queries.omg as entrypoints;
 
 public trait ProductQueriesTests {
     machine run()
@@ -191,44 +189,6 @@ public machine test_product_query_dependencies_and_custody()
     }) == |pq|::QUERY_OK);
 }
 
-// Mirrors `checked_sources.rs::tests::source_seal_binds_the_exact_frozen_owner_without_claiming_a_verdict`
-// plus `accepted_semantic_binding` and `package_build_handoff`.
-public machine test_checked_source_custody_seal_and_handoff()
-    satisfies ProductQueriesTests::run
-    crashes? Trap
-{
-    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
-        source_file_count: 3u64,
-        has_build_execution_profile: true,
-        build_execution_profile: 7u64,
-        has_base_commitment: false,
-        base_commitment_digest: 0u64
-    };
-    let unowned_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, 1001u64, false, 0u8, 0u64, 0u64, 0u64, 0u64);
-    require_true(|cs|::custody_require_owner(unowned_seal, 1001u64) == |cs|::CUSTODY_OK);
-    require_true(|cs|::custody_require_owner(unowned_seal, 1002u64) == |cs|::CUSTODY_ERR_WRONG_OWNER);
-    require_true(!unowned_seal.has_package_subject && unowned_seal.toolchain_source_count == 0u64);
-
-    let h_err: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(unowned_seal, true, 5u64);
-    require_true(h_err.status == |cs|::CUSTODY_ERR_NO_PACKAGE_SUBJECT);
-
-    let pkg_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, 2001u64, true, |pq|::PURPOSE_BUILD, 42u64, 88u64, 99u64, 2u64);
-    let h_no_target: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, false, 0u64);
-    require_true(h_no_target.status == |cs|::CUSTODY_ERR_NO_SELECTED_TARGET);
-    let h_ok: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, true, 5u64);
-    require_true(h_ok.status == |cs|::CUSTODY_OK && h_ok.root_package == 42u64 && h_ok.purpose == |pq|::PURPOSE_BUILD && h_ok.target_profile == 5u64
-        && h_ok.closure_digest == 88u64 && h_ok.consumption_commitment_digest == 99u64);
-
-    let bindings: [|cs|::SemanticBindingRow; 2] = [
-        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
-        |cs|::SemanticBindingRow { role: 2u8, binding_id: 502u64 }
-    ];
-    let b1: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 2u8);
-    require_true(b1.found && b1.binding_id == 502u64);
-    let b_miss: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 9u8);
-    require_true(!b_miss.found);
-}
-
 public machine test_fail_closed_tags_spans_duplicates_and_same_graph_conflicts()
     satisfies ProductQueriesTests::run
     crashes? Trap
@@ -295,41 +255,14 @@ public machine test_fail_closed_tags_spans_duplicates_and_same_graph_conflicts()
     let empty_custody: [|pq|::GraphPackageCustodyRow; 0] = [];
     require_true(|pq|::check_shared_source_consistency(@same_graph_conflict[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
     require_true(|pq|::validate_named_query_source(false, 0u64, 0u8, 1u64, 9u8, @empty_custody[..]) == |pq|::QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH);
-
-    // Duplicate semantic binding roles and invalid checked package_purpose fail closed.
-    let dup_bindings: [|cs|::SemanticBindingRow; 2] = [
-        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
-        |cs|::SemanticBindingRow { role: 1u8, binding_id: 502u64 }
-    ];
-    require_true(!|cs|::custody_find_semantic_binding(@dup_bindings[..], 1u8).found);
-    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
-        source_file_count: 1u64,
-        has_build_execution_profile: false,
-        build_execution_profile: 0u64,
-        has_base_commitment: false,
-        base_commitment_digest: 0u64
-    };
-    let bad_purpose_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, 1u64, true, 9u8, 42u64, 1u64, 2u64, 0u64);
-    require_true(|cs|::custody_build_handoff(bad_purpose_seal, true, 5u64).status == |cs|::CUSTODY_ERR_NO_CHECKED_PURPOSE);
 }
 
 public machine test_wired_product_queries_entrypoints()
     satisfies ProductQueriesTests::run
     crashes? Trap
 {
-    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
-        source_file_count: 1u64,
-        build_execution_profile: 0u64,
-        base_commitment_digest: 0u64,
-        has_build_execution_profile: false,
-        has_base_commitment: false
-    };
-    let sealed: |cs|::CheckedSourceCustody = |entrypoints|::seal_source_custody(build, 7u64, false, 0u8, 0u64, 1u64, 2u64, 0u64);
-    require_true(|entrypoints|::custody_require_owner(sealed, 7u64) == |cs|::CUSTODY_OK);
-    require_true(|entrypoints|::custody_require_owner(sealed, 8u64) == |cs|::CUSTODY_ERR_WRONG_OWNER);
-
     let empty_rows: [|pq|::GraphPackageCustodyRow; 0] = [];
-    require_true(|entrypoints|::check_shared_source_consistency(@empty_rows[..]) == |pq|::QUERY_OK);
+    require_true(|pq|::check_shared_source_consistency(@empty_rows[..]) == |pq|::QUERY_OK);
 
     let conflict_rows: [|pq|::GraphPackageCustodyRow; 2] = [
         |pq|::GraphPackageCustodyRow {
@@ -351,5 +284,5 @@ public machine test_wired_product_queries_entrypoints()
             resolution_tree: 0u64
         }
     ];
-    require_true(|entrypoints|::check_shared_source_consistency(@conflict_rows[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
+    require_true(|pq|::check_shared_source_consistency(@conflict_rows[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
 }

@@ -1,15 +1,7 @@
-// Package entry point for `compiler/build/inputs/build_execution/product-queries`.
-//
-// Directory map:
-// - `product_queries.omg` — dependency validation, shared-source custody agreement, mount lookup, and package facade
-// - `checked_sources.omg` — checked source custody sealing and owner verification
-//
 // Product query dependency validation, shared-source custody agreement,
 // scope-based mount lookup, and query frontier validation.
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/product_queries/product_queries.rs`.
-
-use checked_sources.omg;
 
 public const ROLE_PACKAGE: u8 = 0u8;
 public const ROLE_APPLICATION: u8 = 1u8;
@@ -427,33 +419,4 @@ public machine validate_query_frontier_entry(
             }
         }
     }
-}
-
-public machine seal_source_custody(
-    build: |checked_sources|::BuildSourceCustody,
-    owner_identity: u64,
-    has_package_inputs: bool,
-    package_purpose: u8,
-    package_root: u64,
-    closure_digest: u64,
-    consumption_commitment_digest: u64,
-    toolchain_source_count: u64
-) -> |checked_sources|::CheckedSourceCustody {
-    |checked_sources|::seal_source_custody(
-        build,
-        owner_identity,
-        has_package_inputs,
-        package_purpose,
-        package_root,
-        closure_digest,
-        consumption_commitment_digest,
-        toolchain_source_count
-    )
-}
-
-public machine custody_require_owner(
-    custody: |checked_sources|::CheckedSourceCustody,
-    program_owner_identity: u64
-) -> u8 {
-    |checked_sources|::custody_require_owner(custody, program_owner_identity)
 }

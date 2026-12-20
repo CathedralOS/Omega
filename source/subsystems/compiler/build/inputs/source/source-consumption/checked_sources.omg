@@ -3,6 +3,8 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_consumption/checked_sources.rs`.
 
+use {wire}/record_views.omg as views;
+
 public const CUSTODY_OK: u8 = 0u8;
 public const CUSTODY_ERR_WRONG_OWNER: u8 = 1u8;
 public const CUSTODY_ERR_NO_PACKAGE_SUBJECT: u8 = 2u8;
@@ -18,7 +20,7 @@ public data BuildSourceCustody [copy] {
 }
 
 public data CheckedSourceCustody [copy] {
-    owner_identity: u64;
+    owner_token: [u8; 32];
     build: BuildSourceCustody;
     has_package_purpose: bool;
     package_purpose: u8;
@@ -50,10 +52,10 @@ public data HandoffBuildResult [copy] {
     has_build_execution_profile: bool;
 }
 
-// Mirrors `BuildSourceCustody::seal`.
+// Mirrors `BuildSourceCustody::seal_source_free`.
 public machine seal_source_custody(
     build: BuildSourceCustody,
-    owner_identity: u64,
+    owner_token: [u8; 32],
     has_package_inputs: bool,
     package_purpose: u8,
     package_root: u64,
@@ -62,7 +64,7 @@ public machine seal_source_custody(
     toolchain_source_count: u64
 ) -> CheckedSourceCustody {
     CheckedSourceCustody {
-        owner_identity: owner_identity,
+        owner_token: owner_token,
         build: build,
         has_package_purpose: has_package_inputs,
         package_purpose: match has_package_inputs {
@@ -86,12 +88,12 @@ public machine seal_source_custody(
     }
 }
 
-// Mirrors `CheckedSourceCustody::require_owner`.
+// Mirrors `CheckedSourceCustody::require_source_free_owner`.
 public machine custody_require_owner(
     custody: CheckedSourceCustody,
-    program_owner_identity: u64
+    program_owner_token: [u8; 32]
 ) -> u8 {
-    match custody.owner_identity == program_owner_identity {
+    match |views|::view_bytes_equal(@custody.owner_token[..], |views|::FieldSpan { offset: 0, length: 32 }, @program_owner_token[..]) {
         true -> CUSTODY_OK,
         _ -> CUSTODY_ERR_WRONG_OWNER
     }

@@ -6,6 +6,8 @@
 // Pure package-policy activation validation, authority/declaration inventory
 // screening, representation target projection, and preparation stage checks.
 
+use {compiler_build_inputs_source_consumption}/checked_sources.omg as checked;
+
 public const MODULE_INVENTORY_OK: u8 = 0u8;
 public const MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY: u8 = 1u8;
 public const MODULE_INVENTORY_REFUSED_REGISTER_ACCESS: u8 = 2u8;
@@ -245,17 +247,14 @@ public machine validate_restricted_build_request_target(
 // verifies source-free custody ownership, rejects invocation summaries, and
 // requires a complete checked package identity.
 public machine admit_source_free_policy_source(
-    owner_token_matches: bool,
-    is_invocation: bool,
-    has_package_identity: bool
+    sources: |checked|::CheckedSourceCustody,
+    owner_token: [u8; 32],
+    is_invocation: bool
 ) -> u8 {
-    match !owner_token_matches {
-        true -> POLICY_SOURCE_ERR_OWNER_MISMATCH,
-        false ->
-            match is_invocation || !has_package_identity {
-                true -> POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE,
-                false -> POLICY_SOURCE_OK
-            }
+    match {
+        |checked|::custody_require_owner(sources, owner_token) != |checked|::CUSTODY_OK -> POLICY_SOURCE_ERR_OWNER_MISMATCH,
+        is_invocation || !sources.has_package_subject -> POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE,
+        _ -> POLICY_SOURCE_OK
     }
 }
 

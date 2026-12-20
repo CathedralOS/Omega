@@ -1,3 +1,4 @@
+use checked_sources.omg as cs;
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
@@ -446,57 +447,59 @@ public machine test_package_entry_commitment_matches_v5()
     require_true(invalid.status == |sc|::CONSUMPTION_ERR_INVALID_SPAN);
 }
 
-public machine test_source_free_custody_seal_binds_owner_and_fails_closed_across_modes()
+public machine test_checked_source_custody_seal_and_handoff()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
+    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
+        source_file_count: 3u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 7u64,
+        has_base_commitment: false,
+        base_commitment_digest: 0u64
+    };
     mutable token: [u8; 32];
-    token[0u64] = 42u8;
-    token[31u64] = 42u8;
-    mutable other_token: [u8; 32];
-    other_token[0u64] = 99u8;
-    other_token[31u64] = 99u8;
+    token[0] = 42;
+    token[31] = 17;
+    mutable other: [u8; 32] = token;
+    other[31] = 18;
+    let unowned_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, token, false, 0u8, 0u64, 0u64, 0u64, 0u64);
+    require_true(|cs|::custody_require_owner(unowned_seal, token) == |cs|::CUSTODY_OK);
+    require_true(|cs|::custody_require_owner(unowned_seal, other) == |cs|::CUSTODY_ERR_WRONG_OWNER);
+    require_true(!unowned_seal.has_package_subject && unowned_seal.toolchain_source_count == 0u64);
 
-    // Positive: source-free seal binds exact token and reports is_source_free without legacy identity.
-    let sf_owner: |sc|::CheckedSourceOwner = |sc|::seal_checked_source_owner_source_free(token);
-    require_true(|sc|::checked_source_owner_is_source_free(sf_owner));
-    require_true(!|sc|::checked_source_owner_has_legacy_identity(sf_owner));
-    require_true(|sc|::require_source_free_custody_owner(sf_owner, token) == |sc|::CUSTODY_CHECK_OK);
+    let h_err: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(unowned_seal, true, 5u64);
+    require_true(h_err.status == |cs|::CUSTODY_ERR_NO_PACKAGE_SUBJECT);
 
-    // Negative twin 1: mismatched source-free token fails closed.
-    require_true(|sc|::require_source_free_custody_owner(sf_owner, other_token) == |sc|::CUSTODY_CHECK_ERR_OWNER_MISMATCH);
+    let pkg_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, token, true, 1u8, 42u64, 88u64, 99u64, 2u64);
+    let h_no_target: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, false, 0u64);
+    require_true(h_no_target.status == |cs|::CUSTODY_ERR_NO_SELECTED_TARGET);
+    let h_ok: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, true, 5u64);
+    require_true(h_ok.status == |cs|::CUSTODY_OK && h_ok.root_package == 42u64 && h_ok.purpose == 1u8 && h_ok.target_profile == 5u64 && h_ok.closure_digest == 88u64
+        && h_ok.consumption_commitment_digest == 99u64);
 
-    // Negative twin 2: cross-mode check against legacy owner fails closed.
-    require_true(|sc|::require_legacy_custody_owner(sf_owner, 7u64) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
-
-    // Positive + negative twins for legacy seal.
-    let legacy_owner: |sc|::CheckedSourceOwner = |sc|::seal_checked_source_owner_legacy(7u64);
-    require_true(!|sc|::checked_source_owner_is_source_free(legacy_owner));
-    require_true(|sc|::checked_source_owner_has_legacy_identity(legacy_owner));
-    require_true(|sc|::require_legacy_custody_owner(legacy_owner, 7u64) == |sc|::CUSTODY_CHECK_OK);
-    require_true(|sc|::require_legacy_custody_owner(legacy_owner, 8u64) == |sc|::CUSTODY_CHECK_ERR_OWNER_MISMATCH);
-    require_true(|sc|::require_source_free_custody_owner(legacy_owner, token) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
-
-    // Negative twin 3: corrupted mode tag fails closed on both owner checks.
-    mutable bad_owner: |sc|::CheckedSourceOwner = sf_owner;
-    bad_owner.mode = 99u8;
-    require_true(!|sc|::checked_source_owner_is_source_free(bad_owner));
-    require_true(!|sc|::checked_source_owner_has_legacy_identity(bad_owner));
-    require_true(|sc|::require_source_free_custody_owner(bad_owner, token) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
-    require_true(|sc|::require_legacy_custody_owner(bad_owner, 7u64) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
+    let bindings: [|cs|::SemanticBindingRow; 2] = [
+        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
+        |cs|::SemanticBindingRow { role: 2u8, binding_id: 502u64 }
+    ];
+    let b1: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 2u8);
+    require_true(b1.found && b1.binding_id == 502u64);
+    let b_miss: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 9u8);
+    require_true(!b_miss.found);
+    // Duplicate semantic binding roles and invalid checked package_purpose fail closed.
+    let dup_bindings: [|cs|::SemanticBindingRow; 2] = [
+        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
+        |cs|::SemanticBindingRow { role: 1u8, binding_id: 502u64 }
+    ];
+    require_true(!|cs|::custody_find_semantic_binding(@dup_bindings[..], 1u8).found);
+    let bad_purpose_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, token, true, 9u8, 42u64, 1u64, 2u64, 0u64);
+    require_true(|cs|::custody_build_handoff(bad_purpose_seal, true, 5u64).status == |cs|::CUSTODY_ERR_NO_CHECKED_PURPOSE);
 }
 
 public machine test_wired_source_consumption_entrypoints()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
-    mutable sf_owner: |sc|::CheckedSourceOwner;
-    sf_owner.mode = |sc|::CUSTODY_OWNER_SOURCE_FREE;
-    mutable leg_owner: |sc|::CheckedSourceOwner;
-    leg_owner.mode = |sc|::CUSTODY_OWNER_LEGACY;
-    require_true(|sc|::checked_source_owner_is_source_free(sf_owner));
-    require_true(!|sc|::checked_source_owner_is_source_free(leg_owner));
-
     require_true(|sc|::is_valid_unit_kind(|sp|::UNIT_KIND_PACKAGE_AUTHORED));
     require_true(!|sc|::is_valid_unit_kind(99u8));
 }

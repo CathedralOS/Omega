@@ -27,7 +27,7 @@ use {build_inputs_package_bundled_record}/package_input_errors.omg as cb_25;
 use {build_inputs_package_compilation_inputs}/package_inputs_core.omg as cb_26;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as cb_27;
 use {build_package_entries_and_bindings}/package_bindings.omg as cb_28;
-use {build_inputs_product_queries}/checked_sources.omg as cb_29;
+use {compiler_build_inputs_source_consumption}/checked_sources.omg as cb_29;
 use {build_inputs_program_launch}/program_launch.omg as cb_30;
 use {build_provider_identity_and_defaults}/provider_identity_and_defaults.omg as cb_31;
 use {provider_and_native_bindings}/native_bindings.omg as cb_32;
@@ -250,8 +250,10 @@ machine check_build_phase_b(
     );
 
     let bsc29: |cb_29|::BuildSourceCustody = zero_value::<|cb_29|::BuildSourceCustody>();
-    let csc29: |cb_29|::CheckedSourceCustody = |cb_29|::seal_source_custody(bsc29, 7u64, true, 1u8, 2u64, 3u64, 4u64, 5u64);
-    let ok29: bool = csc29.owner_identity == 7u64 && csc29.has_package_purpose && csc29.toolchain_source_count == 5u64;
+    mutable owner29: [u8; 32];
+    owner29[31] = 7;
+    let csc29: |cb_29|::CheckedSourceCustody = |cb_29|::seal_source_custody(bsc29, owner29, true, 1u8, 2u64, 3u64, 4u64, 5u64);
+    let ok29: bool = |cb_29|::custody_require_owner(csc29, owner29) == |cb_29|::CUSTODY_OK && csc29.has_package_purpose && csc29.toolchain_source_count == 5u64;
 
     let ok30: bool = |cb_30|::validate_logical_program_path("/app/main.omg") && !|cb_30|::validate_logical_program_path("main.omg");
 
