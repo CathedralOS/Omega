@@ -3,9 +3,6 @@
 use super::linear_component::verify;
 
 const PROVIDER: &str = r#"
-use {omega}/language/core/concurrency/synchronization.omg;
-use {omega}/language/core/concurrency/wait_wake.omg;
-
 public boundary trait Protect {
     machine pair<'storage>(first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, second: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
         reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort;

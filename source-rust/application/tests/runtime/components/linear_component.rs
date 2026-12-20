@@ -42,7 +42,13 @@ pub(super) fn verify(
     // Each independently compiled closure must install its own parking
     // provider. Use the same trapping implementation in both products.
     let (caller, parking) = caller.split_once("public UncontendedWaitWake").unwrap();
-    let implementation = format!("{implementation}\npublic UncontendedWaitWake{parking}");
+    let implementation = format!(
+        r#"use {{omega}}/language/core/concurrency/synchronization.omg;
+use {{omega}}/language/core/concurrency/wait_wake.omg;
+
+{implementation}
+public UncontendedWaitWake{parking}"#
+    );
     let build = build.replace(
         "|application|::UncontendedWaitWake",
         "|signals|::UncontendedWaitWake",

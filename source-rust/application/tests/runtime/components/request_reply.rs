@@ -3,9 +3,6 @@
 use super::linear_component::verify;
 
 const FALLIBLE_PROVIDER: &str = r#"
-use {omega}/language/core/concurrency/synchronization.omg;
-use {omega}/language/core/concurrency/wait_wake.omg;
-
 public boundary trait Respond {
     machine run<'storage>(
         request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
