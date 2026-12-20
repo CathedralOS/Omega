@@ -49,6 +49,10 @@ def publisher_source(source):
     return selected_source(source, b'(def e_output_capacity () Int 134217728)', 'publisher-buffer.gamma')
 
 
+def image_compiler_source(source):
+    return selected_source(source, b'(def i_limit () Int 134217513)', 'publication-limit.gamma')
+
+
 def deployment_source(source):
     default = b'(def i_input_capacity () Int 137363456)'
     if source.count(default) != 1 or DEPLOYMENT_INPUT_LIMIT + 1 > (256 << 20):
@@ -162,7 +166,7 @@ def main():
         raise ValueError('the supplied compiler did not reproduce itself from the selected Linux source')
     maker_source = publisher_source(source)
     maker = build(directory, stock, maker_source, 'publisher-builder')
-    image_source = selected_source(source, b'(def i_limit () Int 134217513)', 'publication-limit.gamma')
+    image_source = image_compiler_source(source)
     compiler = build(directory, maker, image_source, 'gamma-image-compiler')
     repeat = build(directory, maker, image_source, 'gamma-image-compiler-repeat')
     if compiler.read_bytes() != repeat.read_bytes():

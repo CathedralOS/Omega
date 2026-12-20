@@ -292,6 +292,46 @@ class RouteTests(unittest.TestCase):
                     route.gamma_source("native")
                     source.assert_called_once_with("linux-live" if live else "linux")
 
+    def test_only_native_omega_publication_selects_the_large_image_compiler(self):
+        for gamma, epsilon in product(MODES, repeat=2):
+            for case, expected, profile in (("omega-constructor", None, "construction"),
+                                            (None, 37, "construction"),
+                                            ("omega-lexer", None, "construction"),
+                                            (None, 37, "conformance")):
+                with self.subTest(gamma=gamma, epsilon=epsilon, case=case, profile=profile):
+                    args = argparse.Namespace(gamma=gamma, delta="native", epsilon=epsilon, case=case,
+                                              expect_omega_exit=expected, profile=profile, gamma_build=None)
+                    route = Route(args, Path("/unused"))
+                    route.select()
+                    stages = [name for name, _ in route.steps]
+                    wide = (gamma == epsilon == "native" and profile == "construction"
+                            and (case == "omega-constructor" or expected is not None))
+                    published = [name for name in stages if "[gamma-image-compiler.elf]" in name]
+                    self.assertEqual(len(published), int(wide))
+                    if wide:
+                        self.assertTrue(published[0].endswith("-> subject.elf"))
+                        self.assertTrue(any("[gamma-compiler] -> epsilon-compiler.elf" in step for step in stages))
+                        self.assertIn("run the constructed Omega program on the Alpha seed", stages[-1])
+
+    def test_image_publisher_preserves_the_requested_storage_and_application_limits(self):
+        for live in (True, False):
+            with self.subTest(live=live), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                route = Route(argparse.Namespace(live_pairs=live), work)
+                route.host = Program(work / "gamma-compiler")
+                route.native_image_compiler()
+                # Inspect both actual sources without running a compiler in the unit test.
+                for description, stage in route.steps:
+                    if description.endswith(".gamma"):
+                        stage()
+                original = route.gamma_source("native")
+                builder = (work / "publisher-builder.gamma").read_bytes()
+                publisher = (work / "gamma-image-compiler.gamma").read_bytes()
+                self.assertEqual(builder, original.replace(b"(def e_output_capacity () Int 134217728)",
+                                                           b"(def e_output_capacity () Int 268435456)"))
+                self.assertEqual(publisher, original.replace(b"(def i_limit () Int 134217513)",
+                                                             b"(def i_limit () Int 268435241)"))
+
     def test_each_plan_executes_the_selected_epsilon_target(self):
         for gamma, delta, epsilon in product(MODES, repeat=3):
             with self.subTest(gamma=gamma, delta=delta, epsilon=epsilon):

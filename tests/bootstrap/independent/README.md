@@ -21,7 +21,13 @@ Build the native Epsilon constructor once on Linux x86-64 with a release
 `xtask` available. `--case omega-constructor` selects bounded live-pair
 storage (`--live-pairs`, overridable with `--cumulative-pairs`) so large
 multi-hundred-unit closures do not exhaust the evaluator's cumulative
-allocation budget. Reuse its executable for each [probe](closure_probe.py).
+allocation budget. When Gamma and Epsilon both run natively with the
+construction profile, this case and `--expect-omega-exit` use the
+[256 MiB Linux image publisher](native/linux_image_compiler.py) for the
+constructor executable. The compiler that builds the publisher reserves
+the larger buffer. The publisher raises the image limit while preserving
+the ordinary input and output limits of the constructor itself. Reuse
+the executable for each [probe](closure_probe.py).
 
 ```sh
 python3 tests/bootstrap/route.py build/closure-route --gamma native --delta native --epsilon native --case omega-constructor --seconds 300

@@ -19,6 +19,7 @@ from conformance.vectors import epsilon_program_cases, epsilon_request
 from independent.epsilon.composition import CompileRefusal, compiler_source, linked_program
 from independent.epsilon.enum_test import byte_class_case, byte_class_wrong_base_case
 from independent.epsilon.lexer_scan_test import public_scan_case, public_scan_wrong_offset_case, punctuation_case
+from independent.native.linux_image_compiler import image_compiler_source, publisher_source
 from independent.product.product_wire import check_tape
 from independent.whole_request import small_constructor_case
 from interpreted.delta.interpreter import materialize
@@ -176,6 +177,16 @@ class Route:
             self.backends[target] = self.on_gamma(f"gamma-to-{target}", source)
         return self.backends[target]
 
+    def native_image_compiler(self):
+        # The builder gives the publisher a 256 MiB output buffer. Only the
+        # publisher raises its image limit. The subject keeps ordinary I/O.
+        builder_source = self.file("publisher-builder.gamma", "select the Linux publisher buffer",
+                                   lambda: publisher_source(self.gamma_source("native")))
+        builder = self.image("publisher-builder", "native", self.host, builder_source)
+        source = self.file("gamma-image-compiler.gamma", "select the 256 MiB Linux image limit",
+                           lambda: image_compiler_source(self.gamma_source("native")))
+        return self.image("gamma-image-compiler", "native", builder, source)
+
     @cached_property
     def delta_compiler(self):
         source = self.work / "delta.gamma"
@@ -205,6 +216,9 @@ class Route:
                          lambda: delta_request(source.read_bytes(), support.read_bytes(), profile))
         if mode == "interpret":
             return self.gamma_interpreter.bind(gamma)
+        if (name == "subject" and self.omega_exit is not None and self.args.profile == "construction"
+                and self.args.gamma == "native" and mode == "native"):
+            return self.image(name, mode, self.native_image_compiler(), gamma)
         return self.image(name, mode, self.backend(mode), gamma)
 
     @property
