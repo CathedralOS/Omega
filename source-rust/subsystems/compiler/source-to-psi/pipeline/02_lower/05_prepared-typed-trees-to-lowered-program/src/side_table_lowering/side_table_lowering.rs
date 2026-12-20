@@ -3462,6 +3462,7 @@ fn attach_provider_policies(
     for selection in selections {
         if (!selection.selected
             || selection.exported
+            || selection.package.is_some()
             || selection.composition_mode
                 == semantic_vocabulary::source_selections::CompositionMode::Independent)
             && selection.calling_policy.is_none()

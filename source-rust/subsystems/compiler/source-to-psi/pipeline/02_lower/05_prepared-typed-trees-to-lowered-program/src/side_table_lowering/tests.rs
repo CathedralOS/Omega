@@ -9576,3 +9576,146 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
         Err("synchronous invocations are unordered or repeated")
     );
 }
+
+#[test]
+fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_providers() {
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+
+    let build_base = || {
+        let mut elaboration = lowered_addition();
+        let machine = elaboration.module.machines[0].id;
+        let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+        let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+        let boundary_identity = identities.intern("Lending::write");
+        elaboration.module.identities = identities.build();
+        elaboration.module.interfaces.boundary_machines.push(
+            terminal_psi::BoundaryMachineDeclaration {
+                id: boundary_id,
+                identity: boundary_identity,
+                owner: terminal_psi::NominalDeclarationIdentity::new(boundary_identity),
+                declaration: None,
+                numeric_intrinsic: None,
+                role: terminal_psi::BoundaryDeclarationRole::Callable,
+                kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+                completion: Default::default(),
+                unconditional_termination: true,
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: terminal_psi::BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: Some(Vec::new()),
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                service_reach_is_installation_bound: false,
+                fixed_service_reach: Vec::new(),
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+            },
+        );
+        elaboration
+            .module
+            .execution
+            .callables
+            .boundary_envelopes
+            .push(Some(terminal_psi::TerminalBoundaryEnvelope {
+                boundary: boundary_id,
+                envelope: terminal_psi::TerminalCallableEnvelope {
+                    service_reach: Vec::new(),
+                    invocations: Vec::new(),
+                    suspends: false,
+                    blocks: false,
+                    termination: terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    },
+                },
+            }));
+        (elaboration, machine, boundary_id)
+    };
+
+    // Positive: a package-owned fused selected provider publishes a default calling ABI
+    // so downstream consumers selecting it with CompositionMode::Independent resolve it.
+    let (mut pkg_elab, machine, boundary_id) = build_base();
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32]).unwrap();
+    let methods = [super::SideTableProviderMethodInput {
+        method_name: "write",
+        requirement_owner: "Lending",
+        requirement_name: "Lending::write",
+        candidate_machine: machine,
+        boundary_id: Some(boundary_id),
+        parameter_types: &[],
+        result_type: None,
+    }];
+    super::attach_side_table_provider_selections(
+        &mut pkg_elab,
+        &[super::SideTableProviderSelectionInput {
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+            target_name: "linux_x86_64",
+            schema_name: "Lending",
+            schema_application: None,
+            trait_symbol_id: 1,
+            provider_name: "Writer",
+            provider_application: None,
+            conformance_symbol_id: 2,
+            package: Some(package),
+            custody: DeclarationCustody::Package(package),
+            calling_policy: None,
+            selected: true,
+            trait_is_toolchain: false,
+            exported: false,
+            methods: &methods,
+        }],
+    )
+    .expect("attaching package-owned provider selection must succeed");
+    let abi = pkg_elab
+        .module
+        .boundary_calling_abi(boundary_id)
+        .expect("package-owned provider boundary must publish a unique calling declaration");
+    assert!(abi.default_eligible);
+
+    // Negative twin: an unowned fused local selection without a custom policy or export
+    // does not emit an unneeded calling signature.
+    let (mut local_elab, machine, boundary_id) = build_base();
+    let methods = [super::SideTableProviderMethodInput {
+        method_name: "write",
+        requirement_owner: "Lending",
+        requirement_name: "Lending::write",
+        candidate_machine: machine,
+        boundary_id: Some(boundary_id),
+        parameter_types: &[],
+        result_type: None,
+    }];
+    super::attach_side_table_provider_selections(
+        &mut local_elab,
+        &[super::SideTableProviderSelectionInput {
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+            target_name: "linux_x86_64",
+            schema_name: "Lending",
+            schema_application: None,
+            trait_symbol_id: 1,
+            provider_name: "Writer",
+            provider_application: None,
+            conformance_symbol_id: 2,
+            package: None,
+            custody: DeclarationCustody::UnownedUser,
+            calling_policy: None,
+            selected: true,
+            trait_is_toolchain: false,
+            exported: false,
+            methods: &methods,
+        }],
+    )
+    .expect("attaching unowned fused selection must succeed");
+    assert!(local_elab.module.boundary_calling_abi(boundary_id).is_err());
+}
