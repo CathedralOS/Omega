@@ -82,14 +82,21 @@ impl<'a> SharedNativePublication<'a> {
             } else {
                 CompileTimings::default()
             };
-            let publication = stage.publish(&mut advisories, usage, &mut timings);
+            observer.finish_interval("configure_product");
+            let publication = observer.record_timeline("publish_product", || {
+                stage.publish(&mut advisories, usage, &mut timings)
+            });
             if timings_enabled {
                 observer.on_phase_timings("Product (source)", &timings);
+                observer.finish_interval("report_product");
             }
             match publication {
                 Ok(publication) => {
-                    planned.attribute_diagnostics(&mut advisories);
+                    observer.record_timeline("attribute_product_advisories", || {
+                        planned.attribute_diagnostics(&mut advisories)
+                    });
                     observer.on_target_advisories(&advisories);
+                    observer.finish_interval("report_product_advisories");
                     let deployments = observer.record_timeline("prepare_native_program", || {
                         let built = publication.into_deployments(deployments);
                         std::mem::take(deployments)
@@ -112,7 +119,9 @@ impl<'a> SharedNativePublication<'a> {
                     .expect("prepared native deployment matches its requested target");
                 Ok(deployments.swap_remove(index).1)
             }
-            NativePublicationState::Failed(errors) => Err(errors.clone()),
+            NativePublicationState::Failed(errors) => {
+                Err(observer.record_timeline("copy_product_errors", || errors.clone()))
+            }
             NativePublicationState::Pending { .. } => unreachable!(),
         }
     }

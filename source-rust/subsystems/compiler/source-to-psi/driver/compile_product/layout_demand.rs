@@ -110,6 +110,33 @@ impl<'syntax> LayoutDemandIndex<'syntax> {
     }
 }
 
+// A declaration may already be queued as a root when a reference first
+// selects its provider. Track the two events independently in each scope.
+struct LayoutVisits {
+    declarations: Vec<bool>,
+    pending_references: Vec<u64>,
+}
+
+impl LayoutVisits {
+    fn include_reference(&mut self, symbol: u32) {
+        if let Some(word) = self.pending_references.get_mut(symbol as usize / 64) {
+            *word |= 1u64 << (symbol % 64);
+        }
+    }
+
+    fn take_reference(&mut self, symbol: u32) -> bool {
+        // Bound scratch by the expression table. Sparse synthetic symbols
+        // outside it still take the full lookup path.
+        let Some(word) = self.pending_references.get_mut(symbol as usize / 64) else {
+            return true;
+        };
+        let bit = 1u64 << (symbol % 64);
+        let pending = *word & bit != 0;
+        *word &= !bit;
+        pending
+    }
+}
+
 pub(super) enum LayoutRoots<'a> {
     Product {
         entry: Option<SpecId>,
@@ -153,7 +180,25 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     let mut visited_types = vec![false; typed.typed.type_pool.rows.len()];
     let mut type_worklist: Vec<TypeId> = Vec::new();
     let mut visited_data_symbols = vec![false; index.declarations.len()];
-    let mut visited_symbols = vec![false; index.declarations.len()];
+    let mut visited_symbols = LayoutVisits {
+        declarations: vec![false; index.declarations.len()],
+        pending_references: vec![0; typed.resolved.expr_syms.as_slice().len().div_ceil(64)],
+    };
+    // Only these symbols can add a declaration, specialization or provider.
+    // Trait members are indexed as declarations. A provider subject can
+    // also be imported without a declaration in this syntax tree.
+    for &(symbol, _) in &index.declarations {
+        visited_symbols.include_reference(symbol);
+    }
+    for &(symbol, _) in &index.specializations {
+        visited_symbols.include_reference(symbol);
+    }
+    for choice in scope_providers {
+        visited_symbols.include_reference(choice.subject.symbol.raw());
+    }
+    for selection in prepared_provider_selections {
+        visited_symbols.include_reference(selection.trait_symbol_id);
+    }
     let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
 
@@ -177,7 +222,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
         }
     };
     let enqueue_symbol = |symbol_raw: u32,
-                          visited_syms: &mut [bool],
+                          visited_syms: &mut LayoutVisits,
                           sym_queue: &mut Vec<usize>,
                           visited_specs: &mut [bool],
                           spec_worklist: &mut Vec<SpecId>| {
@@ -185,10 +230,10 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             return;
         }
         if let Some(slot) = index.slot(symbol_raw) {
-            if visited_syms[slot] {
+            if visited_syms.declarations[slot] {
                 return;
             }
-            visited_syms[slot] = true;
+            visited_syms.declarations[slot] = true;
             sym_queue.push(slot);
         }
         // A prepared specialization can exist without a root syntax item.
@@ -303,10 +348,15 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     };
 
     let enqueue_reference = |symbol,
-                             visited_syms: &mut [bool],
+                             visited_syms: &mut LayoutVisits,
                              sym_queue: &mut Vec<usize>,
                              visited_specs: &mut [bool],
                              spec_worklist: &mut Vec<SpecId>| {
+        // Body walks and specializations share the same provider choices.
+        // Keep per-call layout arguments in the expression walk below.
+        if !visited_syms.take_reference(symbol) {
+            return;
+        }
         enqueue_symbol(
             symbol,
             visited_syms,
@@ -537,7 +587,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     // and alternate-target provider defaults still contribute their full layout demand.
     let visit_machine_ast =
         |machine: &Machine,
-         visited_syms: &mut [bool],
+         visited_syms: &mut LayoutVisits,
          sym_queue: &mut Vec<usize>,
          visited_specs: &mut [bool],
          spec_worklist: &mut Vec<SpecId>,

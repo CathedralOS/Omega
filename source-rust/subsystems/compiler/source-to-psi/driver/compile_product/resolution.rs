@@ -1,6 +1,7 @@
 use super::declaration_scope_checks::validate_side_table_declaration_scope;
 use super::root_selection::disabled_test_group_machine_items;
 use super::{Arc, Diagnostic, stages};
+use artifacts::compile_timings::StageMeta;
 
 pub(super) fn resolve_product(
     resolution: syntax_trees_to_symbol_resolved_trees::ResolutionRequest,
@@ -13,12 +14,17 @@ pub(super) fn resolve_product(
     let syntax_nodes =
         crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&resolution.syntax)
             .total_node_count;
-    let deferred_body_items = disabled_test_group_machine_items(
-        &resolution.syntax,
-        &source.parsed.files,
-        &source.parsed.imports,
-        &source.product,
-        test_bindings,
+    let deferred_body_items = timings.record_scope(
+        StageMeta::new("Product/defer tests", "SyntaxTrees", "DeferredBodies"),
+        |_| {
+            disabled_test_group_machine_items(
+                &resolution.syntax,
+                &source.parsed.files,
+                &source.parsed.imports,
+                &source.product,
+                test_bindings,
+            )
+        },
     );
     let mut resolved = timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
         timings.record_scope_counted(
@@ -146,20 +152,47 @@ pub(super) fn resolve_product(
             });
         }
     }
-    stats.record_syntax(&resolved.ast);
-    stats.record_resolved_side_table(&resolved.side_table);
+    timings.record_scope(
+        StageMeta::new(
+            "Product/count symbols",
+            "ResolvedSyntax",
+            "ResolvedStageCounts",
+        ),
+        |_| {
+            stats.record_syntax(&resolved.ast);
+            stats.record_resolved_side_table(&resolved.side_table);
+        },
+    );
     if !resolved.is_ok() {
-        return Err(crate::driver::side_table_pipeline::resolution_diagnostics(
-            &resolved,
-            Some(&source.parsed.files),
+        return Err(timings.record_scope(
+            StageMeta::new(
+                "Product/resolution diagnostics",
+                "ResolutionRefusals",
+                "Diagnostics",
+            ),
+            |_| {
+                crate::driver::side_table_pipeline::resolution_diagnostics(
+                    &resolved,
+                    Some(&source.parsed.files),
+                )
+            },
         ));
     }
 
-    validate_side_table_declaration_scope(
-        &resolved,
-        &source.parsed.files,
-        source.product.declaration_scope.as_deref(),
-        source.product.policy.activation_scope,
+    timings.record_result(
+        StageMeta::new(
+            "Product/declaration scope",
+            "ResolvedSyntax",
+            "VisibleDeclarations",
+        ),
+        || {
+            validate_side_table_declaration_scope(
+                &resolved,
+                &source.parsed.files,
+                source.product.declaration_scope.as_deref(),
+                source.product.policy.activation_scope,
+            )
+        },
     )?;
 
     Ok(resolved)
