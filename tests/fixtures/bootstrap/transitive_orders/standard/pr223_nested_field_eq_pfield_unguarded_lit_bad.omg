@@ -1,0 +1,18 @@
+data SpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+data Out [copy] {
+    span: SpanSlice;
+}
+
+machine bad_nested_unguarded_lit(src: SpanSlice) -> Out
+    ensures result.span.len == src.len {
+    Out { span: SpanSlice { start: 0u64, len: 0u64 } }
+}
+
+public machine main() -> u8 {
+    let r: Out = bad_nested_unguarded_lit(SpanSlice { start: 0u64, len: 0u64 });
+    match r.span.len == 0u64 { true -> 42u8, false -> 1u8 }
+}

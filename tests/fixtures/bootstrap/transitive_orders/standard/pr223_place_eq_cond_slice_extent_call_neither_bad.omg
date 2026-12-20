@@ -1,0 +1,24 @@
+data Span [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine update_or_append(
+    buf: @mutable [u64],
+    used: u64,
+    prev: Span,
+    incoming_len: u64
+) -> u64
+    requires used <= buf.length
+    requires prev.len == incoming_len || incoming_len <= buf.length - used {
+    used
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let sp: Span = Span { start: 0u64, len: 2u64 };
+    match update_or_append(@mutable buf[..], 6u64, sp, 5u64) == 6u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

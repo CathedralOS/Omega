@@ -1,0 +1,19 @@
+data SpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+data Out [copy] {
+    arena_len: u64;
+}
+
+machine bad_sum_missing_zero(arena_len: u64, src: SpanSlice) -> Out
+    requires arena_len <= 100u64 && src.len <= 100u64
+    ensures result.arena_len == arena_len + src.len {
+    Out { arena_len: arena_len }
+}
+
+public machine main() -> u8 {
+    let r: Out = bad_sum_missing_zero(1u64, SpanSlice { start: 0u64, len: 0u64 });
+    match r.arena_len == 1u64 { true -> 42u8, false -> 1u8 }
+}

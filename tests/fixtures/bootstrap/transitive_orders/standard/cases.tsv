@@ -1778,3 +1778,15 @@ pr222_sum_ceiling_const_expr_underflow_bad	refuse	2	0	<= 4u64 - 8u64
 pr222_impure_match_mutates_bound_param_bad	refuse	2	0	ensures result.count <= b.limit || !result.ok
 pr222_impure_match_bad_arm_bad	refuse	2	0	ensures result.state.row_count <= rows.length || !result.ok
 pr222_impure_match_uses_subject_guard_bad	refuse	2	0	ensures result.count <= rows.length || !result.ok
+pr223_place_eq_cond_slice_extent_ok	exit	42
+pr223_snapshot_span_contracts_ok	exit	42
+pr223_wrapper_forwards_contracts_ok	exit	42
+pr223_place_eq_cond_slice_extent_call_neither_bad	refuse	2	0	update_or_append(@mutable buf[..], 6u64, sp, 5u64)
+pr223_place_eq_cond_slice_extent_unguarded_use_bad	refuse	2	0	take_tail(buf, used, incoming_len)
+pr223_place_eq_cond_slice_extent_wrong_arm_bad	refuse	2	0	take_tail(buf, used, incoming_len),
+pr223_nested_field_eq_pfield_unguarded_lit_bad	refuse	2	0	ensures result.span.len == src.len {
+pr223_nested_field_eq_param_wrong_bad	refuse	2	0	ensures src.len == 0u64 || result.span.start == arena_len
+pr223_nested_field_eq_const_wrong_bad	refuse	2	0	ensures src.len != 0u64 || result.span.start == 0u64
+pr223_result_field_sum_missing_zero_guard_bad	refuse	2	0	ensures result.arena_len == arena_len + src.len {
+pr223_result_field_sum_wrong_field_bad	refuse	2	0	ensures result.arena_len == arena_len + src.len {
+pr223_wrapper_forwards_swapped_args_bad	refuse	2	0	ensures result.span.len == want.len {
