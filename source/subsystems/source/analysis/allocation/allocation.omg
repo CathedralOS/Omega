@@ -2,6 +2,7 @@
 // activation-claim indexing across module machines, bundled allocator library
 // recognition, threshold eligibility, and `allocation.in_loop` finding emission.
 
+use {omega_source_text}/source_text.omg;
 use model.omg;
 use timings.omg;
 use allocation/call_arguments.omg;
@@ -327,206 +328,60 @@ machine checked_mul_u64(
     }
 }
 
-machine format_u64_decimal_rev(
-    value: u64,
-    digits: @mutable [u8; 20],
-    count: u64
-) -> u64
-    requires count <= 20u64
-    ensures result <= 20u64
-    terminates by 20u64 - count {
-    transition count == 20u64 {
-        true -> count,
-        false -> {
-            let digit: u8 = (value % 10u64) as u8;
-            digits[count] = 48u8 +% digit;
-            let next_value: u64 = value / 10u64;
-            transition next_value == 0u64 {
-                true -> {
-                    count + 1u64
-                },
-                false -> format_u64_decimal_rev(next_value, digits, count + 1u64)
-            }
-        }
-    }
-}
-
-machine copy_pool_slice_to_pool(
-    pool: @mutable [u8],
-    src_start: u64,
-    dst_start: u64,
-    cursor: u64,
-    length: u64
-)
-    requires src_start <= pool.length
-    requires length <= pool.length - src_start
-    requires dst_start <= pool.length
-    requires length <= pool.length - dst_start
-    requires cursor <= length
-    terminates by length - cursor {
-    transition cursor == length {
-        true -> {},
-        false -> {
-            pool[dst_start + cursor] = pool[src_start + cursor];
-            copy_pool_slice_to_pool(pool, src_start, dst_start, cursor + 1u64, length)
-        }
-    }
-}
-
-machine write_reversed_digits(
-    pool: @mutable [u8],
-    dst_start: u64,
-    digits: @[u8; 20],
-    cursor: u64,
-    count: u64
-)
-    requires count <= 20u64
-    requires dst_start <= pool.length
-    requires count <= pool.length - dst_start
-    requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
-        true -> {},
-        false -> {
-            pool[dst_start + cursor] = digits[(count - 1u64) - cursor];
-            write_reversed_digits(pool, dst_start, digits, cursor + 1u64, count)
-        }
-    }
-}
-
-// Formats `<callee_name> (operation <op_id>)` directly into `text_pool`.
+// Mirrors the helper label in AllocationIndex::findings. Only the committed
+// prefix contains names. The rest may still hold a temporary declaration.
 machine format_helper_via(
     text_pool: @mutable [u8],
     text_used: u32,
     callee_name: |model|::TextSlice,
     operation_id: u64
 ) -> |model|::AppendTextOutcome {
-    let start_u64: u64 = text_used as u64;
-    let src_start: u64 = callee_name.offset as u64;
-    let prefix_len: u64 = callee_name.length as u64;
-    mutable digits: [u8; 20];
-    let digit_count: u64 = format_u64_decimal_rev(operation_id, @mutable digits, 0u64);
-    // " (operation " is 12 bytes, ")" is 1 byte.
-    let total_len: u64 = prefix_len +% 12u64 +% digit_count +% 1u64;
-    transition src_start > text_pool.length || start_u64 > text_pool.length {
-        true -> |model|::AppendTextOutcome {
-                ok: false,
-                slice: |model|::empty_text_slice(),
-                next_used: text_used
-            },
-        false -> {
-            transition prefix_len <= text_pool.length - src_start {
-                false -> |model|::AppendTextOutcome {
-                        ok: false,
-                        slice: |model|::empty_text_slice(),
-                        next_used: text_used
-                    },
+    let missing: |model|::AppendTextOutcome = |model|::AppendTextOutcome { next_used: text_used, .. };
+    let used: u64 = text_used as u64;
+    let name_start: u64 = callee_name.offset as u64;
+    let name_length: u64 = callee_name.length as u64;
+    let suffix_start: u64 = used + name_length;
+    transition {
+        used > text_pool.length || name_start > used || name_length > used - name_start -> missing,
+        name_length > text_pool.length - used || suffix_start > 4294967295 -> missing,
+        _ -> {
+            // A 12-byte prefix, at most 20 decimal digits and a closing parenthesis.
+            mutable suffix: [u8; 33];
+            let prefix_end: u64 = |source_text|::append_bytes(@mutable suffix[..32], 0, " (operation ");
+            let digits_end: u64 = |source_text|::append_u64_decimal(@mutable suffix[..32], prefix_end, operation_id);
+            suffix[digits_end] = 41;
+            // Reserve the complete suffix before touching the name's destination.
+            let written: |model|::AppendTextOutcome = |model|::append_text_bytes(text_pool, suffix_start as u32, @suffix[..digits_end + 1]);
+            transition written.ok && written.next_used >= text_used {
+                false -> missing,
                 true -> {
-                    transition total_len <= text_pool.length - start_u64 {
-                        false -> |model|::AppendTextOutcome {
-                                ok: false,
-                                slice: |model|::empty_text_slice(),
-                                next_used: text_used
-                            },
-                        true -> {
-                            transition prefix_len <= text_pool.length - start_u64 {
-                                false -> |model|::AppendTextOutcome {
-                                        ok: false,
-                                        slice: |model|::empty_text_slice(),
-                                        next_used: text_used
-                                    },
-                                true -> {
-                                    transition total_len <= 4294967295u64 {
-                                        false -> |model|::AppendTextOutcome {
-                                                ok: false,
-                                                slice: |model|::empty_text_slice(),
-                                                next_used: text_used
-                                            },
-                                        true -> {
-                                            transition start_u64 <= 4294967295u64 - total_len {
-                                                false -> |model|::AppendTextOutcome {
-                                                        ok: false,
-                                                        slice: |model|::empty_text_slice(),
-                                                        next_used: text_used
-                                                    },
-                                                true -> {
-                                                    transition prefix_len <= 4294967295u64 - start_u64 {
-                                                        false ->
-                                                            |model|::AppendTextOutcome {
-                                                                ok: false,
-                                                                slice: |model|::empty_text_slice(),
-                                                                next_used: text_used
-                                                            },
-                                                        true -> {
-                                                            copy_pool_slice_to_pool(text_pool, src_start, start_u64, 0u64, prefix_len);
-                                                            let mid_start: u64 = start_u64 + prefix_len;
-                                                            let label: |model|::AppendTextOutcome = |model|::append_text_bytes(
-                                                                text_pool,
-                                                                mid_start as u32,
-                                                                " (operation "
-                                                            );
-                                                            transition !label.ok {
-                                                                true ->
-                                                                    |model|::AppendTextOutcome {
-                                                                        ok: false,
-                                                                        slice: |model|::empty_text_slice(),
-                                                                        next_used: text_used
-                                                                    },
-                                                                false -> {
-                                                                    let digits_start: u64 = label.next_used as u64;
-                                                                    transition digits_start > text_pool.length {
-                                                                        true ->
-                                                                            |model|::AppendTextOutcome {
-                                                                                ok: false,
-                                                                                slice: |model|::empty_text_slice(),
-                                                                                next_used: text_used
-                                                                            },
-                                                                        false -> {
-                                                                            transition digit_count >= text_pool.length - digits_start {
-                                                                                true ->
-                                                                                    |model|::AppendTextOutcome {
-                                                                                        ok: false,
-                                                                                        slice: |model|::empty_text_slice(),
-                                                                                        next_used: text_used
-                                                                                    },
-                                                                                false -> {
-                                                                                    write_reversed_digits(text_pool, digits_start, @digits, 0u64, digit_count);
-                                                                                    text_pool[digits_start + digit_count] = 41u8;
-                                                                                    let next_used_u64: u64 = start_u64 + total_len;
-                                                                                    transition next_used_u64 <= 4294967295u64 {
-                                                                                        false ->
-                                                                                            |model|::AppendTextOutcome {
-                                                                                                ok: false,
-                                                                                                slice: |model|::empty_text_slice(),
-                                                                                                next_used: text_used
-                                                                                            },
-                                                                                        true ->
-                                                                                            |model|::AppendTextOutcome {
-                                                                                                ok: true,
-                                                                                                slice: |model|::TextSlice {
-                                                                                                    offset: text_used,
-                                                                                                    length: total_len as u32
-                                                                                                },
-                                                                                                next_used: next_used_u64 as u32
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    copy_name(text_pool, name_start, used, 0, name_length);
+                    |model|::AppendTextOutcome {
+                        ok: true,
+                        slice: |model|::TextSlice { offset: text_used, length: written.next_used - text_used },
+                        next_used: written.next_used
                     }
                 }
+            }
+        }
+    }
+
+    machine copy_name(
+        pool: @mutable [u8],
+        source: u64,
+        destination: u64,
+        index: u64,
+        length: u64
+    )
+        requires destination <= pool.length, length <= pool.length - destination
+        requires source <= destination, length <= destination - source
+        requires index <= length
+        terminates by length - index {
+        transition index == length {
+            true -> {},
+            false -> {
+                pool[destination + index] = pool[source + index];
+                copy_name(pool, source, destination, index + 1, length)
             }
         }
     }
