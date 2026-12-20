@@ -1320,6 +1320,72 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
     require_ok(!bad_call.admitted && bad_call.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
 }
 
+// Renumbering the last helper must preserve both CALL destinations, even
+// when its identity precedes the entry or leaves a gap in the layout.
+machine test_call_targets_follow_machine_identity(
+    bufs: @mutable EmitTestBuffers
+)
+    crashes? Trap {
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.function_count = 3;
+    bufs.bound.block_count = 3;
+    bufs.bound.instruction_count = 4;
+    bufs.bound.entry_machine_id = 41;
+    bufs.bound.functions[0].machine_id = 41;
+    bufs.bound.functions[1].machine_id = 42;
+    bufs.bound.functions[2] = bufs.bound.functions[1];
+    bufs.bound.functions[2].entry_block_id = 3;
+    bufs.bound.functions[2].blocks_start = 2;
+    bufs.bound.blocks[2] = |bound_ir|::BoundBlockEntry { block_id: 3, instructions_start: 3, instructions_len: 1 };
+    bufs.bound.terminators[2] = bufs.bound.terminators[1];
+    bufs.bound.instructions[3] = bufs.bound.instructions[2];
+    bufs.bound.instructions[3].immediate_value = 17;
+    bufs.bound.instructions[0].call_target_id = 42;
+    bufs.bound.instructions[1] = bufs.bound.instructions[0];
+    check_calls(bufs, 43);
+    check_calls(bufs, 97);
+    check_calls(bufs, 7);
+    bufs.bound.instructions[1].call_target_id = 43;
+    let missing: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!missing.admitted && missing.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
+
+    machine check_calls(
+        buffers: @mutable EmitTestBuffers,
+        helper_id: u64
+    )
+        crashes? Trap {
+        buffers.bound.functions[2].machine_id = helper_id;
+        buffers.bound.instructions[1].call_target_id = helper_id;
+        let image: |emitter|::EmittedNativeImage = emit_image(
+            @buffers.bound,
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable buffers.workspace,
+            @mutable buffers.image_output[..]
+        );
+        require_ok(image.admitted && buffers.workspace.state.call_patch_count == 2);
+        check_target(@buffers.workspace, 0);
+        check_target(@buffers.workspace, 1);
+    }
+
+    machine check_target(
+        workspace: @TestEmitWorkspace,
+        call_index: u64
+    )
+        requires call_index < 2
+        crashes? Trap {
+        let field: u64 = workspace.call_patch_offsets[call_index];
+        require_ok(field > 0 && field <= workspace.text_bytes.length - 4);
+        let bytes: @[u8] = @workspace.text_bytes[field - 1..field + 4];
+        require_ok(bytes[0] == 232 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 0);
+        require_ok(field + 4 + (bytes[1] as u64) == workspace.function_offsets[call_index + 1]);
+    }
+}
+
 machine seed_spill_and_mem_program(
     arch: u8,
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
@@ -6268,6 +6334,7 @@ public machine test_emit_pipeline_cases(
     run_emit_subtest::<test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64>();
     run_emit_subtest::<test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch64>();
     run_emit_subtest::<test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch64>();
+    run_emit_subtest::<test_call_targets_follow_machine_identity>();
     run_emit_subtest::<test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64>();
     run_emit_subtest::<test_packed_memory_spilled_pointer_value_and_result>();
     run_emit_subtest::<test_spilled_integer_inputs_and_result>();
