@@ -311,10 +311,17 @@ machine test_alpha_link_bounds()
     mutable patches: [|enc|::AlphaCallPatch; 0];
     let prior: |link|::Progress = |link|::Progress { length: 800, encoded: 12, patches: 7 };
     let short: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..|tape|::ENTRY_STUB_BYTES], @mutable symbols[..], @mutable patches[..]);
-    require_true(short in |link|::Outcome::BufferTooSmall);
+    let required: u64 = match short {
+        |link|::Outcome::BufferTooSmall { site, required as bytes } -> {
+            require_true(site == |tape|::ENTRY_STUB_BYTES);
+            bytes
+        },
+        _ -> 0u64
+    };
     let full: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]);
     match full {
         |link|::Outcome::Ready { progress } -> {
+            require_true(progress.length == required);
             require_true(progress.length > |tape|::ENTRY_STUB_BYTES && progress.encoded == 0 && progress.patches == 0);
             require_true(symbols[0].address == |tape|::ENTRY_STUB_BYTES && output[0] == 1 && output[1] == 1);
         },

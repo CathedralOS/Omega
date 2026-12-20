@@ -19,7 +19,7 @@ use {system}/filesystem/filesystem.omg as fs;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
 public const ALPHA_PSIART_CAPACITY: u64 = 524288u64;
-public const ALPHA_RESPONSE_CAPACITY: u64 = 524288u64;
+public const ALPHA_RESPONSE_CAPACITY: u64 = |native_driver|::MAX_TAPE_BYTES;
 public const ALPHA_MAX_CATALOG_FILES: u64 = 8192u64;
 public const ALPHA_MAX_OWNERS: u64 = 8192u64;
 public const ALPHA_MAX_BUILD_MEMBERS: u64 = 8192u64;
@@ -876,18 +876,18 @@ machine compile_extracted_subject_to_alpha(
                         exit_code: ALPHA_EXIT_COMPLETE
                     },
                 false -> {
-                    transition native_result.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
+                    transition native_result.failed_stage == |native_driver|::STAGE_EMIT && native_result.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
                         true -> {
                             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                                 response_output,
                                 |standalone|::HALT_INCOMPLETE,
                                 |standalone|::SPACE_ARTIFACT,
                                 CODE_TAPE_PAYLOAD_BYTES,
-                                0u64,
+                                native_result.refusal_site,
                                 0u32,
                                 0u32,
-                                |standalone|::scalar_resource_default_limit(CODE_TAPE_PAYLOAD_BYTES),
-                                |standalone|::scalar_resource_default_limit(CODE_TAPE_PAYLOAD_BYTES)
+                                ALPHA_RESPONSE_CAPACITY,
+                                |standalone|::clamp_public_u64(native_result.required_tape_bytes)
                             );
                             dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
                         },

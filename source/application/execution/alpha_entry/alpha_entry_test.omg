@@ -1164,6 +1164,7 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
     mutable workspace: |entry|::AlphaCompileWorkspace;
     mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
     mutable request_buffer: [u8; 2048];
+    require_ok(|entry|::ALPHA_RESPONSE_CAPACITY == |standalone|::scalar_resource_default_limit(12u32));
     check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
     check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
     check_owner_graph(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
