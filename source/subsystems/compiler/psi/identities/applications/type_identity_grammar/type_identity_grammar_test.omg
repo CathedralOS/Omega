@@ -58,22 +58,38 @@ public machine test_validation_and_single_pass_carrier()
 public machine test_exact_owner_and_schema_region_erasure()
     satisfies TypeIdentityGrammarTests::run
     crashes? Trap {
+    mutable edits: [|tig|::EditRec; 34];
+    mutable regions: [|tig|::RegionRec; 33];
     // Exact owner projection strips `toolchain-source-owner(32:<hex>)` -> `toolchain-owner`.
     let declared: @[u8] = "ref(nominal(toolchain-owner,path(std::Token)))";
     let exact: @[u8] = "ref(nominal(toolchain-source-owner(32:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef),path(std::Token)))";
-    require_true(|tig|::exact_type_describes(declared, exact));
+    require_true(|tig|::exact_type_describes(declared, exact, @mutable edits[..]));
     // Descriptive owner is NOT exact.
-    require_true(!|tig|::exact_type_describes(declared, declared));
-    // Fast-path mismatch without toolchain-source-owner.
-    require_true(!|tig|::exact_type_describes("named(name(u32))", "named(name(u64))"));
+    require_true(!|tig|::exact_type_describes(declared, declared, @mutable edits[..]));
+    // Mismatching nominal descriptions cannot match by owner projection.
+    require_true(!|tig|::exact_type_describes("named(name(u32))", "named(name(u64))", @mutable edits[..]));
     // Exact package owner matches itself.
     let pkg: @[u8] = "nominal(package-owner(32:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789),path(app::Item))";
-    require_true(|tig|::exact_type_describes(pkg, pkg));
+    require_true(|tig|::exact_type_describes(pkg, pkg, @mutable edits[..]));
 
     // Schema region erasure: zero-region fast path.
-    let r0: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count("named(name(u64))", "named(name(u64))", true, 0u32);
+    let r0: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        "named(name(u64))",
+        "named(name(u64))",
+        true,
+        0u32,
+        @mutable regions[..],
+        @mutable edits[..]
+    );
     require_true(r0.matched && r0.count == 0u32);
-    let r0_miss: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count("named(name(u64))", "named(name(u32))", true, 0u32);
+    let r0_miss: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        "named(name(u64))",
+        "named(name(u32))",
+        true,
+        0u32,
+        @mutable regions[..],
+        @mutable edits[..]
+    );
     require_true(!r0_miss.matched);
 
     // Nested references: outer ref gets ordinal 0, inner ref gets ordinal 1 (pushed post-order, sorted by owner_start!).
@@ -81,7 +97,9 @@ public machine test_exact_owner_and_schema_region_erasure()
         "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))",
         "ref(ref-mut(named(name(u64))))",
         true,
-        0u32
+        0u32,
+        @mutable regions[..],
+        @mutable edits[..]
     );
     require_true(r2.matched && r2.count == 2u32);
 
@@ -90,19 +108,30 @@ public machine test_exact_owner_and_schema_region_erasure()
         "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(0))),region(owner(schema),ordinal(1)))",
         "ref(ref-mut(named(name(u64))))",
         true,
-        0u32
+        0u32,
+        @mutable regions[..],
+        @mutable edits[..]
     );
     require_true(!r2_bad_seq.matched);
     let r2_any_seq: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
         "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(0))),region(owner(schema),ordinal(1)))",
         "ref(ref-mut(named(name(u64))))",
         false,
-        0u32
+        0u32,
+        @mutable regions[..],
+        @mutable edits[..]
     );
     require_true(r2_any_seq.matched && r2_any_seq.count == 2u32);
 
     // Region-only `generic(name(Box),region(...))` erases to `named(name(Box))`!
-    let rg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count("generic(name(Box),region(owner(schema),ordinal(2)))", "named(name(Box))", true, 2u32);
+    let rg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        "generic(name(Box),region(owner(schema),ordinal(2)))",
+        "named(name(Box))",
+        true,
+        2u32,
+        @mutable regions[..],
+        @mutable edits[..]
+    );
     require_true(rg.matched && rg.count == 1u32);
 
     // Mismatched carrier with schema regions returns matched=false and count=0 (does not leak region count).
@@ -110,20 +139,48 @@ public machine test_exact_owner_and_schema_region_erasure()
         "generic(name(Box),region(owner(schema),ordinal(2)))",
         "named(name(Other))",
         true,
-        2u32
+        2u32,
+        @mutable regions[..],
+        @mutable edits[..]
     );
     require_true(!rg_miss.matched && rg_miss.count == 0u32);
 
-    // Exceeding MAX_REGIONS (33 schema regions) fails closed instead of silently dropping the 33rd region/edit.
-    let too_many_regions: @[u8] = "generic(name(Box),region(owner(schema),ordinal(0)),region(owner(schema),ordinal(1)),region(owner(schema),ordinal(2)),region(owner(schema),ordinal(3)),region(owner(schema),ordinal(4)),region(owner(schema),ordinal(5)),region(owner(schema),ordinal(6)),region(owner(schema),ordinal(7)),region(owner(schema),ordinal(8)),region(owner(schema),ordinal(9)),region(owner(schema),ordinal(10)),region(owner(schema),ordinal(11)),region(owner(schema),ordinal(12)),region(owner(schema),ordinal(13)),region(owner(schema),ordinal(14)),region(owner(schema),ordinal(15)),region(owner(schema),ordinal(16)),region(owner(schema),ordinal(17)),region(owner(schema),ordinal(18)),region(owner(schema),ordinal(19)),region(owner(schema),ordinal(20)),region(owner(schema),ordinal(21)),region(owner(schema),ordinal(22)),region(owner(schema),ordinal(23)),region(owner(schema),ordinal(24)),region(owner(schema),ordinal(25)),region(owner(schema),ordinal(26)),region(owner(schema),ordinal(27)),region(owner(schema),ordinal(28)),region(owner(schema),ordinal(29)),region(owner(schema),ordinal(30)),region(owner(schema),ordinal(31)),region(owner(schema),ordinal(32)))";
-    let r_overflow: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(too_many_regions, "named(name(Box))", false, 0u32);
-    require_true(!r_overflow.matched && r_overflow.count == 0u32);
+    // Erasing 33 region arguments needs 33 regions plus a generic-to-named edit.
+    let only_regions: @[u8] = "generic(name(Box),region(owner(schema),ordinal(0)),region(owner(schema),ordinal(1)),region(owner(schema),ordinal(2)),region(owner(schema),ordinal(3)),region(owner(schema),ordinal(4)),region(owner(schema),ordinal(5)),region(owner(schema),ordinal(6)),region(owner(schema),ordinal(7)),region(owner(schema),ordinal(8)),region(owner(schema),ordinal(9)),region(owner(schema),ordinal(10)),region(owner(schema),ordinal(11)),region(owner(schema),ordinal(12)),region(owner(schema),ordinal(13)),region(owner(schema),ordinal(14)),region(owner(schema),ordinal(15)),region(owner(schema),ordinal(16)),region(owner(schema),ordinal(17)),region(owner(schema),ordinal(18)),region(owner(schema),ordinal(19)),region(owner(schema),ordinal(20)),region(owner(schema),ordinal(21)),region(owner(schema),ordinal(22)),region(owner(schema),ordinal(23)),region(owner(schema),ordinal(24)),region(owner(schema),ordinal(25)),region(owner(schema),ordinal(26)),region(owner(schema),ordinal(27)),region(owner(schema),ordinal(28)),region(owner(schema),ordinal(29)),region(owner(schema),ordinal(30)),region(owner(schema),ordinal(31)),region(owner(schema),ordinal(32)))";
+    let erased: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        only_regions,
+        "named(name(Box))",
+        false,
+        0u32,
+        @mutable regions[..],
+        @mutable edits[..]
+    );
+    require_true(erased.matched && erased.count == 33u32);
+    let missing_name: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        only_regions,
+        "named(name(Box))",
+        false,
+        0u32,
+        @mutable regions[..],
+        @mutable edits[..33u64]
+    );
+    require_true(!missing_name.matched && missing_name.count == 0u32);
 }
 
 public machine test_unbounded_type_identity_grammar_slices()
     satisfies TypeIdentityGrammarTests::run
     crashes? Trap {
-    // 1. 40 nested `ref(...,region(owner(schema),ordinal(k)))` (> MAX_REGIONS = 32):
+    // Capturing the carrier consumes no syntax depth. The leaf counts as one level.
+    mutable deep: [u8; 1024];
+    let limit: u64 = build_nested_refs(@mutable deep[..], 127u64, false);
+    require_true(|tig|::validate_source_type_description(@deep[0u64..limit]).status == |tig|::ERR_OK);
+    let carrier: |tig|::SpanResult = |tig|::source_type_carrier(@deep[0u64..limit]);
+    require_true(carrier.status == |tig|::ERR_OK && carrier.start == 0u64 && carrier.end == limit);
+    let over: u64 = build_nested_refs(@mutable deep[..], 128u64, false);
+    require_true(|tig|::validate_source_type_description(@deep[0u64..over]).status == |tig|::ERR_RESOURCE_LIMIT);
+    require_true(|tig|::source_type_carrier(@deep[0u64..over]).status == |tig|::ERR_RESOURCE_LIMIT);
+
+    // 1. 40 nested `ref(...,region(owner(schema),ordinal(k)))`:
     //    regions and edits are discovered in strictly reverse order (post-order),
     //    exercising both unbounded buffers and the O(n log n) heapsort path.
     mutable nested_decl: [u8; 2048];
@@ -136,7 +193,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     dirty_regions(@mutable reg_buf[..], 0u64);
     dirty_edits(@mutable edit_buf[..], 0u64);
 
-    let r40: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count_slice(
+    let r40: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
         @nested_decl[0u64..decl_len],
         @nested_carr[0u64..carr_len],
         true,
@@ -146,11 +203,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     );
     require_true(r40.matched && r40.count == 40u32);
 
-    // Legacy fixed 32-region wrapper and undersized caller slices fail closed.
-    let r40_legacy: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(@nested_decl[0u64..decl_len], @nested_carr[0u64..carr_len], true, 0u32);
-    require_true(!r40_legacy.matched && r40_legacy.count == 0u32);
-
-    let r40_short_reg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count_slice(
+    let r40_short_reg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
         @nested_decl[0u64..decl_len],
         @nested_carr[0u64..carr_len],
         true,
@@ -160,7 +213,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     );
     require_true(!r40_short_reg.matched && r40_short_reg.count == 0u32);
 
-    let r40_short_edit: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count_slice(
+    let r40_short_edit: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
         @nested_decl[0u64..decl_len],
         @nested_carr[0u64..carr_len],
         true,
@@ -170,7 +223,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     );
     require_true(!r40_short_edit.matched && r40_short_edit.count == 0u32);
 
-    let r40_bad_first: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count_slice(
+    let r40_bad_first: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
         @nested_decl[0u64..decl_len],
         @nested_carr[0u64..carr_len],
         true,
@@ -180,20 +233,18 @@ public machine test_unbounded_type_identity_grammar_slices()
     );
     require_true(!r40_bad_first.matched && r40_bad_first.count == 0u32);
 
-    // 2. 70 `toolchain-source-owner` projections (> MAX_EDITS = 64) in a single
+    // 2. 70 `toolchain-source-owner` projections in a single
     //    generic type argument list: exact_type_describes_slice accepts with 80 edit
-    //    slots, while legacy 64-edit wrapper, 69-slot slice, and mismatch fail closed.
+    //    slots, while a 69-slot slice and a mismatch fail closed.
     mutable decl_owners: [u8; 4096];
     mutable exact_owners: [u8; 8192];
     let decl_o_len: u64 = build_owner_generic(@mutable decl_owners[..], 70u64, false);
     let exact_o_len: u64 = build_owner_generic(@mutable exact_owners[..], 70u64, true);
 
     dirty_edits(@mutable edit_buf[..], 0u64);
-    require_true(|tig|::exact_type_describes_slice(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[..]));
-    // Legacy fixed 64-edit cap fails closed on 70 owner projections.
-    require_true(!|tig|::exact_type_describes(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len]));
+    require_true(|tig|::exact_type_describes(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[..]));
     // Undersized 69-edit caller slice fails closed.
-    require_true(!|tig|::exact_type_describes_slice(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[0u64..69u64]));
+    require_true(!|tig|::exact_type_describes(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[0u64..69u64]));
     // Single-byte mismatch fails closed.
     match decl_o_len >= 3u64 && decl_o_len <= 4096u64 {
         false -> {
@@ -203,7 +254,7 @@ public machine test_unbounded_type_identity_grammar_slices()
             decl_owners[decl_o_len - 3u64] = 88u8;
         }
     };
-    require_true(!|tig|::exact_type_describes_slice(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[..]));
+    require_true(!|tig|::exact_type_describes(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[..]));
 
     machine append_bytes(
         dst: @mutable [u8],
@@ -238,25 +289,38 @@ public machine test_unbounded_type_identity_grammar_slices()
         pos: u64,
         val: u64
     ) -> u64
-        requires pos <= dst.length && val < 100u64
+        requires pos <= dst.length && val <= 128u64
         ensures result <= dst.length {
-        match val >= 10u64 {
+        match val >= 100u64 {
             true ->
-                match dst.length >= 2u64 && pos <= dst.length - 2u64 {
+                match dst.length >= 3u64 && pos <= dst.length - 3u64 {
                     true -> {
-                        dst[pos] = (48u64 + val / 10u64) as u8;
-                        dst[pos + 1u64] = (48u64 + val % 10u64) as u8;
-                        pos + 2u64
+                        dst[pos] = 49u8;
+                        dst[pos + 1u64] = (48u64 + val / 10u64 % 10u64) as u8;
+                        dst[pos + 2u64] = (48u64 + val % 10u64) as u8;
+                        pos + 3u64
                     },
                     false -> pos
                 },
             false ->
-                match pos < dst.length {
-                    true -> {
-                        dst[pos] = (48u64 + val) as u8;
-                        pos + 1u64
-                    },
-                    false -> pos
+                match val >= 10u64 {
+                    true ->
+                        match dst.length >= 2u64 && pos <= dst.length - 2u64 {
+                            true -> {
+                                dst[pos] = (48u64 + val / 10u64) as u8;
+                                dst[pos + 1u64] = (48u64 + val % 10u64) as u8;
+                                pos + 2u64
+                            },
+                            false -> pos
+                        },
+                    false ->
+                        match pos < dst.length {
+                            true -> {
+                                dst[pos] = (48u64 + val) as u8;
+                                pos + 1u64
+                            },
+                            false -> pos
+                        }
                 }
         }
     }
@@ -266,7 +330,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         count: u64,
         with_regions: bool
     ) -> u64
-        requires count <= 64u64
+        requires count <= 128u64
         ensures result <= dst.length {
         let p1: u64 = push_opens(dst, 0u64, count);
         let p2: u64 = append_bytes(dst, p1, "named(name(u64))");
@@ -292,7 +356,7 @@ public machine test_unbounded_type_identity_grammar_slices()
             rem: u64,
             with_regions: bool
         ) -> u64
-            requires pos <= dst.length && rem <= 64u64
+            requires pos <= dst.length && rem <= 128u64
             ensures result <= dst.length
             terminates by rem {
             match rem == 0u64 {
