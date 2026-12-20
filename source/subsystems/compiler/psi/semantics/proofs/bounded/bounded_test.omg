@@ -532,6 +532,17 @@ public machine test_equality_and_order_proof_rules()
     require_true(|eo|::check_exact_subtract_order(true, 1u32, 20u32, 10u32, 5u32, true, 1u32, 5u32, lt_10_20) == |eo|::RULE_ERR_CONCLUSION_MISMATCH);
 }
 
+data ProofScratch {
+    ambient: [|pt|::Premise; 40];
+    axioms: [|pt|::Premise; 16];
+    local: [u32; 32];
+    scopes: [u32; 33];
+    memo: [|pt|::ProofMemo; 40];
+    uses_local: [bool; 129];
+    pending: [|pt|::PendingAction; 128];
+    pairs: [|pt|::PropositionPair; 64];
+}
+
 public machine test_propositional_and_scoped_traversal()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap {
@@ -711,6 +722,7 @@ public machine test_propositional_and_scoped_traversal()
     ];
     let proof_children: [u32; 6] = [5u32, 6u32, 6u32, 5u32, 0u32, 0u32];
 
+    mutable scratch: ProofScratch;
     let ok: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
@@ -719,7 +731,17 @@ public machine test_propositional_and_scoped_traversal()
         2u32,
         @ambient[..],
         @no_axioms[..],
-        7u32
+        7u32,
+        @mutable scratch.ambient[..],
+        @mutable scratch.axioms[..],
+        @mutable scratch.local[..],
+        @mutable scratch.scopes[..],
+        @mutable scratch.memo[..],
+        @mutable scratch.uses_local[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.pairs[..],
+        4096u64,
+        1024u64
     );
     require_true(ok.status == |pt|::TRAV_OK);
     require_true(ok.rules_mask == (|pt|::RULE_BIT_ASSUMPTION | |pt|::RULE_BIT_IMPLICATION_ELIM | |pt|::RULE_BIT_DISJUNCTION_ELIM));
@@ -733,7 +755,17 @@ public machine test_propositional_and_scoped_traversal()
         2u32,
         @ambient[..],
         @no_axioms[..],
-        8u32
+        8u32,
+        @mutable scratch.ambient[..],
+        @mutable scratch.axioms[..],
+        @mutable scratch.local[..],
+        @mutable scratch.scopes[..],
+        @mutable scratch.memo[..],
+        @mutable scratch.uses_local[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.pairs[..],
+        4096u64,
+        1024u64
     );
     require_true(swapped.status == |pt|::TRAV_ERR_ASSUMPTION_MISMATCH);
 
@@ -745,7 +777,17 @@ public machine test_propositional_and_scoped_traversal()
         2u32,
         @ambient[..],
         @no_axioms[..],
-        9u32
+        9u32,
+        @mutable scratch.ambient[..],
+        @mutable scratch.axioms[..],
+        @mutable scratch.local[..],
+        @mutable scratch.scopes[..],
+        @mutable scratch.memo[..],
+        @mutable scratch.uses_local[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.pairs[..],
+        4096u64,
+        1024u64
     );
     require_true(short.status == |pt|::TRAV_ERR_DISJUNCTION_ARITY);
 
@@ -757,7 +799,17 @@ public machine test_propositional_and_scoped_traversal()
         6u32,
         @ambient[..],
         @no_axioms[..],
-        10u32
+        10u32,
+        @mutable scratch.ambient[..],
+        @mutable scratch.axioms[..],
+        @mutable scratch.local[..],
+        @mutable scratch.scopes[..],
+        @mutable scratch.memo[..],
+        @mutable scratch.uses_local[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.pairs[..],
+        4096u64,
+        1024u64
     );
     require_true(conj.status == |pt|::TRAV_OK);
     require_true(conj.memo_hits == 1u64);
@@ -771,7 +823,17 @@ public machine test_propositional_and_scoped_traversal()
         7u32,
         @ambient[..],
         @no_axioms[..],
-        11u32
+        11u32,
+        @mutable scratch.ambient[..],
+        @mutable scratch.axioms[..],
+        @mutable scratch.local[..],
+        @mutable scratch.scopes[..],
+        @mutable scratch.memo[..],
+        @mutable scratch.uses_local[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.pairs[..],
+        4096u64,
+        1024u64
     );
     require_true(imp.status == |pt|::TRAV_OK);
     require_true(imp.ambient_count == 0u64);
@@ -1155,6 +1217,8 @@ public machine test_float_meaning_conversion_and_value_denotation()
     // 2. Float-meaning congruence closure:
     // Widening cancellation: convert(f32, convert(f64, x)) == x for represented f32 x,
     // and FMA definitional identity: fma(a, b, c) == add(mul(a, b), c).
+    mutable work_nodes: [|fmd|::FloatMeaningNode; 16];
+    mutable work_classes: [|fmd|::MeaningClass; 16];
     let fm_nodes: [|fmd|::FloatMeaningNode; 7] = [
         |fmd|::FloatMeaningNode {
             kind: |fmd|::FM_VAL_PROJ,
@@ -1222,16 +1286,43 @@ public machine test_float_meaning_conversion_and_value_denotation()
     ];
     let no_prems: [|fmd|::FloatMeaningEq; 0] = [];
     // narrow(widen(x)) == x AND fma(x, y, x) == add(mul(narrow(widen(x)), y), x)!
-    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @no_prems[..], |fmd|::FloatMeaningEq { left: 2u16, right: 0u16 }) == |fmd|::FM_OK);
-    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @no_prems[..], |fmd|::FloatMeaningEq { left: 4u16, right: 6u16 }) == |fmd|::FM_OK);
+    require_true(|fmd|::check_float_meaning_congruence(
+        @fm_nodes[..],
+        @no_prems[..],
+        |fmd|::FloatMeaningEq { left: 2u16, right: 0u16 },
+        @mutable work_nodes[..],
+        @mutable work_classes[..]
+    ) == |fmd|::FM_OK);
+    require_true(|fmd|::check_float_meaning_congruence(
+        @fm_nodes[..],
+        @no_prems[..],
+        |fmd|::FloatMeaningEq { left: 4u16, right: 6u16 },
+        @mutable work_nodes[..],
+        @mutable work_classes[..]
+    ) == |fmd|::FM_OK);
     // Unrelated projections x == y not established.
-    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @no_prems[..], |fmd|::FloatMeaningEq { left: 0u16, right: 3u16 }) == |fmd|::FM_ERR_NOT_ESTABLISHED);
+    require_true(|fmd|::check_float_meaning_congruence(
+        @fm_nodes[..],
+        @no_prems[..],
+        |fmd|::FloatMeaningEq { left: 0u16, right: 3u16 },
+        @mutable work_nodes[..],
+        @mutable work_classes[..]
+    ) == |fmd|::FM_ERR_NOT_ESTABLISHED);
     // Format-mismatched premise (x: f32 == widen(x): f64) rejected.
     let bad_prem: [|fmd|::FloatMeaningEq; 1] = [|fmd|::FloatMeaningEq { left: 0u16, right: 1u16 }];
-    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @bad_prem[..], |fmd|::FloatMeaningEq { left: 0u16, right: 0u16 }) == |fmd|::FM_ERR_FORMAT_MISMATCH);
+    require_true(|fmd|::check_float_meaning_congruence(
+        @fm_nodes[..],
+        @bad_prem[..],
+        |fmd|::FloatMeaningEq { left: 0u16, right: 0u16 },
+        @mutable work_nodes[..],
+        @mutable work_classes[..]
+    ) == |fmd|::FM_ERR_FORMAT_MISMATCH);
 
     // 3. Acyclic value-equality substitution with first-wins deduplication and cycle refusal:
     // v0 = 10, v0 = 99 (duplicate ignored!), v1 = v0 + 5, root = v1 + v1 => 30.
+    mutable work_defs: [u16; 8];
+    mutable work_memo: [|fmd|::SubstitutionMemo; 8];
+    mutable work_stack: [|fmd|::SubstitutionStep; 16];
     let sub_nodes: [|fmd|::SubTermNode; 6] = [
         |fmd|::SubTermNode {
             kind: |fmd|::SUB_LIT,
@@ -1280,12 +1371,28 @@ public machine test_float_meaning_conversion_and_value_denotation()
         |fmd|::ValueDefEq { val_id: 0u16, rhs_node: 0u16 },
         |fmd|::ValueDefEq { val_id: 0u16, rhs_node: 1u16 }
     ];
-    let eval_ok: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@sub_nodes[..], @defs_ok[..], 5u16, 64u32);
+    let eval_ok: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(
+        @sub_nodes[..],
+        @defs_ok[..],
+        5u16,
+        64u32,
+        @mutable work_defs[..],
+        @mutable work_memo[..],
+        @mutable work_stack[..]
+    );
     require_true(eval_ok.status == |fmd|::DENOTE_OK && eval_ok.is_closed && eval_ok.value == 30i64);
 
     // Cyclic definition v0 = v0 + 5 is refused with DENOTE_ERR_CYCLE.
     let defs_cyc: [|fmd|::ValueDefEq; 1] = [|fmd|::ValueDefEq { val_id: 0u16, rhs_node: 4u16 }];
-    let eval_cyc: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@sub_nodes[..], @defs_cyc[..], 5u16, 64u32);
+    let eval_cyc: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(
+        @sub_nodes[..],
+        @defs_cyc[..],
+        5u16,
+        64u32,
+        @mutable work_defs[..],
+        @mutable work_memo[..],
+        @mutable work_stack[..]
+    );
     require_true(eval_cyc.status == |fmd|::DENOTE_ERR_CYCLE);
 }
 
@@ -1405,10 +1512,11 @@ public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
     // 1. Out-of-bounds equal prop IDs must return false from prop_eq.
     let small_props: [|pt|::PropRecord; 1] = [|pt|::PropRecord { kind: |pt|::PROP_KIND_TRUTH, atom_id: 0u32, left_or_start: 0u32, right_or_len: 0u32 }];
     let empty_children: [u32; 1] = [0u32];
-    require_true(|pt|::prop_eq(@small_props[..], @empty_children[..], 0u32, 0u32));
-    require_true(!|pt|::prop_eq(@small_props[..], @empty_children[..], 99u32, 99u32));
+    mutable pairs: [|pt|::PropositionPair; 1];
+    require_true(|pt|::prop_eq(@small_props[..], @empty_children[..], 0u32, 0u32, @mutable pairs[..], 8u64));
+    require_true(!|pt|::prop_eq(@small_props[..], @empty_children[..], 99u32, 99u32, @mutable pairs[..], 8u64));
 
-    // 2. Citing 33 distinct ambient assumptions exceeds the 32-entry roster and must fail closed.
+    // 2. Supply one fewer roster slot than the 33 distinct assumptions require.
     mutable props: [|pt|::PropRecord; 34];
     mutable prop_children: [u32; 33];
     mutable ambient: [u32; 33];
@@ -1430,6 +1538,7 @@ public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
         children_len: 33u32
     };
     let no_axioms: [u32; 1] = [0u32];
+    mutable scratch: ProofScratch;
     let overflow_res: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
@@ -1438,7 +1547,17 @@ public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
         33u32,
         @ambient[..],
         @no_axioms[0u64..0u64],
-        33u32
+        33u32,
+        @mutable scratch.ambient[..32u64],
+        @mutable scratch.axioms[..],
+        @mutable scratch.local[..],
+        @mutable scratch.scopes[..],
+        @mutable scratch.memo[..],
+        @mutable scratch.uses_local[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.pairs[..],
+        4096u64,
+        1024u64
     );
     require_true(overflow_res.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 }
@@ -1513,13 +1632,30 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
 
     // 6. float_meaning_and_denotation: unknown target_fmt, malformed FloatMeaningNode, unknown SubTermNode.kind.
     require_true(!|fmd|::check_integer_to_float_exact(16u16, false, false, 0u64, 9u8));
+    mutable work_nodes: [|fmd|::FloatMeaningNode; 16];
+    mutable work_classes: [|fmd|::MeaningClass; 16];
     let bad_fm_nodes: [|fmd|::FloatMeaningNode; 1] = [|fmd|::FloatMeaningNode { kind: |fmd|::FM_VAL_APP, fmt: |fmd|::FMT_F32, op: |fmd|::FM_OP_CONVERT, a: 5u16, b: 0u16, c: 0u16, lit_bits: 0u64 }];
     let empty_fm_prems: [|fmd|::FloatMeaningEq; 1] = [|fmd|::FloatMeaningEq { left: 0u16, right: 0u16 }];
     let fm_goal: |fmd|::FloatMeaningEq = |fmd|::FloatMeaningEq { left: 0u16, right: 0u16 };
-    require_true(|fmd|::check_float_meaning_congruence(@bad_fm_nodes[..], @empty_fm_prems[0u64..0u64], fm_goal) == |fmd|::FM_ERR_LIMIT);
+    require_true(|fmd|::check_float_meaning_congruence(
+        @bad_fm_nodes[..],
+        @empty_fm_prems[0u64..0u64],
+        fm_goal,
+        @mutable work_nodes[..],
+        @mutable work_classes[..]
+    ) == |fmd|::FM_ERR_LIMIT);
     let bad_fm_op_nodes: [|fmd|::FloatMeaningNode; 1] = [|fmd|::FloatMeaningNode { kind: |fmd|::FM_VAL_APP, fmt: |fmd|::FMT_F32, op: 9u8, a: 0u16, b: 0u16, c: 0u16, lit_bits: 0u64 }];
-    require_true(|fmd|::check_float_meaning_congruence(@bad_fm_op_nodes[..], @empty_fm_prems[0u64..0u64], fm_goal) == |fmd|::FM_ERR_LIMIT);
+    require_true(|fmd|::check_float_meaning_congruence(
+        @bad_fm_op_nodes[..],
+        @empty_fm_prems[0u64..0u64],
+        fm_goal,
+        @mutable work_nodes[..],
+        @mutable work_classes[..]
+    ) == |fmd|::FM_ERR_LIMIT);
 
+    mutable work_defs: [u16; 8];
+    mutable work_memo: [|fmd|::SubstitutionMemo; 8];
+    mutable work_stack: [|fmd|::SubstitutionStep; 16];
     let bad_sub_nodes: [|fmd|::SubTermNode; 2] = [
         |fmd|::SubTermNode {
             kind: |fmd|::SUB_LIT,
@@ -1531,7 +1667,15 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
         |fmd|::SubTermNode { kind: 99u8, val_id: 0u16, left: 0u16, right: 0u16, lit: 0i64 }
     ];
     let empty_defs: [|fmd|::ValueDefEq; 1] = [|fmd|::ValueDefEq { val_id: 0u16, rhs_node: 0u16 }];
-    require_true(|fmd|::evaluate_value_equality_substitution(@bad_sub_nodes[..], @empty_defs[0u64..0u64], 1u16, 16u32).status == |fmd|::DENOTE_ERR_INVALID);
+    require_true(|fmd|::evaluate_value_equality_substitution(
+        @bad_sub_nodes[..],
+        @empty_defs[0u64..0u64],
+        1u16,
+        16u32,
+        @mutable work_defs[..],
+        @mutable work_memo[..],
+        @mutable work_stack[..]
+    ).status == |fmd|::DENOTE_ERR_INVALID);
 }
 
 public machine test_quotient_reconstruction_orientation_and_divisor()
@@ -1754,9 +1898,13 @@ public machine test_bounded_proof_rules()
     let qnodes: [|kdr|::IntMathTermNode; 1] = [|kdr|::IntMathTermNode { .. }];
     require_true(!|kdr|::decide_quotient_reconstruction(@qnodes[..], 0u16, 0u16));
 
-    mutable ridx: [u32; 2] = [0u32, 0u32];
-    mutable rprops: [u32; 2] = [0u32, 0u32];
-    require_true(|pt|::roster_record(@mutable ridx[..], @mutable rprops[..], 0u64, 1u32, 77u32) == 1u64);
+    mutable roster: [|pt|::Premise; 1];
+    let first: |pt|::RosterRecordResult = |pt|::roster_record(@mutable roster[..], 0u64, 1u32, 77u32);
+    require_true(first.ok && first.count == 1u64);
+    let repeated: |pt|::RosterRecordResult = |pt|::roster_record(@mutable roster[..], 1u64, 1u32, 77u32);
+    require_true(repeated.ok && repeated.count == 1u64);
+    let full: |pt|::RosterRecordResult = |pt|::roster_record(@mutable roster[..], 1u64, 1u32, 78u32);
+    require_true(!full.ok && full.count == 1u64 && roster[0u64].proposition == 77u32);
 }
 
 public machine test_unbounded_into_deciders_beyond_64_nodes()
@@ -1810,37 +1958,10 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     let fm_goal_no: |fmd|::FloatMeaningEq = |fmd|::FloatMeaningEq { left: 0u16, right: 1u16 };
 
     mutable fm_nodes: [|fmd|::FloatMeaningNode; 72];
-    mutable fm_parent: [u16; 72];
-    mutable fm_sz: [u16; 72];
-    mutable fm_repr: [bool; 72];
-    require_true(|fmd|::check_float_meaning_congruence(@fm_init[..], @fm_prems[..], fm_goal_ok) == |fmd|::FM_ERR_LIMIT);
-    require_true(|fmd|::check_float_meaning_congruence_into(
-        @fm_init[..],
-        @fm_prems[..],
-        fm_goal_ok,
-        @mutable fm_nodes[0u64..71u64],
-        @mutable fm_parent[..],
-        @mutable fm_sz[..],
-        @mutable fm_repr[..]
-    ) == |fmd|::FM_ERR_LIMIT);
-    require_true(|fmd|::check_float_meaning_congruence_into(
-        @fm_init[..],
-        @fm_prems[..],
-        fm_goal_ok,
-        @mutable fm_nodes[..],
-        @mutable fm_parent[..],
-        @mutable fm_sz[..],
-        @mutable fm_repr[..]
-    ) == |fmd|::FM_OK);
-    require_true(|fmd|::check_float_meaning_congruence_into(
-        @fm_init[..],
-        @fm_prems[..],
-        fm_goal_no,
-        @mutable fm_nodes[..],
-        @mutable fm_parent[..],
-        @mutable fm_sz[..],
-        @mutable fm_repr[..]
-    ) == |fmd|::FM_ERR_NOT_ESTABLISHED);
+    mutable fm_classes: [|fmd|::MeaningClass; 72];
+    require_true(|fmd|::check_float_meaning_congruence(@fm_init[..], @fm_prems[..], fm_goal_ok, @mutable fm_nodes[0u64..71u64], @mutable fm_classes[..]) == |fmd|::FM_ERR_LIMIT);
+    require_true(|fmd|::check_float_meaning_congruence(@fm_init[..], @fm_prems[..], fm_goal_ok, @mutable fm_nodes[..], @mutable fm_classes[..]) == |fmd|::FM_OK);
+    require_true(|fmd|::check_float_meaning_congruence(@fm_init[..], @fm_prems[..], fm_goal_no, @mutable fm_nodes[..], @mutable fm_classes[..]) == |fmd|::FM_ERR_NOT_ESTABLISHED);
 
     // 3. Value-equality substitution beyond 64 nodes and val_id >= 64 (72 nodes, val_id 1..=70).
     mutable snodes: [|fmd|::SubTermNode; 72];
@@ -1863,54 +1984,50 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     init_sub_defs(@mutable sdefs[..], 0u64);
 
     mutable s_def_rhs: [u16; 72];
-    mutable s_state: [u8; 72];
-    mutable s_closed: [bool; 72];
-    mutable s_vals: [i64; 72];
-    mutable s_stk_node: [u16; 160];
-    mutable s_stk_leave: [bool; 160];
+    mutable s_memo: [|fmd|::SubstitutionMemo; 72];
+    mutable s_stack: [|fmd|::SubstitutionStep; 160];
 
-    let legacy_sub: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@snodes[..], @sdefs[..], 71u16, 500u32);
-    require_true(legacy_sub.status == |fmd|::DENOTE_ERR_INVALID);
+    let short_defs: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(
+        @snodes[..],
+        @sdefs[..],
+        71u16,
+        500u32,
+        @mutable s_def_rhs[..70u64],
+        @mutable s_memo[..],
+        @mutable s_stack[..]
+    );
+    require_true(short_defs.status == |fmd|::DENOTE_ERR_INVALID);
 
-    let short_state: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution_into(
+    let short_state: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(
         @snodes[..],
         @sdefs[..],
         71u16,
         500u32,
         @mutable s_def_rhs[..],
-        @mutable s_state[0u64..71u64],
-        @mutable s_closed[..],
-        @mutable s_vals[..],
-        @mutable s_stk_node[..],
-        @mutable s_stk_leave[..]
+        @mutable s_memo[0u64..71u64],
+        @mutable s_stack[..]
     );
     require_true(short_state.status == |fmd|::DENOTE_ERR_INVALID);
 
-    let short_stk: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution_into(
+    let short_stk: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(
         @snodes[..],
         @sdefs[..],
         71u16,
         500u32,
         @mutable s_def_rhs[..],
-        @mutable s_state[..],
-        @mutable s_closed[..],
-        @mutable s_vals[..],
-        @mutable s_stk_node[0u64..20u64],
-        @mutable s_stk_leave[0u64..20u64]
+        @mutable s_memo[..],
+        @mutable s_stack[0u64..20u64]
     );
     require_true(short_stk.status == |fmd|::DENOTE_ERR_BUDGET);
 
-    let ok_sub: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution_into(
+    let ok_sub: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(
         @snodes[..],
         @sdefs[..],
         71u16,
         500u32,
         @mutable s_def_rhs[..],
-        @mutable s_state[..],
-        @mutable s_closed[..],
-        @mutable s_vals[..],
-        @mutable s_stk_node[..],
-        @mutable s_stk_leave[..]
+        @mutable s_memo[..],
+        @mutable s_stack[..]
     );
     require_true(ok_sub.status == |fmd|::DENOTE_OK && ok_sub.is_closed && ok_sub.value == 200i64);
 
@@ -2115,12 +2232,10 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     }
 }
 
-public machine test_unbounded_propositional_and_traversal_slices()
+public machine test_proposition_depth_and_scoped_traversal()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap {
-    // 1. Deep 72-level right-nested implication chain (> legacy 64-entry pair stack):
-    //    prop_eq_slice with 96-entry stacks accepts distinct-ID structurally equal
-    //    chains, while legacy 64-entry prop_eq and undersized/empty stacks fail closed.
+    // Compare two separately stored 72-level implication chains.
     mutable eq_props: [|pt|::PropRecord; 150];
     let eq_children: [u32; 1] = [0u32];
     eq_props[0u64] = |pt|::PropRecord {
@@ -2150,22 +2265,18 @@ public machine test_unbounded_propositional_and_traversal_slices()
     build_imp_chain(@mutable eq_props[..], 2u64, 0u32, 1u32, 72u64, 0u64);
     build_imp_chain(@mutable eq_props[..], 77u64, 75u32, 76u32, 72u64, 0u64);
 
-    mutable prop_lhs: [u32; 96];
-    mutable prop_rhs: [u32; 96];
-    require_true(|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
-    // Legacy fixed 64-entry stack fails closed on 72-deep chain.
-    require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32));
+    mutable pairs: [|pt|::PropositionPair; 96];
+    require_true(|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable pairs[..], 1024u64));
+    require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable pairs[..64u64], 1024u64));
     // Undersized and empty caller stacks fail closed.
-    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..16u64], @mutable prop_rhs[0u64..16u64], 1024u64));
-    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..0u64], @mutable prop_rhs[0u64..0u64], 1024u64));
+    require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable pairs[0u64..16u64], 1024u64));
+    require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable pairs[0u64..0u64], 1024u64));
     // Leaf mismatch at depth 72 fails closed.
     eq_props[76u64].atom_id = 999u32;
-    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
+    require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable pairs[..], 1024u64));
 
-    // 2. Unbounded proof DAG: 80 steps (> MAX_PROOF_NODES=64), 40 distinct ambient
-    //    assumptions (> MAX_ROSTER=32), 37 nested IMPLICATION_INTRO scopes
-    //    (> MAX_LOCAL=32 and > 33 scope slots), exercising local hypothesis #36
-    //    with pre-dirtied caller-owned scratch slices.
+    // Check an 80-step graph with 40 ambient assumptions and 37 nested scopes.
+    // Reuse dirty storage to exercise local hypothesis 36.
     mutable props: [|pt|::PropRecord; 79];
     mutable prop_children: [u32; 42];
     mutable ambient: [u32; 40];
@@ -2221,22 +2332,18 @@ public machine test_unbounded_propositional_and_traversal_slices()
     // Outermost step 79 pushes Atom(36), ..., innermost step 43 pushes Atom(0) as local[36].
     fill_37_imps(@mutable props[..], @mutable steps[..], 0u64);
 
-    mutable amb_idx: [u32; 48];
-    mutable amb_prop: [u32; 48];
-    mutable ax_idx: [u32; 48];
-    mutable ax_prop: [u32; 48];
+    mutable ambient_roster: [|pt|::Premise; 48];
+    mutable axiom_roster: [|pt|::Premise; 48];
     mutable local_assumptions: [u32; 48];
     mutable scope_stack: [u32; 48];
-    mutable verified_global: [bool; 96];
-    mutable verified_scope: [u32; 96];
+    mutable memo: [|pt|::ProofMemo; 96];
     mutable uses_local_stack: [bool; 192];
     mutable pending: [|pt|::PendingAction; 256];
-    dirty_bools(@mutable verified_global[..], 0u64);
-    dirty_u32s(@mutable verified_scope[..], 999u32, 0u64);
+    dirty_memo(@mutable memo[..], 0u64);
     dirty_u32s(@mutable scope_stack[..], 777u32, 0u64);
     dirty_bools(@mutable uses_local_stack[..], 0u64);
 
-    let ok_res: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let ok_res: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2245,18 +2352,14 @@ public machine test_unbounded_propositional_and_traversal_slices()
         @ambient[..],
         @no_axioms[0u64..0u64],
         79u32,
-        @mutable amb_idx[..],
-        @mutable amb_prop[..],
-        @mutable ax_idx[..],
-        @mutable ax_prop[..],
+        @mutable ambient_roster[..],
+        @mutable axiom_roster[..],
         @mutable local_assumptions[..],
         @mutable scope_stack[..],
-        @mutable verified_global[..],
-        @mutable verified_scope[..],
+        @mutable memo[..],
         @mutable uses_local_stack[..],
         @mutable pending[..],
-        @mutable prop_lhs[..],
-        @mutable prop_rhs[..],
+        @mutable pairs[..],
         8192u64,
         1024u64
     );
@@ -2265,8 +2368,8 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(ok_res.visited_nodes == 80u64);
     require_true(ok_res.rules_mask == (|pt|::RULE_BIT_ASSUMPTION | |pt|::RULE_BIT_CONJUNCTION_INTRO | |pt|::RULE_BIT_IMPLICATION_INTRO));
 
-    // Negative twin 1: verified_global shorter than steps.length -> TRAV_ERR_STACK_OVERFLOW.
-    let short_memo: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    // Negative twin 1: memo shorter than steps.length -> TRAV_ERR_STACK_OVERFLOW.
+    let short_memo: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2275,25 +2378,21 @@ public machine test_unbounded_propositional_and_traversal_slices()
         @ambient[..],
         @no_axioms[0u64..0u64],
         79u32,
-        @mutable amb_idx[..],
-        @mutable amb_prop[..],
-        @mutable ax_idx[..],
-        @mutable ax_prop[..],
+        @mutable ambient_roster[..],
+        @mutable axiom_roster[..],
         @mutable local_assumptions[..],
         @mutable scope_stack[..],
-        @mutable verified_global[0u64..79u64],
-        @mutable verified_scope[..],
+        @mutable memo[0u64..79u64],
         @mutable uses_local_stack[..],
         @mutable pending[..],
-        @mutable prop_lhs[..],
-        @mutable prop_rhs[..],
+        @mutable pairs[..],
         8192u64,
         1024u64
     );
     require_true(short_memo.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 2: ambient roster capacity 39 (< 40 distinct ambient assumptions) -> TRAV_ERR_STACK_OVERFLOW.
-    let short_amb: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let short_amb: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2302,25 +2401,21 @@ public machine test_unbounded_propositional_and_traversal_slices()
         @ambient[..],
         @no_axioms[0u64..0u64],
         79u32,
-        @mutable amb_idx[0u64..39u64],
-        @mutable amb_prop[0u64..39u64],
-        @mutable ax_idx[..],
-        @mutable ax_prop[..],
+        @mutable ambient_roster[0u64..39u64],
+        @mutable axiom_roster[..],
         @mutable local_assumptions[..],
         @mutable scope_stack[..],
-        @mutable verified_global[..],
-        @mutable verified_scope[..],
+        @mutable memo[..],
         @mutable uses_local_stack[..],
         @mutable pending[..],
-        @mutable prop_lhs[..],
-        @mutable prop_rhs[..],
+        @mutable pairs[..],
         8192u64,
         1024u64
     );
     require_true(short_amb.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 3: local assumptions capacity 36 (< 37 nested scopes) -> TRAV_ERR_STACK_OVERFLOW.
-    let short_local: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let short_local: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2329,25 +2424,21 @@ public machine test_unbounded_propositional_and_traversal_slices()
         @ambient[..],
         @no_axioms[0u64..0u64],
         79u32,
-        @mutable amb_idx[..],
-        @mutable amb_prop[..],
-        @mutable ax_idx[..],
-        @mutable ax_prop[..],
+        @mutable ambient_roster[..],
+        @mutable axiom_roster[..],
         @mutable local_assumptions[0u64..36u64],
         @mutable scope_stack[..],
-        @mutable verified_global[..],
-        @mutable verified_scope[..],
+        @mutable memo[..],
         @mutable uses_local_stack[..],
         @mutable pending[..],
-        @mutable prop_lhs[..],
-        @mutable prop_rhs[..],
+        @mutable pairs[..],
         8192u64,
         1024u64
     );
     require_true(short_local.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 4: undersized pending stack -> TRAV_ERR_STACK_OVERFLOW.
-    let short_pending: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let short_pending: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2356,25 +2447,21 @@ public machine test_unbounded_propositional_and_traversal_slices()
         @ambient[..],
         @no_axioms[0u64..0u64],
         79u32,
-        @mutable amb_idx[..],
-        @mutable amb_prop[..],
-        @mutable ax_idx[..],
-        @mutable ax_prop[..],
+        @mutable ambient_roster[..],
+        @mutable axiom_roster[..],
         @mutable local_assumptions[..],
         @mutable scope_stack[..],
-        @mutable verified_global[..],
-        @mutable verified_scope[..],
+        @mutable memo[..],
         @mutable uses_local_stack[..],
         @mutable pending[0u64..8u64],
-        @mutable prop_lhs[..],
-        @mutable prop_rhs[..],
+        @mutable pairs[..],
         8192u64,
         1024u64
     );
     require_true(short_pending.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 5: mismatched goal -> TRAV_ERR_GOAL_MISMATCH.
-    let bad_goal: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let bad_goal: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2383,18 +2470,14 @@ public machine test_unbounded_propositional_and_traversal_slices()
         @ambient[..],
         @no_axioms[0u64..0u64],
         79u32,
-        @mutable amb_idx[..],
-        @mutable amb_prop[..],
-        @mutable ax_idx[..],
-        @mutable ax_prop[..],
+        @mutable ambient_roster[..],
+        @mutable axiom_roster[..],
         @mutable local_assumptions[..],
         @mutable scope_stack[..],
-        @mutable verified_global[..],
-        @mutable verified_scope[..],
+        @mutable memo[..],
         @mutable uses_local_stack[..],
         @mutable pending[..],
-        @mutable prop_lhs[..],
-        @mutable prop_rhs[..],
+        @mutable pairs[..],
         8192u64,
         1024u64
     );
@@ -2502,6 +2585,24 @@ public machine test_unbounded_propositional_and_traversal_slices()
                 fill_37_imps(props, steps, k + 1u64)
             },
             _ -> {}
+        }
+    }
+
+    machine dirty_memo(
+        buf: @mutable [|pt|::ProofMemo],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i {
+        transition i < buf.length {
+            false -> {},
+            true -> {
+                buf[i] = match i == 0u64 {
+                    true -> |pt|::ProofMemo::Local { scope: 999u32 },
+                    false -> |pt|::ProofMemo::Global
+                };
+                dirty_memo(buf, i + 1u64)
+            }
         }
     }
 
@@ -2981,6 +3082,51 @@ public machine test_long_shift_chain_and_full_i64_truth_bounds()
                     count: 1u16
                 };
                 fill_shift_steps(steps, i + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_float_congruence_propagates_to_outer_applications()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap {
+    // The parents precede their operands. Each pass can expose the equality
+    // of one more outer pair after the innermost premise is installed.
+    mutable input: [|fmd|::FloatMeaningNode; 68];
+    fill_apps(@mutable input[..], 0u64);
+    let equality: [|fmd|::FloatMeaningEq; 1] = [|fmd|::FloatMeaningEq { left: 66u16, right: 67u16 }];
+    let goal: |fmd|::FloatMeaningEq = |fmd|::FloatMeaningEq { left: 0u16, right: 1u16 };
+    mutable nodes: [|fmd|::FloatMeaningNode; 68];
+    mutable classes: [|fmd|::MeaningClass; 68];
+    require_true(|fmd|::check_float_meaning_congruence(@input[..], @equality[..], goal, @mutable nodes[..], @mutable classes[..]) == |fmd|::FM_OK);
+    require_true(|fmd|::check_float_meaning_congruence(@input[..], @equality[..0u64], goal, @mutable nodes[..], @mutable classes[..]) == |fmd|::FM_ERR_NOT_ESTABLISHED);
+
+    machine fill_apps(
+        input: @mutable [|fmd|::FloatMeaningNode],
+        idx: u64
+    )
+        requires input.length == 68 && idx <= 68
+        terminates by 68u64 - idx {
+        transition idx < 68u64 {
+            false -> {},
+            true -> {
+                input[idx] = match idx < 66u64 {
+                    true -> |fmd|::FloatMeaningNode {
+                            kind: |fmd|::FM_VAL_APP,
+                            fmt: |fmd|::FMT_F32,
+                            op: |fmd|::FM_OP_ADD,
+                            a: (idx + 2u64) as u16,
+                            b: 66u16,
+                            ..
+                        },
+                    false -> |fmd|::FloatMeaningNode {
+                            kind: |fmd|::FM_VAL_PROJ,
+                            fmt: |fmd|::FMT_F32,
+                            a: idx as u16,
+                            ..
+                        }
+                };
+                fill_apps(input, idx + 1u64)
             }
         }
     }
