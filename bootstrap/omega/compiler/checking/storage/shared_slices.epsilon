@@ -5377,6 +5377,17 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (self.prove_index_via_guarded_field(source, state_index, before, index, slot, guard, truth, strict) == 1) ||
             (self.prove_index_via_diff_guard(source, state_index, before, index, slot, guard, truth) == 1) {
             true -> 1
+            _ -> guard_expr_le_slice_check()
+        }
+    }
+    machine guard_expr_le_slice_check() {
+        transition ((self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+                ((slot >= 65536) && (slot < 81920) &&
+                 (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
+                 (omega_slice_element(self.view_cell_type(slot)) > 0))) &&
+            (((guard >= 0) && (self.guard_proves_expr_le_slice(index, slot, strict, guard, truth, 0) == 1)) ||
+             (self.enclosing_proves_expr_le_slice(state_index, before, index, slot, strict) == 1)) {
+            true -> 1
             _ -> local_snapshot_check()
         }
     }

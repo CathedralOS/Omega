@@ -48612,6 +48612,468 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+def widened_const_multi_span_call_effects_and_guarded_min_slice_index_pr207_cases():
+    def neg_case(name, src, status, needle, last=False):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        idx = src.rindex(needle) if last else src.index(needle)
+        return (name, pkt, (status, rows[0][1] + idx))
+
+    widened_const_ok = rb"""
+const U32_LIM: u32 = 4294967295u32;
+const U16_LIM: u16 = 65535u16;
+
+machine check_u16(x: u32) -> u32
+    requires x <= (U16_LIM as u32) {
+    x
+}
+
+machine find_node(nodes: @[u64], len: u32) -> u64 {
+    let eff: u64 = match (len as u64) <= nodes.length {
+        true -> len as u64,
+        _ -> nodes.length
+    };
+    scan(nodes, eff, 0u64)
+
+    machine scan(nodes: @[u64], eff: u64, node_index: u64) -> u64
+        requires eff <= nodes.length && eff <= (U32_LIM as u64) && node_index <= eff
+        terminates by eff - node_index {
+        transition node_index < eff {
+            true ->
+                match nodes[node_index] == 42u64 {
+                    true -> nodes[node_index],
+                    _ -> scan(nodes, eff, node_index + 1u64)
+                },
+            _ -> 0u64
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 3] = [1u64, 42u64, 3u64];
+    let _k: u32 = check_u16(100u32);
+    let hit: u64 = find_node(@arr[..], 3u32);
+    match hit == 42u64 && _k == 100u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    widened_const_narrowing_bad = rb"""
+const BIG64: u64 = 100u64;
+machine bad_narrow(x: u32) -> u32
+    requires x <= (BIG64 as u32) {
+    x
+}
+public machine main() -> u8 {
+    let _v: u32 = bad_narrow(1u32);
+    42u8
+}
+"""
+
+    widened_const_signed_bad = rb"""
+const POS_I32: i32 = 10i32;
+machine bad_signed(x: u64) -> u64
+    requires x <= (POS_I32 as u64) {
+    x
+}
+public machine main() -> u8 {
+    let _v: u64 = bad_signed(1u64);
+    42u8
+}
+"""
+
+    widened_const_exceeds_bad = rb"""
+const U32_LIM: u32 = 4294967295u32;
+machine need_u32(eff: u64) -> u64
+    requires eff <= (U32_LIM as u64) {
+    eff
+}
+public machine main() -> u8 {
+    let _v: u64 = need_u32(4294967296u64);
+    42u8
+}
+"""
+
+    straddled_forward_sibling_ok = rb"""
+data Span [copy] {
+    a: u32;
+    b: u32;
+}
+data Ent [copy] {
+    kind: u8;
+    span: Span;
+}
+data Cur [copy] {
+    position: u64;
+    ring: [Ent; 8];
+    ring_head: u64;
+    buffered_count: u64;
+    error_status: u8;
+    error_span: Span;
+}
+
+machine pure_helper(buf: @mutable [u8]) -> u64 {
+    match buf.length > 0u64 {
+        true -> { buf[0] = 7u8; 1u64 },
+        false -> 0u64
+    }
+}
+
+machine fill(c: @mutable Cur, rem: u64)
+    terminates by rem {
+    transition rem > 0u64 && c.buffered_count < 8u64 && c.error_status == 0u8 {
+        false -> {},
+        true -> {
+            let e: Ent = scan_next(c);
+            let slot: u64 = (c.ring_head +% c.buffered_count) & 7u64;
+            c.ring[slot] = e;
+            c.buffered_count = c.buffered_count + 1u64;
+            fill(c, rem - 1u64)
+        }
+    }
+}
+
+machine scan_next(c: @mutable Cur) -> Ent {
+    let start_pos: u64 = c.position;
+    transition start_pos <= 10u64 {
+        false -> Ent { kind: 0u8, span: Span { a: 0u32, b: 0u32 } },
+        true -> scan_loop(c, start_pos, 2u64)
+    }
+    machine scan_loop(c: @mutable Cur, pos: u64, steps: u64) -> Ent
+        terminates by steps {
+        transition steps == 0u64 {
+            true -> {
+                mutable scratch: [u8; 4];
+                let _k: u64 = pure_helper(@mutable scratch[0u64..]);
+                c.position = pos;
+                c.error_status = 1u8;
+                c.error_span = Span { a: 1u32, b: 2u32 };
+                Ent { kind: 42u8, span: Span { a: 1u32, b: 2u32 } }
+            },
+            false -> scan_loop(c, pos, steps - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Cur = Cur { .. };
+    fill(@mutable c, 2u64);
+    match c.buffered_count == 1u64 && c.ring[0].kind == 42u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    straddled_forward_written_bad = rb"""
+data Span [copy] {
+    a: u32;
+    b: u32;
+}
+data Ent [copy] {
+    kind: u8;
+    span: Span;
+}
+data Cur [copy] {
+    position: u64;
+    ring: [Ent; 8];
+    ring_head: u64;
+    buffered_count: u64;
+    error_status: u8;
+}
+
+machine fill(c: @mutable Cur, rem: u64)
+    terminates by rem {
+    transition rem > 0u64 && c.buffered_count < 8u64 && c.error_status == 0u8 {
+        false -> {},
+        true -> {
+            let e: Ent = scan_next(c);
+            let slot: u64 = (c.ring_head +% c.buffered_count) & 7u64;
+            c.ring[slot] = e;
+            c.buffered_count = c.buffered_count + 1u64;
+            fill(c, rem - 1u64)
+        }
+    }
+}
+
+machine scan_next(c: @mutable Cur) -> Ent {
+    scan_loop(c, 1u64)
+    machine scan_loop(c: @mutable Cur, steps: u64) -> Ent
+        terminates by steps {
+        transition steps == 0u64 {
+            true -> {
+                c.position = 1u64;
+                c.buffered_count = 99u64;
+                c.error_status = 1u8;
+                Ent { kind: 1u8, span: Span { a: 0u32, b: 0u32 } }
+            },
+            false -> scan_loop(c, steps - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Cur = Cur { .. };
+    fill(@mutable c, 1u64);
+    42u8
+}
+"""
+
+    straddled_forward_ext_mut_bad = rb"""
+data Span [copy] {
+    a: u32;
+    b: u32;
+}
+data Ent [copy] {
+    kind: u8;
+    span: Span;
+}
+data Cur [copy] {
+    position: u64;
+    ring: [Ent; 8];
+    ring_head: u64;
+    buffered_count: u64;
+    error_status: u8;
+}
+
+machine fill(c: @mutable Cur, rem: u64)
+    terminates by rem {
+    transition rem > 0u64 && c.buffered_count < 8u64 && c.error_status == 0u8 {
+        false -> {},
+        true -> {
+            let e: Ent = scan_next(c);
+            let slot: u64 = (c.ring_head +% c.buffered_count) & 7u64;
+            c.ring[slot] = e;
+            c.buffered_count = c.buffered_count + 1u64;
+            fill(c, rem - 1u64)
+        }
+    }
+}
+
+machine scan_next(c: @mutable Cur) -> Ent {
+    let _k: u64 = clobber_later(c);
+    Ent { kind: 1u8, span: Span { a: 0u32, b: 0u32 } }
+}
+
+machine clobber_later(c: @mutable Cur) -> u64 {
+    c.buffered_count = 99u64;
+    0u64
+}
+
+public machine main() -> u8 {
+    mutable c: Cur = Cur { .. };
+    fill(@mutable c, 1u64);
+    42u8
+}
+"""
+
+    guarded_chained_min_index_ok = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data State [copy] {
+    entry_count: u64;
+}
+
+machine insert_entry(
+    hashes: @mutable [u64],
+    entries: @mutable [u64],
+    state: @mutable State,
+    existing_index: u64
+) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> hashes.length,
+        false -> entries.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false ->
+            match existing_index < state.entry_count {
+                true -> {
+                    entries[existing_index] = 42u64;
+                    entries[existing_index]
+                },
+                false ->
+                    match state.entry_count < entry_cap {
+                        false -> 0u64,
+                        true -> {
+                            let idx: u64 = state.entry_count;
+                            hashes[idx] = 42u64;
+                            hashes[idx]
+                        }
+                    }
+            }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable e: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable st: State = State { entry_count: 2u64 };
+    let v1: u64 = insert_entry(@mutable h[..], @mutable e[..], @mutable st, 1u64);
+    let v2: u64 = insert_entry(@mutable h[..], @mutable e[..], @mutable st, 5u64);
+    match v1 == 42u64 && v2 == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    guarded_chained_min_mutated_bad = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data State [copy] {
+    entry_count: u64;
+}
+
+machine bad_mutated(
+    hashes: @mutable [u64],
+    entries: @mutable [u64],
+    state: @mutable State,
+    existing_index: u64
+) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> hashes.length,
+        false -> entries.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false -> {
+            state.entry_count = 99u64;
+            match existing_index < state.entry_count {
+                true -> {
+                    entries[existing_index] = 42u64;
+                    entries[existing_index]
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable e: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable st: State = State { entry_count: 2u64 };
+    let _v: u64 = bad_mutated(@mutable h[..], @mutable e[..], @mutable st, 1u64);
+    42u8
+}
+"""
+
+    guarded_chained_min_nonstrict_bad = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data State [copy] {
+    entry_count: u64;
+}
+
+machine bad_nonstrict(
+    hashes: @mutable [u64],
+    entries: @mutable [u64],
+    state: @mutable State
+) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> hashes.length,
+        false -> entries.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count <= entry_cap {
+        false -> 0u64,
+        true -> {
+            let idx: u64 = state.entry_count;
+            hashes[idx] = 42u64;
+            hashes[idx]
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable e: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable st: State = State { entry_count: 2u64 };
+    let _v: u64 = bad_nonstrict(@mutable h[..], @mutable e[..], @mutable st);
+    42u8
+}
+"""
+
+    guarded_chained_min_wrong_slice_bad = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data State [copy] {
+    entry_count: u64;
+}
+
+machine bad_wrong_slice(
+    hashes: @mutable [u64],
+    entries: @mutable [u64],
+    other: @mutable [u64],
+    state: @mutable State,
+    existing_index: u64
+) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> hashes.length,
+        false -> entries.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false ->
+            match existing_index < state.entry_count {
+                true -> {
+                    other[existing_index] = 42u64;
+                    other[existing_index]
+                },
+                false -> 0u64
+            }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable e: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable o: [u64; 1] = [0u64];
+    mutable st: State = State { entry_count: 2u64 };
+    let _v: u64 = bad_wrong_slice(@mutable h[..], @mutable e[..], @mutable o[..], @mutable st, 1u64);
+    42u8
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, widened_const_ok)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, straddled_forward_sibling_ok)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, guarded_chained_min_index_ok)], 0, b"main", paths=["main.omg"])[0]
+
+    return (
+        [
+            ("widened-const-cast-entry-bound-pr207", p1, 42),
+            ("straddled-field-forward-sibling-call-pr207", p2, 42),
+            ("guarded-chained-min-slice-index-pr207", p3, 42),
+        ],
+        [
+            neg_case("widened-const-narrowing-cast-refused-pr207", widened_const_narrowing_bad, 2, b"requires x <= (BIG64 as u32)"),
+            neg_case("widened-const-signed-cast-refused-pr207", widened_const_signed_bad, 2, b"requires x <= (POS_I32 as u64)"),
+            neg_case("widened-const-exceeds-bound-refused-pr207", widened_const_exceeds_bad, 2, b"need_u32(4294967296u64)"),
+            neg_case("straddled-field-written-by-forward-sibling-refused-pr207", straddled_forward_written_bad, 2, b"+ 1u64"),
+            neg_case("forward-callee-passes-mut-to-unknown-refused-pr207", straddled_forward_ext_mut_bad, 2, b"+ 1u64"),
+            neg_case("guarded-chained-min-mutated-before-index-refused-pr207", guarded_chained_min_mutated_bad, 2, b"entries[existing_index] = 42u64"),
+            neg_case("guarded-chained-min-nonstrict-index-refused-pr207", guarded_chained_min_nonstrict_bad, 2, b"hashes[idx] = 42u64"),
+            neg_case("guarded-chained-min-wrong-slice-refused-pr207", guarded_chained_min_wrong_slice_bad, 2, b"other[existing_index] = 42u64"),
+        ],
+    )
+
 
 
 def slice_extent_slack_add_match_guard_and_deref_rank_pr206_cases():
@@ -49488,6 +49950,9 @@ if __name__ == "__main__":
     b11_pr206_pos, b11_pr206_neg = slice_extent_slack_add_match_guard_and_deref_rank_pr206_cases()
     programs.extend(b11_pr206_pos)
     refusals.extend(b11_pr206_neg)
+    wc_pr207_pos, wc_pr207_neg = widened_const_multi_span_call_effects_and_guarded_min_slice_index_pr207_cases()
+    programs.extend(wc_pr207_pos)
+    refusals.extend(wc_pr207_neg)
     run_cases(__doc__, programs, refusals)
 
 
