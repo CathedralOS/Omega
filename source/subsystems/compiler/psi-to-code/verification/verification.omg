@@ -12,7 +12,6 @@
 // - `psi_to_native_verification_test.omg` — package tests
 
 use psi_to_native_verification.omg as ver;
-use {native_image}/verification/obj_verify.omg;
 use {installation_admission}/selected.omg;
 use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
 use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;
@@ -121,23 +120,4 @@ public machine verify_provider_correspondence_nominees(
     matches: @[bool]
 ) -> u8 {
     |ver|::verify_provider_correspondence_nominees(nominees, matches)
-}
-
-public machine verify_published_executable(
-    bytes: @[u8],
-    profile: u8,
-    object_format: u8,
-    architecture: u8,
-    entry_address: u64,
-    text_offset: u64,
-    text_length: u64,
-    patched_text: @[u8]
-) -> bool {
-    let checked: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_native_executable(bytes, profile, object_format, architecture, entry_address);
-    checked.error == |obj_verify|::VERIFY_OK && checked.image_byte_count == bytes.length && |obj_verify|::verify_published_text(
-        bytes,
-        text_offset,
-        text_length,
-        patched_text
-    )
 }
