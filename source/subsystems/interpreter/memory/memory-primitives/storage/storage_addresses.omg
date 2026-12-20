@@ -340,22 +340,27 @@ public machine encode_storage_address(
     path: @[Coordinate],
     path_len: u64
 ) -> EncodeResult {
-    let r1: EncodeResult = append_code(1u64, namespace);
-    transition (!r1.ok) {
-        true -> r1,
+    transition (path_len > path.length) {
+        true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
-            let r2: EncodeResult = append_code(r1.bits, root);
-            transition (!r2.ok) {
-                true -> r2,
+            let r1: EncodeResult = append_code(1u64, namespace);
+            transition (!r1.ok) {
+                true -> r1,
                 false -> {
-                    let r3: EncodeResult = append_code(r2.bits, path_len);
-                    transition (!r3.ok) {
-                        true -> r3,
+                    let r2: EncodeResult = append_code(r1.bits, root);
+                    transition (!r2.ok) {
+                        true -> r2,
                         false -> {
-                            let r4: EncodeResult = encode_path_loop(path, path_len, 0u64, r3.bits);
-                            transition (!r4.ok || r4.bits > 9223372036854775807u64) {
-                                true -> EncodeResult { ok: false, bits: 0u64 },
-                                false -> EncodeResult { ok: true, bits: r4.bits * 2u64 + 1u64 }
+                            let r3: EncodeResult = append_code(r2.bits, path_len);
+                            transition (!r3.ok) {
+                                true -> r3,
+                                false -> {
+                                    let r4: EncodeResult = encode_path_loop(path, path_len, 0u64, r3.bits);
+                                    transition (!r4.ok || r4.bits > 9223372036854775807u64) {
+                                        true -> EncodeResult { ok: false, bits: 0u64 },
+                                        false -> EncodeResult { ok: true, bits: r4.bits * 2u64 + 1u64 }
+                                    }
+                                }
                             }
                         }
                     }

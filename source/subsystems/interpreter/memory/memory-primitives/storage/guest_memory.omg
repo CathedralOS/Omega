@@ -764,7 +764,7 @@ public machine guest_address_table_alloc_machine(
                         true -> GuestAllocResult { ok: true, address: by_machine[index], next_state: state },
                         false -> {
                             let addr: u64 = state.machine_cursor;
-                            transition (addr > GUEST_MACHINE_LIMIT - GUEST_MACHINE_STEP) {
+                            transition (addr == UNALLOCATED_GUEST_MACHINE || addr < GUEST_MACHINE_BASE || addr > GUEST_MACHINE_LIMIT - GUEST_MACHINE_STEP) {
                                 true -> GuestAllocResult { ok: false, address: 0u64, next_state: state },
                                 false -> {
                                     let next_cursor: u64 = addr + GUEST_MACHINE_STEP;
@@ -850,7 +850,7 @@ public machine guest_address_table_get_storage(
     key: GuestStorageKey,
     key_coords: @[|sa|::Coordinate]
 ) -> GuestLookupResult {
-    transition (state.by_storage_len == 0u64 || state.by_storage_len > by_storage.length) {
+    transition (state.by_storage_len == 0u64 || state.by_storage_len > by_storage.length || key.path_start > key_coords.length || key.path_len > key_coords.length - key.path_start) {
         true -> GuestLookupResult { found: false, address: 0u64 },
         false -> {
             let first_cmp: u8 = compare_guest_storage_keys(key, key_coords, by_storage[0u64].key, entry_coords);
@@ -987,7 +987,8 @@ public machine guest_address_table_insert_storage(
     key_coords: @[|sa|::Coordinate],
     span: GuestExposedSpanMeta
 ) -> GuestInsertResult {
-    transition (state.by_storage_len > by_storage.length || state.spans_len > spans.length || state.spans_len > span_rows.length) {
+    transition (state.by_storage_len > by_storage.length || state.spans_len > spans.length || state.spans_len > span_rows.length || key.path_start > key_coords.length
+            || key.path_len > key_coords.length - key.path_start) {
         true -> GuestInsertResult { ok: false, inserted: false, address: 0u64, next_state: state },
         false -> {
             let pos: StorageBinarySearchResult = storage_find_insert_pos(@by_storage[..], state.by_storage_len, entry_coords, key, key_coords);
