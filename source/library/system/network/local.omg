@@ -1,0 +1,63 @@
+use network/network.omg as net;
+use filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/authority/network_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as files;
+
+// Pathnames select local byte streams. Reuse NetworkService for accept,
+// send, receive and close. Neither end has an IP endpoint.
+public boundary trait LocalStreams {
+    machine connect(
+        path: @[u8] in |paths|::Path
+    ) -> |net|::FlowOutcome
+        blocks?
+        reaches |authority|::NetworkInitiateContact + |files|::FilesystemMetadataQuery;
+
+    machine listen(
+        path: @[u8] in |paths|::Path,
+        backlog: u32
+    ) -> |net|::ListenerOutcome
+        blocks?
+        reaches |authority|::NetworkServe + |files|::FilesystemNamespaceMutation;
+}
+
+// sockaddr_un: 2 header bytes and a terminated pathname. Reject rather
+// than shorten a name; Darwin has 104 path bytes, Linux and Winsock 108.
+machine encode(
+    path: @[u8],
+    darwin: bool,
+    output: @mutable [u8; 110]
+) -> u64 {
+    transition path.length != 0 && path.length <= 107 && (!darwin || path.length <= 103) {
+        true -> {
+            let count: u64 = path.length + 3;
+            output[0] = match darwin {
+                true -> count as u8,
+                false -> 1
+            };
+            output[1] = match darwin {
+                true -> 1,
+                false -> 0
+            };
+            output[path.length + 2] = 0;
+            copy_path(path, output, path.length);
+            count
+        },
+        false -> 0
+    }
+
+    machine copy_path(
+        path: @[u8],
+        output: @mutable [u8; 110],
+        remaining: u64
+    )
+        requires remaining <= path.length && remaining <= 107
+        terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                output[remaining + 1] = path[remaining - 1];
+                copy_path(path, output, remaining - 1)
+            },
+            false -> {}
+        }
+    }
+}

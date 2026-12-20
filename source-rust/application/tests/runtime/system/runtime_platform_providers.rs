@@ -48,6 +48,17 @@ fn mapped_file_checks_bounds_and_outlives_descriptor() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn local_stream_exchanges_bytes_over_a_path_larger_than_an_ip_address() {
+    let build = include_str!("../../fixtures/network/run/local_stream/build.omg");
+    let main = include_str!("../../fixtures/network/run/local_stream/main.omg");
+    let directory =
+        program::project::stage("local-stream", &[("build.omg", build), ("main.omg", main)]);
+    let result = program::project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn directory_change_wakes_after_idle_probe_and_stays_signalled() {
     let build = include_str!("../../fixtures/filesystem/run/directory_changes/build.omg");
     let main = include_str!("../../fixtures/filesystem/run/directory_changes/main.omg");

@@ -49,7 +49,20 @@ native scratch, not ownership: keep the sockets open until the wait finishes.
 Use `set_nonblocking` when an operation must not wait. Another reader may
 consume the data first, so a ready socket can still return `WouldBlock`.
 
-### Local byte streams
+### Named local streams
+
+[LocalStreams](network/local.omg) uses filesystem socket paths on Linux,
+macOS and Windows with AF_UNIX support. Use a caller-controlled directory
+on a filesystem that supports socket entries. Paths must be nonempty and fit
+in 103 bytes on macOS or 107 on Linux and Windows; longer names fail without
+truncation. Use UTF-8 on Windows.
+
+Call `listen` or `connect`, then use the same accept, transfer, readiness and
+close operations as for TCP. IP endpoints are unspecified. A pathname isn't
+proof of peer identity. The library never unlinks an existing name: the owner
+removes its entry after closing the listener, as in the [example](../../../source-rust/application/tests/fixtures/network/run/local_stream/main.omg).
+
+### Anonymous pipes
 
 `blocks? ConsoleProcessService::create_pipe()` returns a reader and a writer
 without starting a child or requiring `ProgramLaunch`. Use `write_pipe` and

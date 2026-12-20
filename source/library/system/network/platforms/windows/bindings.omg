@@ -1,3 +1,4 @@
+use network/local.omg as local_streams;
 use {omega}/language/core/process/external_binding.omg as native;
 use network/platforms/windows/network_adapter.omg as win_net_adapter;
 use network/platforms/windows/network_host.omg as win_net_host;
@@ -9,7 +10,9 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|network|::NetworkService, |win_net_adapter|::NetworkWindowsProvider>(builder, windows_x86_64);
+    Build::select_provider::<|local_streams|::LocalStreams, |win_net_adapter|::LocalProvider>(builder, windows_x86_64);
     Build::select_provider::<|network|::NetworkService, |win_net_adapter|::NetworkWindowsProvider>(builder, windows_arm64);
+    Build::select_provider::<|local_streams|::LocalStreams, |win_net_adapter|::LocalProvider>(builder, windows_arm64);
     Build::select_provider::<|win_net_host|::WindowsNetworkHost, |win_net_native|::NativeWindowsNetwork>(builder, windows_x86_64);
     Build::select_provider::<|win_net_host|::WindowsNetworkHost, |win_net_native|::NativeWindowsNetwork>(builder, windows_arm64);
     Build::bind_native::<|win_net_native|::WindowsNetworkIo::wsa_startup>(

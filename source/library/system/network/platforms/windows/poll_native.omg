@@ -4,7 +4,7 @@ use network/readiness.omg as poll;
 use calling/calling.omg as abi;
 use {omega}/language/core/authority/network_authority.omg as authority;
 use calling/platforms/windows/arm64/calling.omg as arm;
-use calling/platforms/windows/x86_64/calling.omg as x64;
+use calling/platforms/windows/x86_64/byte_view_calling.omg as x64;
 
 boundary trait X64Io: |abi|::Calling<|x64|::WindowsX64ByteViewCalling> {
     machine ioctl(
