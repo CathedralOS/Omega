@@ -87,9 +87,13 @@ public machine test_portable_git_path_and_symlink_containment()
     assert_true(|gp|::validate_git_path(ok_p, 4u64) == |gp|::GIT_OK);
     assert_true(|gp|::validate_git_path(ok_p, 0u64) == |gp|::ERR_TOO_DEEP);
 
-    // Reserved Windows device name "src/con.txt" -> ERR_RESERVED_DEVICE
+    // Reserved Windows device name "src/con.txt" and space-padded "con .txt" -> ERR_RESERVED_DEVICE
     let con_p: |gp|::GitPath32 = gpath(115u8, 47u8, 99u8, 111u8, 110u8, 46u8, 116u8, 0u8, 7u64);
     assert_true(|gp|::validate_git_path(con_p, 4u64) == |gp|::ERR_RESERVED_DEVICE);
+    let con_sp_p: |gp|::GitPath32 = gpath(99u8, 111u8, 110u8, 32u8, 46u8, 116u8, 120u8, 116u8, 8u64);
+    assert_true(|gp|::validate_git_path(con_sp_p, 4u64) == |gp|::ERR_RESERVED_DEVICE);
+    let com0_sp_p: |gp|::GitPath32 = gpath(99u8, 111u8, 109u8, 48u8, 32u8, 46u8, 111u8, 109u8, 8u64);
+    assert_true(|gp|::validate_git_path(com0_sp_p, 4u64) == |gp|::GIT_OK);
 
     // Excluded ".GIT/cfg" -> ERR_GIT_METADATA
     let git_p: |gp|::GitPath32 = gpath(46u8, 71u8, 73u8, 84u8, 47u8, 99u8, 0u8, 0u8, 6u64);

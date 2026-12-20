@@ -11,9 +11,10 @@ use crate::build_output::staged_output_tree::{
 use crate::filesystem_authority::FilesystemSponsor;
 use diagnostics::Diagnostic;
 #[cfg(windows)]
+use platform_custody::capability::fs::Metadata;
 use platform_custody::capability::{
     ambient_authority,
-    fs::{Dir, Metadata},
+    fs::{Dir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
 };
 #[cfg(not(windows))]
 use std::fs::Metadata;
@@ -67,9 +68,8 @@ pub fn capture(
                 directory.display()
             )));
         }
-        // Inspect the leaf itself through a directory handle. A path-only
-        // Windows stat cannot establish the volume, file index and link count.
-        #[cfg(windows)]
+        // Open the directory handle so child opens stay bound to this directory
+        // without following symlinks and Windows stats carry volume/index/nlink.
         let parent = Dir::open_ambient_dir(&directory, ambient_authority()).map_err(|error| {
             diagnostics(format!(
                 "cannot open staged-output directory {}: {error}",
@@ -148,7 +148,13 @@ pub fn capture(
                                 .min(MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES)
                         ))
                     })?;
-                StagedOutputEntryKind::File(capture_file(&path, &relative_path, &metadata, extent)?)
+                StagedOutputEntryKind::File(capture_file(
+                    &parent,
+                    &child.file_name(),
+                    &relative_path,
+                    &metadata,
+                    extent,
+                )?)
             } else {
                 return Err(diagnostics(format!(
                     "build staged-output entry `{}` is not a regular file or directory",
@@ -164,14 +170,21 @@ pub fn capture(
     Ok(finish_commitment(entries))
 }
 
+fn open_captured_file(parent: &Dir, leaf: &std::ffi::OsStr) -> std::io::Result<std::fs::File> {
+    let mut options = CapabilityOpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
+    Ok(parent.open_with(leaf, &options)?.into_std())
+}
+
 fn capture_file(
-    path: &Path,
+    parent: &Dir,
+    leaf: &std::ffi::OsStr,
     relative_path: &[u8],
     path_metadata: &Metadata,
     expected_extent: u64,
 ) -> Result<CapturedFileContent, Vec<Diagnostic>> {
     let relative_path = String::from_utf8_lossy(relative_path);
-    let mut file = std::fs::File::open(path).map_err(|error| {
+    let mut file = open_captured_file(parent, leaf).map_err(|error| {
         diagnostics(format!(
             "cannot open build staged-output file `{}`: {error}",
             relative_path
@@ -204,12 +217,16 @@ fn capture_file(
     let mut bytes = Vec::with_capacity(capacity);
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        let count = file.read(&mut buffer).map_err(|error| {
-            diagnostics(format!(
-                "cannot read build staged-output file `{}`: {error}",
-                relative_path
-            ))
-        })?;
+        let count = match file.read(&mut buffer) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                return Err(diagnostics(format!(
+                    "cannot read build staged-output file `{}`: {error}",
+                    relative_path
+                )));
+            }
+        };
         if count == 0 {
             break;
         }
@@ -306,6 +323,55 @@ pub(crate) fn same_file_observation(left: &Metadata, right: &Metadata) -> bool {
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn same_file_observation(_left: &std::fs::Metadata, _right: &std::fs::Metadata) -> bool {
     false
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn capture_file_open_rejects_symlinks_and_fifos_without_blocking() {
+    use std::ffi::OsStr;
+    use std::os::unix::fs::symlink;
+
+    let root = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "capture-nofollow",
+        false,
+    )
+    .unwrap();
+    let parent = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+    let target = root.path().join("target.bin");
+    std::fs::write(&target, b"payload").unwrap();
+    let link = root.path().join("link.bin");
+    symlink(&target, &link).unwrap();
+    let target_meta = std::fs::symlink_metadata(&target).unwrap();
+    assert!(open_captured_file(&parent, OsStr::new("link.bin")).is_err());
+    assert!(
+        capture_file(
+            &parent,
+            OsStr::new("link.bin"),
+            b"link.bin",
+            &target_meta,
+            7
+        )
+        .is_err()
+    );
+
+    let fifo = root.path().join("pipe");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("invoke mkfifo");
+    assert!(status.success(), "mkfifo failed with {status}");
+    let fifo_meta = std::fs::symlink_metadata(&fifo).unwrap();
+    assert!(capture_file(&parent, OsStr::new("pipe"), b"pipe", &fifo_meta, 0).is_err());
+
+    let captured = capture_file(
+        &parent,
+        OsStr::new("target.bin"),
+        b"target.bin",
+        &target_meta,
+        7,
+    )
+    .unwrap();
+    assert_eq!(&*captured.bytes, b"payload");
 }
 
 #[cfg(all(test, windows))]

@@ -459,10 +459,15 @@ fn validate_portable_git_component(
     {
         return Err(bad!(path => "path component has a Windows-ambiguous trailing dot or space"));
     }
-    let stem = component
+    // Windows strips trailing ASCII spaces before the first dot when matching
+    // reserved DOS device names (e.g. `CON .txt`, `NUL   .omg`).
+    let mut stem = component
         .split(|byte| *byte == b'.')
         .next()
         .unwrap_or(component);
+    while let Some(b' ') = stem.last() {
+        stem = &stem[..stem.len() - 1];
+    }
     let reserved_device = match stem.len() {
         3 => {
             stem.eq_ignore_ascii_case(b"CON")
@@ -644,5 +649,22 @@ mod unit_tests {
             assert!(!seen.insert_bytes(text.as_bytes()));
         }
         assert!(seen.insert_str("dir/fresh.omg"));
+    }
+
+    #[test]
+    fn rejects_space_padded_reserved_windows_device_stems() {
+        for bad in [
+            b"CON .txt".as_slice(),
+            b"dir/nul   .omg",
+            b"COM1 .bin",
+            b"lpt9  .dat",
+            b"CONIN$ .log",
+            b"CONOUT$  .log",
+        ] {
+            let err = validate_git_path(bad, default_limits())
+                .expect_err("space-padded reserved Windows device stem must fail");
+            assert!(format!("{err:?}").contains("reserved Windows device name"));
+        }
+        assert!(validate_git_path(b"COM0 .omg", default_limits()).is_ok());
     }
 }

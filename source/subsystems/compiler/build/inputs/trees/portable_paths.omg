@@ -72,27 +72,46 @@ machine eq_ignore_ascii_7(
     }
 }
 
+machine trim_trailing_ascii_spaces_end(
+    bytes: @[u8],
+    end_index: u64
+) -> u64
+    requires end_index <= bytes.length
+    ensures result <= bytes.length
+    terminates by end_index {
+    transition end_index > 0u64 {
+        true ->
+            match bytes[end_index - 1u64] == 32u8 {
+                true -> trim_trailing_ascii_spaces_end(bytes, end_index - 1u64),
+                _ -> end_index
+            },
+        _ -> 0u64
+    }
+}
+
 machine is_reserved_dos_stem(
     stem: @[u8]
 ) -> bool {
-    match stem.length {
+    let trimmed_end: u64 = trim_trailing_ascii_spaces_end(stem, stem.length);
+    let trimmed: @[u8] = @stem[0..trimmed_end];
+    match trimmed.length {
         3 ->
-            eq_ignore_ascii_3(stem, 67u8, 79u8, 78u8) // CON
-                || eq_ignore_ascii_3(stem, 80u8, 82u8, 78u8) // PRN
-                || eq_ignore_ascii_3(stem, 65u8, 85u8, 88u8) // AUX
-                || eq_ignore_ascii_3(stem, 78u8, 85u8, 76u8), // NUL
+            eq_ignore_ascii_3(trimmed, 67u8, 79u8, 78u8) // CON
+                || eq_ignore_ascii_3(trimmed, 80u8, 82u8, 78u8) // PRN
+                || eq_ignore_ascii_3(trimmed, 65u8, 85u8, 88u8) // AUX
+                || eq_ignore_ascii_3(trimmed, 78u8, 85u8, 76u8), // NUL
         4 -> {
-            let d: u8 = stem[3];
+            let d: u8 = trimmed[3];
             let is_digit_1_9: bool = d >= 49u8 && d <= 57u8;
             match is_digit_1_9 {
                 true ->
-                    eq_ignore_ascii_3(@stem[0..3], 67u8, 79u8, 77u8) // COM1..9
-                        || eq_ignore_ascii_3(@stem[0..3], 76u8, 80u8, 84u8), // LPT1..9
+                    eq_ignore_ascii_3(@trimmed[0..3], 67u8, 79u8, 77u8) // COM1..9
+                        || eq_ignore_ascii_3(@trimmed[0..3], 76u8, 80u8, 84u8), // LPT1..9
                 _ -> false
             }
         },
-        6 -> eq_ignore_ascii_6(stem, 67u8, 79u8, 78u8, 73u8, 78u8, 36u8), // CONIN$
-        7 -> eq_ignore_ascii_7(stem, 67u8, 79u8, 78u8, 79u8, 85u8, 84u8, 36u8), // CONOUT$
+        6 -> eq_ignore_ascii_6(trimmed, 67u8, 79u8, 78u8, 73u8, 78u8, 36u8), // CONIN$
+        7 -> eq_ignore_ascii_7(trimmed, 67u8, 79u8, 78u8, 79u8, 85u8, 84u8, 36u8), // CONOUT$
         _ -> false
     }
 }
@@ -140,8 +159,7 @@ public machine validate_portable_component(
     machine check_nonempty(
         c: @[u8]
     ) -> u8
-        requires c.length > 0
-    {
+        requires c.length > 0 {
         let last: u8 = c[c.length - 1];
         match is_dot(c) || is_dotdot(c) || last == 46u8 || last == 32u8 {
             true -> PATH_NON_PORTABLE,
@@ -156,8 +174,7 @@ public machine validate_portable_component(
     ) -> u8
         requires byte_index <= c.length
         requires first_dot <= c.length
-        terminates by c.length - byte_index
-    {
+        terminates by c.length - byte_index {
         transition byte_index < c.length {
             true -> {
                 let b: u8 = c[byte_index];
@@ -191,8 +208,7 @@ machine is_valid_utf8(
         byte_index: u64
     ) -> bool
         requires byte_index <= s.length
-        terminates by s.length - byte_index
-    {
+        terminates by s.length - byte_index {
         transition byte_index < s.length {
             true -> {
                 let b0: u8 = s[byte_index];
@@ -290,8 +306,7 @@ machine find_slash_from(
 ) -> u64
     requires byte_index <= bytes.length
     ensures result >= byte_index && result <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         true ->
             match bytes[byte_index] == 47u8 {
@@ -319,8 +334,7 @@ public machine validate_canonical_relative_path(
         byte_offset: u64
     ) -> u8
         requires byte_offset <= path.length
-        terminates by path.length - byte_offset
-    {
+        terminates by path.length - byte_offset {
         let sep: u64 = find_slash_from(path, byte_offset);
         let comp_status: u8 = validate_portable_component(@path[byte_offset..sep]);
         match comp_status == PATH_OK {
@@ -352,8 +366,7 @@ machine count_slashes(
     ) -> u64
         requires byte_index <= bytes.length
         requires count <= byte_index
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 let next_count: u64 = match bytes[byte_index] == 47u8 {
@@ -377,8 +390,7 @@ machine contains_backslash_or_nul(
         byte_index: u64
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true ->
                 match bytes[byte_index] == 92u8 || bytes[byte_index] == 0u8 {
@@ -412,8 +424,7 @@ public machine validate_symlink_target(
         depth: u64
     ) -> u8
         requires byte_offset <= target.length
-        terminates by target.length - byte_offset
-    {
+        terminates by target.length - byte_offset {
         let sep: u64 = find_slash_from(target, byte_offset);
         let comp: @[u8] = @target [byte_offset..sep];
         match comp.length == 0 || is_dot(comp) {

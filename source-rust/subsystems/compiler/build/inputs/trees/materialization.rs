@@ -19,6 +19,10 @@ use crate::build_output::{
     BuildStagedOutputMaterializationError, BuildStagedOutputTree, BuildStagedOutputTreeCommitment,
 };
 use diagnostics::Diagnostic;
+use platform_custody::capability::{
+    ambient_authority,
+    fs::{Dir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
+};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -27,13 +31,20 @@ pub(crate) fn materialize_retained_tree(
     destination: &Path,
 ) -> Result<BuildStagedOutputTreeCommitment, BuildStagedOutputMaterializationError> {
     validate_empty_destination(destination)?;
+    let destination_dir =
+        Dir::open_ambient_dir(destination, ambient_authority()).map_err(|error| {
+            materialization_error(format!(
+                "cannot open staged-output destination `{}`: {error}",
+                destination.display()
+            ))
+        })?;
 
     for entry in &tree.entries {
         let relative = retained_native_path(&entry.relative_path)?;
-        let path = destination.join(relative);
+        let path = destination.join(&relative);
         match &entry.kind {
             RetainedStagedOutputEntryKind::Directory => {
-                std::fs::create_dir(&path).map_err(|error| {
+                destination_dir.create_dir(&relative).map_err(|error| {
                     materialization_error(format!(
                         "cannot create staged-output directory `{}`: {error}",
                         path.display()
@@ -41,16 +52,20 @@ pub(crate) fn materialize_retained_tree(
                 })?;
             }
             RetainedStagedOutputEntryKind::File { bytes, executable } => {
-                let mut file = std::fs::OpenOptions::new()
+                let mut options = CapabilityOpenOptions::new();
+                options
                     .write(true)
                     .create_new(true)
-                    .open(&path)
+                    .follow(FollowSymlinks::No);
+                let mut file = destination_dir
+                    .open_with(&relative, &options)
                     .map_err(|error| {
                         materialization_error(format!(
                             "cannot create staged-output file `{}`: {error}",
                             path.display()
                         ))
-                    })?;
+                    })?
+                    .into_std();
                 file.write_all(bytes).map_err(|error| {
                     materialization_error(format!(
                         "cannot write staged-output file `{}`: {error}",
