@@ -93,6 +93,54 @@ fn a_chosen_dependency_default_with_an_invalid_layout_is_refused() {
 }
 
 #[test]
+fn an_inspected_helper_proves_the_target_providers_storage_recast() {
+    // The Linux implementation decodes stat through a borrowed layout view.
+    // The empty entry never calls metadata, but the helper still needs proof.
+    let main = r#"use {system}/filesystem/filesystem.omg as fs;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+machine entry_start() {}
+machine unused() blocks? reaches |auth|::FilesystemMetadataQuery {
+    _ = blocks? |fs|::Filesystem::metadata(|fs|::File { handle: 0 });
+}
+public boundary trait Reading { machine value() -> i32 reaches none; }
+public ConstantReading satisfies Reading { machine value() -> i32 { 7 } }
+"#;
+    for (product, binding) in [
+        (
+            "Application",
+            "Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);",
+        ),
+        (
+            "Package",
+            "Build::select_provider::<|app|::Reading, |app|::ConstantReading>(builder, linux_x86_64);",
+        ),
+    ] {
+        let build = format!(
+            r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/authority/filesystem_authority.omg as auth;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::{product} {{ name: "inspected" }};
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|auth|::FilesystemMetadataQuery>(builder)];
+    _ = |dependency|::add(builder, system, @services[..]);
+    {binding}
+}}
+"#
+        );
+        let root = project::stage(
+            "inspected-provider-recast",
+            &[("build.omg", &build), ("main.omg", main)],
+        );
+        let (accepted, report) = project::status(&project::omega(
+            root.path(),
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        ));
+        assert!(accepted, "{product}: {report}");
+    }
+}
+
+#[test]
 fn a_selected_provider_method_uses_only_the_layout_for_its_called_arguments() {
     let sample = repository()
         .join("samples/spec/layouts/fixed_layout_storage/compositions/semantic_only_policy");
