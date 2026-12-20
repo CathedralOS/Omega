@@ -157,7 +157,10 @@ impl TerminalExecution<'_> {
             compatibility.field_regions().iter().any(|region| {
                 region.key() == entry.key()
                     && footprint.byte_offset() >= region.byte_offset()
-                    && footprint.end() <= region.byte_offset() + region.byte_length()
+                    && region
+                        .byte_offset()
+                        .checked_add(region.byte_length())
+                        .is_some_and(|region_end| footprint.end() <= region_end)
             })
         };
         if !supplied || footprint.end() > content_bytes || footprint.end() > binding.length {
@@ -234,8 +237,8 @@ impl TerminalExecution<'_> {
         // A write covering fewer bits than its byte footprint (for example a
         // bitfield fragment inside a larger container) must read the existing
         // container bytes first so untouched neighbor bits survive the patch.
-        let needs_read =
-            kind != TerminalAccessorKind::Write || represented_bits != footprint.length_bytes() * 8;
+        let footprint_bits = footprint.length_bytes().checked_mul(8).ok_or(malformed())?;
+        let needs_read = kind != TerminalAccessorKind::Write || represented_bits != footprint_bits;
         let (allocation, profile, _) = self.provider_storage.live_provider_allocation(&binding)?;
         let actual = super::restrict_allocation_profile_for_access(allocation, profile, &binding)?;
         if descriptor.observation() == ObservationModel::Stable {
