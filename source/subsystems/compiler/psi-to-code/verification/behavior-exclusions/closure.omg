@@ -290,7 +290,7 @@ machine service_reaches_excluded_into(
                                                                     _ -> ServiceReachResult { reached: false, overflowed: true }
                                                                 }
                                                             },
-                                                            _ -> dfs(services, parent_edges, excluded_services, visited, new_v, stack, next_top, rem - 1u64)
+                                                            _ -> ServiceReachResult { reached: false, overflowed: true }
                                                         }
                                                     }
                                                 }
@@ -541,30 +541,35 @@ public machine establish_behavior_exclusions_into(
         svc_stack: @mutable [u64],
         report: @mutable ClosureReport
     ) {
-        transition excluded_services.length > 0u64 && start <= service_pool.length && len <= service_pool.length - start {
+        transition excluded_services.length > 0u64 {
+            false -> {},
             true -> {
-                let res: ServiceReachResult = any_service_span_excluded_into(
-                    services,
-                    parent_edges,
-                    excluded_services,
-                    service_pool,
-                    start,
-                    len,
-                    0u64,
-                    svc_visited,
-                    svc_stack
-                );
-                transition res.reached {
-                    true -> record_prohibited(report),
-                    _ -> {
-                        transition res.overflowed {
-                            true -> record_gap(report, GAP_SCRATCH_CAPACITY, 0u64),
-                            _ -> {}
+                transition start <= service_pool.length && len <= service_pool.length - start {
+                    false -> record_gap(report, GAP_SCRATCH_CAPACITY, 0u64),
+                    true -> {
+                        let res: ServiceReachResult = any_service_span_excluded_into(
+                            services,
+                            parent_edges,
+                            excluded_services,
+                            service_pool,
+                            start,
+                            len,
+                            0u64,
+                            svc_visited,
+                            svc_stack
+                        );
+                        transition res.reached {
+                            true -> record_prohibited(report),
+                            _ -> {
+                                transition res.overflowed {
+                                    true -> record_gap(report, GAP_SCRATCH_CAPACITY, 0u64),
+                                    _ -> {}
+                                }
+                            }
                         }
                     }
                 }
-            },
-            _ -> {}
+            }
         }
     }
 
@@ -666,7 +671,7 @@ public machine establish_behavior_exclusions_into(
                                 let rl: u64 = b.realizations_len;
                                 transition rs <= realization_pool.length && rl <= realization_pool.length - rs {
                                     true -> enqueue_realizations(machines, realization_pool, rs, rl, 0u64, queue, q_tail, report),
-                                    _ -> {}
+                                    _ -> record_gap(report, GAP_SCRATCH_CAPACITY, boundary_id)
                                 }
                             }
                         }
@@ -742,12 +747,18 @@ public machine establish_behavior_exclusions_into(
                             _ -> {
                                 transition op.kind == BOP_CRASH && op.target_id <= 255u64 {
                                     true -> {
-                                        transition (crash_mask & |ex|::crash_cause_bit(op.target_id as u8)) != 0u8 {
-                                            true -> record_prohibited(report),
-                                            _ -> {}
+                                        let bit: u8 = |ex|::crash_cause_bit(op.target_id as u8);
+                                        transition bit == 0u8 {
+                                            true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, op.target_id),
+                                            false -> {
+                                                transition (crash_mask & bit) != 0u8 {
+                                                    true -> record_prohibited(report),
+                                                    _ -> {}
+                                                }
+                                            }
                                         }
                                     },
-                                    _ -> {}
+                                    _ -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, op.target_id)
                                 }
                             }
                         }
@@ -892,7 +903,7 @@ public machine establish_behavior_exclusions_into(
                                             svc_stack,
                                             report
                                         ),
-                                    _ -> {}
+                                    _ -> record_gap(report, GAP_SCRATCH_CAPACITY, m.machine_id)
                                 }
                             },
                             _ -> {}
@@ -901,7 +912,7 @@ public machine establish_behavior_exclusions_into(
                     _ -> {}
                 }
             },
-            _ -> {}
+            _ -> record_gap(report, GAP_SCRATCH_CAPACITY, midx)
         }
     }
 

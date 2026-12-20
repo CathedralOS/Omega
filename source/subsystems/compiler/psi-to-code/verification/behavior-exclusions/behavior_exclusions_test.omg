@@ -1188,3 +1188,109 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
         }
     }
 }
+
+public machine test_closure_fails_closed_on_oob_spans_and_unknown_ops(
+    bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap {
+    let scope_entry: [u64; 1] = [1u64];
+    let ex_svc: |ex|::BehaviorExclusions = |ex|::exclusions_with_service(|ex|::exclusions_empty(), 2u64);
+    let ex_trap: |ex|::BehaviorExclusions = |ex|::exclusions_with_crash(|ex|::exclusions_empty(), |auth|::CRASH_TRAP);
+    let empty_b: [|clo|::BoundaryNode; 0] = [];
+    let empty_s: [|clo|::ServiceParentsNode; 0] = [];
+    let empty_u: [u64; 0] = [];
+
+    // 1. Out-of-bounds machine ops_start/ops_len fails closed with GAP_SCRATCH_CAPACITY.
+    let ok_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_CRASH, target_id: |auth|::CRASH_ABORT as u64 }];
+    let bad_ops_machine: [|clo|::MachineBehaviorNode; 1] = [|clo|::MachineBehaviorNode { machine_id: 1u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 2u64 }];
+    let rep_oob_ops: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @bad_ops_machine[..],
+        @ok_ops[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @scope_entry[..],
+        ex_trap
+    );
+    require_true(|clo|::closure_verdict(rep_oob_ops) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_ops.first_gap_kind == |clo|::GAP_SCRATCH_CAPACITY);
+
+    // 2. Out-of-bounds service parent edges span fails closed instead of skipping parents.
+    let bad_services: [|clo|::ServiceParentsNode; 1] = [|clo|::ServiceParentsNode { service_id: 3u64, parents_start: 0u64, parents_len: 2u64 }];
+    let svc_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_INSTRUCTION_SERVICE, target_id: 3u64 }];
+    let one_machine: [|clo|::MachineBehaviorNode; 1] = [|clo|::MachineBehaviorNode { machine_id: 1u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 1u64 }];
+    let rep_oob_parents: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @one_machine[..],
+        @svc_ops[..],
+        @empty_b[..],
+        @bad_services[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @scope_entry[..],
+        ex_svc
+    );
+    require_true(|clo|::closure_verdict(rep_oob_parents) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_parents.first_gap_kind == |clo|::GAP_SCRATCH_CAPACITY);
+
+    // 3. Out-of-bounds boundary fixed_reach span on service_pool fails closed when services are excluded.
+    let b_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_BOUNDARY_INVOCATION, target_id: 10u64 }];
+    let b_oob_svc: [|clo|::BoundaryNode; 1] = [|clo|::BoundaryNode { id: 10u64, is_trait: false, has_owning_service: true, fixed_reach_start: 1u64, fixed_reach_len: 1u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: true, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 0u64 }];
+    let rep_oob_svc: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @one_machine[..],
+        @b_ops[..],
+        @b_oob_svc[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @scope_entry[..],
+        ex_svc
+    );
+    require_true(|clo|::closure_verdict(rep_oob_svc) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_svc.first_gap_kind == |clo|::GAP_SCRATCH_CAPACITY);
+
+    // 4. Out-of-bounds boundary realizations span fails closed instead of skipping realizations.
+    let b_oob_real: [|clo|::BoundaryNode; 1] = [|clo|::BoundaryNode { id: 10u64, is_trait: false, has_owning_service: true, fixed_reach_start: 0u64, fixed_reach_len: 0u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: false, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 1u64 }];
+    let rep_oob_real: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @one_machine[..],
+        @b_ops[..],
+        @b_oob_real[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @scope_entry[..],
+        ex_trap
+    );
+    require_true(|clo|::closure_verdict(rep_oob_real) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_real.first_gap_kind == |clo|::GAP_SCRATCH_CAPACITY);
+
+    // 5. Unknown behavior operation kind and unknown crash cause fail closed with GAP_MISSING_UNOPTIMIZED_BEHAVIOR.
+    let unknown_kind_op: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: 99u8, target_id: 77u64 }];
+    let rep_unknown_op: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @one_machine[..],
+        @unknown_kind_op[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @scope_entry[..],
+        ex_trap
+    );
+    require_true(|clo|::closure_verdict(rep_unknown_op) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE && rep_unknown_op.first_gap_kind == |clo|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
+
+    let unknown_crash_op: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_CRASH, target_id: 99u64 }];
+    let rep_unknown_crash: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @one_machine[..],
+        @unknown_crash_op[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @scope_entry[..],
+        ex_trap
+    );
+    require_true(|clo|::closure_verdict(rep_unknown_crash) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE && rep_unknown_crash.first_gap_kind == |clo|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
+}
