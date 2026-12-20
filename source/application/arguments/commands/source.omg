@@ -1,6 +1,7 @@
 use arguments/commands/analyze.omg;
 use arguments/commands/complexity.omg;
 use arguments/cursor.omg;
+use {cli_options}/format.omg;
 use arguments/invocation.omg as request;
 use arguments/commands/rewrite.omg;
 use {system}/arguments/arguments.omg as argv;
@@ -53,62 +54,31 @@ machine parse_file(
     }
 }
 
-machine finish_format_help(
-    args: @mutable |cursor|::Arguments
-) -> |request|::Invocation
-    reaches |process|::ProcessArguments
-    terminates? {
-    mutable extra: [u8; 9];
-    match |cursor|::next_argument(args, @mutable extra[..], false) {
-        |argv|::ArgumentRead::End -> |request|::Invocation::FormatHelp,
-        _ -> |request|::Invocation::FormatUsage
-    }
-}
-
-machine parse_format_files(
+machine parse_format(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     start_index: u64,
-    literal: bool,
-    check: bool,
-    has_path: bool
+    options: @mutable |format|::Options
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates? {
-    let next: |argv|::ArgumentRead = match literal {
-        true -> |cursor|::next_value(args, output),
-        false -> |cursor|::next_argument(args, output, false)
-    };
-    transition next {
+    transition |cursor|::next_argument(args, output, options.literal) {
         |argv|::ArgumentRead::End ->
-            match has_path {
-                true -> |request|::Invocation::FormatSource { check: check, start_index: start_index },
-                false -> |request|::Invocation::FormatUsage
+            match options.selection {
+                |format|::Selection::Missing -> |request|::Invocation::FormatUsage,
+                |format|::Selection::Help -> |request|::Invocation::FormatHelp,
+                |format|::Selection::StandardInput -> |request|::Invocation::FormatSource { input: |format|::Input::StandardInput, check: options.check },
+                |format|::Selection::Paths ->
+                    |request|::Invocation::FormatSource {
+                        input: |format|::Input::Paths { start_index: start_index },
+                        check: options.check
+                    }
             },
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
-                false -> |request|::Invocation::ReadError,
-                true -> {
-                    let token: @[u8] = @output[0u64..length];
-                    transition {
-                        literal -> parse_format_files(args, output, start_index, true, check, true),
-                        |tokens|::bytes_equal(token, "--") -> parse_format_files(args, output, start_index, true, check, has_path),
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
-                            transition check || has_path {
-                                true -> |request|::Invocation::FormatUsage,
-                                false -> finish_format_help(args)
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--check") -> {
-                            transition check {
-                                true -> |request|::Invocation::FormatUsage,
-                                false -> parse_format_files(args, output, start_index, false, true, has_path)
-                            }
-                        },
-                        length > 0u64 && token[0u64] == 45u8 -> |request|::Invocation::FormatUsage,
-                        _ -> parse_format_files(args, output, start_index, false, check, true)
-                    }
-                }
+            transition {
+                length > output.length -> |request|::Invocation::ReadError,
+                !|format|::take(options, @output[..length]) -> |request|::Invocation::FormatUsage,
+                _ -> parse_format(args, output, start_index, options)
             }
         },
         _ -> |request|::Invocation::ReadError
@@ -133,7 +103,8 @@ public machine source_command(
                         |tokens|::SourceSubcommand::Parse -> parse_file(args, output, false),
                         |tokens|::SourceSubcommand::Format -> {
                             let start_index: u64 = args.index;
-                            parse_format_files(args, output, start_index, false, false, false)
+                            mutable options: |format|::Options;
+                            parse_format(args, output, start_index, @mutable options)
                         },
                         |tokens|::SourceSubcommand::Analyze -> |analyze|::parse_analyze(args, output),
                         |tokens|::SourceSubcommand::Complexity -> |complexity|::parse_complexity(args, output),

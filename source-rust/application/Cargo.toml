@@ -148,6 +148,10 @@ name = "source_complexity"
 path = "tests/commands/source/complexity.rs"
 
 [[test]]
+name = "source_format"
+path = "tests/commands/source/format.rs"
+
+[[test]]
 name = "source_parse"
 path = "tests/commands/source/parse.rs"
 

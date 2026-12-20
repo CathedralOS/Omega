@@ -17,6 +17,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Query [copy] {
     case Syntax;
+    case StandardInput;
     case BuildProfiles;
 }
 
@@ -64,6 +65,7 @@ machine read_error(
     reaches |process|::StandardError {
     match query {
         Query::BuildProfiles -> |err|::ErrorConsole::write("error: cannot read "),
+        Query::StandardInput -> |err|::ErrorConsole::write("failed to read stdin"),
         Query::Syntax -> {}
     };
     |err|::ErrorConsole::write(path);
@@ -118,6 +120,7 @@ machine inspect_in_slots(
         _ ->
             match query {
                 Query::Syntax -> true,
+                Query::StandardInput -> true,
                 Query::BuildProfiles -> |profiles|::list(path, bytes, @slots[0].roots)
             }
     }
@@ -193,6 +196,7 @@ machine valid_encoding(
                     |err|::ErrorConsole::write(path);
                     |err|::ErrorConsole::write_line(": stream did not contain valid UTF-8");
                 },
+                Query::StandardInput -> |err|::ErrorConsole::write_line("failed to read stdin: stream did not contain valid UTF-8"),
                 Query::Syntax -> {
                     let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
                     |err|::ErrorConsole::write(path);
@@ -216,11 +220,6 @@ machine report(
     reaches |process|::StandardError {
     mutable message: [u8; 1152];
     match query {
-        Query::Syntax -> {
-            let length: u64 = |src|::format_source_diagnostic("", bytes, start, end, reason, @mutable message[..]);
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write_line(@message[0..length]);
-        },
         Query::BuildProfiles -> {
             let length: u64 = |src|::format_source_position(bytes, start, @mutable message[..]);
             |err|::ErrorConsole::write("error: ");
@@ -228,6 +227,17 @@ machine report(
             |err|::ErrorConsole::write(@message[..length]);
             |err|::ErrorConsole::write(": ");
             |err|::ErrorConsole::write_line(reason);
+        },
+        _ -> {
+            let length: u64 = |src|::format_source_diagnostic("", bytes, start, end, reason, @mutable message[..]);
+            match query in Query::StandardInput && length > 0 {
+                // The file diagnostic starts with the colon that follows the path.
+                true -> |err|::ErrorConsole::write_line(@message[1..length]),
+                false -> {
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write_line(@message[..length]);
+                }
+            }
         }
     };
     false

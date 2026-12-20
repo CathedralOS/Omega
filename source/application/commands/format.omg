@@ -1,11 +1,8 @@
-// Hosted console adapter for `omega source format [--check] [--] <path>...`.
-// Mirrors `source-rust/application/src/commands/format.rs`
-// and `source-rust/subsystems/source/format/format.rs` (`format_paths`):
-// formats one or more files or directories iteratively using `{omega_source}`'s
-// pure formatter with all working tables and the directory worklist allocated
-// off-stack in OS virtual memory (`VirtualMemoryHost`) so the command runs
-// cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
-
+// Console adapter for omega source format. Both input routes share one
+// formatter and syntax workspace. Only path requests walk directories.
+use {cli_options}/format.omg as options;
+use {system}/console/console.omg;
+use filesystem_error.omg as errors;
 use parsed_file.omg as parsed;
 use read_file.omg as input;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -21,7 +18,6 @@ use {omega_source}/format/printer.omg as pr;
 use {omega_source}/format/rules.omg as rl;
 use {omega_source}/format/scan.omg as sc;
 use {omega_source}/format/stream.omg as st;
-use {omega_source}/source.omg as src;
 use {system}/arguments/arguments.omg as argv;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -203,24 +199,41 @@ machine write_formatted_file(
     }
 }
 
-machine format_source_bytes(
+data Formatted [copy] {
+    case Failed;
+    case Ready(length: u64, changed: bool);
+}
+
+machine format_error(
+    path: @[u8],
+    code: u8
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write(path);
+    let message: @[u8] = match code {
+        |fmt|::FMT_ERR_TOKEN_CAP -> ": source exceeds hosted formatter token capacity",
+        |fmt|::FMT_ERR_COMMENT_CAP -> ": source exceeds hosted formatter comment capacity",
+        |fmt|::FMT_ERR_OUT_CAP -> ": formatted output exceeds hosted buffer capacity",
+        |fmt|::FMT_ERR_VERIFY -> ": formatter verification failed",
+        _ -> ": could not format source"
+    };
+    |err|::ErrorConsole::write_line(message);
+}
+
+machine format_text(
+    query: |parsed|::Query,
     path: @[u8],
     source: @[u8],
-    check: bool,
-    scratch: @mutable FormatScratch,
-    any_changed: bool
-) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
-    blocks?
+    scratch: @mutable FormatScratch
+) -> Formatted
+    reaches |process|::StandardError
     terminates?
     crashes? Trap {
-    let query: |parsed|::Query = |parsed|::Query::Syntax;
     transition {
-        !|parsed|::valid_encoding(query, path, source) -> PathFormatStatus::Error,
-        !|parsed|::parse_in_workspace(query, path, source, @mutable scratch.parsed_text) -> PathFormatStatus::Error,
+        !|parsed|::valid_encoding(query, path, source) -> Formatted::Failed,
+        !|parsed|::parse_in_workspace(query, path, source, @mutable scratch.parsed_text) -> Formatted::Failed,
         _ -> {
-            mutable message: [u8; 1152];
-            let res: |fmt|::FormatResult = |fmt|::format_text_slices(
+            let result: |fmt|::FormatResult = |fmt|::format_text_slices(
                 source,
                 |rl|::default_rules(),
                 @mutable scratch.tokens[..],
@@ -234,67 +247,130 @@ machine format_source_bytes(
                 @mutable scratch.verify_comments[..],
                 @mutable scratch.out[..]
             );
+
             transition {
-                !res.ok -> {
-                    match res.err_code {
-                        |fmt|::FMT_ERR_LEX -> {
-                            let err_end: u64 = match res.err_pos < source.length {
-                                true -> res.err_pos + 1u64,
-                                false -> source.length
-                            };
-                            let err_start: u64 = match res.err_pos <= source.length {
-                                true -> res.err_pos,
-                                false -> source.length
-                            };
-                            let length: u64 = |src|::format_source_diagnostic("", source, err_start, err_end, "lexical error", @mutable message[..]);
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(@message[0..length]);
-                        },
-                        |fmt|::FMT_ERR_TOKEN_CAP -> {
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(": source exceeds hosted formatter token capacity");
-                        },
-                        |fmt|::FMT_ERR_COMMENT_CAP -> {
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(": source exceeds hosted formatter comment capacity");
-                        },
-                        |fmt|::FMT_ERR_OUT_CAP -> {
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(": formatted output exceeds hosted buffer capacity");
-                        },
-                        |fmt|::FMT_ERR_VERIFY -> {
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(": formatter verification failed");
-                        },
-                        _ -> {
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(": could not format source");
-                        }
+                !result.ok && result.err_code == |fmt|::FMT_ERR_LEX -> {
+                    let at: u64 = match result.err_pos < source.length {
+                        true -> result.err_pos,
+                        false -> source.length
                     };
-                    PathFormatStatus::Error
+                    let end: u64 = match at < source.length {
+                        true -> at + 1,
+                        false -> at
+                    };
+                    _ = |parsed|::report(query, path, source, at, end, "lexical error");
+                    Formatted::Failed
                 },
-                res.out_len > scratch.out.length -> {
+                !result.ok -> {
+                    format_error(path, result.err_code);
+                    Formatted::Failed
+                },
+                result.out_len > scratch.out.length -> {
                     |err|::ErrorConsole::write_line("omega: invalid formatted output length");
-                    PathFormatStatus::Error
+                    Formatted::Failed
                 },
-                !res.changed -> PathFormatStatus::Ok { any_changed: any_changed },
-                !|parsed|::parse_in_workspace(query, path, @scratch.out[..res.out_len], @mutable scratch.parsed_text) -> PathFormatStatus::Error,
+                result.changed && !|parsed|::parse_in_workspace(query, path, @scratch.out[..result.out_len], @mutable scratch.parsed_text) -> Formatted::Failed,
+                _ -> Formatted::Ready { length: result.out_len, changed: result.changed }
+            }
+        }
+    }
+}
+
+machine format_source_bytes(
+    path: @[u8],
+    source: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap {
+    transition format_text(|parsed|::Query::Syntax, path, source, scratch) {
+        Formatted::Failed -> PathFormatStatus::Error,
+        Formatted::Ready { length, changed } -> {
+            transition {
+                !changed -> PathFormatStatus::Ok { any_changed: any_changed },
                 check -> {
                     |err|::ErrorConsole::write("needs formatting: ");
                     |err|::ErrorConsole::write_line(path);
                     PathFormatStatus::Ok { any_changed: true }
                 },
-                !|bytes|::no_nul(path) -> {
+                length > scratch.out.length || !|bytes|::no_nul(path) -> {
                     |err|::ErrorConsole::write(path);
                     |err|::ErrorConsole::write_line(": invalid formatted output or path");
                     PathFormatStatus::Error
                 },
                 _ ->
-                    match blocks? write_formatted_file(path, @scratch.out[..res.out_len]) {
+                    match blocks? write_formatted_file(path, @scratch.out[..length]) {
                         true -> PathFormatStatus::Ok { any_changed: true },
                         false -> PathFormatStatus::Error
                     }
             }
+        }
+    }
+}
+
+machine format_stdin_bytes(
+    source: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch
+) -> bool
+    reaches |process|::StandardOutput + |process|::StandardError
+    terminates?
+    crashes? Trap {
+    transition format_text(|parsed|::Query::StandardInput, "<stdin>", source, scratch) {
+        Formatted::Failed -> false,
+        Formatted::Ready { length, changed } -> {
+            transition {
+                check && changed -> {
+                    |err|::ErrorConsole::write_line("needs formatting: <stdin>");
+                    (false)
+                },
+                check -> true,
+                length > scratch.out.length -> false,
+                _ ->
+                    match |console|::Console::write_stdout_bytes(@scratch.out[..length]) {
+                        |fs|::IoResult::Ok { count } -> count == length,
+                        |fs|::IoResult::Error { kind } -> {
+                            |err|::ErrorConsole::write("failed to write stdout: ");
+                            |err|::ErrorConsole::write_line(|errors|::message(kind, "write failed"));
+                            (false)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine format_stdin(
+    check: bool,
+    scratch: @mutable FormatScratch
+) -> bool
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let result: |input|::Result = blocks? |input|::read_stdin();
+    transition result {
+        |input|::Result::Failed { kind } -> {
+            |parsed|::read_error(|parsed|::Query::StandardInput, "", kind);
+            (false)
+        },
+        |input|::Result::OutOfMemory -> {
+            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+            (false)
+        },
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let success: bool = match length <= storage.length {
+                true -> format_stdin_bytes(@storage[..length], check, scratch),
+                false -> false
+            };
+            |input|::release(move buffer);
+            (success)
         }
     }
 }
@@ -645,11 +721,11 @@ machine walk_format_args(
 }
 
 machine format_in_scratch_slots(
-    start_index: u64,
+    request: |options|::Input,
     check: bool,
     slots: @mutable [FormatScratch]
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -659,24 +735,23 @@ machine format_in_scratch_slots(
             |err|::ErrorConsole::write_line("omega: formatter workspace initialization failed");
             false
         },
-        true -> {
-            match blocks? walk_format_args(start_index, false, check, @mutable slots[0u64], false) {
-                PathFormatStatus::Error -> false,
-                PathFormatStatus::Ok { any_changed } ->
-                    match check && any_changed {
-                        true -> false,
-                        false -> true
+        true ->
+            match request {
+                |options|::Input::StandardInput -> blocks? format_stdin(check, @mutable slots[0]),
+                |options|::Input::Paths { start_index } ->
+                    match blocks? walk_format_args(start_index, false, check, @mutable slots[0], false) {
+                        PathFormatStatus::Error -> false,
+                        PathFormatStatus::Ok { any_changed } -> !check || !any_changed
                     }
             }
-        }
     }
 }
 
 public machine run_format(
-    start_index: u64,
+    request: |options|::Input,
     check: bool
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -693,7 +768,7 @@ public machine run_format(
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<FormatScratch in FormatScratch::FormatMemory, FormatScratch> in |run|::Run::Live<FormatScratch in FormatScratch::FormatMemory, FormatScratch> = |run|::Run::initialize_zeroed::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(move extent);
                     let ok: bool = blocks? format_in_scratch_slots(
-                        start_index,
+                        request,
                         check,
                         |run|::Run::as_mut_slice::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(@mutable storage)
                     );

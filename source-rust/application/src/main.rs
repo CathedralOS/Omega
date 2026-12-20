@@ -70,13 +70,7 @@ fn main() -> ExitCode {
             env!("OMEGA_HOST")
         ),
         Invocation::ParseSource(path) => return commands::parse::run(&path),
-        Invocation::FormatSource {
-            paths,
-            check,
-            stdin,
-        } => {
-            return commands::format::run(&paths, check, stdin);
-        }
+        Invocation::FormatSource { input, check } => return commands::format::run(&input, check),
         Invocation::InspectTerminal(request @ InspectTerminalArguments::Artifact { .. }) => {
             commands::inspect::run(request, output);
         }

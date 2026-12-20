@@ -18,7 +18,7 @@ omega run --tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag
 omega run [--profile <name>] [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-argument>...]
 omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-argument>...]
 omega source parse [--] <file>
-omega source format [--check] [--] <path>...
+omega source format [--check] (--stdin | [--] <path>...)
 omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...
 omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>
 omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>
@@ -42,7 +42,13 @@ These forms show command routing rather than an exhaustive list of options. See 
 
 `omega source parse` checks the syntax of the entire file. It exits silently with status 0 on success, writes file-read, lexer, and parser errors to stderr with status 1 (including path, one-based line and byte column, and byte range), and exits with status 2 on invalid usage. Pass `--` before a filename starting with a dash.
 
-`omega source format [--check] [--] <path>...` formats one or more Omega source files (or recursively formats `.omg` files under named directories) under the compiler's canonical ruleset, preserving all comments and literal spellings and verifying token/comment preservation before writing. With `--check`, it writes nothing, lists files needing formatting on stderr, and exits with status 1 when changes are needed or 0 when already formatted; parse/read errors exit with status 1 and invalid usage exits with status 2.
+`omega source format` formats Omega source under the compiler's canonical rules. It preserves comments and literal spellings and verifies tokens and comments before writing.
+
+- With one or more paths, it updates files in place and recursively formats `.omg` files under named directories. Use `--` before paths beginning with a dash.
+- With `--stdin`, it reads one source from standard input and writes the formatted text to standard output, including when the text is unchanged. Paths and `--stdin` are mutually exclusive.
+- With `--check`, it leaves files untouched and writes no source to standard output. It reports each input needing formatting on standard error, using `<stdin>` for standard input.
+
+The command exits with status 0 on success, 1 for a read, parse, or write error or when `--check` finds a change, and 2 for invalid usage.
 
 In the [source-based workflow](../packages/staged_inputs.md#installing-and-updating), `omega packages`, `omega packages help add`, and `omega packages help update` explain how to edit the consuming stage. The version 4 package manager accepts these acquisition, review, resume, and discard commands:
 

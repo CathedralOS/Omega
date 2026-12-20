@@ -25,7 +25,7 @@ and selects a handler or prints [usage](arguments/usage.omg).
 | `run` | [run](arguments/commands/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
 | `psi inspect` | [inspect](arguments/commands/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
 | `source parse` | [source](arguments/commands/source.omg) | [parse](commands/parse.omg) | [Inspect one file](parsed_file.omg) |
-| `source format` | [source](arguments/commands/source.omg) | [format](commands/format.omg) | [Read source bytes](read_file.omg) |
+| `source format` | [source](arguments/commands/source.omg) → [format options](arguments/options/format.omg) | [format](commands/format.omg) | [Read source bytes](read_file.omg) |
 | `source analyze` | [analyze](arguments/commands/analyze.omg) | [Source or artifact](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
 | `source complexity` | [complexity](arguments/commands/complexity.omg) | [run](commands/complexity/complexity.omg) | [Analyze the checked workspace](commands/complexity/complexity.omg) |
 | `source rewrite` | [Parse options](arguments/commands/rewrite.omg) and [select rules](arguments/options/rewrite.omg) | [run](commands/rewrite/rewrite.omg) | [Plan edits](../subsystems/source/rewrite/plan.omg) and recheck the staged source |
@@ -195,10 +195,12 @@ For malformed input, follow [source diagnostics](project_build/source_diagnostic
 for project builds or [single-file diagnostics](parsed_file.omg). Profile listing stops at the parsed
 root declarations. It never resolves imports or runs the Build.
 
-The [formatter](commands/format.omg) uses the same syntax checks on bytes it
-has already read. It reuses one parser workspace across files. If formatting
-changes the text, the formatter parses the result before reporting changes
-or writing to disk.
+[Format options](arguments/options/format.omg) select either standard input
+or paths before the [formatter](commands/format.omg) starts. Both routes use
+[the same reader storage](read_file.omg) and syntax checks. The formatter reuses
+one parser workspace across files and parses changed text before reporting or
+writing it. With `--stdin`, it writes the result to standard output. With
+`--check`, it reports changes on standard error and leaves the input untouched.
 
 Saved compilation and inspection use [snapshot](saved_program/input.omg).
 They read at most 64 KiB at a time and retain one contiguous page allocation

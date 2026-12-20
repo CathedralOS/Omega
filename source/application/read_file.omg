@@ -1,11 +1,13 @@
-// std::fs::read for authored source. The buffer owns its pages until the
-// consumer releases it. Only the prefix ending at EOF is part of the file.
+// File and standard input reads for authored source. The buffer owns its pages until the
+// consumer releases it. Only the prefix ending at EOF is part of the input.
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/filesystem/filesystem.omg as fs;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/console.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 
 public domain<T> T::Placement;
@@ -124,6 +126,96 @@ machine transfer(
     }
 }
 
+// A full buffer transfers its prefix and gives up its pages on every exit.
+machine grow(
+    buffer: Buffer
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let capacity: u64 = buffer.storage.count;
+    transition capacity > 0 && capacity <= 9223372036854775807u64 {
+        false -> {
+            release(move buffer);
+            Allocation::Failed
+        },
+        true -> {
+            transition allocate(capacity * 2) {
+                Allocation::Failed -> {
+                    release(move buffer);
+                    Allocation::Failed
+                },
+                Allocation::Ready { buffer as fresh } -> {
+                    mutable larger: Buffer = move fresh;
+                    let copied: bool = transfer(|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage), @buffer);
+                    release(move buffer);
+                    transition copied {
+                        true -> Allocation::Ready { buffer: move larger },
+                        false -> {
+                            release(move larger);
+                            Allocation::Failed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_stdin(
+) -> Result
+    reaches |process|::StandardInput + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition allocate(65536) {
+        Allocation::Ready { buffer } -> blocks? read_stdin_to_end(move buffer, 0),
+        Allocation::Failed -> Result::OutOfMemory
+    }
+}
+
+machine read_stdin_to_end(
+    owned: Buffer,
+    filled: u64
+) -> Result
+    reaches |process|::StandardInput + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable buffer: Buffer = move owned;
+    let output: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.storage);
+    let capacity: u64 = output.length;
+    transition {
+        filled >= capacity -> {
+            transition grow(move buffer) {
+                Allocation::Ready { buffer as larger } -> blocks? read_stdin_to_end(move larger, filled),
+                Allocation::Failed -> Result::OutOfMemory
+            }
+        },
+        _ -> {
+            let read: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable output[filled..]);
+            transition read {
+                |fs|::IoResult::Error { kind } -> {
+                    release(move buffer);
+                    Result::Failed { kind: kind }
+                },
+                |fs|::IoResult::Ok { count } -> {
+                    transition {
+                        count == 0 -> Result::Loaded { buffer: move buffer, length: filled },
+                        count <= capacity - filled -> blocks? read_stdin_to_end(move buffer, filled + count),
+                        _ -> {
+                            release(move buffer);
+                            Result::Failed { kind: |fs|::ErrorKind::InvalidInput }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // stop includes the single byte used to distinguish exact fit from excess.
 public machine read_to_end(
     file: |fs|::File,
@@ -147,29 +239,11 @@ public machine read_to_end(
         |fs|::IoResult::Ok { count } -> {
             transition {
                 count < capacity || count == stop -> Result::Loaded { buffer: move buffer, length: count },
-                count > 0 && count <= 9223372036854775807u64 -> {
-                    transition allocate(count * 2) {
-                        Allocation::Ready { buffer as fresh } -> {
-                            mutable larger: Buffer = move fresh;
-                            let copied: bool = transfer(|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage), @buffer);
-                            release(move buffer);
-                            transition copied {
-                                true -> blocks? read_to_end(file, move larger, count, stop),
-                                false -> {
-                                    release(move larger);
-                                    Result::OutOfMemory
-                                }
-                            }
-                        },
-                        Allocation::Failed -> {
-                            release(move buffer);
-                            Result::OutOfMemory
-                        }
-                    }
-                },
                 _ -> {
-                    release(move buffer);
-                    Result::OutOfMemory
+                    transition grow(move buffer) {
+                        Allocation::Ready { buffer as larger } -> blocks? read_to_end(file, move larger, count, stop),
+                        Allocation::Failed -> Result::OutOfMemory
+                    }
                 }
             }
         }

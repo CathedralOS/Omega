@@ -1,0 +1,53 @@
+// Validate the entire request before the command reads stdin or writes a file.
+// Paths stay in argv. Only a validated path request needs to replay them.
+use subcommands.omg as tokens;
+
+public data Input [copy] {
+    case Paths(start_index: u64);
+    case StandardInput;
+}
+
+public data Selection [copy] {
+    case Missing;
+    case Paths;
+    case StandardInput;
+    case Help;
+}
+
+public data Options [copy] {
+    selection: Selection;
+    check: bool;
+    literal: bool;
+}
+
+public machine take(
+    options: @mutable Options,
+    token: @[u8]
+) -> bool {
+    let no_input: bool = options.selection in Selection::Missing;
+    transition {
+        options.selection in Selection::Help -> false,
+        !options.literal && |tokens|::bytes_equal(token, "--") -> {
+            options.literal = true;
+            (true)
+        },
+        !options.literal && !options.check && |tokens|::bytes_equal(token, "--check") -> {
+            options.check = true;
+            (true)
+        },
+        !options.literal && !options.check && no_input && |tokens|::bytes_equal(token, "--help") -> {
+            options.selection = Selection::Help;
+            (true)
+        },
+        !options.literal && no_input && |tokens|::bytes_equal(token, "--stdin") -> {
+            options.selection = Selection::StandardInput;
+            (true)
+        },
+        !options.literal && token.length > 0 && token[0] == 45 -> false,
+        options.selection in Selection::StandardInput -> false,
+        _ -> {
+            options.selection = Selection::Paths;
+            (true)
+        }
+    }
+}

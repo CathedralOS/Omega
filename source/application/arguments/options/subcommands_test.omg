@@ -1,3 +1,4 @@
+use format.omg;
 use subcommands.omg as args;
 use rewrite.omg;
 use validation.omg as policies;
@@ -401,4 +402,26 @@ public machine test_run_target_and_timeout_twins()
         }
     };
     assert_true(!|policies|::parse_positive_u64("0").found);
+}
+
+public machine test_format_input_selection()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap {
+    mutable stream: |format|::Options;
+    assert_true(|format|::take(@mutable stream, "--stdin"));
+    assert_true(|format|::take(@mutable stream, "--check"));
+    assert_true(stream.check && stream.selection in |format|::Selection::StandardInput);
+    assert_true(!|format|::take(@mutable stream, "example.omg"));
+    assert_true(!|format|::take(@mutable stream, "--stdin"));
+
+    mutable paths: |format|::Options;
+    assert_true(|format|::take(@mutable paths, "example.omg"));
+    assert_true(!|format|::take(@mutable paths, "--stdin"));
+    assert_true(paths.selection in |format|::Selection::Paths);
+
+    mutable literal: |format|::Options;
+    assert_true(|format|::take(@mutable literal, "--"));
+    assert_true(|format|::take(@mutable literal, "--stdin"));
+    assert_true(|format|::take(@mutable literal, "--check"));
+    assert_true(!literal.check && literal.selection in |format|::Selection::Paths);
 }
