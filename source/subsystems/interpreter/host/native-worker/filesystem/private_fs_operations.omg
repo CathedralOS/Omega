@@ -74,6 +74,25 @@ public data DirectoryParentEntry [copy] {
     parent_node_id: u64;
 }
 
+machine free_list_contains_loop(
+    free_stack: @[u64],
+    free_count: u64,
+    idx: u64,
+    slot_index: u64
+) -> bool
+    requires free_count <= free_stack.length
+    requires idx <= free_count
+    terminates by free_count - idx {
+    match idx < free_count {
+        false -> false,
+        true ->
+            match free_stack[idx] == slot_index {
+                true -> true,
+                false -> free_list_contains_loop(free_stack, free_count, idx + 1u64, slot_index)
+            }
+    }
+}
+
 public machine allocate_slot_from_free_list(
     state: FreeListState,
     free_stack: @[u64],
@@ -86,12 +105,16 @@ public machine allocate_slot_from_free_list(
                 true -> {
                     let next_free_count: u64 = state.free_count - 1u64;
                     let recycled_slot: u64 = free_stack[next_free_count];
-                    SlotAllocationResult {
-                        slot_index: recycled_slot,
-                        state: FreeListState {
-                            allocated_slot_count: state.allocated_slot_count,
-                            free_count: next_free_count
-                        }
+                    match recycled_slot < state.allocated_slot_count && recycled_slot < maximum_slots {
+                        false -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
+                        true ->
+                            SlotAllocationResult {
+                                slot_index: recycled_slot,
+                                state: FreeListState {
+                                    allocated_slot_count: state.allocated_slot_count,
+                                    free_count: next_free_count
+                                }
+                            }
                     }
                 },
                 false ->
@@ -117,16 +140,20 @@ public machine recycle_slot_to_free_list(
 ) -> SlotRecycleResult {
     match state.free_count < free_stack.length && freed_slot_index < state.allocated_slot_count {
         false -> SlotRecycleResult { ok: false, state: state },
-        true -> {
-            free_stack[state.free_count] = freed_slot_index;
-            SlotRecycleResult {
-                ok: true,
-                state: FreeListState {
-                    allocated_slot_count: state.allocated_slot_count,
-                    free_count: state.free_count + 1u64
+        true ->
+            match free_list_contains_loop(@free_stack[..], state.free_count, 0u64, freed_slot_index) {
+                true -> SlotRecycleResult { ok: false, state: state },
+                false -> {
+                    free_stack[state.free_count] = freed_slot_index;
+                    SlotRecycleResult {
+                        ok: true,
+                        state: FreeListState {
+                            allocated_slot_count: state.allocated_slot_count,
+                            free_count: state.free_count + 1u64
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
@@ -135,21 +162,22 @@ public machine evaluate_file_resize(
     current_file_bytes: u64,
     requested_file_bytes: u64
 ) -> ResizeResult {
-    match requested_file_bytes > TMPFS_CAPACITY_BYTES {
-        true -> ResizeResult { errno: FS_EFBIG, next_stored_bytes: total_stored_bytes },
-        false -> {
-            let base_stored: u64 = match total_stored_bytes >= current_file_bytes {
-                true -> total_stored_bytes - current_file_bytes,
-                false -> 0u64
-            };
-            match base_stored > TMPFS_CAPACITY_BYTES || requested_file_bytes >(TMPFS_CAPACITY_BYTES - base_stored) {
-                true -> ResizeResult { errno: FS_ENOSPC, next_stored_bytes: total_stored_bytes },
-                false -> ResizeResult {
-                        errno: FS_OK,
-                        next_stored_bytes: base_stored + requested_file_bytes
+    match current_file_bytes > total_stored_bytes {
+        true -> ResizeResult { errno: FS_EINVAL, next_stored_bytes: total_stored_bytes },
+        false ->
+            match requested_file_bytes > TMPFS_CAPACITY_BYTES {
+                true -> ResizeResult { errno: FS_EFBIG, next_stored_bytes: total_stored_bytes },
+                false -> {
+                    let base_stored: u64 = total_stored_bytes - current_file_bytes;
+                    match base_stored > TMPFS_CAPACITY_BYTES || requested_file_bytes >(TMPFS_CAPACITY_BYTES - base_stored) {
+                        true -> ResizeResult { errno: FS_ENOSPC, next_stored_bytes: total_stored_bytes },
+                        false -> ResizeResult {
+                                errno: FS_OK,
+                                next_stored_bytes: base_stored + requested_file_bytes
+                            }
                     }
+                }
             }
-        }
     }
 }
 

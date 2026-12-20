@@ -62,9 +62,13 @@ public machine validate_shared_backing_range(
                 false -> BackingRangeStatus::OutOfBoundsOrBadAlignment,
                 true -> {
                     let effective_address: u64 = base_address + offset;
-                    match (effective_address & (alignment - 1u64)) == 0u64 {
-                        true -> BackingRangeStatus::Valid,
-                        false -> BackingRangeStatus::MisalignedAddress
+                    transition range_extent <= 18446744073709551615u64 - effective_address {
+                        false -> BackingRangeStatus::OutOfBoundsOrBadAlignment,
+                        true ->
+                            match (effective_address & (alignment - 1u64)) == 0u64 {
+                                true -> BackingRangeStatus::Valid,
+                                false -> BackingRangeStatus::MisalignedAddress
+                            }
                     }
                 }
             }
@@ -167,7 +171,8 @@ public machine validate_parameter_geometry(
 ) -> ResolvedParameterGeometry {
     match storage_mode {
         ParameterStorageMode::OriginalReference -> {
-            let valid_referent_layout: bool = reference_byte_size != 0u64 && is_power_of_two_u64(reference_alignment);
+            let valid_referent_layout: bool = reference_byte_size != 0u64 && reference_byte_size <= MAXIMUM_PACKET_BYTES && is_power_of_two_u64(reference_alignment)
+                && reference_alignment <= MAXIMUM_PACKET_BYTES;
             let matches_pointer_or_ref: bool = is_integer_shape(shape, 8u32, 8u16) || (is_borrowed_reference_class(shape.value_class) && (shape.byte_size as u64) == reference_byte_size
                 && (shape.alignment as u64) == reference_alignment);
             match valid_referent_layout && matches_pointer_or_ref {
@@ -196,19 +201,22 @@ public machine validate_parameter_geometry(
                         referent_alignment: 0u64
                     }
             },
-        ParameterStorageMode::Value ->
-            match is_any_borrowed_class(shape.value_class) {
+        ParameterStorageMode::Value -> {
+            let value_extent: u64 = shape.byte_size as u64;
+            let value_alignment: u64 = shape.alignment as u64;
+            match is_any_borrowed_class(shape.value_class) || value_extent > MAXIMUM_PACKET_BYTES || !is_power_of_two_u64(value_alignment) || value_alignment > MAXIMUM_PACKET_BYTES {
                 true -> invalid_geometry(),
                 false ->
                     ResolvedParameterGeometry {
                         valid: true,
-                        extent: shape.byte_size as u64,
-                        alignment: shape.alignment as u64,
+                        extent: value_extent,
+                        alignment: value_alignment,
                         referent_mode: BorrowGeometryMode::None,
                         referent_extent: 0u64,
                         referent_alignment: 0u64
                     }
             }
+        }
     }
 }
 
@@ -256,7 +264,7 @@ public machine validate_create_home_request(
     extent: u64,
     alignment: u64
 ) -> bool {
-    extent > 0u64 && extent <= MAXIMUM_PACKET_BYTES && is_power_of_two_u64(alignment)
+    extent > 0u64 && extent <= MAXIMUM_PACKET_BYTES && is_power_of_two_u64(alignment) && alignment <= MAXIMUM_PACKET_BYTES
 }
 
 // Mirrors `NativeProviderProcess::{read_home, write_home}` incarnation/fault guard.

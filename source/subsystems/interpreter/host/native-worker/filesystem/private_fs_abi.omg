@@ -87,7 +87,7 @@ public machine darwin_errno(
         39i64 -> 66i32,
         40i64 -> 62i32,
         _ ->
-            match errno >= 0i64 && errno <= 2147483647i64 {
+            match errno > 0i64 && errno <= 2147483647i64 {
                 true -> errno as i32,
                 false -> 22i32
             }
@@ -345,6 +345,22 @@ machine align_up_8(
     }
 }
 
+machine dirent_name_has_forbidden_byte(
+    name: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= name.length
+    terminates by name.length - idx {
+    transition idx < name.length {
+        false -> false,
+        true ->
+            match name[idx] == 0u8 || name[idx] == 47u8 {
+                true -> true,
+                false -> dirent_name_has_forbidden_byte(name, idx + 1u64)
+            }
+    }
+}
+
 // Encodes one `linux_dirent64` entry at offset 0 of `buf`, mirroring `metadata.rs::getdents64`.
 public machine encode_linux_dirent64(
     inode: u64,
@@ -353,20 +369,25 @@ public machine encode_linux_dirent64(
     name: @[u8],
     buf: @mutable [u8]
 ) -> DirentWriteResult {
-    transition name.length > NAME_MAX {
-        true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
+    transition name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
+        true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
         false -> {
-            let rec_len: u64 = align_up_8(20u64 + name.length);
-            transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
-                true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
+            transition name.length > NAME_MAX {
+                true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
-                    zero_bytes(buf, rec_len, 0u64);
-                    put_u64(buf, 0u64, inode);
-                    put_i64(buf, 8u64, next_offset);
-                    put_u16(buf, 16u64, rec_len as u16);
-                    buf[18u64] = kind;
-                    put_slice_at(buf, 19u64, name, 0u64);
-                    DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                    let rec_len: u64 = align_up_8(20u64 + name.length);
+                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
+                        true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
+                        false -> {
+                            zero_bytes(buf, rec_len, 0u64);
+                            put_u64(buf, 0u64, inode);
+                            put_i64(buf, 8u64, next_offset);
+                            put_u16(buf, 16u64, rec_len as u16);
+                            buf[18u64] = kind;
+                            put_slice_at(buf, 19u64, name, 0u64);
+                            DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                        }
+                    }
                 }
             }
         }
@@ -382,21 +403,26 @@ public machine encode_darwin_dirent64(
     name: @[u8],
     buf: @mutable [u8]
 ) -> DirentWriteResult {
-    transition name.length > NAME_MAX {
-        true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
+    transition name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
+        true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
         false -> {
-            let rec_len: u64 = align_up_8(22u64 + name.length);
-            transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
-                true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
+            transition name.length > NAME_MAX {
+                true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
-                    zero_bytes(buf, rec_len, 0u64);
-                    put_u64(buf, 0u64, inode);
-                    put_u64(buf, 8u64, next_offset);
-                    put_u16(buf, 16u64, rec_len as u16);
-                    put_u16(buf, 18u64, name.length as u16);
-                    buf[20u64] = kind;
-                    put_slice_at(buf, 21u64, name, 0u64);
-                    DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                    let rec_len: u64 = align_up_8(22u64 + name.length);
+                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
+                        true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
+                        false -> {
+                            zero_bytes(buf, rec_len, 0u64);
+                            put_u64(buf, 0u64, inode);
+                            put_u64(buf, 8u64, next_offset);
+                            put_u16(buf, 16u64, rec_len as u16);
+                            put_u16(buf, 18u64, name.length as u16);
+                            buf[20u64] = kind;
+                            put_slice_at(buf, 21u64, name, 0u64);
+                            DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                        }
+                    }
                 }
             }
         }
@@ -553,6 +579,22 @@ machine norm_loop(
     }
 }
 
+machine path_contains_nul_loop(
+    input: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= input.length
+    terminates by input.length - idx {
+    transition idx < input.length {
+        false -> false,
+        true ->
+            match input[idx] == 0u8 {
+                true -> true,
+                false -> path_contains_nul_loop(input, idx + 1u64)
+            }
+    }
+}
+
 // Single-buffer zero-allocation lexical path canonicalization from `/`,
 // matching `PrivateLinuxFilesystem::realpath` bounds (`ENOENT`, `ENAMETOOLONG`).
 public machine canonicalize_lexical_path(
@@ -563,9 +605,14 @@ public machine canonicalize_lexical_path(
     transition input.length == 0u64 {
         true -> PathNormResult { errno: ENOENT, out_len: 0u64 },
         false -> {
-            transition input.length >= PATH_MAX {
-                true -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
-                false -> norm_loop(input, 0u64, out, 0u64, comp_starts, 0u64)
+            transition path_contains_nul_loop(input, 0u64) {
+                true -> PathNormResult { errno: EINVAL, out_len: 0u64 },
+                false -> {
+                    transition input.length >= PATH_MAX {
+                        true -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+                        false -> norm_loop(input, 0u64, out, 0u64, comp_starts, 0u64)
+                    }
+                }
             }
         }
     }

@@ -899,6 +899,7 @@ public machine test_host_clock_process_and_windows_platform_adapters()
     _ = |cb|::write_u32(@mutable info[..], 0u64, 40u32);
     _ = |cb|::write_u32(@mutable info[..], 4u64, 4u32);
     _ = |cb|::write_bytes(@mutable info[..], 8u64, @neg_three[..]);
+    _ = |cb|::write_u16(@mutable info[..], 12u64, 1u16);
     _ = |cb|::write_u16(@mutable info[..], 14u64, 32u16);
     let dib_ok: |hpa|::StretchDibitsValidationResult = |hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @info[..]);
     require_true(dib_ok.status == |hpa|::GUI_OK && dib_ok.required_pixel_bytes == 48u64);
@@ -1686,4 +1687,144 @@ public machine test_unbounded_provider_call_packet_and_quarantine()
     ];
     let sat: |pr|::QuarantineSummary = |nwe|::nw_summarize_unreaped_quarantine(@sat_entries[..]);
     require_true(sat.incarnations == 2u64 && sat.retained_bytes == 18446744073709551615u64);
+}
+
+public machine test_hardened_wire_provider_gui_and_filesystem_invariants()
+    satisfies NativeWorkerTests::run
+    crashes? Trap {
+    // 1. IPC wire: cursor_byte rejects declared len > slice len; validate_response_frame rejects trailing bytes on BOTH OK & ERROR frames and zeros payload on error.
+    let short_bytes: [u8; 2] = [1u8, 2u8];
+    require_true(|wire|::cursor_byte(|wire|::cursor_new(4u64), @short_bytes[..]).err == |wire|::WIRE_ERR_TRUNCATED);
+
+    mutable pkt: [u8; 32];
+    let p3: [u8; 3] = [10u8, 20u8, 30u8];
+    let wr_ok_trail: |wire|::PacketWriter = |wire|::packet_byte(
+        |wire|::packet_bytes(|wire|::packet_new(@mutable pkt[..], |wire|::RESPONSE_OK), @mutable pkt[..], @p3[..]),
+        @mutable pkt[..],
+        7u8
+    );
+    require_true(wr_ok_trail.err == |wire|::WIRE_OK && wr_ok_trail.len == 13u64);
+    let rf_ok_trail: |wire|::ResponseFrameResult = |wire|::validate_response_frame(@pkt[0..13]);
+    require_true(rf_ok_trail.err == |wire|::WIRE_ERR_TRAILING && rf_ok_trail.payload_start == 0u64 && rf_ok_trail.payload_len == 0u64);
+
+    let wr_err_trail: |wire|::PacketWriter = |wire|::packet_byte(
+        |wire|::packet_bytes(|wire|::packet_new(@mutable pkt[..], |wire|::RESPONSE_ERROR), @mutable pkt[..], @p3[..]),
+        @mutable pkt[..],
+        7u8
+    );
+    require_true(wr_err_trail.err == |wire|::WIRE_OK && wr_err_trail.len == 13u64);
+    let rf_err_trail: |wire|::ResponseFrameResult = |wire|::validate_response_frame(@pkt[0..13]);
+    require_true(rf_err_trail.err == |wire|::WIRE_ERR_TRAILING && rf_err_trail.payload_start == 0u64 && rf_err_trail.payload_len == 0u64);
+
+    // 2. Provider runtime: backing effective_address + range_extent overflow, Value/Ref geometry budget & alignment, and create_home alignment cap.
+    let wrap_status: |pr|::BackingRangeStatus = |pr|::validate_shared_backing_range(18446744073709551608u64, 4096u64, 0u64, 16u64, 8u64);
+    require_true(
+        match wrap_status {
+            |pr|::BackingRangeStatus::OutOfBoundsOrBadAlignment -> true,
+            _ -> false
+        }
+    );
+    let bad_align_val: |pr|::ProviderValueShape = |pr|::ProviderValueShape {
+        value_class: |pr|::ProviderValueClass::Integer,
+        byte_size: 8u32,
+        alignment: 3u16
+    };
+    require_true(!|pr|::validate_parameter_geometry(bad_align_val, |pr|::ParameterStorageMode::Value, 0u64, 0u64).valid);
+    let ptr_shape: |pr|::ProviderValueShape = |pr|::ProviderValueShape {
+        value_class: |pr|::ProviderValueClass::Integer,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    require_true(!|pr|::validate_parameter_geometry(ptr_shape, |pr|::ParameterStorageMode::OriginalReference, |pr|::MAXIMUM_PACKET_BYTES + 1u64, 8u64).valid);
+    require_true(!|pr|::validate_create_home_request(4096u64, |pr|::MAXIMUM_PACKET_BYTES * 2u64));
+
+    // 3. StretchDIBits: enforce biSize % 4 == 0, biPlanes == 1, biCompression == 0, biClrUsed == 0, and source rect <= bitmap bounds.
+    mutable dib_info: [u8; 44];
+    _ = |cb|::write_u32(@mutable dib_info[..], 0u64, 40u32);
+    _ = |cb|::write_u32(@mutable dib_info[..], 4u64, 4u32);
+    _ = |cb|::write_u32(@mutable dib_info[..], 8u64, 3u32);
+    _ = |cb|::write_u16(@mutable dib_info[..], 12u64, 1u16);
+    _ = |cb|::write_u16(@mutable dib_info[..], 14u64, 32u16);
+    require_true(|hpa|::validate_stretch_dibits_inputs(2i32, 0i32, 3i32, 3i32, 48u64, @dib_info[0..40]).status == |hpa|::GUI_ERR_INVALID_SOURCE_RECT);
+    _ = |cb|::write_u32(@mutable dib_info[..], 0u64, 42u32);
+    require_true(|hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @dib_info[..]).status == |hpa|::GUI_ERR_HEADER_SIZE_INVALID);
+    _ = |cb|::write_u32(@mutable dib_info[..], 0u64, 40u32);
+    _ = |cb|::write_u16(@mutable dib_info[..], 12u64, 2u16);
+    require_true(|hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @dib_info[0..40]).status == |hpa|::GUI_ERR_UNSUPPORTED_BITMAP_FORMAT);
+    _ = |cb|::write_u16(@mutable dib_info[..], 12u64, 1u16);
+    _ = |cb|::write_u32(@mutable dib_info[..], 16u64, 3u32);
+    require_true(|hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @dib_info[0..40]).status == |hpa|::GUI_ERR_UNSUPPORTED_BITMAP_FORMAT);
+
+    // 4. Host / Darwin / Mapped / Windows / Private filesystem confinement & atomicity.
+    // Directory open with O_WRONLY or O_RDWR returns EISDIR.
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_WRONLY, |hfs|::MappedObjectKind::DirectoryObject) == |hfs|::DARWIN_EISDIR);
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_RDWR, |hfs|::MappedObjectKind::DirectoryObject) == |hfs|::DARWIN_EISDIR);
+    // Negative native fd rejected on Darwin issue & lookup and Linux syscall packing.
+    mutable d_slots: [|hfs|::DarwinDescriptorSlot; 4];
+    let d_st0: |hfs|::DarwinDescriptorTableState = |hfs|::DarwinDescriptorTableState {
+        modeled_standard_mask: |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        active_length: 0u64,
+        first_free_slot: 0u64
+    };
+    require_true(|hfs|::issue_darwin_guest_descriptor(@mutable d_slots[..], d_st0, -1i32, false).errno == |hfs|::DARWIN_EBADF);
+    d_slots[0u64] = |hfs|::DarwinDescriptorSlot {
+        state: |hfs|::DARWIN_FD_SLOT_OPEN,
+        native_fd: -5i32,
+        is_read_write: true
+    };
+    require_true(|hfs|::lookup_darwin_guest_descriptor(@d_slots[..], 1u64, 0i32, false).errno == |hfs|::DARWIN_EBADF);
+    // Non-positive raw OS error falls back to error kind instead of returning 0/negative.
+    require_true(|hfs|::map_darwin_io_error_to_errno(true, 0i32, |hfs|::DARWIN_IO_ERR_NOT_FOUND) == |hfs|::DARWIN_ENOENT);
+    require_true(|mhf|::map_io_error_to_linux_errno(true, 0i32, |mhf|::IO_ERROR_PERMISSION_DENIED) == 13i64);
+    require_true(|fs|::darwin_errno(0i64) == 22i32);
+
+    // NUL byte in child_name rejected in Darwin and Linux mapped validators and private dirent/path canonicalizer.
+    let nul_child: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
+    mutable path_buf: [u8; 32];
+    path_buf[0u64] = 88u8;
+    path_buf[1u64] = 88u8;
+    let base_tree: [u8; 5] = "/tree";
+    require_true(|hfs|::join_darwin_entry_beneath_path(@base_tree[..], @nul_child[..], @mutable path_buf[..]).errno == |hfs|::DARWIN_EOPNOTSUPP);
+    require_true(|mhf|::validate_directory_child_name(5u64, @nul_child[..], 1024u64) == |mhf|::MAPPED_EOPNOTSUPP);
+    mutable dirent_buf: [u8; 64];
+    require_true(|fs|::encode_linux_dirent64(1u64, 1i64, 8u8, @nul_child[..], @mutable dirent_buf[..]).errno == |fs|::EINVAL);
+    require_true(|fs|::encode_darwin_dirent64(1u64, 1u64, 8u8, @nul_child[0..0], @mutable dirent_buf[..]).errno == |fs|::EINVAL);
+    mutable comp_starts: [u64; 16];
+    require_true(|fs|::canonicalize_lexical_path(@nul_child[..], @mutable path_buf[..], @mutable comp_starts[..]).errno == |fs|::EINVAL);
+
+    // Mapped descriptor table initializes skipped standard-stream gap slots to MAPPED_SLOT_FREE.
+    mutable dirty_slots: [u8; 5] = [99u8, 99u8, 99u8, 99u8, 99u8];
+    let m_st0: |mhf|::MappedDescriptorTableState = |mhf|::MappedDescriptorTableState {
+        modeled_standard_mask: |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        active_length: 0u64,
+        first_free_slot: 0u64
+    };
+    let m_iss: |mhf|::MappedIssueResult = |mhf|::issue_mapped_descriptor(@mutable dirty_slots[..], m_st0, false);
+    require_true(m_iss.errno == |mhf|::MAPPED_OK && m_iss.guest_descriptor == 3i64 && dirty_slots[0u64] == |mhf|::MAPPED_SLOT_FREE && dirty_slots[1u64] == |mhf|::MAPPED_SLOT_FREE
+        && dirty_slots[2u64] == |mhf|::MAPPED_SLOT_FREE);
+
+    // Atomic resolve_mapped_realpath_guest_path and normalize_windows_guest_path leave output_buffer untouched on failure.
+    let mount_view: [u8; 5] = "/view";
+    let bad_rel: [u8; 10] = "view/../ex";
+    let rp_fail: |mhf|::MappedRealpathResult = |mhf|::resolve_mapped_realpath_guest_path(
+        true,
+        @mount_view[..],
+        @bad_rel[..],
+        |mhf|::PINNED_LEAF_REGULAR_FILE,
+        @mutable path_buf[..]
+    );
+    require_true(rp_fail.errno == 22i64 && path_buf[0u64] == 88u8 && path_buf[1u64] == 88u8);
+    let win_escape: [u8; 4] = [97u8, 47u8, 46u8, 46u8];
+    let win_fail: |wmf|::WindowsPathNormResult = |wmf|::normalize_windows_guest_path(@win_escape[..], @mutable path_buf[..]);
+    require_true(win_fail.error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED && path_buf[0u64] == 88u8 && path_buf[1u64] == 88u8);
+
+    // Private FS free-list rejects duplicate recycle & out-of-range popped slot; evaluate_file_resize rejects current > total.
+    mutable fl_stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let fl_s0: |pfo|::FreeListState = |pfo|::FreeListState { allocated_slot_count: 3u64, free_count: 0u64 };
+    let fl_r1: |pfo|::SlotRecycleResult = |pfo|::recycle_slot_to_free_list(fl_s0, @mutable fl_stack[..], 1u64);
+    require_true(fl_r1.ok);
+    require_true(!|pfo|::recycle_slot_to_free_list(fl_r1.state, @mutable fl_stack[..], 1u64).ok);
+    fl_stack[0u64] = 99u64;
+    require_true(|pfo|::allocate_slot_from_free_list(fl_r1.state, @fl_stack[..], 4u64).slot_index == |pfo|::SLOT_ALLOC_FAILED);
+    require_true(|pfo|::evaluate_file_resize(100u64, 200u64, 50u64).errno == |pfo|::FS_EINVAL);
 }

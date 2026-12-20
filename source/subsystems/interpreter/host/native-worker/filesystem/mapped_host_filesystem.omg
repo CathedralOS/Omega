@@ -76,6 +76,23 @@ public machine is_modeled_standard_descriptor(
     }
 }
 
+machine init_mapped_free_gap_loop(
+    slots: @mutable [u8],
+    idx: u64,
+    end_idx: u64
+)
+    requires end_idx <= slots.length
+    requires idx <= end_idx
+    terminates by end_idx - idx {
+    match idx >= end_idx {
+        true -> {},
+        false -> {
+            slots[idx] = MAPPED_SLOT_FREE;
+            init_mapped_free_gap_loop(slots, idx + 1u64, end_idx)
+        }
+    }
+}
+
 machine issue_mapped_descriptor_scan(
     slots: @mutable [u8],
     table_state: MappedDescriptorTableState,
@@ -94,11 +111,14 @@ machine issue_mapped_descriptor_scan(
             let slot_is_free: bool = scan_index >= table_state.active_length || slots[scan_index] == MAPPED_SLOT_FREE;
             match !blocked_by_standard && slot_is_free {
                 true -> {
-                    slots[scan_index] = open_slot_kind;
-                    let next_active_length: u64 = match scan_index + 1u64 > table_state.active_length {
-                        true -> scan_index + 1u64,
+                    let next_active_length: u64 = match scan_index >= table_state.active_length {
+                        true -> {
+                            init_mapped_free_gap_loop(slots, table_state.active_length, scan_index);
+                            scan_index + 1u64
+                        },
                         false -> table_state.active_length
                     };
+                    slots[scan_index] = open_slot_kind;
                     MappedIssueResult {
                         errno: MAPPED_OK,
                         guest_descriptor: scan_index as i64,
@@ -283,7 +303,7 @@ machine contains_slash_loop(
     terminates by name_bytes.length - byte_index {
     match byte_index < name_bytes.length {
         true ->
-            match name_bytes[byte_index] == 47u8 {
+            match name_bytes[byte_index] == 47u8 || name_bytes[byte_index] == 0u8 {
                 true -> true,
                 false -> contains_slash_loop(name_bytes, byte_index + 1u64)
             },
@@ -377,7 +397,7 @@ public machine map_io_error_to_linux_errno(
     raw_os_error: i32,
     error_kind: u8
 ) -> i64 {
-    match has_raw_os_error {
+    match has_raw_os_error && raw_os_error > 0i32 {
         true -> raw_os_error as i64,
         false ->
             match error_kind == IO_ERROR_PERMISSION_DENIED {
@@ -531,10 +551,34 @@ public machine check_mapped_realpath_leaf_kind(
     }
 }
 
+machine mount_prefix_matches_relative_path(
+    mount_prefix: @[u8],
+    relative_path: @[u8]
+) -> bool {
+    match mount_prefix.length == 0u64 || mount_prefix[0u64] != 47u8 {
+        true -> false,
+        false ->
+            match mount_prefix.length == 1u64 {
+                true -> true,
+                false -> {
+                    let stripped_len: u64 = mount_prefix.length - 1u64;
+                    match relative_path.length < stripped_len {
+                        true -> false,
+                        false ->
+                            match !bytes_prefix_equal(@mount_prefix[1u64..mount_prefix.length], relative_path, 0u64) {
+                                true -> false,
+                                false -> relative_path.length == stripped_len || relative_path[stripped_len] == 47u8
+                            }
+                    }
+                }
+            }
+    }
+}
+
 // Mirrors `LinuxFilesystem::mapped_realpath` (`#19059`):
 // resolves an absolute or `AT_FDCWD`-relative guest path against a granted mount
 // without following symlinks, checks leaf pinning, and writes only the canonical
-// guest path bytes to `output_buffer`.
+// guest path bytes to `output_buffer` atomically on success.
 public machine resolve_mapped_realpath_guest_path(
     has_mapped_filesystem: bool,
     mount_prefix: @[u8],
@@ -557,34 +601,45 @@ public machine resolve_mapped_realpath_guest_path(
                     match !fits {
                         true -> MappedRealpathResult { errno: MAPPED_ENAMETOOLONG as i64, guest_path_length: 0u64 },
                         false -> {
-                            let guest_len: u64 = match starts_with_slash {
-                                true -> {
-                                    copy_bytes_at(input_path, output_buffer, 0u64, 0u64);
-                                    input_path.length
-                                },
-                                false -> {
-                                    output_buffer[0u64] = 47u8;
-                                    copy_bytes_at(input_path, output_buffer, 1u64, 0u64);
-                                    input_path.length + 1u64
-                                }
-                            };
-                            let valid_rel: bool = match guest_len <= 1u64 {
-                                true -> true,
-                                false -> has_valid_canonical_components(@output_buffer[1u64..guest_len])
+                            let valid_rel: bool = match starts_with_slash {
+                                true ->
+                                    match input_path.length <= 1u64 {
+                                        true -> true,
+                                        false -> has_valid_canonical_components(@input_path[1u64..input_path.length])
+                                    },
+                                false -> has_valid_canonical_components(input_path)
                             };
                             match !valid_rel {
                                 true -> MappedRealpathResult { errno: MAPPED_EINVAL as i64, guest_path_length: 0u64 },
-                                false ->
-                                    match !mount_prefix_matches_guest_path(mount_prefix, @output_buffer[0u64..guest_len]) {
+                                false -> {
+                                    let mount_ok: bool = match starts_with_slash {
+                                        true -> mount_prefix_matches_guest_path(mount_prefix, input_path),
+                                        false -> mount_prefix_matches_relative_path(mount_prefix, input_path)
+                                    };
+                                    match !mount_ok {
                                         true -> MappedRealpathResult { errno: MAPPED_EACCES as i64, guest_path_length: 0u64 },
                                         false -> {
                                             let leaf_errno: i64 = check_mapped_realpath_leaf_kind(leaf_kind);
-                                            match leaf_errno == 0i64 {
-                                                true -> MappedRealpathResult { errno: 0i64, guest_path_length: guest_len },
-                                                false -> MappedRealpathResult { errno: leaf_errno, guest_path_length: 0u64 }
+                                            match leaf_errno != 0i64 {
+                                                true -> MappedRealpathResult { errno: leaf_errno, guest_path_length: 0u64 },
+                                                false -> {
+                                                    let guest_len: u64 = match starts_with_slash {
+                                                        true -> {
+                                                            copy_bytes_at(input_path, output_buffer, 0u64, 0u64);
+                                                            input_path.length
+                                                        },
+                                                        false -> {
+                                                            output_buffer[0u64] = 47u8;
+                                                            copy_bytes_at(input_path, output_buffer, 1u64, 0u64);
+                                                            input_path.length + 1u64
+                                                        }
+                                                    };
+                                                    MappedRealpathResult { errno: 0i64, guest_path_length: guest_len }
+                                                }
                                             }
                                         }
                                     }
+                                }
                             }
                         }
                     }
