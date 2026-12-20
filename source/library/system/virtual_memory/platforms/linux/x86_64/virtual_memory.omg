@@ -92,6 +92,15 @@ public LinuxX64VirtualMemory satisfies |vm|::VirtualMemoryHost {
 }
 
 public LinuxX64Pages satisfies |pages|::NativePages {
+    machine reclaim_zero_pages(
+        base: u64,
+        length: u64
+    ) -> bool
+        reaches |vm|::OsPageMemory {
+        // MADV_DONTNEED restores demand-zero pages on private anonymous mappings.
+        LinuxX64VirtualMemoryIo::madvise(base, length, 4) == 0
+    }
+
     machine page_size(
     ) -> u64
         reaches |vm|::OsPageMemory {

@@ -1,3 +1,4 @@
+use {omega}/language/core/memory/run.omg;
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/access.omg;
@@ -78,6 +79,12 @@ public data Protection [copy] {
 }
 
 boundary trait NativePages {
+    machine reclaim_zero_pages(
+        base: u64,
+        length: u64
+    ) -> bool
+        reaches |vm|::OsPageMemory;
+
     machine page_size(
     ) -> u64
         reaches |vm|::OsPageMemory;
@@ -233,4 +240,170 @@ public machine release(
     reaches |vm|::OsPageMemory {
     let { region } = reservation;
     NativePages::release(region.base, region.length)
+}
+
+// Return the complete pages contained in a byte range. Empty or overflowing
+// geometry never selects a page. This calculation grants no memory authority.
+public machine whole_pages(
+    base: u64,
+    length: u64,
+    unit: u64
+) -> Range
+    crashes? Trap {
+    transition unit == 0 || unit > length || base > 18446744073709551615u64 - length {
+        true -> Range { base: 0, length: 0 },
+        false -> {
+            let skip: u64 = (unit - base % unit) % unit;
+            transition skip >= length || base > 18446744073709551615u64 - skip {
+                true -> Range { base: 0, length: 0 },
+                false -> {
+                    let bytes: u64 = length - skip;
+                    let tail: u64 = bytes % unit;
+                    transition tail >= bytes {
+                        true -> Range { base: 0, length: 0 },
+                        false -> Range { base: base + skip, length: bytes - tail }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only freshly initialized private allocations pass here. Exclude shared edge
+// pages and leave the original zeroes in place if the host declines the hint.
+machine reclaim_interior(
+    base: u64,
+    length: u64
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition length >= 1048576u64 {
+        false -> {},
+        true -> {
+            let interior: Range = whole_pages(base, length, page_size());
+            transition interior.length > 0 {
+                false -> {},
+                true -> {
+                    _ = NativePages::reclaim_zero_pages(interior.base, interior.length);
+                }
+            }
+        }
+    }
+}
+
+public data ZeroedAllocation<P, T> {
+    case Ready(storage: |run|::Run<P, T> in |run|::Run::Live<P, T>);
+    case Failed;
+}
+
+machine release_zeroed<P, T>(
+    storage: |run|::Run<P, T> in |run|::Run::Live<P, T>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<P, T>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+data ZeroedBuilder<P, T> [linear]
+    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length) {
+    live: |run|::Run<P, T> in |run|::Run::Live<P, T>;
+    spare: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+
+machine populate_zeroed<P, T>(
+    builder: ZeroedBuilder<P, T>,
+    stride: u64,
+    remaining: u64
+) -> |run|::Run<P, T> in |run|::Run::Live<P, T>
+    reaches |vm|::OsPageMemory
+    requires stride > 0, remaining > 0
+    crashes? Trap
+    terminates by remaining {
+    let { live, spare } = move builder;
+    transition remaining == 1 || spare.length <= stride {
+        true -> {
+            let last: |run|::Run<P, T> in |run|::Run::Live<P, T> = |run|::Run::initialize_zeroed::<P, T>(move spare);
+            reclaim_interior(last.storage.base as u64, last.storage.length);
+            |run|::merge::<P, T>(live, last)
+        },
+        false -> {
+            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
+            let cell: |run|::Run<P, T> in |run|::Run::Live<P, T> = |run|::Run::initialize_zeroed::<P, T>(move parts.taken);
+            reclaim_interior(cell.storage.base as u64, cell.storage.length);
+            let joined: |run|::Run<P, T> in |run|::Run::Live<P, T> = |run|::merge::<P, T>(live, cell);
+            transition joined.count <= joined.storage.length {
+                true -> {
+                    let next: ZeroedBuilder<P, T> = ZeroedBuilder { live: joined, spare: move parts.rest };
+                    populate_zeroed::<P, T>(move next, stride, remaining - 1)
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine allocate_zeroed<P, T>(
+    needed: u64
+) -> ZeroedAllocation<P, T>
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let stride: u64 = size_of::<T>();
+    transition stride == 0 || needed == 0 {
+        true -> {
+            let failure: ZeroedAllocation<P, T> = ZeroedAllocation::Failed;
+            move failure
+        },
+        false -> {
+            let total: u64 = needed *| stride;
+            let rounded: u64 = |vm|::page_round_up_4k(total);
+            transition total == 0 || total / stride != needed || rounded < total {
+                true -> {
+                    let failure: ZeroedAllocation<P, T> = ZeroedAllocation::Failed;
+                    move failure
+                },
+                false -> {
+                    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                        |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+                            let failure: ZeroedAllocation<P, T> = ZeroedAllocation::Failed;
+                            move failure
+                        },
+                        |vm|::VirtualMemoryResult::Ok { extent } -> {
+                            transition extent.length == 0 || extent.length < total {
+                                true -> {
+                                    |vm|::VirtualMemoryHost::deallocate(move extent);
+                                    let failure: ZeroedAllocation<P, T> = ZeroedAllocation::Failed;
+                                    move failure
+                                },
+                                false -> {
+                                    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
+                                    let empty: |run|::Run<P, T> in |run|::Run::Live<P, T> = |run|::empty::<P, T>(move parts.taken);
+                                    let run: |run|::Run<P, T> in |run|::Run::Live<P, T> = populate_zeroed::<P, T>(
+                                        ZeroedBuilder { live: empty, spare: move parts.rest },
+                                        stride,
+                                        needed
+                                    );
+                                    transition run.count < needed {
+                                        true -> {
+                                            release_zeroed::<P, T>(move run);
+                                            let failure: ZeroedAllocation<P, T> = ZeroedAllocation::Failed;
+                                            move failure
+                                        },
+                                        false -> {
+                                            let success: ZeroedAllocation<P, T> = ZeroedAllocation::Ready { storage: move run };
+                                            move success
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
