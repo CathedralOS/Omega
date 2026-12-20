@@ -57,14 +57,12 @@ machine argument_literal(
     argument_bytes: @[u8],
     arguments: |call_arguments|::ScalarArguments,
     ordinal: u64,
-    literals: @[|visits|::ScalarLiteral],
-    literal_count: u64
-) -> |visits|::OptU64
-    requires literal_count <= literals.length {
+    literals: @[|visits|::ScalarLiteral]
+) -> |visits|::OptU64 {
     let identity: u64 = |call_arguments|::value_id(argument_bytes, arguments, ordinal);
     transition identity == 0 {
         true -> |visits|::OptU64 { .. },
-        false -> |visits|::lookup_scalar_literal(literals, 0, literal_count, identity)
+        false -> |visits|::lookup_scalar_literal(literals, 0, literals.length, identity)
     }
 }
 
@@ -534,490 +532,293 @@ machine format_helper_via(
     }
 }
 
-machine emit_callee_claims(
-    machine_id: u64,
-    machine_name: |model|::TextSlice,
-    cycle_representative_block_id: u64,
-    checked_rankings: bool,
-    max_visits: |visits|::VisitsBoundOutcome,
+// Facts shared by all allocation requests in one control-flow cycle.
+public data AllocationCycle [copy] {
+    machine_id: u64;
+    machine_name: |model|::TextSlice;
+    representative: u64;
+    checked_rankings: bool;
+    max_visits: |visits|::VisitsBoundOutcome;
+    minimum: u64;
+}
+
+// Mirrors the emit closure in AllocationIndex::findings. Direct claims,
+// forwarded claims and library requests share one report representation.
+machine emit_finding(
+    cycle: AllocationCycle,
     site: AllocationSiteOp,
-    argument_bytes: @[u8],
-    literals: @[|visits|::ScalarLiteral],
-    literal_count: u64,
-    claims: @[ActivationClaim],
-    cursor: u64,
-    claim_count: u64,
-    config: |model|::Config,
-    text_pool: @mutable [u8],
-    text_used: u32,
-    findings_out: @mutable [|model|::Finding],
-    finding_count: u32
-) -> AllocationCollectOutcome
-    requires literal_count <= literals.length
-    requires claim_count <= claims.length
-    requires cursor <= claim_count
-    terminates by claim_count - cursor {
-    transition cursor == claim_count {
-        true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
+    request: |model|::AllocationEvidence,
+    findings: @mutable [|model|::Finding],
+    output: AllocationCollectOutcome
+) -> AllocationCollectOutcome {
+    let index: u64 = output.finding_count as u64;
+    transition index >= findings.length || output.finding_count == 4294967295u32 {
+        true -> output,
         false -> {
-            let claim: ActivationClaim = claims[cursor];
-            transition claim.machine_id != site.callee_machine_id {
-                true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
-                false -> {
-                    let requested: |visits|::OptU64 = match {
-                        claim.has_requested -> |visits|::OptU64 { present: true, value: claim.requested },
-                        claim.parameter_position != 0 ->
-                            argument_literal(argument_bytes, site.scalar_arguments, claim.parameter_position - 1, literals, literal_count),
-                        _ -> |visits|::OptU64 { .. }
-                    };
-                    transition !allocation_eligible(requested.present, requested.value, true, claim.bound, config.min_allocation) || (finding_count as u64) >= findings_out.length
-                            || finding_count == 4294967295u32 {
-                        true ->
-                            emit_callee_claims(
-                                machine_id,
-                                machine_name,
-                                cycle_representative_block_id,
-                                checked_rankings,
-                                max_visits,
-                                site,
-                                argument_bytes,
-                                literals,
-                                literal_count,
-                                claims,
-                                cursor + 1u64,
-                                claim_count,
-                                config,
-                                text_pool,
-                                text_used,
-                                findings_out,
-                                finding_count
-                            ),
-                        false -> {
-                            let via_out: |model|::AppendTextOutcome = format_helper_via(text_pool, text_used, claim.callee_name, claim.operation_id);
-                            transition !via_out.ok {
-                                true ->
-                                    emit_callee_claims(
-                                        machine_id,
-                                        machine_name,
-                                        cycle_representative_block_id,
-                                        checked_rankings,
-                                        max_visits,
-                                        site,
-                                        argument_bytes,
-                                        literals,
-                                        literal_count,
-                                        claims,
-                                        cursor + 1u64,
-                                        claim_count,
-                                        config,
-                                        text_pool,
-                                        text_used,
-                                        findings_out,
-                                        finding_count
-                                    ),
-                                false -> {
-                                    let final_lifetime: u8 = match checked_rankings {
-                                        true -> |model|::LIFETIME_CALL,
-                                        _ -> |model|::LIFETIME_UNKNOWN
-                                    };
-                                    findings_out[finding_count as u64] = |model|::Finding {
-                                        subject_id: machine_id,
-                                        subject: machine_name,
-                                        has_location: site.has_location,
-                                        location: site.location,
-                                        observation: |model|::CONFIDENCE_ESTABLISHED,
-                                        advice: |model|::CONFIDENCE_HEURISTIC,
-                                        rule: |model|::RULE_ALLOCATION,
-                                        padding: |model|::empty_padding_evidence(),
-                                        sparse: |model|::empty_sparse_evidence(),
-                                        allocation: |model|::AllocationEvidence {
-                                            has_max_visits: checked_rankings && max_visits.found,
-                                            max_visits: max_visits.max_visits,
-                                            block: site.block_id,
-                                            operation: site.operation_id,
-                                            cycle: cycle_representative_block_id,
-                                            kind: |model|::ALLOCATION_ACTIVATION,
-                                            has_requested: requested.present,
-                                            requested: requested.value,
-                                            has_bound: true,
-                                            bound: claim.bound,
-                                            has_via: true,
-                                            via: via_out.slice,
-                                            lifetime: final_lifetime
-                                        }
-                                    };
-                                    emit_callee_claims(
-                                        machine_id,
-                                        machine_name,
-                                        cycle_representative_block_id,
-                                        checked_rankings,
-                                        max_visits,
-                                        site,
-                                        argument_bytes,
-                                        literals,
-                                        literal_count,
-                                        claims,
-                                        cursor + 1u64,
-                                        claim_count,
-                                        config,
-                                        text_pool,
-                                        via_out.next_used,
-                                        findings_out,
-                                        finding_count + 1u32
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+            mutable evidence: |model|::AllocationEvidence = request;
+            evidence.has_max_visits = cycle.checked_rankings && cycle.max_visits.found;
+            evidence.max_visits = cycle.max_visits.max_visits;
+            evidence.block = site.block_id;
+            evidence.operation = site.operation_id;
+            evidence.cycle = cycle.representative;
+            findings[index] = |model|::Finding {
+                subject_id: cycle.machine_id,
+                subject: cycle.machine_name,
+                has_location: site.has_location,
+                location: site.location,
+                observation: match evidence.kind == |model|::ALLOCATION_ACTIVATION {
+                    true -> |model|::CONFIDENCE_ESTABLISHED,
+                    false -> |model|::CONFIDENCE_HEURISTIC
+                },
+                advice: |model|::CONFIDENCE_HEURISTIC,
+                rule: |model|::RULE_ALLOCATION,
+                padding: |model|::empty_padding_evidence(),
+                sparse: |model|::empty_sparse_evidence(),
+                allocation: evidence
+            };
+            AllocationCollectOutcome {
+                finding_count: output.finding_count + 1,
+                text_pool_used: output.text_pool_used
             }
         }
     }
 }
 
-machine collect_allocation_sites_step(
-    machine_id: u64,
-    machine_name: |model|::TextSlice,
-    cycle_representative_block_id: u64,
-    checked_rankings: bool,
-    max_visits: |visits|::VisitsBoundOutcome,
-    sites: @[AllocationSiteOp],
-    cursor: u64,
-    site_count: u64,
+machine emit_callee_claims(
+    cycle: AllocationCycle,
+    site: AllocationSiteOp,
     argument_bytes: @[u8],
     literals: @[|visits|::ScalarLiteral],
-    literal_count: u64,
-    lifetime_blocks: @[|lifetime|::LifetimeBlock],
-    lifetime_block_count: u64,
-    lifetime_ops: @[|lifetime|::LifetimeOp],
-    lifetime_edges: @[|lifetime|::LifetimeEdge],
-    lifetime_edge_args: @[|lifetime|::LifetimeEdgeArg],
-    sorted_cycle_blocks: @[u64],
-    cycle_count: u64,
     claims: @[ActivationClaim],
-    claim_count: u64,
-    config: |model|::Config,
+    index: u64,
     text_pool: @mutable [u8],
-    text_used: u32,
-    findings_out: @mutable [|model|::Finding],
-    finding_count: u32
+    findings: @mutable [|model|::Finding],
+    output: AllocationCollectOutcome
 ) -> AllocationCollectOutcome
-    requires site_count <= sites.length
-    requires cursor <= site_count
-    requires literal_count <= literals.length
-    requires lifetime_block_count <= lifetime_blocks.length
-    requires cycle_count <= sorted_cycle_blocks.length
-    requires claim_count <= claims.length
-    terminates by site_count - cursor {
-    transition cursor == site_count {
-        true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
-        false -> {
-            let site: AllocationSiteOp = sites[cursor];
-            transition site.site_kind == ALLOC_SITE_ESTABLISH_CLAIM {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition {
+        index == claims.length || claims[index].machine_id != site.callee_machine_id -> output,
+        (output.finding_count as u64) >= findings.length || output.finding_count == 4294967295u32 -> output,
+        _ -> {
+            let claim: ActivationClaim = claims[index];
+            let requested: |visits|::OptU64 = match {
+                claim.has_requested -> |visits|::OptU64 { present: true, value: claim.requested },
+                claim.parameter_position != 0 -> argument_literal(argument_bytes, site.scalar_arguments, claim.parameter_position - 1, literals),
+                _ -> |visits|::OptU64 { .. }
+            };
+            let next: AllocationCollectOutcome = match allocation_eligible(requested.present, requested.value, true, claim.bound, cycle.minimum) {
+                false -> output,
                 true -> {
-                    let lit_found: bool = |visits|::lookup_scalar_literal(literals, 0u64, literal_count, site.committed_value_id).present;
-                    let lit_val: u64 = |visits|::lookup_scalar_literal(literals, 0u64, literal_count, site.committed_value_id).value;
-                    transition !allocation_eligible(lit_found, lit_val, true, site.claim_bound, config.min_allocation) || (finding_count as u64) >= findings_out.length
-                            || finding_count == 4294967295u32 {
-                        true ->
-                            collect_allocation_sites_step(
-                                machine_id,
-                                machine_name,
-                                cycle_representative_block_id,
-                                checked_rankings,
-                                max_visits,
-                                sites,
-                                cursor + 1u64,
-                                site_count,
-                                argument_bytes,
-                                literals,
-                                literal_count,
-                                lifetime_blocks,
-                                lifetime_block_count,
-                                lifetime_ops,
-                                lifetime_edges,
-                                lifetime_edge_args,
-                                sorted_cycle_blocks,
-                                cycle_count,
-                                claims,
-                                claim_count,
-                                config,
-                                text_pool,
-                                text_used,
-                                findings_out,
-                                finding_count
-                            ),
-                        false -> {
-                            let inferred_life: u8 = |lifetime|::classify_activation_lifetime(
-                                lifetime_blocks,
-                                lifetime_block_count,
-                                lifetime_ops,
-                                lifetime_edges,
-                                sorted_cycle_blocks,
-                                cycle_count,
-                                site.block_index,
-                                site.lifetime_op,
-                                site.established_case_id
-                            );
-                            let final_life: u8 = match checked_rankings {
-                                true -> inferred_life,
-                                _ -> |model|::LIFETIME_UNKNOWN
+                    let via: |model|::AppendTextOutcome = format_helper_via(text_pool, output.text_pool_used, claim.callee_name, claim.operation_id);
+                    match via.ok {
+                        false -> output,
+                        true -> {
+                            let request: |model|::AllocationEvidence = |model|::AllocationEvidence {
+                                kind: |model|::ALLOCATION_ACTIVATION,
+                                has_requested: requested.present,
+                                requested: requested.value,
+                                has_bound: true,
+                                bound: claim.bound,
+                                has_via: true,
+                                via: via.slice,
+                                lifetime: match cycle.checked_rankings {
+                                    true -> |model|::LIFETIME_CALL,
+                                    false -> |model|::LIFETIME_UNKNOWN
+                                },
+                                ..
                             };
-                            findings_out[finding_count as u64] = |model|::Finding {
-                                subject_id: machine_id,
-                                subject: machine_name,
-                                has_location: site.has_location,
-                                location: site.location,
-                                observation: |model|::CONFIDENCE_ESTABLISHED,
-                                advice: |model|::CONFIDENCE_HEURISTIC,
-                                rule: |model|::RULE_ALLOCATION,
-                                padding: |model|::empty_padding_evidence(),
-                                sparse: |model|::empty_sparse_evidence(),
-                                allocation: |model|::AllocationEvidence {
-                                    has_max_visits: checked_rankings && max_visits.found,
-                                    max_visits: max_visits.max_visits,
-                                    block: site.block_id,
-                                    operation: site.operation_id,
-                                    cycle: cycle_representative_block_id,
-                                    kind: |model|::ALLOCATION_ACTIVATION,
-                                    has_requested: lit_found,
-                                    requested: lit_val,
-                                    has_bound: true,
-                                    bound: site.claim_bound,
-                                    has_via: false,
-                                    via: |model|::empty_text_slice(),
-                                    lifetime: final_life
+                            emit_finding(
+                                cycle,
+                                site,
+                                request,
+                                findings,
+                                AllocationCollectOutcome {
+                                    finding_count: output.finding_count,
+                                    text_pool_used: via.next_used
                                 }
-                            };
-                            collect_allocation_sites_step(
-                                machine_id,
-                                machine_name,
-                                cycle_representative_block_id,
-                                checked_rankings,
-                                max_visits,
-                                sites,
-                                cursor + 1u64,
-                                site_count,
-                                argument_bytes,
-                                literals,
-                                literal_count,
-                                lifetime_blocks,
-                                lifetime_block_count,
-                                lifetime_ops,
-                                lifetime_edges,
-                                lifetime_edge_args,
-                                sorted_cycle_blocks,
-                                cycle_count,
-                                claims,
-                                claim_count,
-                                config,
-                                text_pool,
-                                text_used,
-                                findings_out,
-                                finding_count +% 1u32
                             )
                         }
                     }
-                },
-                false -> {
-                    // Check library request first if it has a structural result and declared path.
-                    let lib_match: LibraryKindMatch = match site.site_kind == ALLOC_SITE_DECLARED_CALL && site.has_structural_result && site.scalar_arguments.count > 0u64 {
-                        true -> classify_library_kind(@text_pool[..], site.declared_path, site.scalar_arguments.count, site.structural_args_count),
-                        _ -> LibraryKindMatch { matched: false, allocation_kind: 0u8, element_width: 0u64 }
+                }
+            };
+            emit_callee_claims(cycle, site, argument_bytes, literals, claims, index + 1, text_pool, findings, next)
+        }
+    }
+}
+
+// A zero kind means that the site itself is not a storage request. A local
+// call can still forward requests from the callee's activation claims.
+machine direct_request(
+    site: AllocationSiteOp,
+    argument_bytes: @[u8],
+    literals: @[|visits|::ScalarLiteral],
+    text: @[u8]
+) -> |model|::AllocationEvidence {
+    transition {
+        site.site_kind == ALLOC_SITE_ESTABLISH_CLAIM -> {
+            let requested: |visits|::OptU64 = |visits|::lookup_scalar_literal(literals, 0, literals.length, site.committed_value_id);
+            |model|::AllocationEvidence {
+                kind: |model|::ALLOCATION_ACTIVATION,
+                has_requested: requested.present,
+                requested: requested.value,
+                has_bound: true,
+                bound: site.claim_bound,
+                lifetime: |model|::LIFETIME_UNKNOWN,
+                ..
+            }
+        },
+        site.site_kind == ALLOC_SITE_DECLARED_CALL && site.has_structural_result && site.scalar_arguments.count != 0 -> {
+            let library: LibraryKindMatch = classify_library_kind(text, site.declared_path, site.scalar_arguments.count, site.structural_args_count);
+            transition library.matched {
+                false -> |model|::AllocationEvidence { .. },
+                true -> {
+                    let first: |visits|::OptU64 = argument_literal(argument_bytes, site.scalar_arguments, 0, literals);
+                    let bytes: CheckedMulU64 = match first.present {
+                        true -> checked_mul_u64(first.value, library.element_width),
+                        false -> CheckedMulU64 { .. }
                     };
-                    transition lib_match.matched {
-                        true -> {
-                            let first: |visits|::OptU64 = argument_literal(argument_bytes, site.scalar_arguments, 0, literals, literal_count);
-                            let scaled: CheckedMulU64 = match first.present {
-                                true -> checked_mul_u64(first.value, lib_match.element_width),
-                                _ -> CheckedMulU64 { ok: false, value: 0u64 }
-                            };
-                            transition !allocation_eligible(scaled.ok, scaled.value, false, 0u64, config.min_allocation) || (finding_count as u64) >= findings_out.length
-                                    || finding_count == 4294967295u32 {
-                                true ->
-                                    collect_allocation_sites_step(
-                                        machine_id,
-                                        machine_name,
-                                        cycle_representative_block_id,
-                                        checked_rankings,
-                                        max_visits,
-                                        sites,
-                                        cursor + 1u64,
-                                        site_count,
-                                        argument_bytes,
-                                        literals,
-                                        literal_count,
-                                        lifetime_blocks,
-                                        lifetime_block_count,
-                                        lifetime_ops,
-                                        lifetime_edges,
-                                        lifetime_edge_args,
-                                        sorted_cycle_blocks,
-                                        cycle_count,
-                                        claims,
-                                        claim_count,
-                                        config,
-                                        text_pool,
-                                        text_used,
-                                        findings_out,
-                                        finding_count
-                                    ),
-                                false -> {
-                                    let inferred_life: u8 = |lifetime|::classify_library_lifetime(
-                                        lifetime_blocks,
-                                        lifetime_block_count,
-                                        lifetime_ops,
-                                        lifetime_edges,
-                                        lifetime_edge_args,
-                                        sorted_cycle_blocks,
-                                        cycle_count,
-                                        site.block_index,
-                                        site.lifetime_op
-                                    );
-                                    let final_life: u8 = match checked_rankings {
-                                        true -> inferred_life,
-                                        _ -> |model|::LIFETIME_UNKNOWN
-                                    };
-                                    findings_out[finding_count as u64] = |model|::Finding {
-                                        subject_id: machine_id,
-                                        subject: machine_name,
-                                        has_location: site.has_location,
-                                        location: site.location,
-                                        observation: |model|::CONFIDENCE_HEURISTIC,
-                                        advice: |model|::CONFIDENCE_HEURISTIC,
-                                        rule: |model|::RULE_ALLOCATION,
-                                        padding: |model|::empty_padding_evidence(),
-                                        sparse: |model|::empty_sparse_evidence(),
-                                        allocation: |model|::AllocationEvidence {
-                                            has_max_visits: checked_rankings && max_visits.found,
-                                            max_visits: max_visits.max_visits,
-                                            block: site.block_id,
-                                            operation: site.operation_id,
-                                            cycle: cycle_representative_block_id,
-                                            kind: lib_match.allocation_kind,
-                                            has_requested: scaled.ok,
-                                            requested: scaled.value,
-                                            has_bound: false,
-                                            bound: 0u64,
-                                            has_via: true,
-                                            via: site.declared_path,
-                                            lifetime: final_life
-                                        }
-                                    };
-                                    collect_allocation_sites_step(
-                                        machine_id,
-                                        machine_name,
-                                        cycle_representative_block_id,
-                                        checked_rankings,
-                                        max_visits,
-                                        sites,
-                                        cursor + 1u64,
-                                        site_count,
-                                        argument_bytes,
-                                        literals,
-                                        literal_count,
-                                        lifetime_blocks,
-                                        lifetime_block_count,
-                                        lifetime_ops,
-                                        lifetime_edges,
-                                        lifetime_edge_args,
-                                        sorted_cycle_blocks,
-                                        cycle_count,
-                                        claims,
-                                        claim_count,
-                                        config,
-                                        text_pool,
-                                        text_used,
-                                        findings_out,
-                                        finding_count +% 1u32
-                                    )
-                                }
-                            }
-                        },
-                        false -> {
-                            transition site.site_kind == ALLOC_SITE_MODULE_CALL || site.site_kind == ALLOC_SITE_DECLARED_CALL {
-                                true -> {
-                                    let claim_start: u64 = claim_partition_point(claims, 0u64, claim_count, site.callee_machine_id);
-                                    let emitted: AllocationCollectOutcome = emit_callee_claims(
-                                        machine_id,
-                                        machine_name,
-                                        cycle_representative_block_id,
-                                        checked_rankings,
-                                        max_visits,
-                                        site,
-                                        argument_bytes,
-                                        literals,
-                                        literal_count,
-                                        claims,
-                                        claim_start,
-                                        claim_count,
-                                        config,
-                                        text_pool,
-                                        text_used,
-                                        findings_out,
-                                        finding_count
-                                    );
-                                    collect_allocation_sites_step(
-                                        machine_id,
-                                        machine_name,
-                                        cycle_representative_block_id,
-                                        checked_rankings,
-                                        max_visits,
-                                        sites,
-                                        cursor + 1u64,
-                                        site_count,
-                                        argument_bytes,
-                                        literals,
-                                        literal_count,
-                                        lifetime_blocks,
-                                        lifetime_block_count,
-                                        lifetime_ops,
-                                        lifetime_edges,
-                                        lifetime_edge_args,
-                                        sorted_cycle_blocks,
-                                        cycle_count,
-                                        claims,
-                                        claim_count,
-                                        config,
-                                        text_pool,
-                                        emitted.text_pool_used,
-                                        findings_out,
-                                        emitted.finding_count
-                                    )
-                                },
-                                false ->
-                                    collect_allocation_sites_step(
-                                        machine_id,
-                                        machine_name,
-                                        cycle_representative_block_id,
-                                        checked_rankings,
-                                        max_visits,
-                                        sites,
-                                        cursor + 1u64,
-                                        site_count,
-                                        argument_bytes,
-                                        literals,
-                                        literal_count,
-                                        lifetime_blocks,
-                                        lifetime_block_count,
-                                        lifetime_ops,
-                                        lifetime_edges,
-                                        lifetime_edge_args,
-                                        sorted_cycle_blocks,
-                                        cycle_count,
-                                        claims,
-                                        claim_count,
-                                        config,
-                                        text_pool,
-                                        text_used,
-                                        findings_out,
-                                        finding_count
-                                    )
-                            }
-                        }
+                    |model|::AllocationEvidence {
+                        kind: library.allocation_kind,
+                        has_requested: bytes.ok,
+                        requested: bytes.value,
+                        has_via: true,
+                        via: site.declared_path,
+                        lifetime: |model|::LIFETIME_UNKNOWN,
+                        ..
                     }
                 }
             }
+        },
+        _ -> |model|::AllocationEvidence { .. }
+    }
+}
+
+machine emit_site(
+    cycle: AllocationCycle,
+    site: AllocationSiteOp,
+    request: |model|::AllocationEvidence,
+    argument_bytes: @[u8],
+    literals: @[|visits|::ScalarLiteral],
+    claims: @[ActivationClaim],
+    text_pool: @mutable [u8],
+    findings: @mutable [|model|::Finding],
+    output: AllocationCollectOutcome
+) -> AllocationCollectOutcome {
+    transition {
+        request.kind != 0 ->
+            match allocation_eligible(request.has_requested, request.requested, request.has_bound, request.bound, cycle.minimum) {
+                true -> emit_finding(cycle, site, request, findings, output),
+                false -> output
+            },
+        site.callee_machine_id != 0 && (site.site_kind == ALLOC_SITE_MODULE_CALL || site.site_kind == ALLOC_SITE_DECLARED_CALL) -> {
+            let first: u64 = claim_partition_point(claims, 0, claims.length, site.callee_machine_id);
+            emit_callee_claims(cycle, site, argument_bytes, literals, claims, first, text_pool, findings, output)
+        },
+        _ -> output
+    }
+}
+
+// Saved modules have no checked ranking or lifetime proof. Process each
+// operation directly, without a prepass to size or populate a site array.
+public machine collect_artifact_site(
+    cycle: AllocationCycle,
+    site: AllocationSiteOp,
+    argument_bytes: @[u8],
+    literals: @[|visits|::ScalarLiteral],
+    claims: @[ActivationClaim],
+    text_pool: @mutable [u8],
+    findings: @mutable [|model|::Finding],
+    output: AllocationCollectOutcome
+) -> AllocationCollectOutcome
+    requires !cycle.checked_rankings {
+    let request: |model|::AllocationEvidence = direct_request(site, argument_bytes, literals, @text_pool[..]);
+    // The declared path is temporary at the end of the pool. A forwarded
+    // claim reuses that space for its own label. Only a library finding
+    // retains the path itself.
+    let path_end: u64 = (request.via.offset as u64) + (request.via.length as u64);
+    transition path_end > 4294967295 {
+        true -> output,
+        false -> {
+            let emitted: AllocationCollectOutcome = emit_site(cycle, site, request, argument_bytes, literals, claims, text_pool, findings, output);
+            match request.has_via && emitted.finding_count != output.finding_count && path_end >(output.text_pool_used as u64) {
+                true -> AllocationCollectOutcome {
+                        finding_count: emitted.finding_count,
+                        text_pool_used: path_end as u32
+                    },
+                false -> emitted
+            }
+        }
+    }
+}
+
+machine collect_sites(
+    cycle: AllocationCycle,
+    sites: @[AllocationSiteOp],
+    index: u64,
+    argument_bytes: @[u8],
+    literals: @[|visits|::ScalarLiteral],
+    blocks: @[|lifetime|::LifetimeBlock],
+    operations: @[|lifetime|::LifetimeOp],
+    edges: @[|lifetime|::LifetimeEdge],
+    edge_arguments: @[|lifetime|::LifetimeEdgeArg],
+    sorted_cycle_blocks: @[u64],
+    claims: @[ActivationClaim],
+    text_pool: @mutable [u8],
+    findings: @mutable [|model|::Finding],
+    output: AllocationCollectOutcome
+) -> AllocationCollectOutcome
+    requires index <= sites.length
+    terminates by sites.length - index {
+    transition index == sites.length || (output.finding_count as u64) >= findings.length || output.finding_count == 4294967295u32 {
+        true -> output,
+        false -> {
+            let site: AllocationSiteOp = sites[index];
+            mutable request: |model|::AllocationEvidence = direct_request(site, argument_bytes, literals, @text_pool[..]);
+            request.lifetime = match {
+                !cycle.checked_rankings || request.kind == 0 -> |model|::LIFETIME_UNKNOWN,
+                request.kind == |model|::ALLOCATION_ACTIVATION ->
+                    |lifetime|::classify_activation_lifetime(
+                        blocks,
+                        blocks.length,
+                        operations,
+                        edges,
+                        sorted_cycle_blocks,
+                        sorted_cycle_blocks.length,
+                        site.block_index,
+                        site.lifetime_op,
+                        site.established_case_id
+                    ),
+                _ ->
+                    |lifetime|::classify_library_lifetime(
+                        blocks,
+                        blocks.length,
+                        operations,
+                        edges,
+                        edge_arguments,
+                        sorted_cycle_blocks,
+                        sorted_cycle_blocks.length,
+                        site.block_index,
+                        site.lifetime_op
+                    )
+            };
+            let next: AllocationCollectOutcome = emit_site(cycle, site, request, argument_bytes, literals, claims, text_pool, findings, output);
+            collect_sites(
+                cycle,
+                sites,
+                index + 1,
+                argument_bytes,
+                literals,
+                blocks,
+                operations,
+                edges,
+                edge_arguments,
+                sorted_cycle_blocks,
+                claims,
+                text_pool,
+                findings,
+                next
+            )
         }
     }
 }
@@ -1054,31 +855,31 @@ public machine collect_allocation_findings(
     requires lifetime_block_count <= lifetime_blocks.length
     requires cycle_count <= sorted_cycle_blocks.length
     requires claim_count <= claims.length {
-    collect_allocation_sites_step(
-        machine_id,
-        machine_name,
-        cycle_representative_block_id,
-        checked_rankings,
-        max_visits,
-        sites,
-        0u64,
-        site_count,
+    let cycle: AllocationCycle = AllocationCycle {
+        machine_id: machine_id,
+        machine_name: machine_name,
+        representative: cycle_representative_block_id,
+        checked_rankings: checked_rankings,
+        max_visits: max_visits,
+        minimum: config.min_allocation
+    };
+    collect_sites(
+        cycle,
+        @sites[..site_count],
+        0,
         argument_bytes,
-        literals,
-        literal_count,
-        lifetime_blocks,
-        lifetime_block_count,
+        @literals[..literal_count],
+        @lifetime_blocks[..lifetime_block_count],
         lifetime_ops,
         lifetime_edges,
         lifetime_edge_args,
-        sorted_cycle_blocks,
-        cycle_count,
-        claims,
-        claim_count,
-        config,
+        @sorted_cycle_blocks[..cycle_count],
+        @claims[..claim_count],
         text_pool,
-        initial_text_used,
         findings_out,
-        initial_finding_count
+        AllocationCollectOutcome {
+            finding_count: initial_finding_count,
+            text_pool_used: initial_text_used
+        }
     )
 }
