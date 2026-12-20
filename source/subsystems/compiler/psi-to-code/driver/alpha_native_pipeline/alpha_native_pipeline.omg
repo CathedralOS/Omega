@@ -10,7 +10,7 @@
 use {admit_native_pipeline}/admit_pipeline.omg as stage00_admit;
 use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
 use {backend_isa_alpha}/encoding.omg as alpha;
-use {backend_isa_alpha}/tape.omg as alpha_tape;
+use {backend_isa_alpha}/link.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {compiler_foundation}/optimization-selections/catalog.omg;
@@ -53,12 +53,9 @@ public data AlphaNativeWorkspace {
     abstract_program: |abstract_ir|::AbstractOperationProgram;
     selected_program: |selected_ir|::SelectedInstructionProgram;
     bound_program: |bound_ir|::BoundFramedMachineProgram;
-    text_bytes: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64];
     alpha_symbols: [|alpha|::AlphaPackageSymbol; ALPHA_FUNCTION_TABLE_CAPACITY];
     alpha_patches: [|alpha|::AlphaCallPatch; ALPHA_CALL_PATCH_CAPACITY];
-    pending_length: u64;
-    pending_encoded: u64;
-    call_patch_count: u64;
+    progress: |link|::Progress;
 }
 
 public data AlphaNativeResult [copy] {
@@ -98,167 +95,42 @@ machine batch_end(
     }
 }
 
-machine find_alpha_entry_address(
-    symbols: @[|alpha|::AlphaPackageSymbol],
-    entry_machine_id: u64,
-    index: u64
-) -> u64
-    requires index <= symbols.length
-    terminates by symbols.length - index {
-    transition index >= symbols.length {
-        true -> 0u64,
-        false -> {
-            let sym: |alpha|::AlphaPackageSymbol = symbols[index];
-            transition sym.machine_id == entry_machine_id && sym.parameter_count == 0u64 && !sym.indirect_result {
-                true -> sym.address,
-                false -> find_alpha_entry_address(symbols, entry_machine_id, index + 1u64)
-            }
-        }
-    }
-}
-
-machine copy_alpha_tape_bytes(
-    dst: @mutable [u8],
-    src: @[u8],
-    index: u64
-)
-    requires index <= src.length && src.length <= dst.length
-    terminates by src.length - index {
-    transition index < src.length {
-        true -> {
-            dst[index] = src[index];
-            copy_alpha_tape_bytes(dst, src, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine finalize_alpha_tape(
-    text_store: @mutable [u8],
-    image_output: @mutable [u8],
-    entry_machine_id: u64,
-    machine_count: u64,
-    next_len: u64,
-    next_encoded: u64,
-    entry_addr: u64
-) -> AlphaNativeResult
-    requires |alpha_tape|::ENTRY_STUB_BYTES <= next_len && next_len <= text_store.length && next_len <= image_output.length {
-    match |alpha|::encode_entry_stub(entry_addr, @mutable text_store[..|alpha_tape|::ENTRY_STUB_BYTES]) {
-        |alpha|::Outcome::Ready { length } -> {
-            transition length == |alpha_tape|::ENTRY_STUB_BYTES {
-                false -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, length),
-                true -> {
-                    copy_alpha_tape_bytes(@mutable image_output[..next_len], @text_store[..next_len], 0u64);
-                    AlphaNativeResult {
-                        admitted: true,
-                        failed_stage: STAGE_NONE,
-                        status_code: EMIT_OK,
-                        refusal_site: 0u64,
-                        entry_machine_id: entry_machine_id,
-                        machine_count: machine_count,
-                        encoded_instruction_count: next_encoded,
-                        image_byte_length: next_len
-                    }
-                }
-            }
-        },
-        |alpha|::Outcome::BufferTooSmall -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64),
-        |alpha|::Outcome::Unsupported -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, 0u64)
-    }
-}
-
 machine emit_alpha_batch(
     workspace: @mutable AlphaNativeWorkspace,
     image_output: @mutable [u8],
     first: u64,
     total: u64
 ) -> AlphaNativeResult {
-    let function_count: u64 = workspace.bound_program.function_count;
-    let block_count: u64 = workspace.bound_program.block_count;
-    let instruction_count: u64 = workspace.bound_program.instruction_count;
-    transition total == 0u64 || total > workspace.alpha_symbols.length || first > total || function_count == 0u64 || function_count > total - first
-            || function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || block_count == 0u64 || block_count > |bound_ir|::MAX_BOUND_BLOCKS || instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-        true -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_EMPTY_PROGRAM, 0u64),
-        false -> {
-            match first == 0u64 {
-                true -> {
-                    workspace.pending_length = |alpha_tape|::ENTRY_STUB_BYTES;
-                    workspace.pending_encoded = 0u64;
-                    workspace.call_patch_count = 0u64;
-                },
-                false -> {}
-            };
-            let base: u64 = workspace.pending_length;
-            let patch_base: u64 = workspace.call_patch_count;
-            let sym_end: u64 = first + function_count;
-            transition {
-                base < |alpha_tape|::ENTRY_STUB_BYTES || base > workspace.text_bytes.length -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, base),
-                patch_base > workspace.alpha_patches.length -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, patch_base),
-                _ -> {
-                    let empty_imports: [|alpha|::AlphaPackageSymbol; 0] = [];
-                    match |alpha|::encode_package_relocatable(
-                            @workspace.bound_program,
-                            base,
-                            @empty_imports[..],
-                            @mutable workspace.text_bytes[base..],
-                            @mutable workspace.alpha_symbols[first..sym_end],
-                            @mutable workspace.alpha_patches[patch_base..]
-                        ) {
-                        |alpha|::RelocatablePackageOutcome::BufferTooSmall -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, base),
-                        |alpha|::RelocatablePackageOutcome::Unsupported -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, first),
-                        |alpha|::RelocatablePackageOutcome::SymbolBufferTooSmall -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, first),
-                        |alpha|::RelocatablePackageOutcome::PatchBufferTooSmall -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, patch_base),
-                        |alpha|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
-                            transition symbol_count != function_count || length > workspace.text_bytes.length - base || patch_count > workspace.alpha_patches.length - patch_base {
-                                true -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, first),
-                                false -> {
-                                    let next_len: u64 = base + length;
-                                    let next_encoded: u64 = workspace.pending_encoded +% instruction_count;
-                                    let next_patches: u64 = patch_base + patch_count;
-                                    transition function_count < total - first {
-                                        true -> {
-                                            workspace.pending_length = next_len;
-                                            workspace.pending_encoded = next_encoded;
-                                            workspace.call_patch_count = next_patches;
-                                            failed_alpha(STAGE_EMIT, EMIT_BATCH_PENDING, first)
-                                        },
-                                        false -> {
-                                            workspace.call_patch_count = next_patches;
-                                            transition next_len > image_output.length {
-                                                true -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, next_len),
-                                                false -> {
-                                                    let patched: bool = |alpha|::patch_package_calls(
-                                                        @mutable workspace.text_bytes[..next_len],
-                                                        0u64,
-                                                        @workspace.alpha_patches[..next_patches],
-                                                        @workspace.alpha_symbols[..total]
-                                                    );
-                                                    let entry_id: u64 = workspace.bound_program.entry_machine_id;
-                                                    let entry_addr: u64 = find_alpha_entry_address(@workspace.alpha_symbols[..total], entry_id, 0u64);
-                                                    transition !patched || entry_addr < |alpha_tape|::ENTRY_STUB_BYTES || entry_addr >= next_len {
-                                                        true -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, next_patches),
-                                                        false ->
-                                                            finalize_alpha_tape(
-                                                                @mutable workspace.text_bytes[..],
-                                                                image_output,
-                                                                entry_id,
-                                                                total,
-                                                                next_len,
-                                                                next_encoded,
-                                                                entry_addr
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: |link|::Outcome = |link|::append(
+        @workspace.bound_program,
+        first,
+        total,
+        workspace.progress,
+        image_output,
+        @mutable workspace.alpha_symbols[..],
+        @mutable workspace.alpha_patches[..]
+    );
+    transition outcome {
+        |link|::Outcome::Pending { progress,.. } -> {
+            workspace.progress = progress;
+            failed_alpha(STAGE_EMIT, EMIT_BATCH_PENDING, first)
+        },
+        |link|::Outcome::Ready { progress } ->
+            AlphaNativeResult {
+                admitted: true,
+                failed_stage: STAGE_NONE,
+                status_code: EMIT_OK,
+                entry_machine_id: workspace.bound_program.entry_machine_id,
+                machine_count: total,
+                encoded_instruction_count: progress.encoded,
+                image_byte_length: progress.length,
+                ..
+            },
+        |link|::Outcome::EmptyProgram -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_EMPTY_PROGRAM, 0),
+        |link|::Outcome::InvalidSpan { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, site),
+        |link|::Outcome::BufferTooSmall { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, site),
+        |link|::Outcome::Unsupported { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, site),
+        |link|::Outcome::EncodingFailure { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, site)
     }
 }
 
@@ -294,7 +166,6 @@ machine compile_alpha_batches(
                                 false -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, limit)
                             }
                         },
-                        !emitted.admitted || emitted.status_code != EMIT_OK || limit != total -> emitted,
                         _ -> emitted
                     }
                 }
