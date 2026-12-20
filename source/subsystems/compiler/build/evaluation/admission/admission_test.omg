@@ -182,7 +182,7 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
     crashes? Trap
 {
     // 1. Pre-checks for `settle_rejoined_build_slice` (`checking.rs::tests`).
-    let empty_reads: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 42u64 }];
+    let empty_reads: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { origin_is_toolchain: false, has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 42u64 }];
     let noop: |checking_and_admission|::SettlePrecheckOutcome = |checking_and_admission|::precheck_rejoined_build_slice(
         false,
         |checking_and_admission|::SUBJECT_VAL_CHECKED,
@@ -204,6 +204,7 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
     // Unrejoinable reads counted and refused.
     let bad_reads: [|checking_and_admission|::ConstantReadRow; 2] = [
         |checking_and_admission|::ConstantReadRow {
+            origin_is_toolchain: false,
             has_declaration: false,
             has_value: false,
             path_key: 1u64,
@@ -212,6 +213,7 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
             value_hash: 0u64
         },
         |checking_and_admission|::ConstantReadRow {
+            origin_is_toolchain: false,
             has_declaration: false,
             has_value: true,
             path_key: 1u64,
@@ -257,7 +259,7 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
     ) == |checking_and_admission|::CHECK_OK);
 
     // Differing value hash must be refused.
-    let curr_wrong: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 99u64 }];
+    let curr_wrong: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { origin_is_toolchain: false, has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 99u64 }];
     require_true(|checking_and_admission|::compare_rejoined_constants(
         @family[..],
         @orig_staged[..],
@@ -468,7 +470,7 @@ public machine test_admission_fail_closed_guards()
     require_true(settled_guard[0u64].boundary_identity == 777u64);
 
     // 3. compare_rejoined_constants rejects non-adjacent duplicate declaration spans even when family is unsorted.
-    let read_one: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 42u64 }];
+    let read_one: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { origin_is_toolchain: false, has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 42u64 }];
     let unsorted_unique_family: [|checking_and_admission|::ConstDeclFamilyRow; 2] = [
         |checking_and_admission|::ConstDeclFamilyRow {
             path_key: 1u64,
@@ -817,6 +819,7 @@ public machine test_settle_rejoined_build_slice_from_side_tables()
         }
     ];
     let read_ok: |checking_and_admission|::ConstantReadRow = |checking_and_admission|::ConstantReadRow {
+        origin_is_toolchain: false,
         has_declaration: true,
         has_value: true,
         path_key: 1u64,
@@ -825,6 +828,7 @@ public machine test_settle_rejoined_build_slice_from_side_tables()
         value_hash: 555u64
     };
     let read_diff: |checking_and_admission|::ConstantReadRow = |checking_and_admission|::ConstantReadRow {
+        origin_is_toolchain: false,
         has_declaration: true,
         has_value: true,
         path_key: 1u64,
@@ -833,6 +837,7 @@ public machine test_settle_rejoined_build_slice_from_side_tables()
         value_hash: 999u64
     };
     let read_missing_val: |checking_and_admission|::ConstantReadRow = |checking_and_admission|::ConstantReadRow {
+        origin_is_toolchain: false,
         has_declaration: true,
         has_value: false,
         path_key: 1u64,
@@ -988,6 +993,7 @@ machine fill_reverse_const_reads(
             let reverse_index: u64 = reads.length - 1u64 - slot_index;
             let fam_slot: u64 = (reverse_index + rotate_offset) % 48u64;
             reads[slot_index] = |checking_and_admission|::ConstantReadRow {
+                origin_is_toolchain: false,
                 has_declaration: true,
                 has_value: true,
                 path_key: 1u64,

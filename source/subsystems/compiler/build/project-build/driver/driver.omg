@@ -1500,10 +1500,8 @@ public data ProjectBuildPhaseRequest [copy] {
     completion_source_digest: u64;
     completion_package_count: u64;
     subject_validation: u8;
-    folded_under_providers: bool;
     owed_product_token: u64;
-    checked_product_token: u64;
-    checked_succeeded: bool;
+    recheck: |build_recheck|::CheckedBuildRecheck;
     query_operation_tag: u8;
     query_description_role: u8;
     test_group_index: u64;
@@ -1887,20 +1885,10 @@ public machine plan_project_build_and_tests_with_slices(
                                                         test_engine_row_count: 0u64
                                                     },
                                                 false -> {
-                                                    let const_reads: [|build_recheck|::ConstantReadSummary; 1] = [|build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: true }];
-                                                    let owes_recheck: bool = |build_recheck|::product_owes_build_recheck(
-                                                        request.subject_validation,
-                                                        request.folded_under_providers,
-                                                        @const_reads[..],
-                                                        1u64
-                                                    );
                                                     let recheck_outcome: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(
-                                                        owes_recheck,
                                                         request.owed_product_token,
-                                                        request.checked_product_token != 0u64,
-                                                        request.checked_product_token,
-                                                        request.checked_succeeded,
-                                                        request.subject_validation
+                                                        request.subject_validation,
+                                                        request.recheck
                                                     );
                                                     transition recheck_outcome.status != |build_recheck|::SETTLE_RECHECK_OK {
                                                         true ->

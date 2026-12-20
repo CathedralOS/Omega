@@ -1,3 +1,4 @@
+use {build_evaluation_admission}/checking_and_admission.omg as admission;
 use build_recheck.omg;
 use source.omg as entrypoints;
 use product_queries.omg;
@@ -22,18 +23,10 @@ machine require_true(
     }
 }
 
-public machine test_build_recheck_eligibility_slot_and_settlement()
+public machine test_build_recheck_slot_transitions()
     satisfies BuildPlanningSourceTests::run
     crashes? Trap
 {
-    let toolchain_only: [|build_recheck|::ConstantReadSummary; 1] = [|build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: true }];
-    require_true(!|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY, false, @toolchain_only[..], 1u64));
-    require_true(|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK, false, @toolchain_only[..], 1u64));
-    require_true(|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY, true, @toolchain_only[..], 1u64));
-
-    let user_read: [|build_recheck|::ConstantReadSummary; 1] = [|build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: false }];
-    require_true(|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY, false, @user_read[..], 1u64));
-
     let join_waiting: |build_recheck|::RecheckSlotTransition = |build_recheck|::recheck_slot_join(|build_recheck|::RECHECK_SLOT_WAITING);
     require_true(join_waiting.next_state == |build_recheck|::RECHECK_SLOT_SPENT && join_waiting.action == |build_recheck|::RECHECK_ACTION_RUN_INLINE);
 
@@ -46,30 +39,6 @@ public machine test_build_recheck_eligibility_slot_and_settlement()
     require_true(|build_recheck|::recheck_slot_drop(|build_recheck|::RECHECK_SLOT_WAITING) == |build_recheck|::RECHECK_SLOT_SPENT);
     require_true(|build_recheck|::recheck_slot_drop(|build_recheck|::RECHECK_SLOT_RUNNING) == |build_recheck|::RECHECK_SLOT_RUNNING);
 
-    let settled_ok: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(
-        true,
-        42u64,
-        true,
-        42u64,
-        true,
-        |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
-    );
-    require_true(settled_ok.status == |build_recheck|::SETTLE_RECHECK_OK && settled_ok.next_subject_validation == |build_recheck|::SUBJECT_VALIDATION_CHECKED);
-
-    let wrong_product: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(
-        true,
-        42u64,
-        true,
-        99u64,
-        true,
-        |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
-    );
-    require_true(wrong_product.status == |build_recheck|::SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT);
-
-    // Negative: unknown subject_validation and slot state fail closed.
-    require_true(|build_recheck|::product_owes_build_recheck(99u8, false, @toolchain_only[..], 1u64));
-    let bad_settle: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(false, 0u64, false, 0u64, false, 99u8);
-    require_true(bad_settle.status == |build_recheck|::SETTLE_RECHECK_FAILED);
     let bad_slot: |build_recheck|::RecheckSlotTransition = |build_recheck|::recheck_slot_join(99u8);
     require_true(bad_slot.next_state == 99u8 && bad_slot.action == |build_recheck|::RECHECK_ACTION_NONE);
 }
@@ -468,58 +437,71 @@ public machine test_split_project_stage_assembly_and_isolated_handoff_open()
     require_true(|source_and_successors|::open_pending_for_handoff_isolated_stage(14u64, true, false).status == |source_and_successors|::PREPARE_STAGE_ERR_FINISH_FAILED);
 }
 
-public machine test_side_table_build_recheck_routing_and_toolchain_const_filter()
+machine rejoin_constant(
+    validation: u8,
+    stage: |build_recheck|::RejoinedSubject,
+    original: |admission|::ConstantReadRow,
+    current: |admission|::ConstantReadRow,
+    folded: bool
+) -> |build_recheck|::CheckedBuildRecheck {
+    let family: [|admission|::ConstDeclFamilyRow; 1] = [|admission|::ConstDeclFamilyRow { path_key: 2, span_start: 3, span_end: 7, symbol_index: 5, symbol_gen: 1 }];
+    let reads: [|admission|::ConstantReadRow; 1] = [original];
+    let rejoined: [|admission|::ConstantReadRow; 1] = [current];
+    mutable before: [|admission|::ResolvedConstantValue; 1];
+    mutable after: [|admission|::ResolvedConstantValue; 1];
+    |build_recheck|::check_build_rejoin(42, validation, folded, stage, @family[..], @reads[..], @rejoined[..], @mutable before[..], @mutable after[..])
+}
+
+public machine test_product_recheck_settles_only_matching_subject_and_values()
     satisfies BuildPlanningSourceTests::run
     crashes? Trap
 {
-    // Toolchain constants are filtered out of rejoinable user-const counts (#19819).
-    let reads: [|build_recheck|::ConstantReadSummary; 3] = [
-        |build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: true },
-        |build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: false },
-        |build_recheck|::ConstantReadSummary { has_declaration: false, origin_is_toolchain: true }
-    ];
-    require_true(|build_recheck|::count_rejoinable_non_toolchain_constants(@reads[..], 1u64) == 0u64);
-    require_true(|build_recheck|::count_rejoinable_non_toolchain_constants(@reads[..], 3u64) == 2u64);
-
-    // Positive 1: EntryOnly settles via side tables even without provisional_subject_ok.
-    let entry_only: |build_recheck|::SideTableRecheckAttempt = |build_recheck|::SideTableRecheckAttempt {
-        folded_under_providers: false,
-        interpreter_provider_count: 0u64,
-        supplied_library_count: 0u64,
-        subject_validation: |build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY,
-        provisional_subject_ok: false,
-        rejoin_stage_ok: true,
-        all_evaluated_constants_have_values: true,
-        side_table_settlement_ok: true,
-        legacy_fallback_enabled: false
+    let entry: u8 = |admission|::SUBJECT_VAL_ENTRY_ONLY;
+    let pending: u8 = |admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK;
+    let checked: u8 = |admission|::SUBJECT_VAL_CHECKED;
+    let whole: |build_recheck|::RejoinedSubject = |build_recheck|::RejoinedSubject::WholeSubject;
+    let partial: |build_recheck|::RejoinedSubject = |build_recheck|::RejoinedSubject::EntryOnly;
+    let missing: |build_recheck|::RejoinedSubject = |build_recheck|::RejoinedSubject::Missing;
+    mutable original: |admission|::ConstantReadRow = |admission|::ConstantReadRow {
+        has_declaration: true,
+        origin_is_toolchain: false,
+        has_value: true,
+        path_key: 2,
+        span_start: 3,
+        span_end: 7,
+        value_hash: 42
     };
-    require_true(|build_recheck|::decide_build_recheck_settlement_path(entry_only) == |build_recheck|::RECHECK_PATH_SIDE_TABLE_SETTLED);
+    mutable current: |admission|::ConstantReadRow = original;
+    let verified: |build_recheck|::CheckedBuildRecheck = rejoin_constant(pending, whole, original, current, false);
+    let settled: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(42, pending, verified);
+    require_true(settled.status == |build_recheck|::SETTLE_RECHECK_OK && settled.next_subject_validation == checked);
+    require_true(|build_recheck|::settle_product_recheck(99, pending, verified).status == |build_recheck|::SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT);
+    require_true(|build_recheck|::settle_product_recheck(42, entry, verified).status == |build_recheck|::SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT);
 
-    // Positive 2: NeedsOwnerCheck settles via side tables when provisional_subject_ok is true.
-    mutable needs_owner: |build_recheck|::SideTableRecheckAttempt = entry_only;
-    needs_owner.subject_validation = |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK;
-    needs_owner.provisional_subject_ok = true;
-    require_true(|build_recheck|::decide_build_recheck_settlement_path(needs_owner) == |build_recheck|::RECHECK_PATH_SIDE_TABLE_SETTLED);
+    require_true(rejoin_constant(entry, partial, original, current, false) in |build_recheck|::CheckedBuildRecheck::Verified);
+    require_true(rejoin_constant(pending, partial, original, current, false) in |build_recheck|::CheckedBuildRecheck::Refused);
+    require_true(rejoin_constant(checked, partial, original, current, false) in |build_recheck|::CheckedBuildRecheck::Refused);
+    require_true(rejoin_constant(pending, missing, original, current, false) in |build_recheck|::CheckedBuildRecheck::Missing);
+    require_true(rejoin_constant(pending, |build_recheck|::RejoinedSubject::Refused, original, current, false) in |build_recheck|::CheckedBuildRecheck::Refused);
+    require_true(rejoin_constant(checked, whole, original, current, true) in |build_recheck|::CheckedBuildRecheck::Refused);
+    require_true(rejoin_constant(99, whole, original, current, false) in |build_recheck|::CheckedBuildRecheck::Refused);
 
-    // Negative twin 1: NeedsOwnerCheck with failed provisional check refuses under zero-legacy, falls back under legacy.
-    mutable failed_provisional: |build_recheck|::SideTableRecheckAttempt = needs_owner;
-    failed_provisional.provisional_subject_ok = false;
-    require_true(|build_recheck|::decide_build_recheck_settlement_path(failed_provisional) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
-    failed_provisional.legacy_fallback_enabled = true;
-    require_true(|build_recheck|::decide_build_recheck_settlement_path(failed_provisional) == |build_recheck|::RECHECK_PATH_LEGACY_FALLBACK);
+    current.value_hash = 43;
+    let changed: |build_recheck|::CheckedBuildRecheck = rejoin_constant(pending, whole, original, current, false);
+    let failed: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(42, pending, changed);
+    require_true(failed.status == |build_recheck|::SETTLE_RECHECK_FAILED && failed.next_subject_validation == pending);
+    current.value_hash = 42;
+    current.has_value = false;
+    require_true(rejoin_constant(pending, whole, original, current, false) in |build_recheck|::CheckedBuildRecheck::Refused);
 
-    // Negative twin 2: unevaluated constant, supplied library, or invalid subject_validation tag fail closed.
-    mutable uneval_const: |build_recheck|::SideTableRecheckAttempt = needs_owner;
-    uneval_const.all_evaluated_constants_have_values = false;
-    require_true(|build_recheck|::decide_build_recheck_settlement_path(uneval_const) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
-
-    mutable with_lib: |build_recheck|::SideTableRecheckAttempt = needs_owner;
-    with_lib.supplied_library_count = 1u64;
-    require_true(|build_recheck|::decide_build_recheck_settlement_path(with_lib) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
-
-    mutable invalid_tag: |build_recheck|::SideTableRecheckAttempt = entry_only;
-    invalid_tag.subject_validation = 99u8;
-    require_true(|build_recheck|::decide_build_recheck_settlement_path(invalid_tag) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
+    current.has_value = true;
+    original.origin_is_toolchain = true;
+    let skipped: |build_recheck|::CheckedBuildRecheck = rejoin_constant(checked, missing, original, current, false);
+    require_true(|build_recheck|::settle_product_recheck(0, checked, skipped).status == |build_recheck|::SETTLE_RECHECK_OK);
+    require_true(|build_recheck|::settle_product_recheck(42, checked, skipped).status == |build_recheck|::SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT);
+    require_true(rejoin_constant(pending, missing, original, current, false) in |build_recheck|::CheckedBuildRecheck::Missing);
+    original.has_declaration = false;
+    require_true(rejoin_constant(entry, partial, original, current, false) in |build_recheck|::CheckedBuildRecheck::Refused);
 }
 
 public machine test_wired_planning_source_entrypoints()
