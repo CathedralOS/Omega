@@ -701,7 +701,7 @@ public machine processor_state_model_specific_register(
     index: u32
 ) -> SortedRegisterLookup
     reaches none {
-    match env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
+    match env.target == TARGET_X86_64 && env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
         false -> SortedRegisterLookup { found: false, register_value: 0u64 },
         true -> sorted_register_get(@env.model_specific_registers[..], env.msr_count, index)
     }
@@ -712,7 +712,7 @@ public machine processor_state_read_port_input(
     port: u16
 ) -> PortInputLookup
     reaches none {
-    match env.has_port_inputs && env.port_input_count <= PROCESSOR_REG_CAPACITY {
+    match env.target == TARGET_X86_64 && env.has_port_inputs && env.port_input_count <= PROCESSOR_REG_CAPACITY {
         false -> PortInputLookup { found: false, value: 0u8 },
         true -> {
             let hit: SortedRegisterLookup = sorted_register_get(@env.port_inputs[..], env.port_input_count, port as u32);
@@ -799,7 +799,7 @@ public machine processor_state_write_system_register(
     value: u64
 ) -> bool
     reaches none {
-    match has_write_intrinsic && env.system_register_count <= PROCESSOR_REG_CAPACITY {
+    match is_valid_processor_target(env.target) && has_write_intrinsic && env.system_register_count <= PROCESSOR_REG_CAPACITY {
         false -> false,
         true -> {
             let updated: bool = sorted_register_update_existing(@mutable env.system_registers[..], env.system_register_count, register_key, value);
@@ -827,7 +827,7 @@ public machine processor_state_write_model_specific_register(
     value: u64
 ) -> bool
     reaches none {
-    match env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
+    match env.target == TARGET_X86_64 && env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
         false -> false,
         true -> sorted_register_update_existing(@mutable env.model_specific_registers[..], env.msr_count, index, value)
     }
@@ -963,7 +963,7 @@ public machine processor_state_header_write_system_register_slice(
     value: u64
 ) -> bool
     reaches none {
-    match has_write_intrinsic && hdr.system_register_count <= system_registers.length {
+    match is_valid_processor_target(hdr.target) && has_write_intrinsic && hdr.system_register_count <= system_registers.length {
         false -> false,
         true -> {
             let updated: bool = sorted_register_update_existing(system_registers, hdr.system_register_count, register_key, value);
@@ -1018,7 +1018,7 @@ public machine processor_state_header_msr_slice(
     index: u32
 ) -> SortedRegisterLookup
     reaches none {
-    match hdr.has_msrs && hdr.msr_count <= msrs.length {
+    match hdr.target == TARGET_X86_64 && hdr.has_msrs && hdr.msr_count <= msrs.length {
         false -> SortedRegisterLookup { found: false, register_value: 0u64 },
         true -> sorted_register_get(msrs, hdr.msr_count, index)
     }
@@ -1031,7 +1031,7 @@ public machine processor_state_header_write_msr_slice(
     value: u64
 ) -> bool
     reaches none {
-    match hdr.has_msrs && hdr.msr_count <= msrs.length {
+    match hdr.target == TARGET_X86_64 && hdr.has_msrs && hdr.msr_count <= msrs.length {
         false -> false,
         true -> sorted_register_update_existing(msrs, hdr.msr_count, index, value)
     }
@@ -1071,7 +1071,7 @@ public machine processor_state_header_read_port_input_slice(
     port: u16
 ) -> PortInputLookup
     reaches none {
-    match hdr.has_port_inputs && hdr.port_input_count <= port_inputs.length {
+    match hdr.target == TARGET_X86_64 && hdr.has_port_inputs && hdr.port_input_count <= port_inputs.length {
         false -> PortInputLookup { found: false, value: 0u8 },
         true -> {
             let hit: SortedRegisterLookup = sorted_register_get(port_inputs, hdr.port_input_count, port as u32);
