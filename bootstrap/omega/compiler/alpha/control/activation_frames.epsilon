@@ -11,7 +11,7 @@ data OmegaInvocationKind {
 
 machine OmegaScalarCompiler::cell_address(@mutable self, cell: i32) -> i32 {
     transition self.dynamic_frames {
-        1 -> self.frame_offsets[cell]
+        1 -> self.cell_offsets[cell]
         _ -> omega_storage_base() + self.cell_offsets[cell]
     }
 }
@@ -125,7 +125,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
     // No suspended caller's base changes, even across a chain of transfers.
     machine replace_frame(last: i32) {
         return (self.tape.emit_rr(2, 0, 198) == 1) && (self.tape.emit_rr(2, 1, 199) == 1) &&
-            (self.emit_copy_words(self.frame_offsets[last] + self.cell_sizes[last]) == 1) &&
+            (self.emit_copy_words(self.cell_offsets[last] + self.cell_sizes[last]) == 1) &&
             (self.tape.emit_jump_label(12, label) == 1);
     }
 }

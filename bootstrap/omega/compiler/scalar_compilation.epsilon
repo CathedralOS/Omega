@@ -427,9 +427,9 @@ data OmegaScalarCompiler {
     cell_count: i32;
     cell_sizes: [i32; 163840];
     cell_offsets: [i32; 163840];
-    frame_offsets: [i32; 163840];
-    frame_sizes: [i32; 16384];
-    storage_size: i32;
+    // Machines 0..16383 own reentrant layouts. Direct homes share
+    // the final slot across all machines and construction units.
+    frame_sizes: [i32; 16385];
     // Structural places retain their root and exact projected byte range.
     // A reference root is dereferenced once when its location is captured.
     struct_field_slots: [i32; 16384];
@@ -5102,7 +5102,7 @@ machine omega_value_is_indirect(kind: i32) -> i32 {
     return ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0) || (omega_is_wide_int(kind) == 1);
 }
 
-// Checked cells occupy [omega_storage_base(), base + capacity).
+// Direct cells occupy [omega_storage_base(), base + capacity).
 // Every checked binding owns a bounded private arena region. Scalar cells
 // load their word; aggregate values are represented during emission by the
 // address of established copyable backing and copied at each value boundary.
@@ -6292,7 +6292,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine storage_empty() {
         self.cell_count = 0;
-        self.storage_size = 0;
+        self.frame_sizes[16384] = 0;
         self.bound_total = 0;
         self.entry_literal_total = 0;
         self.result_field_bound_total = 0;
@@ -10037,22 +10037,33 @@ machine OmegaScalarCompiler::require_cell(
         true -> 1
         _ -> extent(self.type_size(source, kind))
     }
+    // The state graph fixes the addressing mode before any parameter or
+    // local is placed. Nested states share their enclosing machine's frame.
     machine extent(size: i32) {
-        transition (size > 0) && (size <= omega_storage_capacity() - self.storage_size) {
-            true -> retain(size)
+        transition self.dynamic_frames {
+            1 -> frame(size, self.state_owners[state_index])
+            _ -> reserve(size, 16384)
+        }
+    }
+    machine frame(size: i32, owner: i32) {
+        transition (owner >= 0) && (owner < self.parser.machine_count) {
+            true -> reserve(size, owner)
             _ -> unsupported()
         }
     }
-    machine retain(size: i32) {
+    machine reserve(size: i32, owner: i32) {
+        transition (size > 0) && (size <= omega_storage_capacity() - self.frame_sizes[owner]) {
+            true -> retain(size, owner)
+            _ -> unsupported()
+        }
+    }
+    machine retain(size: i32, owner: i32) {
         self.cell_ids[self.cell_count] = cell;
         self.cell_count = self.cell_count + 1;
         self.cell_types[cell] = kind;
         self.cell_sizes[cell] = size;
-        let owner: i32 = self.state_owners[state_index];
-        self.frame_offsets[cell] = self.frame_sizes[owner];
+        self.cell_offsets[cell] = self.frame_sizes[owner];
         self.frame_sizes[owner] = self.frame_sizes[owner] + size;
-        self.cell_offsets[cell] = self.storage_size;
-        self.storage_size = self.storage_size + size;
         return 1;
     }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }

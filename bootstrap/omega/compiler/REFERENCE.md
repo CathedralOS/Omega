@@ -1009,7 +1009,7 @@ Gamma runtime that executes the compiler; those have separate memory profiles.
 | Tape and inline data | `[0, L)`, `L <= 0x00fffffc` | Existing encoder and seed materializer check the unchanged raw tape limit. |
 | Alpha return stack | Origin `0x10000000`, grows downward | Alpha checks each complete eight-byte push and pop against its memory extent. |
 | Acyclic checked value backing | `[0x20000000, 0x60000000)` | Nonzero rounded extents and the accumulated arena must fit `0x40000000` bytes. |
-| Reentrant invocation frames | Origin `0x100000000`, grows upward | Each frame uses its checked machine layout. Alpha bounds each access to its memory extent. |
+| Reentrant invocation frames | Origin `0x100000000`, grows upward | Each machine layout fits 1 GiB, including its nested states. Alpha bounds each access to its memory extent. |
 
 The acyclic backing window is disjoint from tape and stack, and its exclusive end is
 below signed `i32`'s maximum and AlphaBootstrapV5's `0x2000000000` memory extent.
@@ -1032,6 +1032,14 @@ constrained field through separate calls. The arena-boundary customer reserves
 an unused parameter region, so testing a 1 GiB reservation does not execute a
 1 GiB initialization loop. Source-owned seed observations require a replay
 against the exact selected compiler identity.
+
+The state graph selects the addressing mode before assigning any cells.
+Direct homes share one byte count across all files. Reentrant homes use one
+count per machine, including parameters, temporaries and every nested state.
+Both check the remaining capacity before adding each cell. Independent
+invocation layouts do not consume the direct window. The storage controls
+reserve three full frames without entering them and refuse both the first
+oversized frame and a nested state that overflows its enclosing frame.
 
 Each call evaluates arguments left to right and copies each value into a pending
 cell before evaluating the next. With reentrant emission enabled by
