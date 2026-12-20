@@ -54,11 +54,22 @@ public machine test_hex_codec_and_canonical_u64_parsing()
     require_true(decoded[0u64] == 0x0au8 && decoded[1u64] == 0x5fu8);
     require_true(decoded[15u64] == 0xdeu8 && decoded[31u64] == 0xffu8);
 
-    // Reject uppercase hex ('A' = 65) and wrong length
+    // Reject uppercase hex ('A' = 65) and wrong length atomically without corrupting decoded output.
+    mutable late_bad_hex: [u8; 64] = hex_buf;
+    late_bad_hex[63u64] = 65u8;
+    decoded[0u64] = 0x99u8;
+    decoded[30u64] = 0x77u8;
+    require_true(!|hc|::decode_hex_digest(@late_bad_hex[..], @mutable decoded[..]));
+    require_true(decoded[0u64] == 0x99u8 && decoded[30u64] == 0x77u8);
     hex_buf[1u64] = 65u8;
     require_true(!|hc|::decode_hex_digest(@hex_buf[..], @mutable decoded[..]));
     let short_hex: [u8; 4] = [48u8, 48u8, 48u8, 48u8];
     require_true(!|hc|::decode_hex_digest(@short_hex[..], @mutable decoded[..]));
+    // Undersized encode_hex output fails atomically without partial mutation.
+    mutable short_out_hex: [u8; 63] = zero_value::<[u8; 63]>();
+    short_out_hex[0u64] = 0x5Au8;
+    require_true(|hc|::encode_hex(@digest[..], @mutable short_out_hex[..]) == 0u64);
+    require_true(short_out_hex[0u64] == 0x5Au8);
 
     // Canonical u64 parsing: "0" -> ok(0), "42" -> ok(42), "01" -> err, "9x" -> err, overflow -> err
     let z: [u8; 1] = [48u8];
@@ -2819,6 +2830,48 @@ public machine test_omega_lock_v4_wire_encode_and_recover_atomicity()
             let rec_ok: |lfw|::LockWireRecoveryResult = |lfw|::recover_omega_lock_v4(@full_out[0u64..enc_len], limits, @mutable t_out[..], @mutable o_out[..]);
             require_true(rec_ok.status == |lfw|::LOCK_WIRE_OK && rec_ok.target_count == 1u64 && rec_ok.occurrence_count == 1u64);
             require_true(t_out[0u64].target_id == |lfw|::TARGET_LINUX_X86_64 && o_out[0u64].package_index == 0u64);
+
+            // 4. Encode enforces maximum_occurrences_per_target and reports typed preflight errors without mutating output.
+            mutable sentinel_out: [u8; 1024] = zero_value::<[u8; 1024]>();
+            sentinel_out[0u64] = 0xC3u8;
+            let zero_occ_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
+                maximum_bytes: 2048u64,
+                maximum_targets: 4u64,
+                maximum_occurrences_per_target: 0u64
+            };
+            let enc_occ_cap: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
+                @targets_in[..],
+                1u64,
+                @occs_in[..],
+                payload_pool,
+                zero_occ_limits,
+                @mutable sentinel_out[..]
+            );
+            require_true(enc_occ_cap.status == |lfw|::LOCK_WIRE_ERR_COUNT_LIMIT && enc_occ_cap.written == 0u64 && sentinel_out[0u64] == 0xC3u8);
+
+            mutable bad_tgt_occ: [|lfw|::LockOccurrenceWireRecord; 1] = occs_in;
+            bad_tgt_occ[0u64].checked_target_id = |lfw|::TARGET_NONE;
+            let enc_bad_tgt: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
+                @targets_in[..],
+                1u64,
+                @bad_tgt_occ[..],
+                payload_pool,
+                limits,
+                @mutable sentinel_out[..]
+            );
+            require_true(enc_bad_tgt.status == |lfw|::LOCK_WIRE_ERR_TARGET_MISMATCH && enc_bad_tgt.written == 0u64 && sentinel_out[0u64] == 0xC3u8);
+
+            mutable bad_purpose_occ: [|lfw|::LockOccurrenceWireRecord; 1] = occs_in;
+            bad_purpose_occ[0u64].purpose = 99u64;
+            let enc_bad_purpose: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
+                @targets_in[..],
+                1u64,
+                @bad_purpose_occ[..],
+                payload_pool,
+                limits,
+                @mutable sentinel_out[..]
+            );
+            require_true(enc_bad_purpose.status == |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING && enc_bad_purpose.written == 0u64 && sentinel_out[0u64] == 0xC3u8);
         }
     }
 }

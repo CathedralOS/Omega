@@ -64,7 +64,26 @@ public machine encode_hex(
     src: @[u8],
     out: @mutable [u8]
 ) -> u64 {
-    encode_hex_step(src, src.length, 0u64, out, 0u64)
+    match src.length <= 9223372036854775807u64 && src.length * 2u64 <= out.length {
+        false -> 0u64,
+        true -> encode_hex_step(src, src.length, 0u64, out, 0u64)
+    }
+}
+
+machine copy_digest_bytes(
+    src: @[u8; 32],
+    out: @mutable [u8],
+    slot: u64
+)
+    requires out.length >= 32u64 && slot <= 32u64
+    terminates by 32u64 - slot {
+    transition slot < 32u64 {
+        false -> {},
+        true -> {
+            out[slot] = src[slot];
+            copy_digest_bytes(src, out, slot + 1u64)
+        }
+    }
 }
 
 machine decode_hex_digest_step(
@@ -103,7 +122,16 @@ public machine decode_hex_digest(
 ) -> bool {
     match text.length != 64u64 || out.length < 32u64 {
         true -> false,
-        false -> decode_hex_digest_step(text, out, 0u64)
+        false -> {
+            mutable staged: [u8; 32] = zero_value::<[u8; 32]>();
+            match decode_hex_digest_step(text, @mutable staged[..], 0u64) {
+                false -> false,
+                true -> {
+                    copy_digest_bytes(@staged, out, 0u64);
+                    true
+                }
+            }
+        }
     }
 }
 
