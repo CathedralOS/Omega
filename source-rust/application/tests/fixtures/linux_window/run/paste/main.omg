@@ -1,0 +1,152 @@
+use {window}/window.omg as api;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+use {window}/platforms/linux/wayland/wayland.omg as wire;
+use {window}/platforms/linux/wayland/paste.omg;
+use {system}/window/desktop.omg;
+use {system}/console_process/console_process.omg as pipes;
+use {system}/input/platforms/linux/input.omg as transport;
+
+boundary trait Test {
+    machine pair(
+        family: i32,
+        kind: i32,
+        protocol: i32,
+        descriptors: @mutable [i32; 2]
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine write(
+        descriptor: i32,
+        source: @[u8; 3],
+        count: u64
+    ) -> i64
+        requires count == 3
+        reaches |presentation|::WindowManagement;
+}
+
+public machine main()
+    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit + |desktop|::ClipboardRead
+    crashes? Trap
+    blocks?
+    terminates? {
+    mutable descriptors: [i32; 2];
+    transition Test::pair(1, 524289, 0, @mutable descriptors) == 0 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let ok: bool = blocks? verify(descriptors[0], descriptors[1]);
+            _ = Test::close(descriptors[0]);
+            _ = Test::close(descriptors[1]);
+            transition ok {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+// A private socket pair replaces the compositor. Never read the real clipboard.
+machine verify(
+    client: i32,
+    server: i32
+) -> bool
+    blocks? {
+    mutable window: |api|::Window;
+    window.backend = 1;
+    window.descriptor = client;
+    window.next_object = 14;
+    window.seat_id = 13;
+    window.selection.manager = 110;
+    transition |paste|::watch(@mutable window) && read_request(server, 64, 0x300000, false) {
+        false -> false,
+        true -> {
+            mutable event: |api|::Event;
+            mutable packet: [u32; 1024];
+            packet[0] = window.selection.device;
+            packet[1] = 0xC0000;
+            packet[2] = 0xFF000011;
+            |wire|::observe(@mutable window, @mutable event, @packet);
+            packet[0] = 0xFF000011;
+            packet[1] = 0x180000;
+            packet[2] = 11;
+            packet[3] = 0x74786574;
+            packet[4] = 0x616c702f;
+            packet[5] = 0x00006e69;
+            |wire|::observe(@mutable window, @mutable event, @packet);
+            let pending: bool = window.selection.offer == 0;
+            packet[0] = window.selection.device;
+            packet[1] = 0xC0005;
+            packet[2] = 0xFF000011;
+            |wire|::observe(@mutable window, @mutable event, @packet);
+            let denied: |pipes|::PipeReader = blocks? |paste|::request(@window);
+            let refused: bool = !|pipes|::pipe_reader_is_open(@denied);
+            _ = |pipes|::ConsoleProcessService::close_reader(denied);
+            window.input.focused = true;
+            let reader: |pipes|::PipeReader = blocks? |paste|::request(@window);
+            let ok: bool = |pipes|::pipe_reader_is_open(@reader) && read_request(server, 24, 0x180001, true) && blocks? received(@reader);
+            _ = |pipes|::ConsoleProcessService::close_reader(reader);
+            packet[2] = 0;
+            |wire|::observe(@mutable window, @mutable event, @packet);
+            ok && refused && pending && window.selection.offer == 0 && read_request(server, 8, 0x80002, false)
+        }
+    }
+}
+
+machine received(
+    reader: @|pipes|::PipeReader
+) -> bool
+    blocks? {
+    mutable output: [u8; 3];
+    let result_read: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::read_pipe(reader, @mutable output[..], 3);
+    transition result_read {
+        |pipes|::PipeTransferOutcome::Ok { count } -> count == 3 && output[0] == 65 && output[1] == 206 && output[2] == 169,
+        _ -> false
+    }
+}
+
+machine read_request(
+    server: i32,
+    length: u64,
+    opcode: u32,
+    transfer: bool
+) -> bool {
+    mutable packet: [u32; 64];
+    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@mutable packet[0]), length: 256 };
+    mutable control: |transport|::Control;
+    mutable header: |transport|::Message = |transport|::Message {
+        name: 0,
+        name_size: 0,
+        vectors: address_of(@vector),
+        count: 1,
+        control: address_of(@mutable control),
+        size: 24,
+        flags: 0
+    };
+    let received_count: i64 = |transport|::InputTransport::receive(server, @mutable header, 0x40000040);
+    let valid: bool = received_count >= 0 && (received_count as u64) == length && packet[1] == opcode;
+    transition header.size >= 20 && control.level == 1 && control.kind == 1 {
+        true -> {
+            let payload: [u8; 3] = [65, 206, 169];
+            let sent: i64 = Test::write(control.descriptor, @payload, 3);
+            _ = Test::close(control.descriptor);
+            valid && transfer && sent == 3 && packet[0] == 0xFF000011 && packet[2] == 11 && packet[3] == 0x74786574 && packet[4] == 0x616c702f
+                && packet[5] == 0x6e69
+        },
+        false -> valid && !transfer
+    }
+}

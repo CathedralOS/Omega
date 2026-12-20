@@ -1,3 +1,4 @@
+use platforms/linux/selection.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use platforms/linux/x11.omg;
 use platforms/linux/surface.omg;
@@ -279,6 +280,180 @@ machine configure(
         linux_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XPutImage", version: "" }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::own>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XSetSelectionOwner",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::own>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XSetSelectionOwner",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::owner>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XGetSelectionOwner",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::owner>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XGetSelectionOwner",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::convert>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XConvertSelection",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::convert>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XConvertSelection",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::change>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XChangeProperty",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::change>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XChangeProperty",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::notify>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XSendEvent", version: "" }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::notify>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XSendEvent", version: "" }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::get>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XGetWindowProperty",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::get>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XGetWindowProperty",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::delete_property>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XDeleteProperty",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::delete_property>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XDeleteProperty",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::free>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XFree", version: "" }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::free>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XFree", version: "" }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::copy>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "memcpy", version: "GLIBC_2.14" }
+        }
+    );
+    Build::bind_native::<|selection|::Transfer::copy>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "memcpy", version: "GLIBC_2.17" }
         }
     );
 }

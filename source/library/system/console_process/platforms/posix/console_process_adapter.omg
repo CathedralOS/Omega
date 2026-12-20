@@ -62,6 +62,14 @@ machine decode_pid(
     }
 }
 
+// Borrow the POSIX descriptor for SCM_RIGHTS. The caller still owns the writer.
+public machine writer_descriptor(
+    writer: @|cp|::PipeWriter
+) -> i32
+    reaches none {
+    decode_pipe_fd(writer.handle)
+}
+
 machine decode_pipe_fd(
     raw_handle: u64
 ) -> i32

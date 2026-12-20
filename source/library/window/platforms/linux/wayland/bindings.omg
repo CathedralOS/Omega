@@ -1,3 +1,4 @@
+use platforms/linux/wayland/paste.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use platforms/linux/wayland/wayland.omg;
 
@@ -204,6 +205,42 @@ machine configure(
         linux_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pwrite", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|paste|::Paste::subscribe>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|paste|::Paste::subscribe>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|paste|::Paste::receive>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sendmsg",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|paste|::Paste::receive>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sendmsg",
+                version: "GLIBC_2.17"
+            }
         }
     );
 }

@@ -1,0 +1,272 @@
+use window.omg as api;
+use platforms/linux/x11.omg;
+use {system}/window/desktop.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+boundary trait Transfer {
+    machine own(
+        display: u64,
+        selection: u64,
+        owner: u64,
+        time: u64
+    ) -> i32
+        reaches |desktop|::ClipboardWrite;
+
+    machine owner(
+        display: u64,
+        selection: u64
+    ) -> u64
+        reaches |desktop|::ClipboardWrite;
+
+    machine convert(
+        display: u64,
+        selection: u64,
+        target: u64,
+        property: u64,
+        requestor: u64,
+        time: u64
+    ) -> i32
+        reaches |desktop|::ClipboardRead;
+
+    machine change(
+        display: u64,
+        requestor: u64,
+        property: u64,
+        kind: u64,
+        format: i32,
+        mode: i32,
+        bytes: u64,
+        count: i32
+    ) -> i32
+        reaches |desktop|::ClipboardWrite;
+
+    machine notify(
+        display: u64,
+        requestor: u64,
+        propagate: i32,
+        mask: i64,
+        event: @|x11|::Event
+    ) -> i32
+        reaches |desktop|::ClipboardWrite;
+
+    machine get(
+        display: u64,
+        requestor: u64,
+        property: u64,
+        offset: i64,
+        units: i64,
+        remove: i32,
+        requested: u64,
+        kind: @mutable u64,
+        format: @mutable i32,
+        count: @mutable u64,
+        after: @mutable u64,
+        bytes: @mutable u64
+    ) -> i32
+        reaches |desktop|::ClipboardRead;
+
+    machine delete_property(
+        display: u64,
+        requestor: u64,
+        property: u64
+    ) -> i32
+        reaches |desktop|::ClipboardRead;
+
+    machine free(
+        bytes: u64
+    ) -> i32
+        reaches |desktop|::ClipboardRead;
+
+    machine copy(
+        destination: @mutable u8,
+        source: u64,
+        count: u64
+    ) -> u64
+        reaches |desktop|::ClipboardRead;
+}
+
+// X atoms belong to one server. Initialize once after opening an X11 window.
+public data Selection {
+    name: u64;
+    utf8: u64;
+    targets: u64;
+    property: u64;
+}
+
+public machine clipboard(
+    window: @|api|::Window
+) -> Selection {
+    let name: [u8; 32] = "CLIPBOARD\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    named(window, @name)
+}
+
+public machine named(
+    window: @|api|::Window,
+    name: @[u8; 32]
+) -> Selection {
+    transition window.backend == 2 && name[0] != 0 && name[31] == 0 {
+        true -> {
+            let utf8: [u8; 32] = "UTF8_STRING\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+            let targets: [u8; 32] = "TARGETS\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+            let property: [u8; 32] = "_OMEGA_SELECTION\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+            Selection {
+                name: |x11|::Xlib::intern_atom(window.display, name, 0),
+                utf8: |x11|::Xlib::intern_atom(window.display, @utf8, 0),
+                targets: |x11|::Xlib::intern_atom(window.display, @targets, 0),
+                property: |x11|::Xlib::intern_atom(window.display, @property, 0)
+            }
+        },
+        false -> {
+            mutable empty: Selection;
+            empty
+        }
+    }
+}
+
+machine ready(
+    window: @|api|::Window,
+    atoms: @Selection
+) -> bool {
+    window.backend == 2 && window.display != 0 && window.handle != 0 && atoms.name != 0 && atoms.utf8 != 0 && atoms.targets != 0 && atoms.property != 0
+}
+
+// The server records an owner, not the bytes. Use respond on each request.
+public machine claim(
+    window: @|api|::Window,
+    atoms: @Selection
+) -> bool {
+    transition ready(window, atoms) {
+        true -> {
+            _ = Transfer::own(window.display, atoms.name, window.handle, 0);
+            Transfer::owner(window.display, atoms.name) == window.handle
+        },
+        false -> false
+    }
+}
+
+// Only one outstanding conversion per requesting window.
+public machine request(
+    window: @|api|::Window,
+    atoms: @Selection
+) -> bool {
+    transition ready(window, atoms) {
+        true -> {
+            _ = Transfer::delete_property(window.display, window.handle, atoms.property);
+            _ = Transfer::convert(window.display, atoms.name, atoms.utf8, atoms.property, window.handle, 0);
+            _ = |x11|::Xlib::flush(window.display);
+            true
+        },
+        false -> false
+    }
+}
+
+// One normal X request (no INCR). The protocol guarantees at least 4096
+// four-byte units per request, including the 24-byte ChangeProperty header.
+public const MAX_TEXT: u64 = 16360;
+
+public machine respond(
+    window: @|api|::Window,
+    atoms: @Selection,
+    event: @|api|::Event,
+    text: @[u8]
+) -> bool {
+    transition ready(window, atoms) && event.kind == |api|::SELECTION_REQUEST && event.selection.name == atoms.name && event.selection.requestor != 0 {
+        true -> {
+            let peer: u64 = event.selection.requestor;
+            let target: u64 = event.selection.target;
+            let property: u64 = match event.selection.property == 0 {
+                true -> target,
+                false -> event.selection.property
+            };
+            let accepted: bool = publish(window.display, atoms, peer, target, property, text);
+            mutable reply: |x11|::Event;
+            reply.words[0] = 31;
+            reply.words[3] = window.display;
+            reply.words[4] = peer;
+            reply.words[5] = atoms.name;
+            reply.words[6] = target;
+            reply.words[7] = match accepted {
+                true -> property,
+                false -> 0
+            };
+            reply.words[8] = event.selection.time;
+            let sent: i32 = Transfer::notify(window.display, peer, 0, 0, @reply);
+            _ = |x11|::Xlib::flush(window.display);
+            accepted && sent != 0
+        },
+        false -> false
+    }
+}
+
+machine publish(
+    display: u64,
+    atoms: @Selection,
+    peer: u64,
+    target: u64,
+    property: u64,
+    text: @[u8]
+) -> bool {
+    transition {
+        target == atoms.targets -> {
+            let targets: [u64; 2] = [atoms.targets, atoms.utf8];
+            // Xlib takes native longs for format 32; XA_ATOM is 4.
+            Transfer::change(display, peer, property, 4, 32, 0, address_of(@targets[0]) as u64, 2) != 0
+        },
+        target == atoms.utf8 && text.length > 0 && text.length <= MAX_TEXT && |bytes|::no_nul(text) && |bytes|::valid_utf8(text) ->
+            Transfer::change(display, peer, property, target, 8, 0, address_of(@text[0]) as u64, text.length as i32) != 0,
+        _ -> false
+    }
+}
+
+// Consume a matching SelectionNotify. Do not expose a partial or wrongly
+// typed property as text. Ignore output when the result is negative.
+public machine read(
+    window: @|api|::Window,
+    atoms: @Selection,
+    event: @|api|::Event,
+    output: @mutable [u8]
+) -> i64 {
+    transition ready(window, atoms) && event.kind == |api|::SELECTION_NOTIFY && event.selection.name == atoms.name && event.selection.requestor == window.handle
+            && event.selection.target == atoms.utf8 && event.selection.property == atoms.property && output.length > 0 {
+        true -> {
+            mutable kind: u64;
+            mutable format: i32;
+            mutable count: u64;
+            mutable after: u64;
+            mutable source: u64;
+            let status: i32 = Transfer::get(
+                window.display,
+                window.handle,
+                atoms.property,
+                0,
+                4090,
+                0,
+                atoms.utf8,
+                @mutable kind,
+                @mutable format,
+                @mutable count,
+                @mutable after,
+                @mutable source
+            );
+            _ = Transfer::delete_property(window.display, window.handle, atoms.property);
+            transition source != 0 {
+                true -> {
+                    let length: i64 = match status == 0 && kind == atoms.utf8 && format == 8 && after == 0 && count > 0 && count <= MAX_TEXT && count <= output.length {
+                        true -> {
+                            _ = Transfer::copy(@mutable output[0], source, count);
+                            match |bytes|::no_nul(@output[0..count]) && |bytes|::valid_utf8(@output[0..count]) {
+                                true -> count as i64,
+                                false -> -1
+                            }
+                        },
+                        false -> -1
+                    };
+                    _ = Transfer::free(source);
+                    length
+                },
+                false -> -1
+            }
+        },
+        false -> -1
+    }
+}

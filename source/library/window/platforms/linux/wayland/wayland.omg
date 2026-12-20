@@ -276,6 +276,10 @@ machine record_global(
     words: @[u32; 1024]
 ) {
     transition {
+        // wl_data_device_manager, subscribed only by an explicit clipboard user
+        words[1] == 0x2C0000 && words[3] == 23 && words[4] == 0x645f6c77 && words[5] == 0x5f617461 && words[6] == 0x69766564 && words[7] == 0x6d5f6563 && words[8] == 0x67616e61 && (words[9] & 0xFFFFFF) == 0x7265 && words[10] > 0 -> {
+            window.selection.manager = words[2];
+        },
         // wl_output (Wayland defines no primary output)
         words[1] == 0x200000 && words[3] == 10 && words[4] == 0x6F5F6C77 && words[5] == 0x75707475 && (words[6] & 65535) == 0x74 && words[7] > 0 && window.output_global == 0 -> {
             window.output_global = words[2];
@@ -350,7 +354,7 @@ machine configure(
 
 // Allocate optional protocol objects consecutively after the two buffers.
 // Seats and outputs can appear in either order, including after the first commit.
-machine new_object(
+public machine new_object(
     window: @mutable |api|::Window
 ) -> u32 {
     let identity: u32 = window.next_object;
@@ -470,6 +474,9 @@ machine handle(
             window.display_size.width = words[3] as u64;
             window.display_size.height = words[4] as u64;
         },
+        window.selection.device != 0 && (words[0] == window.selection.device || words[0] == window.selection.pending) -> {
+            observe(window, event, words);
+        },
         window.seat_id != 0 && words[0] == window.seat_id && words[1] == 0xC0000 -> {
             capabilities(window, event, words[2]);
         },
@@ -481,6 +488,12 @@ machine handle(
         },
         window.keyboard_id != 0 && words[0] == window.keyboard_id -> {
             |seat|::keyboard_event(window, event, words);
+            transition event.kind != 0 && !window.input.focused {
+                true -> {
+                    clear(window, event);
+                },
+                false -> {}
+            }
         },
         words[0] == 5 && words[1] == 0xC0000 -> {
             transition !reply(window.descriptor, 5, 3, words[2]) {
@@ -656,6 +669,8 @@ public machine wayland_close(
             |linux_input|::finish(window);
             close_keymap(window);
             _ = Transport::close(window.descriptor);
+            mutable fresh: |api|::WaylandSelection;
+            window.selection = fresh;
             window.display_size.width = 0;
             window.display_size.height = 0;
             window.backend = 0;
@@ -683,6 +698,8 @@ public machine wayland_open(
             transition descriptor >= 0 {
                 true -> {
                     window.keymap_fd = -1;
+                    mutable fresh: |api|::WaylandSelection;
+                    window.selection = fresh;
                     window.next_object = 13;
                     window.seat_id = 0;
                     window.output_id = 0;
@@ -827,5 +844,83 @@ machine capabilities(
             event.kind = |api|::DISCONNECTED;
         },
         _ -> {}
+    }
+}
+
+// wl_data_offer.offer strings describe the pending offer, not the current
+// selection. A drag-and-drop offer must never become paste data.
+public machine observe(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    words: @[u32; 1024]
+) {
+    transition {
+        window.selection.pending != 0 && words[0] == window.selection.pending -> {
+            transition {
+                words[1] == 0x280000 && words[2] == 25 && words[3] == 0x74786574 && words[4] == 0x616c702f && words[5] == 0x633b6e69 && words[6] == 0x73726168 && words[7] == 0x753d7465 && words[8] == 0x382d6674 && (words[9] & 255) == 0 -> {
+                    window.selection.pending_mime = 2;
+                },
+                words[1] == 0x180000 && words[2] == 11 && words[3] == 0x74786574 && words[4] == 0x616c702f && (words[5] & 0xFFFFFF) == 0x6e69 && window.selection.pending_mime == 0 -> {
+                    window.selection.pending_mime = 1;
+                },
+                _ -> {}
+            }
+        },
+        words[0] != window.selection.device || window.selection.device == 0 -> {},
+        words[1] == 0xC0000 && words[2] >= 0xFF000000 -> {
+            discard(window.descriptor, window.selection.pending, event);
+            window.selection.pending = words[2];
+            window.selection.pending_mime = 0;
+        },
+        words[1] == 0xC0005 -> {
+            clear(window, event);
+            transition words[2] != 0 && words[2] == window.selection.pending {
+                true -> {
+                    window.selection.offer = words[2];
+                    window.selection.mime = window.selection.pending_mime;
+                    window.selection.pending = 0;
+                },
+                false -> {
+                    discard(window.descriptor, window.selection.pending, event);
+                    window.selection.pending = 0;
+                }
+            }
+        },
+        // This window does not accept drag-and-drop.
+        words[1] == 0x1C0001 -> {
+            discard(window.descriptor, window.selection.pending, event);
+            window.selection.pending = 0;
+        },
+        _ -> {}
+    }
+}
+
+machine clear(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) {
+    discard(window.descriptor, window.selection.offer, event);
+    window.selection.offer = 0;
+    window.selection.mime = 0;
+}
+
+machine discard(
+    descriptor: i32,
+    offer: u32,
+    event: @mutable |api|::Event
+) {
+    transition offer != 0 {
+        true -> {
+            mutable packet: [u32; 64];
+            packet[0] = offer;
+            packet[1] = 0x80002;
+            transition Transport::send(descriptor, @packet, 8, 16384) != 8 {
+                true -> {
+                    event.kind = |api|::DISCONNECTED;
+                },
+                false -> {}
+            }
+        },
+        false -> {}
     }
 }

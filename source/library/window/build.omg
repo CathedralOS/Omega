@@ -1,3 +1,4 @@
+use {system}/window/desktop.omg;
 use platforms/windows/windows.omg;
 use platforms/darwin/darwin.omg;
 use {omega}/build/dependency.omg;
@@ -20,7 +21,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "window" };
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
-    let allowed: [BoundaryServiceReference; 19] = [
+    let allowed: [BoundaryServiceReference; 21] = [
         Build::service::<|native_exec|::NativeImageLoad>(builder),
         Build::service::<|trust|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
@@ -39,7 +40,9 @@ machine build(
         Build::service::<|streams|::StandardInput>(builder),
         Build::service::<|streams|::StandardOutput>(builder),
         Build::service::<|streams|::ProcessArguments>(builder),
-        Build::service::<|process|::ProcessExit>(builder)
+        Build::service::<|process|::ProcessExit>(builder),
+        Build::service::<|desktop|::ClipboardRead>(builder),
+        Build::service::<|desktop|::ClipboardWrite>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
