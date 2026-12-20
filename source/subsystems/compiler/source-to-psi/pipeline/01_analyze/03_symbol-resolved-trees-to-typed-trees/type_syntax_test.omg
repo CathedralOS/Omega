@@ -5,6 +5,7 @@ use expressions/member_resolution.omg as members;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use expressions/call_resolution.omg as calls;
 use expressions/pattern_checks.omg as patterns;
+use types/domain_bindings_and_casts.omg as domains;
 use types/type_declarations.omg;
 use types/record_fields.omg as records;
 use types/input_indices.omg;
@@ -4927,4 +4928,98 @@ public machine test_empty_data_requires_false_is_never_type_twins()
     typed.expr_types[3] = plain_ty;
     let bad_joined: u32 = |patterns|::unify_match_arms(@tables, @resolved, match_expr, |tside|::TYPE_UNIT, @mutable typed);
     require_ok(bad_joined == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public trait PolicyBinarySuppliedDomainTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_policy_binary_supplied_domain_twins()
+    satisfies PolicyBinarySuppliedDomainTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let dom_name: u32 = |rside|::intern_name(@mutable resolved.names, "Wrapping");
+    let dom_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, dom_name, true, 0, 0, 8);
+    let add_name: u32 = |rside|::intern_name(@mutable resolved.names, "add");
+    let add_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, add_name, true, 0, 0, 3);
+    let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "total");
+    let local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, |rside|::ROOT_SYMBOL, local_name, false, 0, 0, 5);
+    require_ok(dom_sym != 0 && add_sym != 0 && local_sym != 0);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let policy_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I32, dom_sym, 0);
+    |type_declarations|::set_sym_type(@mutable typed, local_sym, |tside|::TYPE_I32);
+    let local_slot: u64 = (local_sym - 1u32) as u64;
+    transition local_slot < typed.binding_domains.length {
+        false -> require_ok(false),
+        true -> {
+            typed.binding_domains[local_slot] = dom_sym;
+
+            mutable tables: |trees|::SyntaxTreeTables;
+            |trees|::clear(@mutable tables);
+            tables.text.sources[0].generation = 1;
+            tables.expressions.count = 6;
+            // 0: policy binary add, 1: policy indexed read, 2: policy comparison (bool), 3: plain binary add, 4: cast removing domain, 5: dummy operand
+            tables.expressions.nodes[0] = |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression { left: make_handle(5), right: make_handle(5), .. }
+            };
+            tables.expressions.nodes[1] = |exprs|::ExpressionNode::Indexed {
+                expression: |exprs|::TableIndexedExpression { collection: make_handle(5), index: make_handle(5) }
+            };
+            tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression { left: make_handle(5), right: make_handle(5), .. }
+            };
+            tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression { left: make_handle(5), right: make_handle(5), .. }
+            };
+            let remove_form: |semantics|::CastForm = |semantics|::cast_form_entry(|semantics|::CastEntry {
+                kind: |semantics|::CAST_ENTRY_REMOVE,
+                first: true,
+                ..
+            });
+            tables.expressions.nodes[4] = |exprs|::ExpressionNode::Cast {
+                expression: |exprs|::TableCastExpression { value: make_handle(0), form: remove_form, .. }
+            };
+            tables.expressions.nodes[5] = |exprs|::ExpressionNode::Boolean { value: true };
+            typed.call_targets[0] = add_sym;
+            typed.expr_types[0] = policy_i32;
+            typed.expr_types[1] = policy_i32;
+            typed.expr_types[2] = |tside|::TYPE_BOOL;
+            typed.expr_types[3] = |tside|::TYPE_I32;
+            typed.expr_types[4] = policy_i32;
+
+            // Positive twins: policy binary and indexed expressions supply their policy domain.
+            require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(0), @typed) == dom_sym);
+            require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(1), @typed) == dom_sym);
+            |domains|::check_binding_domain(
+                "total",
+                @tables,
+                @resolved,
+                local_sym,
+                make_handle(0),
+                |tside|::TypeEvidence::BindingDomain { expected: dom_sym, supplied: 0, assigned: false },
+                @mutable typed
+            );
+            require_ok(|tside|::is_ok(@typed));
+
+            // Negative twins: bool comparison, plain binary, and domain-removing cast supply no domain.
+            require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(2), @typed) == 0);
+            require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(3), @typed) == 0);
+            require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(4), @typed) == 0);
+            typed.binding_domains[local_slot] = dom_sym;
+            |domains|::check_binding_domain(
+                "total",
+                @tables,
+                @resolved,
+                local_sym,
+                make_handle(3),
+                |tside|::TypeEvidence::BindingDomain { expected: dom_sym, supplied: 0, assigned: false },
+                @mutable typed
+            );
+            require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+        }
+    }
 }
