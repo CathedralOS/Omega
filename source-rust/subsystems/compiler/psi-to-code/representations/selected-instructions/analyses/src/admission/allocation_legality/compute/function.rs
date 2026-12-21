@@ -162,7 +162,8 @@ pub(crate) fn compute_reusing(
         let limit = unchanged_point_limit(prev_ranges, function);
         (limit > LiveRangePoint(0)).then_some((prev_ranges, prev_legality, limit))
     });
-    let mut banks: [Option<CandidateViews<'_>>; 2] = [None, None];
+    // Allocate boundary cells only on the first unreused register of a class.
+    let mut banks: Vec<[Option<Box<CandidateViews>>; 2]> = Vec::new();
     let max_early_reg = function
         .early_clobbers
         .iter()
@@ -229,26 +230,22 @@ pub(crate) fn compute_reusing(
         .iter()
         .enumerate()
         .map(|(reg_index, register)| {
-            let class = physical
-                .model()
-                .classes
-                .get(usize::from(register.class.0))
-                .filter(|class| class.id == register.class)
-                .ok_or(AllocationLegalityError::UnknownClass {
+            let class_index = usize::from(register.class.0);
+            let prepared = availability.classes.get(class_index).ok_or(
+                AllocationLegalityError::UnknownClass {
                     function: function_index,
                     register: register.virtual_register.0,
                     class: register.class.0,
-                })?;
-            let allow_vl = evex_eligible
-                .get(register.virtual_register.0 as usize)
-                .copied()
-                .unwrap_or(false);
+                },
+            )?;
+            let allow_vl = prepared.requires_vl_check()
+                && evex_eligible
+                    .get(register.virtual_register.0 as usize)
+                    .copied()
+                    .unwrap_or(false);
             // Changes to an opcode or its guard need not move an occurrence.
             if let Some((prev_ranges, prev_legality, limit)) = reuse_state
-                && !class
-                    .views
-                    .iter()
-                    .any(|&view| target_x86_64::X86VectorBank::requires_vl(physical, view))
+                && !prepared.requires_vl_check()
                 && register.fragments.last().is_none_or(|f| f.end <= limit)
                 && let Some(prev_reg) = prev_ranges.virtual_registers.get(reg_index)
                 && let Some(prev_leg) = prev_legality.virtual_registers.get(reg_index)
@@ -277,13 +274,20 @@ pub(crate) fn compute_reusing(
                 .fragments
                 .first()
                 .map(|fragment| (fragment.block, fragment.start));
-            let candidates = banks[usize::from(allow_vl)].get_or_insert_with(|| {
-                CandidateViews::new(function, availability, physical, reservations, allow_vl)
+            if banks.is_empty() {
+                banks.resize_with(availability.classes.len(), || [None, None]);
+            }
+            let candidates = banks[class_index][usize::from(allow_vl)].get_or_insert_with(|| {
+                Box::new(CandidateViews::new(
+                    function,
+                    prepared.get(allow_vl),
+                    physical,
+                    reservations,
+                ))
             });
             let spans = live_points::compute(
                 function_index,
                 register,
-                class,
                 available,
                 entry_point,
                 candidates,
@@ -296,7 +300,7 @@ pub(crate) fn compute_reusing(
                 &[][..]
             };
             let early_clobber_points =
-                early_clobbers::compute(function_index, early_slice, register, class, candidates)?;
+                early_clobbers::compute(function_index, early_slice, register, candidates)?;
             let entry_transitions = fixed_views::entry_transitions(register);
             Ok(VirtualRegisterAllocationLegality {
                 virtual_register: register.virtual_register,

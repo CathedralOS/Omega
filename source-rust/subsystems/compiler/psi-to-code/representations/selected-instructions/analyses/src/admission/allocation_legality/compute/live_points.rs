@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use register_model::{RegisterClass, RegisterOperandAccess, RegisterViewId};
+use register_model::{RegisterOperandAccess, RegisterViewId};
 use selected_instructions::SelectedBlockId;
 
 use super::{fixed_views, view_candidates::CandidateViews};
@@ -15,7 +15,6 @@ use selected_instructions::{LiveRangePoint, VirtualFixedConstraintSite, VirtualL
 pub fn compute(
     function_index: usize,
     register: &VirtualLiveRange,
-    class: &RegisterClass,
     available: &[RegisterViewId],
     entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
     views: &mut CandidateViews<'_>,
@@ -23,7 +22,7 @@ pub fn compute(
 ) -> Result<Vec<VirtualLegalitySpan>, AllocationLegalityError> {
     let physical = views.physical();
     let pinned_owner = fixed_views::pinned_execution_owner(register, available, views.physical());
-    let has_extra_write_units = views.has_extra_write_units(class.id);
+    let has_extra_write_units = views.has_extra_write_units();
     let mut write_points: Vec<LiveRangePoint> = Vec::new();
     let mut boundaries = Vec::new();
     if pinned_owner.is_none() && !register.fixed_constraints.is_empty() {
@@ -70,7 +69,7 @@ pub fn compute(
         let fragment_offset = spans.len();
         let mut last_candidates_ptr: Option<(*const RegisterViewId, usize)> = None;
         let mut point = fragment.start;
-        let arch_boundaries = views.boundaries_for(class.id);
+        let arch_boundaries = views.boundaries();
         // Consecutive fragments usually advance only a few boundaries forward,
         // so we scan up to 4 steps linearly before falling back to binary
         // search (`partition_point`) on larger jumps.
@@ -104,10 +103,7 @@ pub fn compute(
         };
         while point < fragment.end {
             let cell = architectural_index;
-            let architectural = views
-                .boundaries_for(class.id)
-                .get(architectural_index)
-                .copied();
+            let architectural = views.boundaries().get(architectural_index).copied();
             let fixed = boundaries.get(fixed_index).copied();
             let end = architectural
                 .into_iter()
@@ -138,7 +134,6 @@ pub fn compute(
             let candidates = views.candidates_at_cell(
                 function_index,
                 register,
-                class,
                 fragment.block,
                 point,
                 cell,
