@@ -1,6 +1,7 @@
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/compact_prefixes.omg as prefixes;
+use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/keywords.omg;
@@ -383,6 +384,93 @@ public machine test_scalar_request_tokens_match_hosted()
                 bytes(hosted, scalar, i)
             },
             false -> check(remaining == 0)
+        }
+    }
+}
+
+public machine test_materialized_stage00_tables_match_builders()
+    satisfies LexerTests::run
+    crashes? Trap {
+    let expected_pairs: [u8; 4096] = |prefixes|::build_pair_kinds();
+    check_bytes_4096(@|prefixes|::PAIR_KIND, @expected_pairs, 0u64);
+    let expected_firsts: [u8; 256] = |prefixes|::build_first_kinds();
+    check_bytes_256(@|prefixes|::FIRST_KIND, @expected_firsts, 0u64);
+    let expected_short: |prefixes|::ShortKeywords = |prefixes|::build_short_keywords();
+    check_short_keywords(@expected_short, 0u64);
+    let expected_singles: [u8; 256] = |ftab|::build_single_kinds();
+    check_bytes_256(@|ftab|::SINGLE_TOK_KIND, @expected_singles, 0u64);
+    let expected_classes: [u8; 256] = |ftab|::build_byte_classes();
+    check_bytes_256(@|ftab|::BYTE_CLASS, @expected_classes, 0u64);
+    let expected_prefixes: |ftab|::ShortPrefixes = |ftab|::build_prefixes();
+    check_prefixes(@expected_prefixes, 0u64);
+
+    machine check_bytes_4096(
+        actual: @[u8; 4096],
+        expected: @[u8; 4096],
+        index: u64
+    )
+        requires index <= 4096u64
+        crashes? Trap
+        terminates by 4096u64 - index {
+        transition index < 4096u64 {
+            true -> {
+                check(actual[index] == expected[index]);
+                check_bytes_4096(actual, expected, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_bytes_256(
+        actual: @[u8; 256],
+        expected: @[u8; 256],
+        index: u64
+    )
+        requires index <= 256u64
+        crashes? Trap
+        terminates by 256u64 - index {
+        transition index < 256u64 {
+            true -> {
+                check(actual[index] == expected[index]);
+                check_bytes_256(actual, expected, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_short_keywords(
+        expected: @|prefixes|::ShortKeywords,
+        slot: u64
+    )
+        requires slot <= 64u64
+        crashes? Trap
+        terminates by 64u64 - slot {
+        transition slot < 64u64 {
+            true -> {
+                check(|prefixes|::short_keyword_word(slot) == expected.words[slot]);
+                check(|prefixes|::short_keyword_kind(slot) == expected.kinds[slot]);
+                check_short_keywords(expected, slot + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_prefixes(
+        expected: @|ftab|::ShortPrefixes,
+        slot: u64
+    )
+        requires slot <= 128u64
+        crashes? Trap
+        terminates by 128u64 - slot {
+        transition slot < 128u64 {
+            true -> {
+                check(|ftab|::prefix_word(slot) == expected.words[slot]);
+                check(|ftab|::prefix_width(slot) == expected.widths[slot]);
+                check(|ftab|::prefix_shift(slot) == expected.shifts[slot]);
+                check(|ftab|::prefix_kind(slot) == expected.kinds[slot]);
+                check_prefixes(expected, slot + 1u64)
+            },
+            false -> {}
         }
     }
 }
