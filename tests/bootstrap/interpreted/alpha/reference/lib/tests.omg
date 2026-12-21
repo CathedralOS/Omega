@@ -322,3 +322,20 @@ public machine test_signed_jlt_and_call_ret()
         }
     };
 }
+
+public machine test_jump_across_sparse_tape_pages()
+    satisfies AlphaRefVmTests::run
+    terminates?
+    crashes? Trap {
+    mutable arena: TestArena;
+    // Jump over a zero page to a partial page containing imm r0, 42 and halt r0.
+    mutable tape: [u8; 8204];
+    tape[0] = 0x0Cu8;
+    tape[2] = 0x20u8;
+    tape[8192] = 0x01u8;
+    tape[8194] = 42u8;
+    match run_case(@mutable arena, @tape[..], "") {
+        |alpha_vm|::VmOutcome::Halted { status, output_len } -> require_true(status == 42u32 && output_len == 0u64),
+        _ -> require_true(false)
+    }
+}

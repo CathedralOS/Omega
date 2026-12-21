@@ -596,6 +596,10 @@ def reported_source_locations(wire, manifest, offset):
     return locations
 
 
+# AlphaBootstrapV5 reserves the first four bytes of the tape section for its length.
+ALPHA_MAX_RAW_TAPE_SIZE = (16 << 20) - 4
+
+
 def epsilon_tape(observation):
     """Extract stdout only when the Epsilon construction entry exited zero."""
     if len(observation) < 5 or observation[0] != 0:
@@ -603,6 +607,11 @@ def epsilon_tape(observation):
     code = int.from_bytes(observation[1:5], 'little', signed=True)
     outcome = {'epsilon_exit': code}
     if code == 0:
+        size = len(observation) - 5
+        if not size or size > ALPHA_MAX_RAW_TAPE_SIZE:
+            return b'', {**outcome, 'invalid_tape_bytes': size}
+        if observation.startswith(b'\xffOCOUT', 5):
+            return b'', {**outcome, 'unexpected_ocout_prefix': observation[5:45].hex()}
         return observation[5:], outcome
     if code in (1, 2, 3) and len(observation) == 9:
         outcome['source_offset'] = int.from_bytes(observation[5:], 'little')

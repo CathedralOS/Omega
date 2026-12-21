@@ -1888,6 +1888,9 @@ pr239_same_bounds_subrange_eq_ok	exit	42
 pr239_same_bounds_subrange_wrong_start_bad	refuse	2	0	copy_two(@pending.items[first..end], @pending.ends[other..end])
 pr239_same_bounds_subrange_wrong_end_bad	refuse	2	0	copy_two(@pending.items[first..end], @pending.ends[first..other])
 pr239_same_bounds_subrange_strict_bad	refuse	2	0	copy_two(@pending.items[first..end], @pending.ends[first..end])
+pr600_name_span_ok	exit	42
+pr600_name_span_end_bad	refuse	2	0	text[start + index]
+pr600_name_span_origin_bad	refuse	2	0	text[start + index]
 pr300_unsigned_ne_requires_ok	exit	42
 pr300_unsigned_ne_literal_eq_bad	refuse	2	0	need_u8(3u8)
 pr300_unsigned_ne_unguarded_bad	refuse	2	0	need_u8(cursor)

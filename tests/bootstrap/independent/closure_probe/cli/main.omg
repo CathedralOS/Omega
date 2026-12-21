@@ -1008,7 +1008,9 @@ machine main()
             5u64 -> "issuer.omg",
             6u64 -> "tape.omg",
             7u64 -> "source-syntax/source_syntax.omg",
-            _ -> "alpha_entry.omg"
+            8u64 -> "alpha_entry.omg",
+            9u64 -> "values/names.omg",
+            _ -> ""
         }
     }
 
@@ -1059,9 +1061,21 @@ machine main()
                     move header_5,
                     "mutable workspace: |subject|::ParsedText;\n    let source: @[u8] = \"machine answer() -> u8 { 42u8 }\";\n    let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);\n    match parsed in |subject|::ParseResult::Complete"
                 ),
-            _ -> append_grow_slice(move header_5, "match |subject|::ALPHA_EXIT_COMPLETE == 0i32")
+            8u64 -> append_grow_slice(move header_5, "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
+            9u64 -> append_grow_slice(move header_5, "mutable text: [u8; 3] = [77u8, 0u8, 0u8];\n    mutable spans: [|subject|::NameSpan; 1];\n    let stored: |subject|::PushTextEntryOutcome =\n        |subject|::push_name(@mutable text[..], 1u64, @mutable spans[..], 0u64, \"ok\");\n    let full: |subject|::InternTextOutcome = |subject|::intern_text(@mutable text[..], 2u64, \"no\");\n    mutable pieces: [|subject|::ClausePiece; 1] = [|subject|::ClausePiece::Formal { position: 0u32 }];\n    mutable output: [u8; 2];\n    let rendered: |subject|::RenderClauseOutcome = |subject|::render_authored(\n        @text[..], 3u64, @spans[..], 1u64, @pieces[..], 1u64, @mutable output[..]);\n    match stored.ok && stored.next_count == 1u64 && stored.next_text_len == 3u64 &&\n        rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&\n        spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&\n        text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"),
+            _ -> invalid_rung(move header_5)
         };
         append_grow_slice(move body_res, " { true -> 42u8, _ -> 1u8 }\n}\n")
+    }
+
+    machine invalid_rung(
+        header: |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches none {
+        match move header {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move buffer },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move buffer }
+        }
     }
 
     machine append_grow_slice(

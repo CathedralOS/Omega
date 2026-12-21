@@ -1,0 +1,21 @@
+public data NameSpan [copy] {
+    start: u32;
+    length: u32;
+}
+
+machine byte_at(text: @[u8], span: NameSpan, index: u64) -> u8 {
+    let start: u64 = span.start as u64;
+    let length: u64 = span.length as u64;
+    transition start <= text.length && length <= text.length - start && index < length {
+        true -> text[start + index],
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    let span: NameSpan = NameSpan { start: 1u32, length: 2u32 };
+    match byte_at("ab*", span, 2u64) == 0u8 {
+        true -> byte_at("ab*", span, 1u64),
+        false -> 1u8
+    }
+}

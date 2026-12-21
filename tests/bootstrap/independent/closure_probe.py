@@ -87,6 +87,20 @@ LADDER = (
     let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);
     match parsed in |subject|::ParseResult::Complete"""),
     ("alpha_entry", "alpha_entry.omg", "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
+    ("lowered_program_names", "values/names.omg",
+     """mutable text: [u8; 3] = [77u8, 0u8, 0u8];
+    mutable spans: [|subject|::NameSpan; 1];
+    let stored: |subject|::PushTextEntryOutcome =
+        |subject|::push_name(@mutable text[..], 1u64, @mutable spans[..], 0u64, "ok");
+    let full: |subject|::InternTextOutcome = |subject|::intern_text(@mutable text[..], 2u64, "no");
+    mutable pieces: [|subject|::ClausePiece; 1] = [|subject|::ClausePiece::Formal { position: 0u32 }];
+    mutable output: [u8; 2];
+    let rendered: |subject|::RenderClauseOutcome = |subject|::render_authored(
+        @text[..], 3u64, @spans[..], 1u64, @pieces[..], 1u64, @mutable output[..]);
+    match stored.ok && stored.next_count == 1u64 && stored.next_text_len == 3u64 &&
+        rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&
+        spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&
+        text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"""),
 )
 ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES}
 
@@ -112,7 +126,7 @@ def packet(subject, filename, check, second_unit=None):
     # Bundled core is implicit in the hosted graph. These closures import it
     # through {omega}/language/core/ without a named dependency edge.
     if subject in ("standalone_request", "bound_framed_machine", "backend_isa_alpha",
-                   "compiler_source_to_psi", "alpha_entry"):
+                   "lowered_program_names", "compiler_source_to_psi", "alpha_entry"):
         pending.append("omega_language_core")
     indices = {name: index for index, name in enumerate(pending, 1)}
     for owner, name in enumerate(pending, 1):

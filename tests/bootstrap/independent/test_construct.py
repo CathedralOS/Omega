@@ -202,6 +202,11 @@ class ConstructionInputTests(unittest.TestCase):
                 self.assertEqual(construct.main(), 1)
                 self.assertFalse(json.loads(result.read_text())['published'])
                 self.assertFalse(tape.exists())
+                for payload in (b'', b'\xffOCOUT\x01\x00' + bytes(32), bytes(construct.ALPHA_MAX_RAW_TAPE_SIZE + 1)):
+                    run.return_value = subprocess.CompletedProcess([], 0, bytes(5) + payload, b'')
+                    self.assertEqual(construct.main(), 1)
+                    self.assertFalse(json.loads(result.read_text())['published'])
+                    self.assertFalse(tape.exists())
                 run.return_value = success
                 self.assertEqual(construct.main(), 0)
                 capture.assert_called_with(with_build_sources=True, ocreq=False, revision=revision,
