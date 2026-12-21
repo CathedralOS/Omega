@@ -249,10 +249,13 @@ impl TerminalCallableCatalog {
             || src.parameter_order != dst.parameter_order
             || src.result != dst.result
             || src.proof_result != dst.proof_result
+            || src.proof.result_lifetimes != dst.proof.result_lifetimes
+            || !published_writes_widen(&dst.proof.published_writes, &src.proof.published_writes)
             || (!matches!(
                 dst.envelope.termination,
                 TerminalCallableTermination::NotGuaranteed
-            ) && src.envelope.termination != dst.envelope.termination)
+            ) && (src.envelope.termination != dst.envelope.termination
+                || src.proof.termination_premises != dst.proof.termination_premises))
             || src.proof.crash_routes != dst.proof.crash_routes
         {
             return false;
@@ -288,5 +291,126 @@ impl TerminalCallableCatalog {
                 .invocations
                 .iter()
                 .all(|invocation| dst.envelope.invocations.contains(invocation))
+    }
+}
+
+fn published_writes_widen(
+    destination: &crate::PublishedWriteFrame,
+    actual: &crate::PublishedWriteFrame,
+) -> bool {
+    match (destination, actual) {
+        (None, _) => true,
+        (Some(dst_writes), Some(src_writes)) => {
+            src_writes.iter().all(|write| dst_writes.contains(write))
+        }
+        (Some(_), None) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DeclaredResultLifetime, RuntimeDomainMembership, TerminalMachineResult};
+    use semantic_vocabulary::{ScalarDomainId, ScalarTerm};
+
+    fn structural_contract(id: u64) -> TerminalCallableContract {
+        TerminalCallableContract {
+            id: CallableContractId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            requirement: None,
+            scalar_parameters: Vec::new(),
+            parameter_order: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            proof_result: TerminalMachineResult::Unit,
+            entry_claim_paths: Vec::new(),
+            result_claim_paths: Vec::new(),
+            result_reference_regions: Vec::new(),
+            proof: MachineContract::empty(ContractId::new(id).unwrap()),
+            evidence_contract: Vec::new(),
+            envelope: TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn structural_widening_enforces_result_lifetimes_write_frames_and_termination_premises() {
+        let dst_id = CallableContractId::new(1).unwrap();
+        let src_id = CallableContractId::new(2).unwrap();
+
+        // 1. Mismatched `result_lifetimes` must not widen.
+        let mut dst = structural_contract(1);
+        let mut src = structural_contract(2);
+        dst.proof.result_lifetimes = Some(Vec::new());
+        src.proof.result_lifetimes = Some(vec![DeclaredResultLifetime {
+            inputs: Vec::new(),
+            results: Vec::new(),
+        }]);
+        let catalog = TerminalCallableCatalog {
+            contracts: vec![dst.clone(), src.clone()],
+            ..Default::default()
+        };
+        assert!(!catalog.structural_widens_from(dst_id, src_id));
+
+        // 2. Write-frame widening: conservative src cannot widen into restricted dst; subset widens safely.
+        let mut dst = structural_contract(1);
+        let mut src = structural_contract(2);
+        dst.proof.published_writes = Some(Vec::new());
+        src.proof.published_writes = None;
+        let catalog = TerminalCallableCatalog {
+            contracts: vec![dst.clone(), src.clone()],
+            ..Default::default()
+        };
+        assert!(!catalog.structural_widens_from(dst_id, src_id));
+
+        src.proof.published_writes = Some(vec![(0, Vec::new())]);
+        let catalog = TerminalCallableCatalog {
+            contracts: vec![dst.clone(), src.clone()],
+            ..Default::default()
+        };
+        assert!(!catalog.structural_widens_from(dst_id, src_id));
+
+        dst.proof.published_writes = Some(vec![(0, Vec::new()), (1, Vec::new())]);
+        let catalog = TerminalCallableCatalog {
+            contracts: vec![dst.clone(), src.clone()],
+            ..Default::default()
+        };
+        assert!(catalog.structural_widens_from(dst_id, src_id));
+
+        dst.proof.published_writes = None;
+        let catalog = TerminalCallableCatalog {
+            contracts: vec![dst.clone(), src.clone()],
+            ..Default::default()
+        };
+        assert!(catalog.structural_widens_from(dst_id, src_id));
+
+        // 3. Mismatched `termination_premises` fails when dst guarantees termination, passes when dst is NotGuaranteed.
+        let mut dst = structural_contract(1);
+        let mut src = structural_contract(2);
+        src.proof
+            .termination_premises
+            .push(RuntimeDomainMembership::Scalar {
+                subject: ScalarTerm::boolean(true),
+                domain: ScalarDomainId::new(1).unwrap(),
+            });
+        let catalog = TerminalCallableCatalog {
+            contracts: vec![dst.clone(), src.clone()],
+            ..Default::default()
+        };
+        assert!(!catalog.structural_widens_from(dst_id, src_id));
+
+        dst.envelope.termination = TerminalCallableTermination::NotGuaranteed;
+        let catalog = TerminalCallableCatalog {
+            contracts: vec![dst, src],
+            ..Default::default()
+        };
+        assert!(catalog.structural_widens_from(dst_id, src_id));
     }
 }
