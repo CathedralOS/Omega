@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -800,4 +801,29 @@ machine find_commit(
         index > 0 && program.insts[index].selection == request && program.insts[index - 1].selection == request -> index,
         _ -> find_commit(program, request, index + 1)
     }
+}
+
+public machine test_qualified_spelling_retains_the_head_and_each_member()
+    satisfies NativeSelectionOperandsTests::run
+    crashes? Trap {
+    mutable page: |syntax|::ParsedText;
+    check(|syntax|::parse_page("machine f() { |io|::Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
+    let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
+    let head: @[u8] = |string_pool|::spelling(pool, 14, 27);
+    let alias: @[u8] = |string_pool|::spelling(pool, 15, 17);
+    let member: @[u8] = |string_pool|::spelling(pool, 29, 33);
+    check(head.length == 13 && head[0] == 124 && head[4] == 58 && head[12] == 108);
+    check(alias.length == 2 && alias[0] == 105 && alias[1] == 111);
+    check(member.length == 4 && member[0] == 114 && member[3] == 100);
+    check(|string_pool|::spelling(pool, 14, 34).length == 0);
+}
+
+public machine test_qualified_spelling_cannot_cross_trivia()
+    satisfies NativeSelectionOperandsTests::run
+    crashes? Trap {
+    mutable page: |syntax|::ParsedText;
+    check(|syntax|::parse_page("machine f() { |io|:: Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
+    let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
+    check(|string_pool|::spelling(pool, 14, 28).length == 0);
+    check(|string_pool|::spelling(pool, 21, 28).length == 7);
 }

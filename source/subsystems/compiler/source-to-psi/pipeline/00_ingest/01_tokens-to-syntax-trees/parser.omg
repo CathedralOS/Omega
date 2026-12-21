@@ -640,9 +640,51 @@ machine retain_spellings(
             let end: u64 = span.end as u64;
             transition {
                 start >= end || end > source.length -> false,
-                (code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(code) || |tokens|::compact_is_numeric(code)) && !|string_pool|::intern(pool, span.start, @source[start..end]) ->
-                    false,
+                path_token(code) -> {
+                    let next: u64 = path_limit(stream, index + 1, span.end);
+                    transition {
+                        next <= index || next > stream.token_len || next > |tokens|::COMPACT_MAX_TOKENS -> false,
+                        _ -> {
+                            let limit: u64 = |tokens|::stream_span(stream, next - 1).end as u64;
+                            transition {
+                                limit < end || limit > source.length -> false,
+                                !|string_pool|::intern(pool, span.start, @source[start..limit]) -> false,
+                                _ -> retain_spellings(source, stream, next, pool)
+                            }
+                        }
+                    }
+                },
+                |tokens|::compact_is_numeric(code) && !|string_pool|::intern(pool, span.start, @source[start..end]) -> false,
                 _ -> retain_spellings(source, stream, index + 1, pool)
+            }
+        }
+    }
+}
+
+// A source-backed path can cover several tokens, including the file
+// qualifier in |file|::Type. Keep one occurrence so both the whole path
+// and its individual members can be read by their original byte spans.
+// Paths split by trivia use the parser's owned identifier storage.
+machine path_token(
+    code: u8
+) -> bool {
+    code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(code) || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_COLON_COLON
+}
+
+machine path_limit(
+    stream: @|tokens|::CompactTokenStream,
+    index: u64,
+    previous_end: u32
+) -> u64
+    requires index <= |tokens|::COMPACT_MAX_TOKENS
+    terminates by |tokens|::COMPACT_MAX_TOKENS - index {
+    transition {
+        index >= stream.token_len || index >= |tokens|::COMPACT_MAX_TOKENS || !path_token(stream.kinds[index]) -> index,
+        _ -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
+            transition span.start == previous_end && span.end > span.start {
+                true -> path_limit(stream, index + 1, span.end),
+                false -> index
             }
         }
     }
