@@ -12,7 +12,6 @@ use backing/provider_backing.omg as pb;
 use backing/provider_storage.omg as ps;
 use backing/value_image_codec.omg as vi;
 use lifecycle/entry_supply.omg as es;
-use lifecycle/lifecycle.omg as lc;
 use lifecycle/profiles.omg as prof;
 use lifecycle/resident_fields.omg as rf;
 
@@ -23,22 +22,6 @@ public machine mprov_ranges_intersect(
     right_end: u64
 ) -> bool {
     |es|::ranges_overlap(left_start, left_end, right_start, right_end)
-}
-
-public machine mprov_domain_slice_insert_sorted(
-    domains: @mutable [u64],
-    count: u64,
-    new_domain: u64
-) -> |lc|::SliceCountOutcome {
-    |lc|::domain_slice_insert_sorted(domains, count, new_domain)
-}
-
-public machine mprov_domain_slice_remove(
-    domains: @mutable [u64],
-    count: u64,
-    target_domain: u64
-) -> u64 {
-    |lc|::domain_slice_remove(domains, count, target_domain)
 }
 
 public machine mprov_bindings_equal(
@@ -218,14 +201,6 @@ public machine mprov_validate_replacement_receipts_sorted(
     |ps|::validate_replacement_receipts_sorted(projected, projected_count, receipts, receipt_count)
 }
 
-public machine mprov_check_complete_stable_read_supply(
-    regions: [|prof|::ResourceRegion; 8],
-    region_count: u64,
-    required_bytes: u64
-) -> bool {
-    |rf|::check_complete_stable_read_supply(regions, region_count, required_bytes)
-}
-
 public machine mprov_structural_paths_may_overlap_slices(
     left: @[|rf|::PathSegment],
     left_length: u64,
@@ -279,69 +254,12 @@ public machine mprov_validate_resident_field_window_slices(
     |rf|::validate_resident_field_window_slices(allocations, residents, vacancies, vacancy_count, request)
 }
 
-public machine mprov_check_complete_stable_read_supply_slice(
-    regions: @[|prof|::ResourceRegion],
-    region_count: u64,
-    required_bytes: u64
-) -> bool
-    requires region_count <= regions.length {
-    |rf|::check_complete_stable_read_supply_slice(regions, region_count, required_bytes)
-}
-
-public machine mprov_execute_resident_extraction_slices(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @mutable [|ps|::ResidentSlotMeta],
-    backing_state: |pb|::BackingState,
-    vacancy_count: u64,
-    owner_domains: @[u64],
-    owner_domain_count: u64,
-    extent_domains: @mutable [u64],
-    extent_domain_count: u64,
-    regions: @[|prof|::ResourceRegion],
-    region_count: u64,
-    request: |rf|::ResidentExtractionRequest
-) -> |rf|::ResidentExtractionSliceResult
-    requires owner_domain_count <= owner_domains.length
-    requires extent_domain_count <= extent_domains.length
-    requires region_count <= regions.length {
-    |rf|::execute_resident_extraction_slices(
-        allocations,
-        residents,
-        backing_state,
-        vacancy_count,
-        owner_domains,
-        owner_domain_count,
-        extent_domains,
-        extent_domain_count,
-        regions,
-        region_count,
-        request
-    )
-}
-
 public machine mprov_encode_scalar_bytes(
     bits: u64,
     width: u64,
     little_endian: bool
 ) -> |vi|::EncodedScalarBytes {
     |vi|::encode_scalar_bytes(bits, width, little_endian)
-}
-
-public machine mprov_domain_slice_contains(
-    domains: @[u64],
-    count: u64,
-    target_domain: u64
-) -> bool {
-    |lc|::domain_slice_contains(domains, count, target_domain)
-}
-
-public machine mprov_complete_access_initialization_plan(
-    input: |lc|::InitializationPlanInput,
-    extent_domains: |lc|::DomainSet,
-    backing_state: |pb|::BackingState,
-    residents: @[|ps|::ResidentSlotMeta]
-) -> |lc|::InitializationPlanOutcome {
-    |lc|::complete_access_initialization_plan(input, extent_domains, backing_state, residents)
 }
 
 public machine mprov_structural_paths_equal_slices(

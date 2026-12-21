@@ -165,14 +165,11 @@ public data ProviderScalarFieldResult [copy] {
 }
 
 public data ResidentExtractionRequest [copy] {
-    owner_kind: u8;
     granted_domain: u64;
     vacant_domain: u64;
     resident_domain: u64;
     owner_claim_count: u64;
     owner_claims_match_expected: bool;
-    owner_domains: |life|::DomainSet;
-    extent_domains: |life|::DomainSet;
     binding: |storage|::ProviderStorageBinding;
     observed_binding: |storage|::ProviderStorageBinding;
     schema_matches: bool;
@@ -181,8 +178,6 @@ public data ResidentExtractionRequest [copy] {
     required_bytes: u64;
     layout_size_matches: bool;
     profile_identity_matches: bool;
-    region_count: u64;
-    regions: [|prof|::ResourceRegion; 8];
     receipt_count: u64;
     expected_receipt_count: u64;
     affine_frontier_matches: bool;
@@ -191,10 +186,8 @@ public data ResidentExtractionRequest [copy] {
 public data ResidentExtractionResult [copy] {
     status: u8;
     extracted_length: u64;
-    extracted_bytes: [u8; 16];
-    updated_extent_domains: |life|::DomainSet;
+    updated_extent_domain_count: u64;
     updated_binding: |storage|::ProviderStorageBinding;
-    residents: [|storage|::ResidentSlotMeta; 8];
 }
 
 public machine empty_path_segment(
@@ -1304,35 +1297,11 @@ machine check_stable_read_supply_loop(
     }
 }
 
-// Mirrors the contiguous `covered` loop in `extraction.rs::extract_access_resident`
-// over an unbounded caller-owned region slice.
-public machine check_complete_stable_read_supply_slice(
-    regions: @[|prof|::ResourceRegion],
-    region_count: u64,
-    required_bytes: u64
-) -> bool
-    requires region_count <= regions.length {
-    check_stable_read_supply_loop(regions, region_count, required_bytes, 0u64, 0u64)
-}
-
-// Mirrors the contiguous `covered` loop in `extraction.rs::extract_access_resident`.
 public machine check_complete_stable_read_supply(
-    regions: [|prof|::ResourceRegion; 8],
-    region_count: u64,
+    regions: @[|prof|::ResourceRegion],
     required_bytes: u64
 ) -> bool {
-    transition (region_count <= 8u64) {
-        false -> false,
-        true -> check_complete_stable_read_supply_slice(@regions[..], region_count, required_bytes)
-    }
-}
-
-public data ResidentExtractionSliceResult [copy] {
-    status: u8;
-    extracted_length: u64;
-    extracted_bytes: [u8; 16];
-    updated_extent_domain_count: u64;
-    updated_binding: |storage|::ProviderStorageBinding;
+    check_stable_read_supply_loop(regions, regions.length, required_bytes, 0u64, 0u64)
 }
 
 machine bindings_equal(
@@ -1343,61 +1312,68 @@ machine bindings_equal(
         && left.resident_slot == right.resident_slot
 }
 
-machine fail_extraction_slice(
+machine fail_extraction(
     status: u8,
     extent_domain_count: u64,
     binding: |storage|::ProviderStorageBinding
-) -> ResidentExtractionSliceResult {
-    ResidentExtractionSliceResult {
+) -> ResidentExtractionResult {
+    ResidentExtractionResult {
         status: status,
         extracted_length: 0u64,
-        extracted_bytes: |backing|::zero_bytes16(),
         updated_extent_domain_count: extent_domain_count,
         updated_binding: binding
     }
 }
 
-machine complete_extraction_transfer_slices(
+machine complete_extraction_transfer(
     residents: @mutable [|storage|::ResidentSlotMeta],
-    backing_state: |backing|::BackingState,
+    header: |backing|::BackingHeader,
+    backing_bytes: @[u8],
+    extracted: @mutable [u8],
     extent_domains: @mutable [u64],
     extent_domain_count: u64,
     request: ResidentExtractionRequest
-) -> ResidentExtractionSliceResult
+) -> ResidentExtractionResult
     requires extent_domain_count <= extent_domains.length {
-    let read_res: |backing|::BackingReadResult = |backing|::read_backing_slice(backing_state, request.binding.offset, request.required_bytes);
-    transition (!read_res.ok) {
-        true -> fail_extraction_slice(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
+    let binding: |storage|::ProviderStorageBinding = request.binding;
+    let slot: u64 = binding.resident_slot;
+    transition request.receipt_count != request.expected_receipt_count || !request.affine_frontier_matches {
+        true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, binding),
         false -> {
-            transition (request.receipt_count != request.expected_receipt_count || !request.affine_frontier_matches) {
-                true -> fail_extraction_slice(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
+            // A run can hold the resident qualification separately. In that
+            // case its backing extent needs a spare slot for the vacant one.
+            let room: bool = extent_domain_count < extent_domains.length || |life|::domain_slice_contains(
+                @extent_domains[..],
+                extent_domain_count,
+                request.resident_domain
+            );
+            transition !room || request.required_bytes > extracted.length {
+                true -> fail_extraction(RESIDENT_ERR_CAPACITY, extent_domain_count, binding),
                 false -> {
-                    transition (request.binding.resident_slot < residents.length) {
-                        false -> fail_extraction_slice(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
+                    transition slot < residents.length {
+                        false -> fail_extraction(RESIDENT_ERR_MALFORMED, extent_domain_count, binding),
                         true -> {
-                            let without_count: u64 = |life|::domain_slice_remove(extent_domains, extent_domain_count, request.resident_domain);
-                            let with_vacant: |life|::SliceCountOutcome = |life|::domain_slice_insert_sorted(
-                                extent_domains,
-                                without_count,
-                                request.vacant_domain
+                            let read: |backing|::BackingSliceReadResult = |backing|::read_backing_bytes_into(
+                                header,
+                                backing_bytes,
+                                binding.offset,
+                                request.required_bytes,
+                                extracted
                             );
-                            transition (with_vacant.status != |life|::LIFECYCLE_OK) {
-                                true -> fail_extraction_slice(RESIDENT_ERR_CAPACITY, extent_domain_count, request.binding),
-                                false -> {
-                                    residents[request.binding.resident_slot] = |storage|::empty_resident_slot();
-                                    let updated_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-                                        allocation_slot: request.binding.allocation_slot,
-                                        offset: request.binding.offset,
-                                        length: request.binding.length,
-                                        has_resident: false,
-                                        resident_slot: 0u64
-                                    };
-                                    ResidentExtractionSliceResult {
+                            transition read.ok {
+                                false -> fail_extraction(RESIDENT_ERR_MALFORMED, extent_domain_count, binding),
+                                true -> {
+                                    let without: u64 = |life|::domain_slice_remove(extent_domains, extent_domain_count, request.resident_domain);
+                                    let added: |life|::SliceCountOutcome = |life|::domain_slice_insert_sorted(extent_domains, without, request.vacant_domain);
+                                    residents[slot] = |storage|::empty_resident_slot();
+                                    mutable updated: |storage|::ProviderStorageBinding = binding;
+                                    updated.has_resident = false;
+                                    updated.resident_slot = 0u64;
+                                    ResidentExtractionResult {
                                         status: RESIDENT_OK,
-                                        extracted_length: read_res.count,
-                                        extracted_bytes: read_res.bytes,
-                                        updated_extent_domain_count: with_vacant.count,
-                                        updated_binding: updated_binding
+                                        extracted_length: read.count,
+                                        updated_extent_domain_count: added.count,
+                                        updated_binding: updated
                                     }
                                 }
                             }
@@ -1411,60 +1387,55 @@ machine complete_extraction_transfer_slices(
 
 // Mirrors `extraction.rs::extract_access_resident` over unbounded caller-owned allocation,
 // resident, owner-domain, extent-domain, and profile-region slices.
-public machine execute_resident_extraction_slices(
+public machine execute_resident_extraction(
     allocations: @[|storage|::AllocationSlotMeta],
     residents: @mutable [|storage|::ResidentSlotMeta],
-    backing_state: |backing|::BackingState,
+    header: |backing|::BackingHeader,
+    backing_bytes: @[u8],
+    extracted: @mutable [u8],
     vacancy_count: u64,
     owner_domains: @[u64],
-    owner_domain_count: u64,
     extent_domains: @mutable [u64],
     extent_domain_count: u64,
     regions: @[|prof|::ResourceRegion],
-    region_count: u64,
     request: ResidentExtractionRequest
-) -> ResidentExtractionSliceResult
-    requires owner_domain_count <= owner_domains.length
-    requires extent_domain_count <= extent_domains.length
-    requires region_count <= regions.length {
-    let owner_has_resident: bool = |life|::domain_slice_contains(owner_domains, owner_domain_count, request.resident_domain);
+) -> ResidentExtractionResult
+    requires extent_domain_count <= extent_domains.length {
+    let owner_has_resident: bool = |life|::domain_slice_contains(owner_domains, owner_domains.length, request.resident_domain);
     transition (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
-        true -> fail_extraction_slice(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
+        true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
         false -> {
             let has_granted: bool = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.granted_domain);
             let has_vacant: bool = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.vacant_domain);
             transition (!has_granted || has_vacant) {
-                true -> fail_extraction_slice(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
+                true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
                 false -> {
                     let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base_slices(allocations, @residents[..], request.binding);
                     transition (!request.binding.has_resident || !bindings_equal(request.binding, request.observed_binding) || !live_check.live) {
-                        true -> fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                         false -> {
                             let complete_status: u8 = require_complete_resident_slices(request.binding, @residents[..], vacancy_count);
                             transition (complete_status != RESIDENT_OK) {
-                                true -> fail_extraction_slice(complete_status, extent_domain_count, request.binding),
+                                true -> fail_extraction(complete_status, extent_domain_count, request.binding),
                                 false -> {
                                     transition (!request.schema_matches || !request.plan_matches || !request.geometry_matches) {
-                                        true -> fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                         false -> {
                                             transition (!request.layout_size_matches || request.required_bytes > request.binding.length) {
-                                                true -> fail_extraction_slice(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
+                                                true -> fail_extraction(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
                                                 false -> {
                                                     transition (!request.profile_identity_matches) {
-                                                        true -> fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                                                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                                         false -> {
-                                                            let supply_ok: bool = check_complete_stable_read_supply_slice(
-                                                                regions,
-                                                                region_count,
-                                                                request.required_bytes
-                                                            );
+                                                            let supply_ok: bool = check_complete_stable_read_supply(regions, request.required_bytes);
                                                             transition (!supply_ok) {
-                                                                true ->
-                                                                    fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                                                                true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                                                 false ->
-                                                                    complete_extraction_transfer_slices(
+                                                                    complete_extraction_transfer(
                                                                         residents,
-                                                                        backing_state,
+                                                                        header,
+                                                                        backing_bytes,
+                                                                        extracted,
                                                                         extent_domains,
                                                                         extent_domain_count,
                                                                         request
@@ -1479,73 +1450,6 @@ public machine execute_resident_extraction_slices(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine fail_extraction(
-    status: u8,
-    request: ResidentExtractionRequest,
-    residents: [|storage|::ResidentSlotMeta; 8]
-) -> ResidentExtractionResult {
-    ResidentExtractionResult {
-        status: status,
-        extracted_length: 0u64,
-        extracted_bytes: |backing|::zero_bytes16(),
-        updated_extent_domains: request.extent_domains,
-        updated_binding: request.binding,
-        residents: residents
-    }
-}
-
-// Mirrors `extraction.rs::extract_access_resident`.
-public machine execute_resident_extraction(
-    allocs: [|storage|::AllocationSlotMeta; 8],
-    residents: [|storage|::ResidentSlotMeta; 8],
-    backing_state: |backing|::BackingState,
-    vacancies: VacancyList,
-    request: ResidentExtractionRequest
-) -> ResidentExtractionResult {
-    let owner_domain_count: u64 = match request.owner_domains.count <= |life|::MAX_DOMAINS {
-        true -> request.owner_domains.count,
-        false -> 0u64
-    };
-    let extent_domain_count: u64 = match request.extent_domains.count <= |life|::MAX_DOMAINS {
-        true -> request.extent_domains.count,
-        false -> 0u64
-    };
-    transition (request.region_count <= 8u64) {
-        false -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
-        true -> {
-            mutable updated_residents: [|storage|::ResidentSlotMeta; 8] = residents;
-            mutable updated_extent_domains: |life|::DomainSet = request.extent_domains;
-            let outcome: ResidentExtractionSliceResult = execute_resident_extraction_slices(
-                @allocs[..],
-                @mutable updated_residents[..],
-                backing_state,
-                vacancies.count,
-                @request.owner_domains.domains[..],
-                owner_domain_count,
-                @mutable updated_extent_domains.domains[..],
-                extent_domain_count,
-                @request.regions[..],
-                request.region_count,
-                request
-            );
-            transition (outcome.status != RESIDENT_OK) {
-                true -> fail_extraction(outcome.status, request, residents),
-                false -> {
-                    updated_extent_domains.count = outcome.updated_extent_domain_count;
-                    ResidentExtractionResult {
-                        status: RESIDENT_OK,
-                        extracted_length: outcome.extracted_length,
-                        extracted_bytes: outcome.extracted_bytes,
-                        updated_extent_domains: updated_extent_domains,
-                        updated_binding: outcome.updated_binding,
-                        residents: updated_residents
                     }
                 }
             }

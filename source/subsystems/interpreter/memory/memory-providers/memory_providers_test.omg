@@ -259,19 +259,9 @@ public machine test_wired_all_memory_providers_entrypoints()
     let no_rcpt: [|ps|::CompletionReceiptRow; 0] = [];
     assert_true(|mprove|::mprov_validate_replacement_receipts_sorted(@no_proj[..], 0u64, @no_rcpt[..], 0u64));
 
-    let empty_reg: |prof|::ResourceRegion = |prof|::ResourceRegion { .. };
-    let regs: [|prof|::ResourceRegion; 8] = [
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg
-    ];
-    assert_true(|mprove|::mprov_check_complete_stable_read_supply(regs, 0u64, 0u64));
-    assert_true(!|mprove|::mprov_check_complete_stable_read_supply(regs, 0u64, 8u64));
+    let regs: [|prof|::ResourceRegion; 0] = [];
+    assert_true(|rf|::check_complete_stable_read_supply(@regs[..], 0u64));
+    assert_true(!|rf|::check_complete_stable_read_supply(@regs[..], 8u64));
 
     assert_true(|run_ops|::empty_run_descriptor().length == 0u64);
     let enc: |vi|::EncodedScalarBytes = |mprove|::mprov_encode_scalar_bytes(4660u64, 2u64, true);

@@ -1,7 +1,6 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/providers/providers.rs and view.rs.
 
-public const MAX_SLOTS: u64 = 8u64;
 public const U64_MAX_PS: u64 = 18446744073709551615u64;
 
 public const VIEW_OK: u8 = 0u8;

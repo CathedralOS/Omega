@@ -85,33 +85,12 @@ machine make_resident_table_one(
 public machine test_lifecycle_initialization_and_rejection_claim_transport()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
-    let empty_domains: |life|::DomainSet = |life|::empty_domain_set();
-    let d1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_domains, 10u64);
-    let d2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(d1.set, 20u64);
-    assert_true(d1.ok && d2.ok);
-
-    let init_bytes: [u8; 16] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let back: |backing|::BackingState = |backing|::new_backing(1u64, 8u64, |backing|::zero_bytes16());
+    mutable domains: [u64; 2] = [10u64, 20u64];
+    let init_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 8u64);
+    mutable bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let er: |storage|::ResidentSlotMeta = |storage|::empty_resident_slot();
-    let residents: [|storage|::ResidentSlotMeta; 8] = [er, er, er, er, er, er, er, er];
-
+    mutable residents: [|storage|::ResidentSlotMeta; 1] = [er];
     let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 0u64,
         offset: 2u64,
@@ -134,68 +113,76 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         extent_claim_is_root_only: true,
         custody_claim_count: 1u64,
         completion_receipt_count: 2u64,
-        binding: binding,
-        image_length: 4u64,
-        image_bytes: init_bytes
+        binding: binding
     };
-    let outcome: |life|::InitializationPlanOutcome = |mpe|::mprov_complete_access_initialization_plan(input, d2.set, back, @residents[..]);
-    assert_true(outcome.status == |life|::LIFECYCLE_OK);
-    assert_true(outcome.updated_binding.has_resident && outcome.assigned_resident_slot == 0u64);
-    assert_true(|life|::domain_set_contains(outcome.updated_extent_domains, 10u64));
-    assert_true(!|life|::domain_set_contains(outcome.updated_extent_domains, 20u64));
-    assert_true(|life|::domain_set_contains(outcome.updated_extent_domains, 30u64));
+    mutable bad_receipt_input: |life|::InitializationPlanInput = input;
+    bad_receipt_input.completion_receipt_count = 1u64;
+    let rejected: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(
+        bad_receipt_input,
+        @mutable domains[..],
+        2u64,
+        header,
+        @mutable bytes[..],
+        @init_bytes[..],
+        @mutable residents[..]
+    );
+    assert_true(rejected.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+    let full: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(
+        input,
+        @mutable domains[..],
+        2u64,
+        header,
+        @mutable bytes[..],
+        @init_bytes[..],
+        @mutable residents[0u64..0u64]
+    );
+    assert_true(full.status == |life|::LIFECYCLE_ERR_CAPACITY);
+    let short: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(
+        input,
+        @mutable domains[..],
+        2u64,
+        header,
+        @mutable bytes[0u64..4u64],
+        @init_bytes[..],
+        @mutable residents[..]
+    );
+    assert_true(short.status == |life|::LIFECYCLE_ERR_MALFORMED && !residents[0u64].live && domains[1u64] == 20u64 && bytes[2u64] == 0u8);
+    let outcome: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(
+        input,
+        @mutable domains[..],
+        2u64,
+        header,
+        @mutable bytes[..],
+        @init_bytes[..],
+        @mutable residents[..]
+    );
+    assert_true(outcome.status == |life|::LIFECYCLE_OK && outcome.extent_domain_count == 2u64);
+    assert_true(outcome.updated_binding.has_resident && outcome.updated_binding.resident_slot == 0u64 && residents[0u64].live);
+    assert_true(domains[0u64] == 10u64 && domains[1u64] == 30u64 && bytes[2u64] == 1u8 && bytes[5u64] == 4u8);
 
-    let read_back: |backing|::BackingReadResult = |backing|::read_backing_slice(outcome.updated_backing, 2u64, 4u64);
-    assert_true(read_back.ok && read_back.bytes[0u64] == 1u8 && read_back.bytes[3u64] == 4u8);
-
-    // Run owner initialization installs resident domain on run_domains and stages count = 1.
-    let run_input: |life|::InitializationPlanInput = |life|::InitializationPlanInput {
-        granted_domain: 10u64,
-        vacant_domain: 20u64,
-        resident_domain: 30u64,
-        owner_kind: |life|::OWNER_RUN,
-        has_singleton_domain: true,
-        singleton_domain: 40u64,
-        extent_multiplicity: |life|::MULTIPLICITY_LINEAR,
-        value_multiplicity: |life|::MULTIPLICITY_AFFINE,
-        extent_transfers: true,
-        value_transfers: true,
-        extent_claim_count: 1u64,
-        extent_claim_is_root_only: true,
-        custody_claim_count: 0u64,
-        completion_receipt_count: 1u64,
-        binding: binding,
-        image_length: 4u64,
-        image_bytes: init_bytes
-    };
-    let run_out: |life|::InitializationPlanOutcome = |mpe|::mprov_complete_access_initialization_plan(run_input, d2.set, back, @residents[..]);
+    mutable run_input: |life|::InitializationPlanInput = input;
+    run_input.owner_kind = |life|::OWNER_RUN;
+    run_input.has_singleton_domain = true;
+    run_input.singleton_domain = 40u64;
+    run_input.extent_multiplicity = |life|::MULTIPLICITY_LINEAR;
+    run_input.value_multiplicity = |life|::MULTIPLICITY_AFFINE;
+    run_input.value_transfers = true;
+    run_input.custody_claim_count = 0u64;
+    run_input.completion_receipt_count = 1u64;
+    mutable run_extent: [u64; 2] = [10u64, 20u64];
+    mutable run_cells: [|storage|::ResidentSlotMeta; 1] = [er];
+    let run_out: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(
+        run_input,
+        @mutable run_extent[..],
+        2u64,
+        header,
+        @mutable bytes[..],
+        @init_bytes[..],
+        @mutable run_cells[..]
+    );
     assert_true(run_out.status == |life|::LIFECYCLE_OK && run_out.staged_run_count == 1u64);
-    assert_true(|life|::domain_set_contains(run_out.updated_run_domains, 30u64));
-    assert_true(|life|::domain_set_contains(run_out.updated_run_domains, 40u64));
-    assert_true(!|life|::domain_set_contains(run_out.updated_extent_domains, 20u64));
-
-    // Receipt count mismatch is refused.
-    let bad_receipt_input: |life|::InitializationPlanInput = |life|::InitializationPlanInput {
-        granted_domain: 10u64,
-        vacant_domain: 20u64,
-        resident_domain: 30u64,
-        owner_kind: |life|::OWNER_EXTENT,
-        has_singleton_domain: false,
-        singleton_domain: 0u64,
-        extent_multiplicity: |life|::MULTIPLICITY_AFFINE,
-        value_multiplicity: |life|::MULTIPLICITY_UNRESTRICTED,
-        extent_transfers: true,
-        value_transfers: false,
-        extent_claim_count: 1u64,
-        extent_claim_is_root_only: true,
-        custody_claim_count: 1u64,
-        completion_receipt_count: 1u64,
-        binding: binding,
-        image_length: 4u64,
-        image_bytes: init_bytes
-    };
-    let bad_receipt_out: |life|::InitializationPlanOutcome = |mpe|::mprov_complete_access_initialization_plan(bad_receipt_input, d2.set, back, @residents[..]);
-    assert_true(bad_receipt_out.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+    assert_true(run_out.run_resident_domain == 30u64 && run_out.run_singleton_domain == 40u64);
+    assert_true(run_out.extent_domain_count == 1u64 && run_extent[0u64] == 10u64 && run_cells[0u64].live);
 
     // Rejection transfer plan: sorted claim transport and exact drain.
     let good_op: |life|::RejectionOperandInput = |life|::RejectionOperandInput {
@@ -323,18 +310,43 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
     assert_true(rej_partial.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
 
     // Unknown owner_kind, multiplicity, receipt overflow, and unknown rejection_tag fail closed.
+    mutable refused_domains: [u64; 2] = [10u64, 20u64];
     mutable bad_owner_input: |life|::InitializationPlanInput = run_input;
     bad_owner_input.owner_kind = 99u8;
-    assert_true(|mpe|::mprov_complete_access_initialization_plan(bad_owner_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
+    assert_true(|life|::complete_access_initialization_plan(
+        bad_owner_input,
+        @mutable refused_domains[..],
+        2u64,
+        header,
+        @mutable bytes[..],
+        @init_bytes[..],
+        @mutable residents[..]
+    ).status == |life|::LIFECYCLE_ERR_MALFORMED);
 
     mutable bad_mult_input: |life|::InitializationPlanInput = input;
     bad_mult_input.extent_multiplicity = 99u8;
-    assert_true(|mpe|::mprov_complete_access_initialization_plan(bad_mult_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
+    assert_true(|life|::complete_access_initialization_plan(
+        bad_mult_input,
+        @mutable refused_domains[..],
+        2u64,
+        header,
+        @mutable bytes[..],
+        @init_bytes[..],
+        @mutable residents[..]
+    ).status == |life|::LIFECYCLE_ERR_MALFORMED);
 
     mutable overflow_receipt_input: |life|::InitializationPlanInput = input;
     overflow_receipt_input.custody_claim_count = 18446744073709551615u64;
     overflow_receipt_input.completion_receipt_count = 0u64;
-    assert_true(|mpe|::mprov_complete_access_initialization_plan(overflow_receipt_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+    assert_true(|life|::complete_access_initialization_plan(
+        overflow_receipt_input,
+        @mutable refused_domains[..],
+        2u64,
+        header,
+        @mutable bytes[..],
+        @init_bytes[..],
+        @mutable residents[..]
+    ).status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
 
     mutable bad_rej_op: |life|::RejectionOperandInput = good_op;
     bad_rej_op.parameter_multiplicity = 99u8;
@@ -971,19 +983,11 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
     assert_true(ext_rpw_res.status == |resident|::RESIDENT_ERR_UNSUPPORTED);
 
     // Resident extraction: requires complete resident + contiguous Stable read supply.
-    let empty_d: |life|::DomainSet = |life|::empty_domain_set();
-    let owner_d: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 30u64);
-    let ext_d1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
-    let ext_d2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(ext_d1.set, 30u64);
-    let empty_reg: |prof|::ResourceRegion = |prof|::ResourceRegion {
-        offset: 0u64,
-        length: 0u64,
-        peer: |prof|::PEER_EXCLUSIVE,
-        stable: |prof|::STABLE_NONE,
-        external: |prof|::empty_external_capability(),
-        atomic: |prof|::empty_atomic_capability(),
-        reach: |prof|::empty_boundary_reach()
-    };
+    let owner_d: [u64; 1] = [30u64];
+    mutable ext_d: [u64; 2] = [10u64, 30u64];
+    let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
+    mutable active: [|storage|::ResidentSlotMeta; 8] = residents;
+    mutable output: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let reg_part1: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 0u64,
         length: 4u64,
@@ -1002,25 +1006,13 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         atomic: |prof|::empty_atomic_capability(),
         reach: |prof|::empty_boundary_reach()
     };
-    let ext_regions: [|prof|::ResourceRegion; 8] = [
-        reg_part1,
-        reg_part2,
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg,
-        empty_reg
-    ];
+    let ext_regions: [|prof|::ResourceRegion; 2] = [reg_part1, reg_part2];
     let extract_req: |resident|::ResidentExtractionRequest = |resident|::ResidentExtractionRequest {
-        owner_kind: |life|::OWNER_EXTENT,
         granted_domain: 10u64,
         vacant_domain: 20u64,
         resident_domain: 30u64,
         owner_claim_count: 1u64,
         owner_claims_match_expected: true,
-        owner_domains: owner_d.set,
-        extent_domains: ext_d2.set,
         binding: binding,
         observed_binding: binding,
         schema_matches: true,
@@ -1029,35 +1021,41 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         required_bytes: 8u64,
         layout_size_matches: true,
         profile_identity_matches: true,
-        region_count: 2u64,
-        regions: ext_regions,
         receipt_count: 1u64,
         expected_receipt_count: 1u64,
         affine_frontier_matches: true
     };
-    // Refused if resident still has an unrefilled hole.
     let extract_hole: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
-        allocs,
-        residents,
-        swap_res.backing_state,
-        after_take.vacancies,
+        @allocs[..],
+        @mutable active[..],
+        header,
+        @swap_res.backing_state.bytes[..],
+        @mutable output[..],
+        after_take.vacancies.count,
+        @owner_d[..],
+        @mutable ext_d[..],
+        2u64,
+        @ext_regions[..],
         extract_req
     );
-    assert_true(extract_hole.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
-
-    // Succeeds when complete: extracts bytes, swaps resident -> vacant, clears resident slot.
+    assert_true(extract_hole.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH && output[0u64] == 0u8 && active[0u64].live);
     let extract_ok: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
-        allocs,
-        residents,
-        swap_res.backing_state,
-        empty_vac,
+        @allocs[..],
+        @mutable active[..],
+        header,
+        @swap_res.backing_state.bytes[..],
+        @mutable output[..],
+        empty_vac.count,
+        @owner_d[..],
+        @mutable ext_d[..],
+        2u64,
+        @ext_regions[..],
         extract_req
     );
     assert_true(extract_ok.status == |resident|::RESIDENT_OK && extract_ok.extracted_length == 8u64);
-    assert_true(extract_ok.extracted_bytes[0u64] == 42u8 && extract_ok.extracted_bytes[4u64] == 20u8);
-    assert_true(!extract_ok.updated_binding.has_resident && !extract_ok.residents[0u64].live);
-    assert_true(|life|::domain_set_contains(extract_ok.updated_extent_domains, 20u64));
-    assert_true(!|life|::domain_set_contains(extract_ok.updated_extent_domains, 30u64));
+    assert_true(output[0u64] == 42u8 && output[4u64] == 20u8);
+    assert_true(!extract_ok.updated_binding.has_resident && !active[0u64].live);
+    assert_true(extract_ok.updated_extent_domain_count == 2u64 && ext_d[0u64] == 10u64 && ext_d[1u64] == 20u64);
 }
 
 public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
@@ -1784,7 +1782,7 @@ machine insert_descending_domains(
         true -> |life|::SliceCountOutcome { status: |life|::LIFECYCLE_OK, count: current_count },
         false -> {
             let domain_id: u64 = (target_count - step_index) * 10u64;
-            let outcome: |life|::SliceCountOutcome = |mpe|::mprov_domain_slice_insert_sorted(domains, current_count, domain_id);
+            let outcome: |life|::SliceCountOutcome = |life|::domain_slice_insert_sorted(domains, current_count, domain_id);
             transition outcome.status != |life|::LIFECYCLE_OK || outcome.count > domains.length {
                 true -> |life|::SliceCountOutcome { status: outcome.status, count: current_count },
                 false -> insert_descending_domains(domains, outcome.count, target_count, step_index + 1u64)
@@ -1835,22 +1833,22 @@ machine fill_unbounded_claims(
 public machine test_lifecycle_unbounded_slices_over_16_entries()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
-    // 1. 24 domains (> 16 legacy MAX_DOMAINS cap): descending insertion, sorted verification,
+    // 1. Insert 24 domains in descending order and verify sorted membership,
     //    duplicate no-op, in-place removal, and fail-closed capacity twin.
     mutable domains: [u64; 24];
     let inserted_domains: |life|::SliceCountOutcome = insert_descending_domains(@mutable domains[..], 0u64, 24u64, 0u64);
     assert_true(inserted_domains.status == |life|::LIFECYCLE_OK && inserted_domains.count == 24u64);
     assert_true(verify_sorted_domains(@domains[..], 24u64, 0u64));
-    assert_true(|mpe|::mprov_domain_slice_contains(@domains[..], 24u64, 240u64));
+    assert_true(|life|::domain_slice_contains(@domains[..], 24u64, 240u64));
     // Duplicate insert succeeds without growing.
-    let dup_domain: |life|::SliceCountOutcome = |mpe|::mprov_domain_slice_insert_sorted(@mutable domains[..], 24u64, 120u64);
+    let dup_domain: |life|::SliceCountOutcome = |life|::domain_slice_insert_sorted(@mutable domains[..], 24u64, 120u64);
     assert_true(dup_domain.status == |life|::LIFECYCLE_OK && dup_domain.count == 24u64);
     // Inserting a 25th distinct domain into a 24-slot slice fails closed with LIFECYCLE_ERR_CAPACITY.
-    let over_domain: |life|::SliceCountOutcome = |mpe|::mprov_domain_slice_insert_sorted(@mutable domains[..], 24u64, 999u64);
+    let over_domain: |life|::SliceCountOutcome = |life|::domain_slice_insert_sorted(@mutable domains[..], 24u64, 999u64);
     assert_true(over_domain.status == |life|::LIFECYCLE_ERR_CAPACITY && over_domain.count == 24u64);
     // Removing domain 240 shrinks to 23.
-    let after_remove: u64 = |mpe|::mprov_domain_slice_remove(@mutable domains[..], 24u64, 240u64);
-    assert_true(after_remove == 23u64 && !|mpe|::mprov_domain_slice_contains(@domains[..], 23u64, 240u64));
+    let after_remove: u64 = |life|::domain_slice_remove(@mutable domains[..], 24u64, 240u64);
+    assert_true(after_remove == 23u64 && !|life|::domain_slice_contains(@domains[..], 23u64, 240u64));
 
     mutable claim_inputs: [|storage|::ProjectedClaimRow; 24];
     mutable results: [|life|::ResultClaimPath; 24];
@@ -2121,7 +2119,7 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
     // 1. provider_storage: live_binding_and_base_slices & prepare_view_admission_slices
-    //    at allocation slot 11 and resident slot 14 (both > legacy MAX_SLOTS = 8).
+    //    at allocation slot 11 and resident slot 14.
     mutable alloc_slots: [|storage|::AllocationSlotMeta; 16];
     mutable resident_slots: [|storage|::ResidentSlotMeta; 16];
     fill_empty_alloc_slots(@mutable alloc_slots[..], 0u64, 16u64);
@@ -2514,11 +2512,11 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     );
     assert_true(win_ok.status == |resident|::RESIDENT_OK && win_ok.byte_start == 4u64 && win_ok.byte_end == 8u64);
 
-    // 5. check_complete_stable_read_supply_slice & execute_resident_extraction_slices
+    // 5. check_complete_stable_read_supply & execute_resident_extraction
     //    over 12 contiguous 1-byte regions (> 8), slot 11 / resident 14 (> 8), and 20 domains (> 16).
     mutable regions_12: [|prof|::ResourceRegion; 12];
     fill_unit_readable_regions(@mutable regions_12[..], 0u64, 12u64);
-    assert_true(|mpe|::mprov_check_complete_stable_read_supply_slice(@regions_12[..], 12u64, 12u64));
+    assert_true(|resident|::check_complete_stable_read_supply(@regions_12[..], 12u64));
 
     mutable owner_domains: [u64; 20];
     mutable extent_domains: [u64; 20];
@@ -2544,17 +2542,15 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
         0u8,
         0u8
     ];
-    let backing_state: |backing|::BackingState = |backing|::new_backing(1u64, 12u64, back_bytes);
-    let empty_region: |prof|::ResourceRegion = regions_12[0u64];
+    let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 12u64);
+    mutable output: [u8; 12];
+    fill_bytes_pattern(@mutable output[..], 0u64, 12u64, 0u8);
     let ext_req: |resident|::ResidentExtractionRequest = |resident|::ResidentExtractionRequest {
-        owner_kind: |life|::OWNER_EXTENT,
         granted_domain: 190u64,
         vacant_domain: 250u64,
         resident_domain: 180u64,
         owner_claim_count: 1u64,
         owner_claims_match_expected: true,
-        owner_domains: |life|::empty_domain_set(),
-        extent_domains: |life|::empty_domain_set(),
         binding: high_binding,
         observed_binding: high_binding,
         schema_matches: true,
@@ -2563,34 +2559,23 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
         required_bytes: 12u64,
         layout_size_matches: true,
         profile_identity_matches: true,
-        region_count: 0u64,
-        regions: [
-            empty_region,
-            empty_region,
-            empty_region,
-            empty_region,
-            empty_region,
-            empty_region,
-            empty_region,
-            empty_region
-        ],
         receipt_count: 1u64,
         expected_receipt_count: 1u64,
         affine_frontier_matches: true
     };
     // Negative twin: gap in 12th region fails closed before mutating residents/domains.
     regions_12[11u64].stable = |prof|::STABLE_NONE;
-    let ext_gap: |resident|::ResidentExtractionSliceResult = |mpe|::mprov_execute_resident_extraction_slices(
+    let ext_gap: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
         @allocs_16[..],
         @mutable residents_16[..],
-        backing_state,
+        header,
+        @back_bytes[..],
+        @mutable output[..],
         0u64,
         @owner_domains[..],
-        20u64,
         @mutable extent_domains[..],
         19u64,
         @regions_12[..],
-        12u64,
         ext_req
     );
     assert_true(ext_gap.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH && residents_16[14u64].live);
@@ -2601,24 +2586,24 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
 
     // Positive path: 12 contiguous readable regions extract 12 bytes, retire slot 14, replace resident_domain with vacant_domain.
     regions_12[11u64].stable = |prof|::STABLE_READ;
-    let ext_ok: |resident|::ResidentExtractionSliceResult = |mpe|::mprov_execute_resident_extraction_slices(
+    let ext_ok: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
         @allocs_16[..],
         @mutable residents_16[..],
-        backing_state,
+        header,
+        @back_bytes[..],
+        @mutable output[..],
         0u64,
         @owner_domains[..],
-        20u64,
         @mutable extent_domains[..],
         19u64,
         @regions_12[..],
-        12u64,
         ext_req
     );
-    assert_true(ext_ok.status == |resident|::RESIDENT_OK && ext_ok.extracted_length == 12u64 && ext_ok.extracted_bytes[11u64] == 21u8);
+    assert_true(ext_ok.status == |resident|::RESIDENT_OK && ext_ok.extracted_length == 12u64 && output[11u64] == 21u8);
     assert_true(!ext_ok.updated_binding.has_resident && !residents_16[14u64].live);
     assert_true(ext_ok.updated_extent_domain_count == 19u64);
-    assert_true(!|mpe|::mprov_domain_slice_contains(@extent_domains[..], 19u64, 180u64));
-    assert_true(|mpe|::mprov_domain_slice_contains(@extent_domains[..], 19u64, 250u64));
+    assert_true(!|life|::domain_slice_contains(@extent_domains[..], 19u64, 180u64));
+    assert_true(|life|::domain_slice_contains(@extent_domains[..], 19u64, 250u64));
 }
 
 machine fill_empty_resident_run_slots(
@@ -3303,4 +3288,156 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
     };
     let merged: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], good_both_req);
     assert_true(merged.status == |run_ops|::RUN_OK && merged.merged.count == 4u64 && merged.merged.length == 16u64);
+}
+
+public machine test_access_image_roundtrip_with_full_domain_table()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap {
+    let allocation: |storage|::AllocationSlotMeta = |storage|::AllocationSlotMeta { live: true, extent_base: 100u64, extent_length: 26u64 };
+    let allocations: [|storage|::AllocationSlotMeta; 1] = [allocation];
+    let busy: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta {
+        live: true,
+        window_alloc_slot: 0u64,
+        window_offset: 0u64,
+        window_length: 1u64,
+        cell_count: 1u64
+    };
+    mutable residents: [|storage|::ResidentSlotMeta; 10] = [
+        busy,
+        busy,
+        busy,
+        busy,
+        busy,
+        busy,
+        busy,
+        busy,
+        busy,
+        |storage|::empty_resident_slot()
+    ];
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 1u64,
+        length: 24u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    mutable domains: [u64; 20];
+    assert_true(insert_descending_domains(@mutable domains[..], 0u64, 20u64, 0u64).count == 20u64);
+    let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 26u64);
+    mutable bytes: [u8; 26];
+    mutable image: [u8; 24];
+    mutable output: [u8; 24];
+    fill_bytes_pattern(@mutable bytes[..], 0u64, 26u64, 7u8);
+    fill_bytes_pattern(@mutable image[..], 0u64, 24u64, 9u8);
+    fill_bytes_pattern(@mutable output[..], 0u64, 24u64, 0u8);
+    image[23u64] = 42u8;
+    let ready: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(
+        |life|::InitializationPlanInput {
+            granted_domain: 10u64,
+            vacant_domain: 20u64,
+            resident_domain: 210u64,
+            owner_kind: |life|::OWNER_EXTENT,
+            has_singleton_domain: false,
+            singleton_domain: 0u64,
+            extent_multiplicity: |life|::MULTIPLICITY_LINEAR,
+            value_multiplicity: |life|::MULTIPLICITY_AFFINE,
+            extent_transfers: true,
+            value_transfers: true,
+            extent_claim_count: 1u64,
+            extent_claim_is_root_only: true,
+            custody_claim_count: 1u64,
+            completion_receipt_count: 2u64,
+            binding: binding
+        },
+        @mutable domains[..],
+        20u64,
+        header,
+        @mutable bytes[..],
+        @image[..],
+        @mutable residents[..]
+    );
+    assert_true(ready.status == |life|::LIFECYCLE_OK && ready.updated_binding.resident_slot == 9u64 && residents[9u64].live);
+    assert_true(bytes[0u64] == 7u8 && bytes[1u64] == 9u8 && bytes[24u64] == 42u8 && bytes[25u64] == 7u8);
+    assert_true(ready.extent_domain_count == 20u64 && domains[1u64] == 30u64 && domains[19u64] == 210u64);
+    let owner: [u64; 1] = [210u64];
+    mutable regions: [|prof|::ResourceRegion; 24];
+    fill_unit_readable_regions(@mutable regions[..], 0u64, 24u64);
+    let request: |resident|::ResidentExtractionRequest = |resident|::ResidentExtractionRequest {
+        granted_domain: 10u64,
+        vacant_domain: 20u64,
+        resident_domain: 210u64,
+        owner_claim_count: 1u64,
+        owner_claims_match_expected: true,
+        binding: ready.updated_binding,
+        observed_binding: ready.updated_binding,
+        schema_matches: true,
+        plan_matches: true,
+        geometry_matches: true,
+        required_bytes: 24u64,
+        layout_size_matches: true,
+        profile_identity_matches: true,
+        receipt_count: 1u64,
+        expected_receipt_count: 1u64,
+        affine_frontier_matches: true
+    };
+    mutable wrong_receipt: |resident|::ResidentExtractionRequest = request;
+    wrong_receipt.receipt_count = 0u64;
+    let refused: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
+        @allocations[..],
+        @mutable residents[..],
+        header,
+        @bytes[..],
+        @mutable output[..],
+        0u64,
+        @owner[..],
+        @mutable domains[..],
+        20u64,
+        @regions[..],
+        wrong_receipt
+    );
+    assert_true(refused.status == |resident|::RESIDENT_ERR_CLAIM_TRANSFER && output[0u64] == 0u8 && residents[9u64].live && domains[19u64] == 210u64);
+    let short: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
+        @allocations[..],
+        @mutable residents[..],
+        header,
+        @bytes[..],
+        @mutable output[0u64..23u64],
+        0u64,
+        @owner[..],
+        @mutable domains[..],
+        20u64,
+        @regions[..],
+        request
+    );
+    assert_true(short.status == |resident|::RESIDENT_ERR_CAPACITY && output[0u64] == 0u8 && residents[9u64].live && domains[19u64] == 210u64);
+    let no_room: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
+        @allocations[..],
+        @mutable residents[..],
+        header,
+        @bytes[..],
+        @mutable output[..],
+        0u64,
+        @owner[..],
+        @mutable domains[0u64..19u64],
+        19u64,
+        @regions[..],
+        request
+    );
+    assert_true(no_room.status == |resident|::RESIDENT_ERR_CAPACITY && output[23u64] == 0u8 && residents[9u64].live && domains[1u64] == 30u64);
+    let done: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
+        @allocations[..],
+        @mutable residents[..],
+        header,
+        @bytes[..],
+        @mutable output[..],
+        0u64,
+        @owner[..],
+        @mutable domains[..],
+        20u64,
+        @regions[..],
+        request
+    );
+    assert_true(done.status == |resident|::RESIDENT_OK && done.extracted_length == 24u64 && !residents[9u64].live);
+    assert_true(output[0u64] == 9u8 && output[23u64] == 42u8 && done.updated_extent_domain_count == 20u64);
+    assert_true(verify_sorted_domains(@domains[..], 20u64, 0u64));
 }
