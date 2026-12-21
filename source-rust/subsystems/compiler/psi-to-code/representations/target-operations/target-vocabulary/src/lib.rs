@@ -100,3 +100,14 @@ pub use identity::{
     encode_native_callback_argument, encode_placement, encode_provider_execution, encode_register,
     encode_scalar_type, encode_shape, encode_work,
 };
+
+mod entry_signature;
+pub mod foreign_calls;
+mod physical_contract;
+pub mod program_entry;
+pub mod provider_plans;
+pub use entry_signature::{ProgramEntryExtentFieldRole, ProgramEntryResultSignature};
+pub use entry_signature::{ProgramEntryExtentValueLayout, SelectedProgramEntrySignature};
+pub use entry_signature::{ProgramEntrySignatureIdentity, ProgramEntryVisibleParameterSignature};
+pub use physical_contract::ProgramEntryPhysicalContractPlan;
+pub use target::ProgramStorageEntryRootRole;

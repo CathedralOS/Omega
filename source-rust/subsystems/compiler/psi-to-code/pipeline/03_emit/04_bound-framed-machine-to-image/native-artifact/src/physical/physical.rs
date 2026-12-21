@@ -762,21 +762,6 @@ pub(crate) fn native_byte_span(offset: usize, byte_count: usize) -> NativeByteSp
     NativeByteSpan::from_replayed_parts(offset, byte_count)
 }
 
-pub(crate) fn sole_terminal_operation(
-    module: &terminal_psi::TerminalModule,
-    machine: MachineId,
-    operation: OperationId,
-) -> Option<&terminal_psi::Operation> {
-    let mut matching = module
-        .machine(machine)?
-        .operations()
-        .filter(|row| row.id == operation);
-    let (Some(operation), None) = (matching.next(), matching.next()) else {
-        return None;
-    };
-    Some(operation)
-}
-
 pub(crate) fn normalized_foreign_call_relocation(
     locator_identity: [u8; 32],
     boundary_plan_identity: [u8; 32],

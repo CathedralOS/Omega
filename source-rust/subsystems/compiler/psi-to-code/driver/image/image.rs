@@ -44,40 +44,38 @@ use published_object_verification::RetainedStageInputs;
 use self::object_emission::emit_realization_object;
 
 pub(super) fn prepare_program_image(
-    artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     realization: AdmittedRealization<'_>,
     planning: &self::plan_callables::NativeProgramPlanningRequest<'_, '_>,
     image_request: target::ExecutableImageEmissionRequest,
     observation: &NativePipelineObservation,
 ) -> Result<(native_artifact::ProgramImageInput, RetainedStageInputs), Vec<Diagnostic>> {
     let AdmittedRealization {
-        admitted,
+        mut admitted,
         entry_settlement,
         runtime_provisions,
     } = realization;
-    let self::plan_callables::PlannedNativeProgram {
-        bodies,
-        providers,
-        boundary_application_coverage,
-        behavior_exclusion_receipt,
-    } = self::plan_callables::plan_program(admitted, planning, observation)?;
-    let image_providers = native_artifact::NativeImageProviders::from_admission(
-        providers,
-        planning.admission.providers.selected_provider_plans,
-    )?
-    .with_behavior_exclusion_receipt(behavior_exclusion_receipt);
+    if let Some(entry) = entry_settlement {
+        if runtime_provisions
+            .as_ref()
+            .is_none_or(|runtime| runtime.private_entry_ram() != entry.private_entry_ram())
+        {
+            return Err(realization_error(
+                "runtime provisions",
+                "runtime private RAM differs from the checked entry",
+            ));
+        }
+        admitted
+            .input
+            .retain_program_entry(&entry)
+            .map_err(|reason| realization_error("ProgramEntry access-view custody", reason))?;
+    }
+    let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
     let is_shared_library = matches!(
         image_request,
         target::ExecutableImageEmissionRequest::ForeignSharedLibrary(_)
     );
-    let emitted = emit_realization_object(
-        bodies,
-        entry_settlement.as_ref(),
-        runtime_provisions,
-        is_shared_library,
-        observation,
-    )?;
-    let physical_originals = emitted.physical_originals;
+    let emitted =
+        emit_realization_object(bodies, runtime_provisions, is_shared_library, observation)?;
     let stage_inputs = emitted.stage_inputs;
     let emitted = emitted.object;
     let image_request = emitted
@@ -89,20 +87,14 @@ pub(super) fn prepare_program_image(
         .map_err(|error| vec![error.diagnostic().clone()])?;
     Ok((
         native_artifact::ProgramImageInput {
-            components: Vec::new(),
-            terminal: artifact,
             published: emitted,
             image: image_request,
-            providers: image_providers,
-            coverage: boundary_application_coverage,
-            physical_originals,
         },
         stage_inputs,
     ))
 }
 
 pub(super) fn prepare_cohort_program_image(
-    artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     realization: AdmittedRealization<'_>,
     planning: &self::plan_callables::NativeProgramPlanningRequest<'_, '_>,
     image_request: target::ExecutableImageEmissionRequest,
@@ -146,17 +138,7 @@ pub(super) fn prepare_cohort_program_image(
             "cohort native compilation requires free-Unit hosted entries",
         ));
     }
-    let self::plan_callables::PlannedNativeProgram {
-        bodies,
-        providers,
-        boundary_application_coverage,
-        behavior_exclusion_receipt,
-    } = self::plan_callables::plan_program(admitted, planning, observation)?;
-    let image_providers = native_artifact::NativeImageProviders::from_admission(
-        providers,
-        planning.admission.providers.selected_provider_plans,
-    )?
-    .with_behavior_exclusion_receipt(behavior_exclusion_receipt);
+    let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
     let emitted = self::object_emission::emit_cohort_realization_object(
         bodies,
         runtime_provisions,
@@ -165,14 +147,9 @@ pub(super) fn prepare_cohort_program_image(
     )?;
     Ok((
         native_artifact::CohortImageInput {
-            components: Vec::new(),
-            terminal: artifact,
             published: emitted.object,
             image: image_request,
             elf_interpreter: planning.proposal.application().elf_interpreter.clone(),
-            providers: image_providers,
-            coverage: boundary_application_coverage,
-            physical_originals: emitted.physical_originals,
         },
         emitted.hosted_entries,
     ))

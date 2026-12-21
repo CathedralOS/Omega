@@ -21,10 +21,10 @@
 // `emit_fragment_object` and `publish_fragment_object` prepare independently
 // issued `PublishedFunctionObject`s for image composition via `image_emission`,
 // verifying hosted receiver or UEFI physical entry bindings before returning a
-// `PublishedFragmentObject`. `RequestedNativeArtifact::emit` then assembles
-// the final image from admitted objects and runtime provisions, derives
-// physical evidence independently from canonical Terminal bytes, and hands the
-// finished image to publication receipt verification.
+// `PublishedFragmentObject`. `ProgramImageInput::emit` assembles the image
+// from that publication. `NativeImageArchive::publish` binds the emitted image
+// to its retained receiver authority. Independent physical evidence checks
+// consume the admitted operations and the emitted code.
 
 // We deliberately exclude source syntax, AST handles, and source-derived
 // provider-plan arenas from this crate so artifact validation, physical
@@ -62,9 +62,10 @@ pub use fragment_object_publication::{
 pub use image_emission::NativeForeignAdapterImage;
 pub use native_artifact::{
     AlphaTape, AlphaTapeIdentity, CohortImageInput, DynamicElfNativeArtifact,
-    DynamicElfNativeArtifactIdentity, FinishedNativeImage, NativeArtifact, NativeArtifactIdentity,
-    NativeArtifactValidationError, NativeImageProviders, NativePhysicalEvidenceDerivation,
-    ProgramImageInput, RequestedNativeArtifact, RetainedDynamicElfArtifact, RetainedNativeArtifact,
+    DynamicElfNativeArtifactIdentity, EmittedProgramImage, FinishedNativeImage, NativeArtifact,
+    NativeArtifactIdentity, NativeArtifactValidationError, NativeImageArchive,
+    NativeImageProviders, NativePhysicalEvidenceDerivation, ProgramImageInput,
+    RequestedNativeArtifact, RetainedDynamicElfArtifact, RetainedNativeArtifact,
     RetainedWasmArtifact, Riscv64Executable, Riscv64ExecutableIdentity, WasmArtifactInput,
     WasmNativeArtifact, WasmNativeArtifactIdentity,
 };

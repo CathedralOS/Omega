@@ -3,14 +3,12 @@
 use crate::OptimizedBoundaryOccurrence;
 use crate::physical::derivation::evidence::{sole_match, span, text_relocation_overlaps};
 pub(crate) use crate::physical::native_byte_span;
-use crate::physical::sole_terminal_operation;
 use crate::{NativeProviderExecution, NativeSelectedProviderPlan};
 use machine_code::PortEffectRecord;
 use provider_admission::ProviderExecutionEvidence;
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use target::{Architecture, NativeTarget};
 use target_vocabulary::{ProviderExecutionBinding, ProviderPlanReportIdentity};
-use terminal_psi::OperationKind;
 
 pub(crate) fn rejoin_admitted_provider_execution(
     requirement_identity: &str,
@@ -56,7 +54,6 @@ pub(crate) fn rejoin_admitted_provider_execution(
 }
 
 pub(crate) fn metadata_port_effect_custody(
-    module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,
     image: &[u8],
     occurrence: &OptimizedBoundaryOccurrence,
@@ -64,7 +61,7 @@ pub(crate) fn metadata_port_effect_custody(
     realization: &target_vocabulary::MetadataOnlyPortRealization,
     target: NativeTarget,
     function: &image_emission::ObjectFunction,
-    operation: &terminal_psi::Operation,
+    operation: &terminal_psi::OperationResult,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
     consumed_port_effects: &mut [bool],
 ) -> Result<PortEffectRecord, &'static str> {
@@ -74,7 +71,7 @@ pub(crate) fn metadata_port_effect_custody(
         || !settlement.byte_sequence_arguments.is_empty()
         || !settlement.native_result.is_unit()
         || settlement.byte_count != 0
-        || !matches!(operation.result, terminal_psi::OperationResult::Unit)
+        || !matches!(operation, terminal_psi::OperationResult::Unit)
         || !declaration.result.is_unit()
     {
         return Err("metadata port D41 settlement custody is incomplete or substituted");
@@ -101,14 +98,20 @@ pub(crate) fn metadata_port_effect_custody(
         return Err("metadata port D41 settlement does not rejoin one privileged port effect");
     };
     let effect = &object_effect.effect;
-    let effect_operation =
-        sole_terminal_operation(module, occurrence.machine(), effect.psi_operation)
-            .ok_or("metadata port D41 effect does not rejoin one Terminal operation")?;
-    if !matches!(
-        effect_operation.kind,
-        OperationKind::PortWrite { service, port, value }
-            if service == effect.service && port == effect.port && value == effect.value
-    ) {
+    let calls = object
+        .emission_facts()
+        .admission
+        .calls()
+        .ok_or("port effect missing admission")?;
+    let mut writes = calls
+        .operations
+        .writes
+        .iter()
+        .filter(|row| row.0 == occurrence.machine() && row.1 == effect.psi_operation);
+    let (Some(&(_, _, service, port, value)), None) = (writes.next(), writes.next()) else {
+        return Err("port effect does not name one admitted port write");
+    };
+    if service != effect.service || port != effect.port || value != effect.value {
         return Err("metadata port D41 effect changed its semantic port write");
     }
     if !function
@@ -157,7 +160,7 @@ pub(crate) fn direct_port_read_custody(
     realization: &target_vocabulary::DirectPortReadU8Realization,
     target: NativeTarget,
     function: &image_emission::ObjectFunction,
-    operation: &terminal_psi::Operation,
+    operation: &terminal_psi::OperationResult,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
 ) -> Result<(), &'static str> {
     let u8_type =
@@ -192,7 +195,7 @@ pub(crate) fn direct_port_read_custody(
         return Err("direct port-read D41 settlement changed a structural argument place");
     }
     let result_matches = matches!(
-        &operation.result,
+        operation,
         terminal_psi::OperationResult::Scalar(value)
             if value.id == result.value && value.scalar_type == u8_type
     ) && matches!(

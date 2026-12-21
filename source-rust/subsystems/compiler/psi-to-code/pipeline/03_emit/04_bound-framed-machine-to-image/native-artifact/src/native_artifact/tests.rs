@@ -372,20 +372,24 @@ fn closed_import_reports_rejoin_original_execution_and_reject_plan_substitution(
         other.into(),
     ]);
     let digest = build_providers::plans::ProviderPlanDigest::from_digest([2; 32]);
-    let mut plan = NativeSelectedProviderPlan::new(
+    let plan = NativeSelectedProviderPlan::new(
         7,
         NativeSelectedProviderPlanDigest::from_digest(*digest.as_bytes()),
         vec![closed.into()],
     );
-    plan.identities = identities.clone();
-    plan.external_requirement_applications.push(
-        build_providers::selections::SelectedExternalRequirementApplication {
-            provider_plan_report_identity: 7,
-            provider_plan_digest: digest,
-            selected_requirement_identity: identities.index_of(selected).unwrap(),
-            requirement_identity: identities.index_of(closed).unwrap(),
-        },
-    );
+    let plan = plan
+        .with_external_requirements(
+            identities.clone(),
+            vec![
+                build_providers::selections::SelectedExternalRequirementApplication {
+                    provider_plan_report_identity: 7,
+                    provider_plan_digest: digest,
+                    selected_requirement_identity: identities.index_of(selected).unwrap(),
+                    requirement_identity: identities.index_of(closed).unwrap(),
+                },
+            ],
+        )
+        .unwrap();
     let execution = NativeProviderExecution {
         requirement_identity: selected.into(),
         provider_plan_report_identity: 7,
@@ -413,17 +417,20 @@ fn closed_import_reports_rejoin_original_execution_and_reject_plan_substitution(
         from_ref(&plan),
     )
     .unwrap();
-    let mut changed = plan.clone();
-    changed.external_requirement_applications[0].provider_plan_digest =
+    let mut changed = plan.external_requirement_applications().to_vec();
+    changed[0].provider_plan_digest =
         build_providers::plans::ProviderPlanDigest::from_digest([3; 32]);
     assert!(
-        validate_provider_execution_reports(&[changed], from_ref(&execution), &required).is_err()
+        plan.clone()
+            .with_external_requirements(identities.clone(), changed)
+            .is_err()
     );
-    let mut changed = plan.clone();
-    changed.external_requirement_applications[0].requirement_identity =
-        identities.index_of(other).unwrap();
+    let mut changed = plan.external_requirement_applications().to_vec();
+    changed[0].requirement_identity = identities.index_of(other).unwrap();
     assert!(
-        validate_provider_execution_reports(&[changed], from_ref(&execution), &required).is_err()
+        plan.clone()
+            .with_external_requirements(identities.clone(), changed)
+            .is_err()
     );
     let mut changed_execution = execution;
     changed_execution.requirement_identity = other.into();

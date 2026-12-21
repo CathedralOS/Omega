@@ -91,7 +91,6 @@ impl RetainedDynamicElfArtifact {
                 "dynamic native artifact closure receipt drifted from its exact realization inputs",
             );
         }
-        let module = self.parts.psi_artifact.semantic_module();
         self.parts.validate_terminal_module()?;
         if self.parts.selected_provider_closure_report_identity == 0 {
             return Err(
@@ -100,7 +99,7 @@ impl RetainedDynamicElfArtifact {
         }
 
         super::provider_execution::replay_provider_executions(
-            module,
+            &self.parts.object.emission_facts().admission,
             self.parts.object.boundary_settlements(),
             self.parts.object.foreign_calls(),
             &self.parts.selected_provider_plans,

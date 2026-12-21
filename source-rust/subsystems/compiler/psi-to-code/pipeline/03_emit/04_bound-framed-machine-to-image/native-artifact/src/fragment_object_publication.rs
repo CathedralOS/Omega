@@ -3,7 +3,7 @@
 use diagnostics::Diagnostic;
 
 use crate::native_artifact_error;
-use target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlement;
+use target_vocabulary::program_entry::ProgramEntryFacts;
 
 pub struct FragmentObjectPublicationRequest<'request> {
     pub runtime: Option<
@@ -11,7 +11,7 @@ pub struct FragmentObjectPublicationRequest<'request> {
             published_object::ForeignAdapterObject,
         >,
     >, // Optional runtime plan; must match `program_entry` when an entry settlement is present.
-    pub program_entry: Option<&'request ValidatedNativeProgramEntrySettlement>, // Admitted entry settlement; `None` for free-Unit or cohort entries.
+    pub physical_originals: crate::NativePhysicalOriginals,
     pub private_functions: &'request [image_emission::PrivateFunctionObject],
     pub physical_entry: Option<image_emission::EncodedPhysicalEntry>, // Required when `program_entry` targets `UefiX64`.
     pub hosted_entry: Option<image_emission::EncodedHostedProgramEntry>,
@@ -20,6 +20,7 @@ pub struct FragmentObjectPublicationRequest<'request> {
 
 pub struct CohortFragmentObject {
     pub(crate) base_object: image_emission::ObjectArtifact,
+    pub(crate) physical_originals: crate::NativePhysicalOriginals,
     pub(crate) runtime: Option<
         published_runtime_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
@@ -31,7 +32,14 @@ pub fn publish_cohort_fragment_object(
     projection: FragmentObjectProjection,
     request: FragmentObjectPublicationRequest<'_>,
 ) -> Result<CohortFragmentObject, Vec<Diagnostic>> {
-    if request.program_entry.is_some() || request.physical_entry.is_some() {
+    if projection
+        .object()
+        .emission_facts()
+        .admission
+        .program_entry()
+        .is_some()
+        || request.physical_entry.is_some()
+    {
         return Err(native_artifact_error(
             "cohort object publication",
             "cohort compilation requires free-Unit hosted entries",
@@ -52,7 +60,12 @@ pub fn publish_cohort_fragment_object(
             .require_borrowed_storage_layouts(base_object.borrowed_storage_layouts())
             .map_err(|error| native_artifact_error("runtime provisions", error))?;
     }
+    request
+        .physical_originals
+        .require_roster(&base_object)
+        .map_err(|reason| native_artifact_error("private physical originals", reason))?;
     Ok(CohortFragmentObject {
+        physical_originals: request.physical_originals,
         base_object,
         runtime,
     })
@@ -89,6 +102,7 @@ impl FragmentObjectProjection {
 /// ```
 pub struct PublishedFragmentObject {
     pub(crate) object: image_emission::ObjectArtifact,
+    pub(crate) physical_originals: crate::NativePhysicalOriginals,
     pub(crate) runtime: Option<
         published_runtime_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
@@ -117,33 +131,10 @@ pub fn publish_fragment_object(
         image_emission::bind_hosted_program_entry(&mut object, hosted_entry)
             .map_err(|error| vec![error])?;
     }
-    if let Some(entry) = request.program_entry {
-        // Every bound access-view loan must map 1:1 to a top-level, unqualified private-entry RAM
-        // recipe on a target that supports hosted receiver provisioning; otherwise we fail closed
-        // because the entry bridge cannot yet carry nested or qualified referent loans.
-        if entry.access_view_establishments().len() != entry.private_entry_ram().len()
-            || (!entry.private_entry_ram().is_empty()
-                && !(program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(
-                    entry.source().target_slot().owner,
-                ) && entry.source().target_slot().owner.native_realization()
-                    == Some(object.target())))
-            || entry
-                .access_view_establishments()
-                .iter()
-                .zip(entry.private_entry_ram())
-                .any(|(loan, recipe)| {
-                    loan.input != *recipe.input()
-                        || loan.referent.structural_type != recipe.schema()
-                        || !loan.referent.path.is_empty()
-                        || !loan.referent.qualifications.is_empty()
-                })
-        {
-            return Err(native_artifact_error(
-                "ProgramEntry access-view custody",
-                "bound access-view establishments require the hosted entry boundary to lend each referent; this bridge does not carry them yet",
-            ));
-        }
-        if entry.source().target_slot().owner == target::TargetProfile::UefiX64 {
+    let admission = object.emission_facts().admission.clone();
+    let program_entry = admission.program_entry();
+    if let Some(entry) = program_entry {
+        if entry.source.target_slot().owner == target::TargetProfile::UefiX64 {
             let physical_machine = entry.physical_entry_machine().ok_or_else(|| {
                 native_artifact_error(
                     "physical program entry",
@@ -173,14 +164,17 @@ pub fn publish_fragment_object(
     }
     image_emission::require_installed_root_provision(&object)
         .map_err(|error| native_artifact_error("installed physical stack", error))?;
-    validate_emitted_receiver_binding(&object, request.program_entry)?;
-    if let Some(entry) = request.program_entry
+    validate_emitted_receiver_binding(&object, program_entry)?;
+    if let Some(entry) = program_entry
         && request.runtime.as_ref().is_none_or(|runtime| {
-            runtime.entry() != entry.checked_entry().terminal_entry()
+            runtime.entry() != entry.checked_entry.terminal_entry()
                 || runtime.source_signature_identity()
-                    != entry.checked_entry().source_signature_identity()
-                || runtime.target_slot() != entry.source().target_slot()
-                || runtime.private_entry_ram() != entry.private_entry_ram()
+                    != entry.checked_entry.source_signature_identity()
+                || runtime.target_slot() != entry.source.target_slot()
+                || !target_bound_program::entry_settlement::matches_entry_ram(
+                    entry,
+                    runtime.private_entry_ram(),
+                )
         })
     {
         return Err(native_artifact_error(
@@ -194,7 +188,15 @@ pub fn publish_fragment_object(
             .require_borrowed_storage_layouts(object.borrowed_storage_layouts())
             .map_err(|error| native_artifact_error("runtime provisions", error))?;
     }
-    Ok(PublishedFragmentObject { object, runtime })
+    request
+        .physical_originals
+        .require_roster(&object)
+        .map_err(|reason| native_artifact_error("private physical originals", reason))?;
+    Ok(PublishedFragmentObject {
+        physical_originals: request.physical_originals,
+        object,
+        runtime,
+    })
 }
 
 /// Prepare the independently issued body for image composition.
@@ -214,7 +216,7 @@ pub fn emit_fragment_object(
 
 fn validate_emitted_receiver_binding(
     object: &image_emission::ObjectArtifact,
-    admitted: Option<&ValidatedNativeProgramEntrySettlement>,
+    admitted: Option<&ProgramEntryFacts>,
 ) -> Result<(), Vec<Diagnostic>> {
     let binding = object.hosted_receiver_binding();
     let Some(settlement) = admitted else {
@@ -227,15 +229,13 @@ fn validate_emitted_receiver_binding(
             ))
         };
     };
-    if settlement.source().target_slot().owner == target::TargetProfile::UefiX64 {
-        let admitted_contract = settlement
-            .storage_entry()
-            .and_then(|storage| storage.physical_contract());
+    if settlement.source.target_slot().owner == target::TargetProfile::UefiX64 {
+        let admitted_contract = settlement.physical_contract.as_ref();
         return if binding.is_none()
             && object.physical_entry_binding().is_some_and(|binding| {
-                binding.semantic_entry() == settlement.checked_entry().terminal_entry()
+                binding.semantic_entry() == settlement.checked_entry.terminal_entry()
                     && admitted_contract == Some(binding.requirements().contract())
-                    && settlement.physical_calling_plan().map(|plan| plan.plan())
+                    && settlement.physical_calling.as_ref().map(|plan| plan.plan())
                         == Some(binding.plan())
                     && admitted_contract.and_then(|contract| contract.guaranteed_entry_stack())
                         == Some(binding.arrival_stack())
@@ -256,10 +256,8 @@ fn validate_emitted_receiver_binding(
             "admitted receiver provisioning did not reach the emitted object",
         ));
     };
-    let admitted_contract = settlement
-        .storage_entry()
-        .and_then(|storage| storage.physical_contract());
-    if binding.source() != settlement.source()
+    let admitted_contract = settlement.physical_contract.as_ref();
+    if binding.source() != &settlement.source
         || admitted_contract != Some(binding.physical_contract())
     {
         return Err(native_artifact_error(

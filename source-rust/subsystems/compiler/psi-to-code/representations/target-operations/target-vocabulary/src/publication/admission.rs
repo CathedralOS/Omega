@@ -10,6 +10,8 @@ use super::{EmissionProgramFacts, NativeEntryFacts, OptimizedProgramProjection};
 /// neither an artifact nor a source lookup capability.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmissionAdmission {
+    calls: Option<Arc<crate::foreign_calls::BoundaryCalls>>,
+    program_entry: Option<Arc<crate::program_entry::ProgramEntryFacts>>,
     entry: NativeEntryFacts,
     native_callbacks: AdmittedNativeCallbackCohort,
     installed_interrupts: AdmittedInstalledInterruptCohort,
@@ -32,12 +34,35 @@ impl EmissionAdmission {
             native_callbacks,
             installed_interrupts,
             x86_features,
+            calls: None,
+            program_entry: None,
             crypto_rounds: Vec::new(),
         }
     }
 
     pub const fn x86_features(&self) -> target::X86FeatureSet {
         self.x86_features
+    }
+
+    pub fn with_calls(mut self, calls: Arc<crate::foreign_calls::BoundaryCalls>) -> Self {
+        self.calls = Some(calls);
+        self
+    }
+
+    pub fn calls(&self) -> Option<&crate::foreign_calls::BoundaryCalls> {
+        self.calls.as_deref()
+    }
+
+    pub fn with_program_entry(
+        mut self,
+        entry: Option<Arc<crate::program_entry::ProgramEntryFacts>>,
+    ) -> Self {
+        self.program_entry = entry;
+        self
+    }
+
+    pub fn program_entry(&self) -> Option<&crate::program_entry::ProgramEntryFacts> {
+        self.program_entry.as_deref()
     }
 
     pub fn with_crypto_rounds(

@@ -3,7 +3,7 @@
 // target physical arrival plan, storage-entry schema binding, and hosted
 // receiver admission.
 //
-// `entry_signature` captures a source-independent declaration and `Extent`
+// In target-vocabulary, `entry_signature` captures a source-independent declaration and `Extent`
 // layout, hashing interned identity text (never frontend arena ordinals) into
 // a durable `ProgramEntrySignatureIdentity`. `physical_contract` pairs the
 // target slot with its interned physical arrival types and `BoundaryEntryPlan`,
@@ -26,18 +26,17 @@
 #[path = "issuer/src/lib.rs"]
 pub mod issuer;
 
-mod entry_signature;
 pub mod hosted_receiver;
-mod physical_contract;
 mod storage_binding;
 
-pub use entry_signature::{ProgramEntryExtentFieldRole, ProgramEntryResultSignature};
-pub use entry_signature::{ProgramEntryExtentValueLayout, SelectedProgramEntrySignature};
-pub use entry_signature::{ProgramEntrySignatureIdentity, ProgramEntryVisibleParameterSignature};
-pub use physical_contract::ProgramEntryPhysicalContractPlan;
 pub use storage_binding::SelectedProgramStorageEntryPlan;
 pub use target::ProgramStorageEntryRootRole;
 pub use target::entry_contract::ProgramEntryPhysicalContractPackageSourceDigest;
+pub use target_vocabulary::{
+    ProgramEntryExtentFieldRole, ProgramEntryExtentValueLayout, ProgramEntryPhysicalContractPlan,
+    ProgramEntryResultSignature, ProgramEntrySignatureIdentity,
+    ProgramEntryVisibleParameterSignature, SelectedProgramEntrySignature,
+};
 
 /// The semantic entry and physical adapter selected from the checked program.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -11,9 +11,7 @@ use crate::PhysicalChildParent;
 use crate::PhysicalRelocationDisposition;
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::native_artifact::boundary_application_coverage_identity;
-use crate::native_artifact::provider_execution::{
-    NativeForeignLookupIndex, SelectedPlanRequirementMatch, SelectedProviderPlanIndex,
-};
+use crate::native_artifact::provider_execution::admitted_provider_plan;
 use crate::physical::derivation::foreign_calls::derive_normalized_foreign_child;
 use crate::physical::derivation::hashing::{
     hash_callback_relocation, hash_machine_function_identity, hash_object_symbol,
@@ -35,7 +33,7 @@ use crate::physical::operator_applications::derive_operator_physical_span;
 use crate::physical::optimized_boundary_occurrence;
 use crate::physical::optimized_operator_occurrence;
 use crate::physical::{NativePhysicalEvidenceGap, NativePhysicalEvidenceGapSubject};
-use crate::{NativePhysicalEvidenceScope, NativeProviderExecution, NativeSelectedProviderPlan};
+use crate::{NativePhysicalEvidenceScope, NativeProviderExecution};
 use boundary_applications::TerminalBoundaryApplicationCoverage;
 use native_object::relocation_kind_tag;
 use optimization_core::{
@@ -45,8 +43,6 @@ use optimization_core::{
 use semantic_vocabulary::InvocationSite;
 use target::NativeTarget;
 use target_vocabulary::CallSiteOwner;
-use terminal_psi::OperationKind;
-use terminal_psi::Terminator;
 
 /// What an audit derives from an artifact's emitted bytes: no evidence for an
 /// unavailable scope, complete evidence, or the gap that blocks it.
@@ -72,22 +68,6 @@ impl NativePhysicalEvidenceDerivation {
     }
 }
 
-pub(super) fn inline_run_execution(
-    execution: Option<terminal_psi::CheckedBoundaryExecution>,
-) -> bool {
-    use terminal_psi::CheckedBoundaryExecution;
-    matches!(
-        execution,
-        Some(
-            CheckedBoundaryExecution::EmptyRunRelease
-                | CheckedBoundaryExecution::RunPartition(_)
-                | CheckedBoundaryExecution::RunSlice(_)
-                | CheckedBoundaryExecution::ByteRun(_)
-                | CheckedBoundaryExecution::ZeroedRun { .. }
-        )
-    )
-}
-
 fn blocked(subject: NativePhysicalEvidenceGapSubject) -> NativePhysicalEvidenceDerivation {
     NativePhysicalEvidenceDerivation::Blocked(native_physical_evidence_gap(
         subject,
@@ -97,34 +77,24 @@ fn blocked(subject: NativePhysicalEvidenceGapSubject) -> NativePhysicalEvidenceD
 
 pub(crate) fn derive_physical_evidence(
     scope: &NativePhysicalEvidenceScope,
-    terminal_artifact: terminal_codec::TerminalExecutionView<'_>,
     target: NativeTarget,
     object: &image_emission::ObjectArtifact,
     image: &[u8],
     final_image_symbol_digest: [u8; 32],
-    selected_provider_plans: &[NativeSelectedProviderPlan],
     provider_executions: &[NativeProviderExecution],
-    native_bindings: &native_binding_admission::RetainedNativeBindings,
-    native_calling: &[calling_conventions::BoundaryCallingApplication],
-    boundary_application_coverage: Option<&TerminalBoundaryApplicationCoverage>,
     originals: &crate::NativePhysicalOriginals,
     seal_digests: bool,
 ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
     originals.require_roster(object)?;
     derive_object_physical_evidence(
         scope,
-        terminal_artifact,
         target,
         object,
         object,
         0,
         image,
         final_image_symbol_digest,
-        selected_provider_plans,
         provider_executions,
-        native_bindings,
-        native_calling,
-        boundary_application_coverage,
         originals,
         seal_digests,
     )
@@ -132,18 +102,13 @@ pub(crate) fn derive_physical_evidence(
 
 fn derive_object_physical_evidence(
     scope: &NativePhysicalEvidenceScope,
-    terminal_artifact: terminal_codec::TerminalExecutionView<'_>,
     target: NativeTarget,
     object: &image_emission::ObjectArtifact,
     linked_object: &image_emission::ObjectArtifact,
     image_text_offset: usize,
     image: &[u8],
     final_image_symbol_digest: [u8; 32],
-    selected_provider_plans: &[NativeSelectedProviderPlan],
     provider_executions: &[NativeProviderExecution],
-    native_bindings: &native_binding_admission::RetainedNativeBindings,
-    native_calling: &[calling_conventions::BoundaryCallingApplication],
-    boundary_application_coverage: Option<&TerminalBoundaryApplicationCoverage>,
     originals: &crate::NativePhysicalOriginals,
     seal_digests: bool,
 ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
@@ -156,46 +121,29 @@ fn derive_object_physical_evidence(
         publication.validate_object(object)?;
         publication.replay_foreign_call_custody(object)?;
     }
-    let module = terminal_artifact.module();
-    // Physical homes retain the selected record geometry from lowering. Replay
-    // that selection on the original Psi before comparing a fragment's claims.
-    let layouts;
-    let records = if !module.layouts.target_layout_applications.is_empty()
-        && let Some(profile) = object.profile()
-        && let Some(facts) = profile.layout_target_facts()
-    {
-        if profile.native_realization() != Some(target) {
-            return Err("physical result layout belongs to another native target");
-        }
-        let selections =
-            psi_target_layouts::terminal_target_context(terminal_artifact, profile.target_name());
-        layouts = psi_target_layouts::admit_target_layouts(terminal_artifact, &selections, &facts)
-            .map_err(|_| "physical evidence could not admit the selected target layouts")?;
-        layouts
-            .geometry(terminal_artifact)
-            .map_err(|_| "physical result layout belongs to another artifact")?
-    } else {
-        psi_target_layouts::TargetLayoutGeometry::unscoped(terminal_artifact)
-    };
-    let result_geometry =
-        calling_conventions::terminal_layout::StructuralLayoutResolver::new(records.declarations())
-            .map_err(|_| "physical result declarations have invalid identities")?;
-    let boundary_application_coverage = boundary_application_coverage
-        .ok_or("native physical evidence requires exact boundary-application coverage custody")?;
+    let admitted_calls = object
+        .emission_facts()
+        .admission
+        .calls()
+        .ok_or("physical evidence requires admitted call facts")?;
+    let result_geometry = calling_conventions::terminal_layout::StructuralLayoutResolver::new(
+        admitted_calls.layouts.iter(),
+    )
+    .map_err(|_| "physical result declarations have invalid identities")?;
+    let boundary_application_coverage =
+        admitted_calls.operations.coverage.as_ref().ok_or(
+            "native physical evidence requires exact boundary-application coverage custody",
+        )?;
 
     let projection = match scope {
         NativePhysicalEvidenceScope::Unavailable => {
             return Ok(NativePhysicalEvidenceDerivation::Unavailable);
         }
         NativePhysicalEvidenceScope::UnoptimizedCompleteBoundaryEvidence => {
-            derive_identity_projection(
-                terminal_artifact.identity(),
-                module,
-                boundary_application_coverage,
-            )?
+            derive_identity_projection(object.psi(), admitted_calls, boundary_application_coverage)?
         }
         NativePhysicalEvidenceScope::ValidatedOptimizedProjection(optimized) => {
-            if optimized.projection().terminal() != terminal_artifact.identity()
+            if optimized.projection().terminal() != object.psi()
                 || optimized.boundary_application_coverage()
                     != &boundary_application_coverage_identity(Some(boundary_application_coverage))
                         .ok_or("physical scope lost its boundary-application coverage identity")?
@@ -318,50 +266,11 @@ fn derive_object_physical_evidence(
         }
     }
 
-    let boundary_identities: Vec<_> = if projection.boundary_occurrences().is_empty() {
-        Vec::new()
-    } else {
-        let mut identities = Vec::with_capacity(module.interfaces.boundary_machines.len());
-        let mut strictly_increasing = true;
-        for boundary in &module.interfaces.boundary_machines {
-            let entry = (
-                boundary.id,
-                module
-                    .identities
-                    .text(boundary.identity)
-                    .unwrap_or_default(),
-            );
-            if let Some(&(prev_id, _)) = identities.last()
-                && entry.0 <= prev_id
-            {
-                strictly_increasing = false;
-            }
-            identities.push(entry);
-        }
-        if !strictly_increasing {
-            if !identities.is_sorted_by_key(|(id, _)| *id) {
-                identities.sort_by_key(|(id, _)| *id);
-            }
-            let mut write = 0;
-            for read in 0..identities.len() {
-                if write > 0 && identities[write - 1].0 == identities[read].0 {
-                    identities[write - 1] = identities[read];
-                } else {
-                    identities[write] = identities[read];
-                    write += 1;
-                }
-            }
-            identities.truncate(write);
-        }
-        identities
-    };
     let placement = PhysicalChildPlacement {
         projection: projection.identity(),
         image_text_offset,
         seal_digests,
     };
-    let plan_index = SelectedProviderPlanIndex::new(selected_provider_plans);
-    let native_index = NativeForeignLookupIndex::new(native_bindings, native_calling);
     let mut children = Vec::with_capacity(
         projection.boundary_occurrences().len() + projection.operator_occurrences().len(),
     );
@@ -393,12 +302,11 @@ fn derive_object_physical_evidence(
         {
             return Err("native physical evidence found two realizations for one boundary call");
         }
-        let requirement = boundary_identities
-            .binary_search_by_key(&occurrence.boundary(), |(id, _)| *id)
-            .ok()
-            .map(|index| boundary_identities[index].1)
+        let supply = admitted_calls
+            .supply(occurrence.boundary())
             .ok_or("native physical evidence names an absent boundary requirement")?;
-        let plan_match = plan_index.find_unique_by_requirement(requirement);
+        let requirement = supply.requirement.as_ref();
+        let selected_plan = admitted_provider_plan(supply.plan, &admitted_calls.plans)?;
         let native = foreign.is_some_and(|foreign| {
             matches!(
                 foreign.provider_execution,
@@ -406,38 +314,17 @@ fn derive_object_physical_evidence(
                     | machine_code::ExternalExecutionRecord::FixedActivation(_)
             )
         });
-        let selected_plan = if native {
-            if !matches!(plan_match, SelectedPlanRequirementMatch::Absent) {
-                return Err("native physical occurrence has competing checked supply");
-            }
-            None
-        } else if installed.is_none()
+        if native && selected_plan.is_some() {
+            return Err("native physical occurrence has competing checked supply");
+        }
+        let inline_run = installed.is_none()
             && foreign.is_none()
             && !internal_call
             && occurrence.operation().is_some()
-            && matches!(plan_match, SelectedPlanRequirementMatch::Absent)
-            && inline_run_execution(
-                terminal_psi::find_boundary_machine(
-                    &module.interfaces.boundary_machines,
-                    occurrence.boundary(),
-                )
-                .and_then(|header| header.declaration.as_ref())
-                .map(|declaration| declaration.execution),
-            )
-        {
-            // Run intrinsics can lower inline without a provider or a call.
-            // Rejoin the operation and its provenance below. Without a call
-            // record this reports an evidence gap, never a physical child.
-            None
-        } else {
-            let SelectedPlanRequirementMatch::Unique(selected) = plan_match else {
-                return Err(
-                    "native physical evidence cannot rejoin one exact selected provider plan",
-                );
-            };
-            selected.validate_external_requirement_applications()?;
-            Some(selected)
-        };
+            && supply.inline_run;
+        if !native && !inline_run && selected_plan.is_none() {
+            return Err("native physical evidence requires a selected provider plan");
+        }
         match (installed, foreign) {
             (Some(installed), None) => {
                 let selected_plan = selected_plan
@@ -455,7 +342,6 @@ fn derive_object_physical_evidence(
                         installed,
                     )?);
                 } else if let Some(child) = derive_admitted_provider_settlement_child(
-                    module,
                     object,
                     image,
                     occurrence,
@@ -483,10 +369,8 @@ fn derive_object_physical_evidence(
                     placement,
                     requirement,
                     selected_plan,
-                    &native_index,
                     provider_executions,
                     target,
-                    module,
                     object,
                     &foreign_calls,
                     linked_object,
@@ -506,7 +390,6 @@ fn derive_object_physical_evidence(
             }
             (None, None) => {
                 if let Some(child) = derive_boundary_internal_call_child(
-                    module,
                     object,
                     image,
                     occurrence,
@@ -629,7 +512,6 @@ fn derive_object_physical_evidence(
         let Some(span) = derive_operator_physical_span(
             occurrence,
             realization.realization(),
-            module,
             target,
             object,
             image,
@@ -671,7 +553,14 @@ fn derive_object_physical_evidence(
                 },
             ));
         };
-        if source.view().identity() != private.source_psi
+        if source.identity() != private.source_psi
+            || private
+                .body
+                .emission_facts()
+                .admission
+                .calls()
+                .and_then(|calls| calls.operations.coverage.as_ref())
+                != Some(source.coverage())
             || private.body.psi() != private.source_psi
         {
             return Err("private physical source differs from the linked body namespace");
@@ -686,18 +575,13 @@ fn derive_object_physical_evidence(
         )?;
         let derived = derive_object_physical_evidence(
             &scope,
-            source.view(),
             target,
             &private.body,
             linked_object,
             private.text_offset,
             final_text,
             final_image_symbol_digest,
-            selected_provider_plans,
             provider_executions,
-            native_bindings,
-            native_calling,
-            Some(source.coverage()),
             originals,
             seal_digests,
         )?;
@@ -816,7 +700,7 @@ pub(crate) fn validate_exact_physical_child_coordinates(
 
 fn derive_identity_projection(
     terminal: terminal_psi::TerminalPsiIdentity,
-    module: &terminal_psi::TerminalModule,
+    calls: &target_vocabulary::foreign_calls::BoundaryCalls,
     boundary_application_coverage: &TerminalBoundaryApplicationCoverage,
 ) -> Result<NativeOptimizationProjection, &'static str> {
     let mut operator_operations: Vec<_> = boundary_application_coverage
@@ -833,68 +717,33 @@ fn derive_identity_projection(
     }
     let mut operator_occurrences = Vec::with_capacity(operator_operations.len());
     let mut boundary_occurrences = Vec::new();
-    for machine in &module.machines {
-        let mut operation_ordinal = 0_usize;
-        for block in &machine.blocks {
-            for operation in &block.operations {
-                if operator_operations.binary_search(&operation.id).is_ok() {
-                    let identity = operator_occurrence_identity(
-                        terminal,
-                        machine.id,
-                        operation.id,
-                        operation_ordinal,
-                    );
-                    operator_occurrences.push(optimized_operator_occurrence(
-                        terminal,
-                        machine.id,
-                        operation.id,
-                        operation_ordinal,
-                        identity,
-                    ));
-                }
-                if let OperationKind::BoundaryCall { boundary, .. } = operation.kind {
-                    let identity = boundary_occurrence_identity(
-                        terminal,
-                        machine.id,
-                        operation.id,
-                        boundary,
-                        operation_ordinal,
-                    );
-                    boundary_occurrences.push(optimized_boundary_occurrence(
-                        terminal,
-                        machine.id,
-                        operation.id,
-                        boundary,
-                        operation_ordinal,
-                        identity,
-                    ));
-                }
-                operation_ordinal = operation_ordinal
-                    .checked_add(1)
-                    .ok_or("native optimization projection operation ordinal overflow")?;
-            }
-            if let Terminator::ExternalCompletion { edge, boundary, .. } = &block.terminator {
-                let site = InvocationSite::ExternalCompletion(*edge);
-                let identity = boundary_occurrence_identity(
-                    terminal,
-                    machine.id,
-                    site,
-                    *boundary,
-                    operation_ordinal,
-                );
-                boundary_occurrences.push(optimized_boundary_occurrence(
-                    terminal,
-                    machine.id,
-                    site,
-                    *boundary,
-                    operation_ordinal,
-                    identity,
-                ));
-            }
-            operation_ordinal = operation_ordinal
-                .checked_add(1)
-                .ok_or("native optimization projection terminator ordinal overflow")?;
+    for &(machine, operation, ordinal, _) in &calls.operations.operators {
+        if operator_operations.binary_search(&operation).is_err() {
+            return Err("admitted operator does not belong to this projection");
         }
+        let identity = operator_occurrence_identity(terminal, machine, operation, ordinal);
+        operator_occurrences.push(optimized_operator_occurrence(
+            terminal, machine, operation, ordinal, identity,
+        ));
+    }
+    let mut sites = calls.original_sites().collect::<Vec<_>>();
+    sites.sort_unstable_by_key(|call| (call.machine, call.ordinal));
+    for call in sites {
+        let identity = boundary_occurrence_identity(
+            terminal,
+            call.machine,
+            call.site,
+            call.boundary,
+            call.ordinal,
+        );
+        boundary_occurrences.push(optimized_boundary_occurrence(
+            terminal,
+            call.machine,
+            call.site,
+            call.boundary,
+            call.ordinal,
+            identity,
+        ));
     }
     if operator_occurrences.len() != operator_operations.len() {
         return Err("native optimization projection cannot rejoin every D29 operation");

@@ -43,6 +43,8 @@ impl super::AdmittedLoweringFacts {
             self.installed_interrupts.clone(),
             self.x86_features,
         )
+        .with_calls(self.boundary_calls.clone())
+        .with_program_entry(self.settled_entry.clone())
         .with_crypto_rounds(
             if self.x86_features.contains(target::X86TargetFeature::AesNi)
                 || self.x86_features.contains(target::X86TargetFeature::ShaNi)

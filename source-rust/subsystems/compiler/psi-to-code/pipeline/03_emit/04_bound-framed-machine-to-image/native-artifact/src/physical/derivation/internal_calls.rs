@@ -19,7 +19,6 @@ use machine_code::SemanticCodeSite;
 use semantic_vocabulary::{InvocationSite, MachineId};
 use target::{Architecture, NativeTarget};
 use target_vocabulary::CallSiteOwner;
-use terminal_psi::OperationKind;
 
 enum InternalCallRow<'artifact> {
     Unit(&'artifact image_emission::ObjectUnitCallStack),
@@ -127,7 +126,6 @@ pub(crate) fn boundary_internal_call_exists(
 }
 
 pub(super) fn derive_boundary_internal_call_child(
-    module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,
     image: &[u8],
     occurrence: &OptimizedBoundaryOccurrence,
@@ -137,65 +135,19 @@ pub(super) fn derive_boundary_internal_call_child(
     target: NativeTarget,
     fragment_publication: Option<&FragmentPublicationBinding>,
 ) -> Result<Option<NativePhysicalChild>, &'static str> {
-    let mut machines = module
-        .machines
-        .iter()
-        .filter(|machine| machine.id == occurrence.machine());
-    let (Some(machine), None) = (machines.next(), machines.next()) else {
-        return Err("selected boundary internal call does not rejoin one Terminal machine");
-    };
-    let (boundary, completion_receipts, semantic_site) = match occurrence.invocation_site() {
-        InvocationSite::InvokeNoNormal(_) => {
-            return Err(
-                "ordinary no-normal invocation cannot acquire boundary selection authority",
-            );
+    let admission = &object.emission_facts().admission;
+    let admitted_calls = admission.calls().ok_or("missing admitted provider calls")?;
+    let call = admitted_calls
+        .site(occurrence.machine(), occurrence.invocation_site())
+        .ok_or("selected boundary has no admitted invocation")?;
+    let boundary = &call.boundary;
+    let completion_receipts = call.receipts.as_slice();
+    let semantic_site = match occurrence.invocation_site() {
+        InvocationSite::InvokeNoNormal(_) | InvocationSite::Cleanup { .. } => {
+            return Err("invocation cannot acquire boundary selection authority");
         }
-        InvocationSite::Cleanup { .. } => {
-            return Err("owned module cleanup cannot acquire boundary selection authority");
-        }
-        InvocationSite::Operation(source_operation) => {
-            let mut operations = machine
-                .operations()
-                .filter(|operation| operation.id == source_operation);
-            let (Some(operation), None) = (operations.next(), operations.next()) else {
-                return Err(
-                    "selected boundary internal call does not rejoin one Terminal operation",
-                );
-            };
-            let OperationKind::BoundaryCall {
-                boundary,
-                completion_receipts,
-                ..
-            } = &operation.kind
-            else {
-                return Err(
-                    "selected boundary internal call owner is not a Terminal boundary call",
-                );
-            };
-            (
-                boundary,
-                completion_receipts.as_slice(),
-                SemanticCodeSite::Operation(source_operation),
-            )
-        }
-        InvocationSite::ExternalCompletion(source_edge) => {
-            let mut completions = machine.blocks.iter().filter_map(|block| {
-                if let terminal_psi::Terminator::ExternalCompletion { edge, boundary, .. } =
-                    &block.terminator
-                    && *edge == source_edge
-                {
-                    Some(boundary)
-                } else {
-                    None
-                }
-            });
-            let (Some(boundary), None) = (completions.next(), completions.next()) else {
-                return Err(
-                    "selected boundary internal call does not rejoin one Terminal completion edge",
-                );
-            };
-            (boundary, &[][..], SemanticCodeSite::Edge(source_edge))
-        }
+        InvocationSite::Operation(operation) => SemanticCodeSite::Operation(operation),
+        InvocationSite::ExternalCompletion(edge) => SemanticCodeSite::Edge(edge),
     };
     if *boundary != occurrence.boundary() {
         return Err("selected boundary internal call changed its boundary");
@@ -267,15 +219,20 @@ pub(super) fn derive_boundary_internal_call_child(
     {
         return Err("installed provider internal call changed its selection or completion custody");
     }
-    let mut conformances = module
-        .interfaces
-        .provider_candidates
+    let mut conformances = admitted_calls
+        .operations
+        .candidates
         .iter()
         .filter(|conformance| *conformance == provider);
     let (Some(conformance), None) = (conformances.next(), conformances.next()) else {
         return Err("installed provider internal call cannot rejoin one provider conformance");
     };
-    if module.identities.text(conformance.requirement_identity) != Some(requirement_identity) {
+    if admission
+        .entry_facts()
+        .identities
+        .text(conformance.requirement_identity)
+        != Some(requirement_identity)
+    {
         return Err("installed provider internal call changed its requirement");
     }
     let callee = object
@@ -353,7 +310,8 @@ pub(super) fn derive_boundary_internal_call_child(
         },
     };
     let parent = {
-        let provider_declaration = module
+        let provider_declaration = admission
+            .entry_facts()
             .identities
             .text(conformance.provider_declaration.identity())
             .ok_or("installed provider physical identity lost its choosing declaration")?;
@@ -364,11 +322,13 @@ pub(super) fn derive_boundary_internal_call_child(
             target,
             *boundary,
             provider_declaration,
-            module
+            admission
+                .entry_facts()
                 .identities
                 .text(conformance.provider_identity)
                 .unwrap_or_default(),
-            module
+            admission
+                .entry_facts()
                 .identities
                 .text(conformance.candidate_identity)
                 .unwrap_or_default(),
@@ -377,12 +337,14 @@ pub(super) fn derive_boundary_internal_call_child(
         let role = BoundaryTraitSettlementRole::InstalledProviderInternalCall {
             boundary: *boundary,
             provider_declaration: provider_declaration.to_owned(),
-            provider_identity: module
+            provider_identity: admission
+                .entry_facts()
                 .identities
                 .text(conformance.provider_identity)
                 .unwrap_or_default()
                 .to_string(),
-            candidate_identity: module
+            candidate_identity: admission
+                .entry_facts()
                 .identities
                 .text(conformance.candidate_identity)
                 .unwrap_or_default()
