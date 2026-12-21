@@ -35,3 +35,7 @@ pr655_slack_ok	exit	42
 pr655_slack_bad	refuse	2	0	+ 4u64
 pr656_disjunction_ok	exit	42
 pr656_disjunction_bad	refuse	2	0	accept(first, last)
+pr700_return_ok	exit	42
+pr700_return_bad	refuse	2	0	bytes[first + 4u64]
+pr701_writer_ok	exit	42
+pr701_writer_bad	refuse	2	0	append_word(output, position)

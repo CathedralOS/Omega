@@ -1,0 +1,25 @@
+machine append_word(output: @mutable [u8], position: u64) -> u8
+    requires output.length >= 4u64 && position <= output.length - 4u64 {
+    output[position + 3u64] = 42u8;
+    output[position + 3u64]
+}
+
+machine advance(position: u64) -> u64
+    requires position <= 100u64
+    ensures result == position + 4u64 {
+    position + 4u64
+}
+
+machine fill(output: @mutable [u8], start: u64, limit: u64) -> u8
+    requires start <= limit, limit <= 100u64 {
+    let position: u64 = advance(start);
+    match output.length >= 8u64 && limit + 8u64 <= output.length {
+        true -> append_word(output, position),
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable output: [u8; 8];
+    fill(@mutable output[..], 0u64, 0u64)
+}
