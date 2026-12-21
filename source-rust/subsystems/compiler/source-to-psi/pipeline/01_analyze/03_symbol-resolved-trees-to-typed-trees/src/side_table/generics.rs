@@ -22,6 +22,57 @@ pub(super) struct GenericParamEntry {
     pub(super) const_type: Option<TypeId>, // Lowered carrier type for `const`/value parameters; None for type parameters.
 }
 
+/// Keep registration order even when lowering a parameter registers another
+/// owner. Symbol and type backfills update the original rows in place.
+#[derive(Default)]
+pub(super) struct GenericParameters {
+    entries: Vec<GenericParamEntry>,
+    by_owner: arena::FlatFnvMap<u32, Vec<usize>>,
+    witnesses: Vec<usize>,
+}
+
+impl GenericParameters {
+    pub(super) fn push(&mut self, entry: GenericParamEntry) {
+        let index = self.entries.len();
+        if entry.public_index.is_none() {
+            self.witnesses.push(index);
+        }
+        if let Some(indices) = self.by_owner.get_mut(entry.owner_symbol) {
+            indices.push(index);
+        } else {
+            self.by_owner.insert(entry.owner_symbol, vec![index]);
+        }
+        self.entries.push(entry);
+    }
+
+    pub(super) fn for_owner(&self, owner: u32) -> impl Iterator<Item = &GenericParamEntry> + Clone {
+        self.by_owner
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .map(|&index| &self.entries[index])
+    }
+
+    pub(super) fn is_witness(&self, symbol: SymbolId) -> bool {
+        self.witnesses
+            .iter()
+            .any(|&index| self.entries[index].param_symbol == Some(symbol))
+    }
+}
+
+impl std::ops::Deref for GenericParameters {
+    type Target = [GenericParamEntry];
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl std::ops::DerefMut for GenericParameters {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.entries
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct ActiveGenericParam {
     pub(super) param_symbol: Option<SymbolId>, // Matches resolved `const` parameter references by symbol identity.
@@ -119,16 +170,14 @@ pub(super) fn type_id_from_float_format(format: FloatFormat) -> TypeId {
 /// Builds `(generic_param_symbol_raw, concrete_type_id)` pairs for `owner_symbol` given
 /// positional `type_arguments` (covering both type and const generic parameters).
 pub(super) fn generic_bindings_for_owner(
-    generic_params: &[GenericParamEntry],
+    generic_params: &GenericParameters,
     owner_symbol: u32,
     type_arguments: &[u32],
 ) -> Vec<(u32, TypeId)> {
     if type_arguments.is_empty() {
         return Vec::new();
     }
-    let parameters = generic_params
-        .iter()
-        .filter(|entry| entry.owner_symbol == owner_symbol);
+    let parameters = generic_params.for_owner(owner_symbol);
     let mut public_count = 0;
     let mut const_count = 0;
     for parameter in parameters.clone() {

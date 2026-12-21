@@ -304,9 +304,20 @@ fn new_typer<'input>(
     // Index the frozen roots before registration. Forward references can be
     // queried while lowering declarations, including in member-only queries.
     // Keep the first root for shared scope symbols, just like a source-order scan.
+    let mut domains_by_source = FlatFnvMap::<usize, Vec<SymbolId>>::new();
     let mut root_by_symbol = Vec::with_capacity(ast.roots.items.len());
     for &handle in &ast.roots.items {
         if let Some(symbol) = resolved.item_symbol(dense_index, handle) {
+            if let Item::Domain(domain) = ast.items.item(handle)
+                && domain.is_public
+            {
+                let source = domain.name.source_span().source_id.0;
+                if let Some(domains) = domains_by_source.get_mut(source) {
+                    domains.push(symbol);
+                } else {
+                    domains_by_source.insert(source, vec![symbol]);
+                }
+            }
             let index = symbol.zero_based_index();
             if index >= root_by_symbol.len() {
                 root_by_symbol.resize(index + 1, ItemHandle::invalid());
@@ -325,6 +336,7 @@ fn new_typer<'input>(
         resolved,
         typed: TypedSideTable::from_counts(counts),
         root_by_symbol,
+        domains_by_source,
         data_names: FlatFnvMap::new(),
         data_symbols_by_name: FlatStrFnvMap::new(),
         data_symbols_by_source_name: FlatStrFnvMap::new(),
@@ -340,7 +352,7 @@ fn new_typer<'input>(
         data_variant_by_name: FlatStrFnvMap::new(),
         data_variant_by_ordinal: FlatFnvMap::new(),
         data_variant_counts: FlatFnvMap::new(),
-        generic_params: Vec::new(),
+        generic_params: generics::GenericParameters::default(),
         active_generic_params: Vec::new(),
         type_aliases: FlatFnvMap::new(),
         active_alias_stack: Vec::new(),
@@ -421,6 +433,16 @@ fn compute_side_table_counts(
         statement_count: syntax_counts.statement_count,
         symbol_count: max_symbol_raw as usize,
     }
+}
+
+// Duplicate declarations still reach typing during error recovery. Name lookup
+// uses the last declaration, domain checking the first reference, and evidence
+// must be checked if any declaration requires it.
+#[derive(Clone, Copy)]
+struct NamedField {
+    index: usize,
+    first_reference: TypeReferenceHandle,
+    requires_evidence: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -627,10 +649,10 @@ struct TypeAliasEntry {
 }
 
 #[derive(Debug, Clone)]
-struct LocalBindingEntry {
+struct LocalBindingEntry<'input> {
     type_reference: TypeReferenceHandle,
     symbol_id: Option<SymbolId>,
-    name_text: String,
+    name_text: &'input str,
     type_id: TypeId,
     domain: Option<SymbolId>,
     domain_unknown: bool,
@@ -821,6 +843,7 @@ struct SideTableTyper<'input> {
 
     // Frozen frontend inputs and output side-table.
     root_by_symbol: Vec<ItemHandle>,
+    domains_by_source: FlatFnvMap<usize, Vec<SymbolId>>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
@@ -842,7 +865,7 @@ struct SideTableTyper<'input> {
         Vec<TypeId>,
     )>,
     data_fields: Vec<DataFieldEntry<'input>>,
-    data_field_by_name: FlatStrFnvMap<'input, usize>,
+    data_field_by_name: FlatStrFnvMap<'input, NamedField>,
     data_field_by_position: FlatFnvMap<(u32, u32), usize>,
     data_variants: Vec<DataVariantEntry<'input>>,
     data_variant_by_name: FlatStrFnvMap<'input, usize>,
@@ -850,7 +873,7 @@ struct SideTableTyper<'input> {
     data_variant_counts: FlatFnvMap<u32, u32>,
 
     // Generic, alias, and const-parameter scopes.
-    generic_params: Vec<GenericParamEntry>,
+    generic_params: generics::GenericParameters,
     active_generic_params: Vec<ActiveGenericParam>,
     type_aliases: FlatFnvMap<u32, TypeReferenceHandle>,
     active_alias_stack: Vec<u32>, // Cycle-detection stack for recursive type-alias expansion.
@@ -866,7 +889,7 @@ struct SideTableTyper<'input> {
     conformance_owners: Vec<u32>,
     attached_methods: Vec<AttachedMethodEntry>,
     active_machine_states: Vec<(&'input str, TypeId)>,
-    local_bindings: Vec<LocalBindingEntry>,
+    local_bindings: Vec<LocalBindingEntry<'input>>,
     local_borrow_bindings: Vec<(usize, String)>,
     trait_schemas: Vec<TraitSchemaEntry>,
     trait_schema_by_symbol: FlatFnvMap<u32, usize>,
@@ -1107,11 +1130,24 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn record_data_field(&mut self, entry: DataFieldEntry<'input>) {
-        self.data_field_by_name.insert(
-            entry.owner_symbol,
-            entry.field_name,
-            self.data_fields.len(),
-        );
+        let index = self.data_fields.len();
+        if let Some(field) = self
+            .data_field_by_name
+            .get_mut(entry.owner_symbol, entry.field_name)
+        {
+            field.index = index;
+            field.requires_evidence |= entry.is_mathematical_evidence;
+        } else {
+            self.data_field_by_name.insert(
+                entry.owner_symbol,
+                entry.field_name,
+                NamedField {
+                    index,
+                    first_reference: entry.field_type_ref,
+                    requires_evidence: entry.is_mathematical_evidence,
+                },
+            );
+        }
         self.data_field_by_position.insert(
             (entry.owner_symbol, entry.field_index),
             self.data_fields.len(),
@@ -1128,7 +1164,7 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<&DataFieldEntry<'input>> {
         let &index = match position {
             Some(position) => self.data_field_by_position.get((owner_symbol, position))?,
-            None => self.data_field_by_name.get(owner_symbol, field_name)?,
+            None => &self.data_field_by_name.get(owner_symbol, field_name)?.index,
         };
         self.data_fields.get(index)
     }

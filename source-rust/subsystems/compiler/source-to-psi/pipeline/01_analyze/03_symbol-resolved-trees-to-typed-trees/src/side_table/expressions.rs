@@ -29,17 +29,16 @@ impl<'input> SideTableTyper<'input> {
             return Some(resolved);
         };
         let source = original.name.source_span().source_id;
-        let mut candidates = self.ast.roots.items.iter().filter_map(|&item| {
-            let Item::Domain(domain) = self.ast.items.item(item) else {
-                return None;
-            };
-            let symbol = self.resolved.item_symbol(self.dense_index, item)?;
-            (domain.is_public
-                && domain.name.source_span().source_id == source
-                && self.resolved.domain_named(symbol.raw(), name)
-                && self.domain_carrier_types.get(symbol.raw()) == Some(&carrier))
-            .then_some(symbol)
-        });
+        let mut candidates = self
+            .domains_by_source
+            .get(source.0)
+            .into_iter()
+            .flatten()
+            .filter_map(|&symbol| {
+                (self.resolved.domain_named(symbol.raw(), name)
+                    && self.domain_carrier_types.get(symbol.raw()) == Some(&carrier))
+                .then_some(symbol)
+            });
         if let Some(selected) = candidates.next()
             && candidates.next().is_none()
             && let Some(slot) = self.dense_index.expression_slot(handle)
@@ -1687,7 +1686,7 @@ impl<'input> SideTableTyper<'input> {
                             {
                                 existing.raw()
                             } else {
-                                for entry in &mut self.generic_params {
+                                for entry in self.generic_params.iter_mut() {
                                     if entry.owner_symbol == active_param.owner_symbol
                                         && entry.param_index == active_param.param_index
                                         && entry.param_symbol.is_none()
@@ -2304,6 +2303,9 @@ impl<'input> SideTableTyper<'input> {
                 }
                 for field in self.ast.expressions.struct_fields(struct_literal.fields) {
                     let field_name = field.name.as_str(self.ast);
+                    let named_field = owner_symbol
+                        .and_then(|owner| self.data_field_by_name.get(owner, field_name))
+                        .copied();
                     let raw_expected_field_type = owner_symbol.and_then(|owner| {
                         if let Some(origin) = &field.qualifier {
                             return self.operation_field(
@@ -2322,8 +2324,8 @@ impl<'input> SideTableTyper<'input> {
                                 .find(|pf| pf.field_name == field_name)
                                 .map(|pf| pf.field_type);
                         }
-                        self.lookup_data_field_by_name(owner, field_name)
-                            .map(|(_, field_type)| field_type)
+                        named_field
+                            .map(|field| self.data_fields[field.index].field_type)
                             .or_else(|| self.operation_field(owner, field_name, None))
                     });
                     let expected_field_type = raw_expected_field_type
@@ -2350,13 +2352,8 @@ impl<'input> SideTableTyper<'input> {
                             );
                         }
                     }
-                    let field_is_mathematical_evidence = owner_symbol.is_some_and(|owner| {
-                        self.data_fields.iter().any(|entry| {
-                            entry.owner_symbol == owner
-                                && entry.field_name == field_name
-                                && entry.is_mathematical_evidence
-                        })
-                    });
+                    let field_is_mathematical_evidence =
+                        named_field.is_some_and(|field| field.requires_evidence);
                     if field_is_mathematical_evidence {
                         let cited_symbol = self
                             .resolved
@@ -2390,10 +2387,7 @@ impl<'input> SideTableTyper<'input> {
                                 .find(|payload| payload.field_name == field_name)
                                 .map(|payload| payload.field_type_ref);
                         }
-                        self.data_fields.iter().find_map(|entry| {
-                            (entry.owner_symbol == owner && entry.field_name == field_name)
-                                .then_some(entry.field_type_ref)
-                        })
+                        named_field.map(|field| field.first_reference)
                     });
                     let field_destination = Destination::Field {
                         owner: owner_symbol,

@@ -786,19 +786,17 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn push_existing_owner_generic_params(&mut self, owner_symbol: u32) -> usize {
         let saved_depth = self.active_generic_params.len();
-        let existing: Vec<ActiveGenericParam> = self
-            .generic_params
-            .iter()
-            .filter(|entry| entry.owner_symbol == owner_symbol)
-            .map(|entry| ActiveGenericParam {
-                param_symbol: entry.param_symbol,
-                owner_symbol: entry.owner_symbol,
-                param_index: entry.param_index,
-                param_name: entry.param_name.clone(),
-                is_const: entry.is_const,
-                const_type: entry.const_type,
-            })
-            .collect();
+        let existing =
+            self.generic_params
+                .for_owner(owner_symbol)
+                .map(|entry| ActiveGenericParam {
+                    param_symbol: entry.param_symbol,
+                    owner_symbol: entry.owner_symbol,
+                    param_index: entry.param_index,
+                    param_name: entry.param_name.clone(),
+                    is_const: entry.is_const,
+                    const_type: entry.const_type,
+                });
         self.active_generic_params.extend(existing);
         saved_depth
     }

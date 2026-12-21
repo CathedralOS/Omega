@@ -962,7 +962,7 @@ impl<'input> SideTableTyper<'input> {
                         .cloned()
                     {
                         let mut canonical_sym = symbol;
-                        for entry in &mut self.generic_params {
+                        for entry in self.generic_params.iter_mut() {
                             if entry.owner_symbol == active_gp.owner_symbol
                                 && entry.param_index == active_gp.param_index
                             {
@@ -1008,9 +1008,7 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             Some(gp_type)
                         }
-                    } else if self.generic_params.iter().any(|param| {
-                        param.public_index.is_none() && param.param_symbol == Some(symbol)
-                    }) {
+                    } else if self.generic_params.is_witness(symbol) {
                         let in_callable_alias =
                             self.active_alias_stack.last().is_some_and(|&alias_sym| {
                                 self.find_alias(alias_sym).is_some_and(|target| {
