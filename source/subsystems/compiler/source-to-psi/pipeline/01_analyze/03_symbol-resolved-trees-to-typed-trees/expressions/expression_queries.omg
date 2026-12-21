@@ -147,6 +147,8 @@ machine comparison_operator(
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
 }
 
+public const FRESH_TRUTH_BLOCK_DEPTH: u64 = 16;
+
 // Candidate matching only observes this property. The selected parameter
 // supplies the width later, when checking the argument destination.
 machine fresh_truth(
@@ -155,20 +157,36 @@ machine fresh_truth(
     handle: |rel|::PageHandle,
     typed: @|tside|::TypedSyntaxSideTable
 ) -> bool8 {
-    let index: u64 = handle.arena_index as u64;
-    transition {
-        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.call_targets.length ->
-            false,
-        _ ->
-            match tables.expressions.nodes[index - 1] {
-                |exprs|::ExpressionNode::Boolean { .. } -> true,
-                |exprs|::ExpressionNode::Membership { .. } -> true,
-                |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
-                |exprs|::ExpressionNode::Binary { expression } ->
-                    expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
-                        && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE && typed.call_targets[index - 1] == 0),
-                _ -> false
-            }
+    fresh_truth_bounded(tables, resolved, handle, typed, FRESH_TRUTH_BLOCK_DEPTH)
+
+    machine fresh_truth_bounded(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        typed: @|tside|::TypedSyntaxSideTable,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.call_targets.length ->
+                false,
+            _ ->
+                match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Boolean { .. } -> true,
+                    |exprs|::ExpressionNode::Membership { .. } -> true,
+                    |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
+                    |exprs|::ExpressionNode::Binary { expression } ->
+                        expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
+                            && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE && typed.call_targets[index - 1] == 0),
+                    |exprs|::ExpressionNode::Block { value } ->
+                        match remaining > 0 && value.tail.arena_index != 0 && value.tail.generation == handle.generation && get_expr_type(typed, value.tail) == |tside|::TYPE_BOOL {
+                            true -> fresh_truth_bounded(tables, resolved, value.tail, typed, remaining - 1),
+                            false -> false
+                        },
+                    _ -> false
+                }
+        }
     }
 }
 

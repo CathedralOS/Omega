@@ -36,7 +36,7 @@ machine case_destination_type(
         actual == |tside|::TYPE_BOOL && expected != actual && |queries|::boolean_carrier(resolved, @typed.pool, expected) -> {
             transition |queries|::fresh_truth(tables, resolved, handle, typed) {
                 true -> {
-                    typed.expr_types[index - 1] = expected;
+                    land_fresh_truth(tables, handle, expected, |queries|::FRESH_TRUTH_BLOCK_DEPTH, typed);
                     expected
                 },
                 false -> actual
@@ -84,6 +84,31 @@ machine case_destination_type(
                     }
                 }
             }
+        }
+    }
+
+    machine land_fresh_truth(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        expected: u32,
+        remaining: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        terminates by remaining {
+        let index: u64 = handle.arena_index as u64;
+        transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= typed.expr_types.length {
+            true -> {
+                typed.expr_types[index - 1] = expected;
+                match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Block { value } ->
+                        match remaining > 0 && value.tail.arena_index != 0 && value.tail.generation == handle.generation {
+                            true -> land_fresh_truth(tables, value.tail, expected, remaining - 1, typed),
+                            false -> {}
+                        },
+                    _ -> {}
+                }
+            },
+            false -> {}
         }
     }
 

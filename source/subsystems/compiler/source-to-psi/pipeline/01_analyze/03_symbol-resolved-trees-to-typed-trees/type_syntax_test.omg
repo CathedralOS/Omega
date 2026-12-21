@@ -5045,6 +5045,56 @@ public machine test_unify_match_arms_defers_fresh_truth_until_concrete_boolean_a
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH && typed.expr_types[2] == |tside|::TYPE_BOOL);
 }
 
+public machine test_match_arm_block_fresh_truth_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let byte: u32 = |tside|::intern_boolean(@mutable typed.pool, 8);
+    // 0: concrete `bool8` name, 1: fresh `And` binary, 2: Block{tail=1}, 3: stored `bool` name, 4: Block{tail=3}.
+    tables.expressions.count = 5;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(0),
+            operator: |exprs|::BinaryOperator::And,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Block {
+        value: |exprs|::TableBlockExpression { tail: make_handle(1), .. }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Block {
+        value: |exprs|::TableBlockExpression { tail: make_handle(3), .. }
+    };
+    typed.expr_types[0] = byte;
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    typed.expr_types[3] = |tside|::TYPE_BOOL;
+    typed.expr_types[4] = |tside|::TYPE_BOOL;
+
+    // Positive twin: concrete bool8 arm followed by a Block whose tail is a fresh `&&` promotes both Block and tail to bool8.
+    tables.expressions.arm_count = 2;
+    tables.expressions.arms[0] = |exprs|::TableMatchArm { value: make_handle(0), .. };
+    tables.expressions.arms[1] = |exprs|::TableMatchArm { value: make_handle(2), .. };
+    let match_pos: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(0, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_pos, |tside|::TYPE_NONE, @mutable typed) == byte);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[2] == byte && typed.expr_types[1] == byte);
+
+    // Negative twin: Block whose tail is a stored `bool` fails closed with TYPE_MISMATCH and stays `bool`.
+    tables.expressions.arms[1] = |exprs|::TableMatchArm { value: make_handle(4), .. };
+    let match_neg: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(0, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_neg, |tside|::TYPE_NONE, @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH && typed.expr_types[4] == |tside|::TYPE_BOOL && typed.expr_types[3] == |tside|::TYPE_BOOL);
+}
+
 public trait PolicyBinarySuppliedDomainTests {
     machine run()
         crashes? Trap;
