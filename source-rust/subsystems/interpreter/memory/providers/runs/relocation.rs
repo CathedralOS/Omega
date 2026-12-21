@@ -26,13 +26,16 @@ impl TerminalExecution<'_> {
         plan: &TerminalAccessLifecyclePlan,
     ) -> Result<(), TerminalInterpretError> {
         operation_kind!(operation => BoundaryCall {
-            structural_arguments, completion_receipts, ..
+            arguments, structural_arguments, completion_receipts, ..
         });
         let [source, destination, source_profile, destination_profile] =
             structural_arguments.as_slice()
         else {
             return Err(malformed());
         };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
         let TerminalAccessOwner::Run {
             count: count_field, ..
         } = plan.storage.owner
@@ -45,7 +48,9 @@ impl TerminalExecution<'_> {
             .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
         let program = std::sync::Arc::clone(&self.program);
         let owner = self.resolve_live_projection(source.place, &source.path, source.access)?;
-        if !owner.qualifications.contains(&live) {
+        if !owner.qualifications.contains(&live)
+            || crate::engine::custody::has_live_loan(self.reference_referents.as_map(), &owner)
+        {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
         let count_value = self
@@ -75,6 +80,12 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
+        if crate::engine::custody::has_live_loan(
+            self.reference_referents.as_map(),
+            destination_extent,
+        ) {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
         let source_observation = self.resolve_live_projection(
             source_profile.place,
             &source_profile.path,
@@ -177,6 +188,9 @@ impl TerminalExecution<'_> {
         };
         let source_start = usize::try_from(source_binding.offset).map_err(|_| malformed())?;
         let source_end = usize::try_from(source_end).map_err(|_| malformed())?;
+        let destination_start =
+            usize::try_from(destination_binding.offset).map_err(|_| malformed())?;
+        let destination_end = usize::try_from(destination_end).map_err(|_| malformed())?;
         let source_bytes = source_allocation
             .bytes
             .read()
@@ -188,6 +202,29 @@ impl TerminalExecution<'_> {
             self.account.as_ref(),
         )?;
         drop(source_bytes);
+        if destination_end.checked_sub(destination_start) != Some(image.bytes().len()) {
+            return Err(malformed());
+        }
+        {
+            let destination_bytes = destination_allocation
+                .bytes
+                .read()
+                .map_err(TerminalInterpretError::ResidentStorage)?;
+            if destination_bytes
+                .get(destination_start..destination_end)
+                .is_none()
+            {
+                return Err(malformed());
+            }
+        }
+        if compatibility.is_some()
+            && !matches!(
+                self.provider_storage.residents.get(source_binding.resident),
+                ResidentStorageSlot::Live { .. }
+            )
+        {
+            return Err(malformed());
+        }
 
         let result = self.require_fresh_access_result(operation)?;
         let AccessResultContract::Relocate {
@@ -340,9 +377,6 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let destination_start =
-            usize::try_from(destination_binding.offset).map_err(|_| malformed())?;
-        let destination_end = usize::try_from(destination_end).map_err(|_| malformed())?;
         let mut bytes = allocation
             .bytes
             .write()
@@ -350,6 +384,9 @@ impl TerminalExecution<'_> {
         let destination_bytes = bytes
             .get_mut(destination_start..destination_end)
             .ok_or(malformed())?;
+        if destination_bytes.len() != image.bytes().len() {
+            return Err(malformed());
+        }
         let resident = match compatibility {
             Some(compatibility) => {
                 let ResidentStorageSlot::Live {
