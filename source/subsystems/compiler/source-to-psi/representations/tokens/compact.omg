@@ -381,7 +381,9 @@ public machine compact_reencode(
     }
 }
 
-// --- CompactTokenStream operations ---
+// stream_init resets the live counts for reuse. Append raw tokens or commit
+// decoded literals, then call stream_finish to publish all spans together.
+// Literal payloads are available as soon as their entries are committed.
 
 public machine stream_init(
     stream: @mutable CompactTokenStream,
@@ -440,6 +442,7 @@ public machine stream_finish_string_literal(
     }
 }
 
+// Write the source end exactly once. Both append paths close at this point.
 public machine stream_finish(
     stream: @mutable CompactTokenStream
 ) {
@@ -462,7 +465,7 @@ public machine stream_span(
                 start: stream.starts[index],
                 end: stream.starts[index + 1u64]
             },
-        _ -> TokenSpan { start: 0u32, end: 0u32 }
+        _ -> TokenSpan { .. }
     }
 }
 

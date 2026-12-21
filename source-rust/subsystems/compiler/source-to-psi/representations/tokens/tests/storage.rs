@@ -5,6 +5,70 @@ use std::sync::Arc;
 use tokens::*;
 
 #[test]
+fn token_spans_become_visible_together_at_finish() {
+    let mut scratch = TokenScratch::default();
+    let mut stream = TokenStream::with_scratch("name\"\"", 2, &mut scratch);
+    stream.push_kind(TokenKind::Identifier, 0);
+    stream.push_decoded(4, |_| {});
+    assert_eq!(stream.get(1), None);
+    assert_eq!(stream.get(0), None);
+    assert_eq!(stream.span(1), Span::default());
+    assert_eq!(stream.spelling(0), "");
+    assert_eq!(stream.iter().len(), 0);
+    assert_eq!(stream.iter_range(0..1).len(), 0);
+    assert_eq!(stream.literal_slice(1), Some(&[][..]));
+
+    stream.finish();
+    stream.finish();
+    assert_eq!(stream.starts(), &[0, 4, 6]);
+    assert_eq!(stream.get(0).unwrap().span, Span::new(0, 4));
+    assert_eq!(stream.get(1).unwrap().span, Span::new(4, 6));
+    assert_eq!(stream.spelling(1), "\"\"");
+    assert_eq!(stream.span(usize::MAX), Span::default());
+    assert_eq!(stream.iter().len(), 2);
+
+    stream.recycle(&mut scratch);
+    let mut reused = TokenStream::with_scratch("word", 1, &mut scratch);
+    reused.push_kind(TokenKind::Identifier, 0);
+    assert_eq!(reused.get(0), None);
+    reused.finish();
+    assert_eq!(reused.starts(), &[0, 4]);
+    assert_eq!(reused.literal_slice(1), None);
+}
+
+#[test]
+fn finishing_an_empty_stream_twice_preserves_the_single_sentinel() {
+    let mut stream = TokenStream::default();
+    stream.finish();
+    assert_eq!(stream.starts(), &[0]);
+}
+
+#[test]
+#[should_panic(expected = "unpaired token columns")]
+fn bulk_extension_cannot_publish_a_spurious_sentinel() {
+    let mut stream = TokenStream::with_capacity("word", 1);
+    stream.extend_raw_with(|_, starts| starts.push(4));
+}
+
+#[test]
+#[should_panic(expected = "finished token stream")]
+fn finished_stream_rejects_raw_tokens() {
+    TokenStream::default().push_kind(TokenKind::Identifier, 0);
+}
+
+#[test]
+#[should_panic(expected = "finished token stream")]
+fn finished_stream_rejects_literal_decoding_before_calling_the_decoder() {
+    TokenStream::default().push_decoded(0, |_| panic!("decoder called"));
+}
+
+#[test]
+#[should_panic(expected = "finished token stream")]
+fn finished_stream_rejects_bulk_extension_before_lending_the_columns() {
+    TokenStream::default().extend_raw_with(|_, _| panic!("columns borrowed"));
+}
+
+#[test]
 fn recycled_records_do_not_overwrite_escaped_literals() {
     let mut scratch = TokenScratch::default();
     let mut first = TokenStream::with_scratch("\"first\"", 16, &mut scratch);
