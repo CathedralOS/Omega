@@ -913,6 +913,102 @@ mod closed_geometry_tests {
     }
 
     #[test]
+    fn mutable_byte_view_reborrows_the_run_window_without_upgrading_shared_access() {
+        use std::sync::Arc;
+        use terminal_psi::{ByteSequenceCarrier, StructuralMultiplicity};
+        use terminal_semantics::{CollectionBacking, CollectionExtent, CollectionStorage};
+
+        let mut program = crate::engine::calls::frames::tests::empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        let slice = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: slice,
+                identity: Default::default(),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let home = TerminalStructuralValue::minted(17, slice, Vec::new());
+        execution
+            .structural_values
+            .insert(place, home.clone())
+            .unwrap();
+        let allocation = arena::Handle::from_arena_index(3);
+        let layout = RepresentationElementLayout {
+            size: 1,
+            alignment: 1,
+            leaves: vec![RepresentationScalarLeaf {
+                path: Vec::new(),
+                offset: 0,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                ),
+            }],
+        };
+        // Run::as_mut_slice publishes a byte descriptor over provider storage.
+        let representation =
+            RepresentationView::of_provider_bytes(allocation, 7, 4, layout).unwrap();
+        let view = ElementView::representation(
+            representation,
+            home.clone(),
+            StructuralAccess::MutableBorrow,
+            PlaceId::new(2).unwrap(),
+        );
+        let shared = view
+            .subslice(0, 4, StructuralAccess::SharedBorrow)
+            .unwrap()
+            .with_descriptor_home(home);
+        let mut establish = |view| {
+            execution
+                .byte_sequence_values
+                .insert(place, ByteSequenceBinding::Representation(Arc::new(view)))
+                .unwrap();
+            execution.establish_byte_array_binding(
+                &StructuralArgument::whole(place, StructuralAccess::MutableBorrow),
+                &TerminalStructuralValue::minted(18, slice, Vec::new()),
+                &CollectionBacking {
+                    storage: CollectionStorage::Borrowed,
+                    extent: CollectionExtent::StoredLength,
+                },
+                &mut None,
+            )
+        };
+        let (descriptor, binding) = establish(view).unwrap();
+        let ByteSequenceBinding::Representation(reborrow) = binding else {
+            panic!("mutable reborrow must retain provider storage");
+        };
+        assert!(reborrow.matches_descriptor_home(&descriptor));
+        assert_eq!(reborrow.access(), StructuralAccess::MutableBorrow);
+        assert_eq!(
+            reborrow.provider_byte_window().unwrap(),
+            Some((allocation, 7, 4))
+        );
+        assert!(establish(shared).is_err());
+    }
+
+    #[test]
     fn provider_window_scales_only_element_indices() {
         let allocation = arena::Handle::from_arena_index(9);
         let layout = word_layout();
