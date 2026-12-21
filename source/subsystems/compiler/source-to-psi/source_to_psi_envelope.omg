@@ -1,3 +1,4 @@
+use {omega}/language/core/memory/layout.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/entry/test_entry.omg as tests;
@@ -372,18 +373,36 @@ machine scalar_row(
     }
 }
 
-// Output of decoding a fixed record policy return. The complete entry
-// array belongs to the language ABI, even when only a prefix is used.
-public data ReturnedRecordLayout {
-    header: |layout_validation|::ReturnedRecordHeader;
-    size_is_dynamic: bool;
-    entries: [|layout_validation|::ReturnedRecordEntry; 64];
+// The embedding projects the policy into the library's actual return type.
+// Only the active prefix becomes input to the fixed-record validator.
+public data ReturnedRecordLayout = |layout|::LayoutPlan;
+
+machine decode_placements(
+    plan: @|layout|::LayoutPlan,
+    active: u64,
+    placements: @mutable [|layout_validation|::ReturnedRecordEntry],
+    index: u64
+)
+    requires index <= active, active <= plan.entries.length, active <= placements.length
+    terminates by active - index {
+    transition index == active {
+        true -> {},
+        false -> {
+            let key: u64 = plan.entries[index].key;
+            placements[index] = match plan.entries[index].representation {
+                |layout|::FieldPlan::At { offset } -> |layout_validation|::returned_record_at(key, offset),
+                |layout|::FieldPlan::Bits { container, container_width, destination_lsb, source_lsb, width } ->
+                    |layout_validation|::returned_record_bits(key, container, container_width, destination_lsb, source_lsb, width),
+                |layout|::FieldPlan::Overlay { group } -> |layout_validation|::returned_record_overlay(key, group),
+                _ -> |layout_validation|::returned_record_other(key)
+            };
+            decode_placements(plan, active, placements, index + 1)
+        }
+    }
 }
 
 public data LayoutBitSpan = |record_plans|::BitSpan;
 public data RecordLayoutOutcome = |record_plans|::Outcome;
-public const LAYOUT_AT: u8 = |layout_validation|::ENTRY_AT;
-public const LAYOUT_BITS: u8 = |layout_validation|::ENTRY_BITS;
 public const LAYOUT_OK: u8 = |record_plans|::OK;
 public const LAYOUT_INVALID: u8 = |record_plans|::INVALID;
 public const LAYOUT_FULL: u8 = |record_plans|::FULL;
@@ -401,26 +420,35 @@ public machine prepare_record_result(
 ) -> RecordLayoutOutcome {
     let count: u64 = schema.count;
     let retired: u64 = schema.retired_count;
+    let active: u64 = returned.entry_count;
+    mutable placements: [|layout_validation|::ReturnedRecordEntry; 64];
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
         schema.subject != application.schema_type || !|tside|::bound_record_layout(resolved, @typed.pool, application, schema.target.name) ->
             |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
         count > schema.fields.length || count > schema.positions.length || count > schema.declarations.length || retired > schema.retired.length ->
             |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
-        _ ->
+        active > returned.entries.length || active > placements.length -> |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
+        _ -> {
+            decode_placements(returned, active, @mutable placements[..], 0);
             |record_plans|::validate_and_retain(
                 @mutable prepared.record_plans,
                 application,
                 schema.target,
-                returned.header,
+                |layout_validation|::ReturnedRecordHeader {
+                    size: returned.size_fixed,
+                    align: returned.align,
+                    entry_count: returned.entry_count
+                },
                 returned.size_is_dynamic,
-                @returned.entries[..],
+                @placements[..],
                 @schema.fields[..count],
                 @schema.positions[..count],
                 @schema.declarations[..count],
                 @schema.retired[..retired],
                 spans
             )
+        }
     }
 }
 
