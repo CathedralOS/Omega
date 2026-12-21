@@ -34,25 +34,6 @@ public const CTI_ERR_CONST_INIT_OVERFLOW: u64 = 210u64;
 public const CTI_ERR_CONST_RECEIPT_INVALID: u64 = 211u64;
 public const CTI_ERR_CONST_PROVIDER_FILTER_FAILED: u64 = 212u64;
 
-// Compile-time call selection, argument, schema, program, round, and execution refusals.
-public const CTI_ERR_CALL_SOURCE_CONSENT_DENIED: u64 = 300u64;
-public const CTI_ERR_CALL_SELECTION_FAILED: u64 = 301u64;
-public const CTI_ERR_CALL_CALLER_POSITION_NON_UNIQUE: u64 = 302u64;
-public const CTI_ERR_CALL_TYPED_PREP_FAILED: u64 = 303u64;
-public const CTI_ERR_CALL_ARGUMENT_FIELD_FAILED: u64 = 304u64;
-public const CTI_ERR_CALL_ARGUMENT_CASE_FAILED: u64 = 305u64;
-public const CTI_ERR_CALL_ARGUMENT_NON_LITERAL: u64 = 306u64;
-public const CTI_ERR_CALL_ARRAY_RUN_CAPACITY: u64 = 307u64;
-public const CTI_ERR_CALL_SCHEMA_INPUT_REFUSED: u64 = 308u64;
-public const CTI_ERR_CALL_PROGRAM_PLAN_FAILED: u64 = 309u64;
-public const CTI_ERR_CALL_PROGRAM_ACCEPT_FAILED: u64 = 310u64;
-public const CTI_ERR_CALL_ROUND_POLICY_FAILED: u64 = 311u64;
-public const CTI_ERR_CALL_ROUND_UNCHECKED: u64 = 312u64;
-public const CTI_ERR_CALL_ROUND_DEPTH_EXCEEDED: u64 = 313u64;
-public const CTI_ERR_CALL_EXECUTION_ADMIT_FAILED: u64 = 314u64;
-public const CTI_ERR_CALL_EXECUTION_DISPATCH_FAILED: u64 = 315u64;
-public const CTI_ERR_CALL_SCALAR_MERGE_FAILED: u64 = 316u64;
-
 // Fixed-layout inventory, schema, placements, recasts, and reflection refusals.
 public const CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED: u64 = 400u64;
 public const CTI_ERR_LAYOUT_ALIGNMENT_INVALID: u64 = 401u64;

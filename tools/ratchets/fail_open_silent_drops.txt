@@ -736,7 +736,6 @@
 7 source/subsystems/compiler/psi/types/reflection/nodes.omg
 14 source/subsystems/compiler/psi/types/reflection/revision.omg
 3 source/subsystems/compiler/psi/types/reflection/runtime_image.omg
-2 source/subsystems/compiler/source-to-psi/compile_time_invocations/calls/execution/execution.omg
 3 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/body_scan.omg
 1 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/body_worklist.omg
 1 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/expression_types.omg

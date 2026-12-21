@@ -1,5 +1,5 @@
 // Compile-time invocation stages live in orchestration/. The package tests
-// exercise demand and frontier, constants, calls and fixed layouts directly.
+// exercise demand and frontier, constants and fixed layouts directly.
 use {omega}/build/dependency.omg;
 use compile_time_invocations_test.omg as pkg_tests;
 
@@ -7,13 +7,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_to_psi_compile_time_invocations" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/arguments" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/execution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/round_callers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/schema_input" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/source_selection" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/typed_call" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "candidates_and_scopes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/arguments" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/initializers" }));
