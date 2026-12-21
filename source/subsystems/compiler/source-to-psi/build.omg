@@ -20,7 +20,6 @@ use driver/source_batch/tests/entry/build_receiver_test.omg;
 use driver/source_batch/tests/entry/retained_program_test.omg;
 use driver/source_batch/tests/stages/lower_source_batch_test.omg;
 use driver/source_batch/tests/stages/stream_source_batch_test.omg;
-use driver/source_batch/tests/stages/mark3_end_to_end_test.omg;
 use driver/source_batch/tests/imports/foundation_import_test.omg;
 use driver/source_batch/tests/imports/imported_types_test.omg;
 use driver/source_batch/tests/imports/imported_calls_test.omg;
@@ -145,7 +144,6 @@ machine build(
         |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/types" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/pull_stream" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/bitmask_index" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/simd_masks" }));
     _ = Build::dependency(
@@ -235,7 +233,6 @@ machine build(
     _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::MachineValueTests::run>();
     _ = builder.tests.group::<|stream_source_batch_test|::StreamSourceBatchTests::run>();
-    _ = builder.tests.group::<|mark3_end_to_end_test|::Mark3EndToEndTests::run, |mark3_end_to_end_test|::with_mark3_e2e_bufs>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::IdentitySignatureTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
