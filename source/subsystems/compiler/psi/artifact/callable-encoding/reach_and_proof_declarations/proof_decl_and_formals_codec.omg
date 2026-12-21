@@ -1,5 +1,5 @@
 // Pure Omega port of callable-encoding erased proof formals, proposition binder/evidence
-// tags, scalar predicate telescope rules, and catalog envelope tags.
+// tags and catalog envelope tags.
 // Mirrors: `source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/{proof_declarations,contracts,catalogs}.rs`
 
 use reach_wire_codec.omg as rwc;
@@ -197,20 +197,6 @@ public machine decode_binder_argument_header(
                     }
             }
         }
-    }
-}
-
-// Mirrors ScalarPredicate in proof_declarations.rs:
-// absent first_index (0) introduces a non-empty erased type-parameter telescope;
-// a TypeParameter body is only valid when type_param_count > 0.
-public machine validate_scalar_predicate_telescope(
-    first_index_absent: bool,
-    type_param_count: u64,
-    body_is_type_param: bool
-) -> bool {
-    match first_index_absent {
-        true -> type_param_count > 0u64,
-        false -> type_param_count == 0u64 && !body_is_type_param
     }
 }
 

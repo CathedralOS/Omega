@@ -58,6 +58,7 @@ pub(crate) use wire::{Reader, Writer};
 // `PSITERM\0` wire contract in `encoding.md`; bump `FORMAT_MARKER` on any layout change.
 pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 
+// Marker 326 gives every scalar predicate a counted type list and a tagged body.
 // Marker 325 removes the redundant suspend and block boolean flags from `CallAcknowledgementRow` (shrinking it from 6 bytes to 4 bytes).
 // Marker 324 retires external provider binding tags 4, 5, and 6 (legacy indirect table bindings).
 // Marker 323 adds CpuSupports operation 159 and proposition 30.
@@ -99,7 +100,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // at the FloatMeaning carrier and retires proposition tag 19.
 // Marker 295 retires byte-sequence equality proposition tag 12, which only
 // an uncalled producer wrote.
-pub(crate) const FORMAT_MARKER: u16 = 325;
+pub(crate) const FORMAT_MARKER: u16 = 326;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 

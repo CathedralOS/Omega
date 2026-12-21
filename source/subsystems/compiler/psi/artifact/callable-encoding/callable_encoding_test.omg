@@ -332,45 +332,9 @@ public machine test_evidence_reference_origins_and_lifetimes()
     require_true(d2.status == |md|::CALLABLE_OK && d2.dependency.kind == |ec|::LIFETIME_DEP_STORED && d2.dependency.argument_index == 3u32 && d2.dependency.access == |ec|::ACCESS_MUTABLE_BORROW);
 }
 
-public machine test_scalar_predicate_telescope_and_proof_rule_arities()
+public machine test_proof_rule_arities_and_primitive_judgments()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap {
-    // ScalarPredicatePrefix without erased telescope: decl = 5.
-    let plain: [u8; 4] = [5u8, 0u8, 0u8, 0u8];
-    let dp: |ec|::DecodeScalarPredicatePrefixResult = |ec|::decode_scalar_predicate_prefix(@plain[..], 0u64);
-    require_true(dp.status == |md|::CALLABLE_OK && dp.next_offset == 4u64 && !dp.prefix.has_erased_telescope && dp.prefix.declaration == 5u32);
-
-    // With erased telescope: ABSENT (0), count = 2, params = [10, 11], decl = 9.
-    let tele: [u8; 20] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        10u8,
-        0u8,
-        0u8,
-        0u8,
-        11u8,
-        0u8,
-        0u8,
-        0u8,
-        9u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let dt: |ec|::DecodeScalarPredicatePrefixResult = |ec|::decode_scalar_predicate_prefix(@tele[..], 0u64);
-    require_true(dt.status == |md|::CALLABLE_OK && dt.next_offset == 20u64 && dt.prefix.has_erased_telescope && dt.prefix.type_param_count == 2u32
-        && dt.prefix.declaration == 9u32);
-
-    // Empty erased telescope (ABSENT followed by count = 0) fails closed as non-canonical.
-    let empty_tele: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    require_true(|ec|::decode_scalar_predicate_prefix(@empty_tele[..], 0u64).status == |ec|::CALLABLE_ERR_NON_CANONICAL);
-
     // ProofRule child arity classification & primitive judgments.
     require_true(|ec|::is_valid_primitive_judgment_tag(|ec|::PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL));
     require_true(!|ec|::is_valid_primitive_judgment_tag(6u8));

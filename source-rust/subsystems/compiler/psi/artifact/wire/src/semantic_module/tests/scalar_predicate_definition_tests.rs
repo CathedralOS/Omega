@@ -35,6 +35,58 @@ fn predicate_module() -> TerminalModule {
 }
 
 #[test]
+fn scalar_predicates_share_one_record_layout() {
+    use super::proof_declaration_wire::ScalarPredicate;
+    use super::wire_fields::Field;
+    use terminal_psi::MathematicalPredicateBody::{Proposition as Clause, TypeParameter};
+
+    let mut definition = ScalarPredicateDefinition {
+        declaration: terminal_psi::TerminalIdentityIndex(5),
+        type_parameters: vec![],
+        parameters: vec![],
+        body: Clause(Proposition::Truth),
+    };
+    let mut expected = wire::Writer::default();
+    expected.u32(5);
+    expected.u32(0);
+    expected.u32(0);
+    expected.u8(1);
+    encode_proposition(&mut expected, &Proposition::Truth).unwrap();
+    let mut writer = wire::Writer::default();
+    ScalarPredicate::write(&mut writer, &definition).unwrap();
+    assert_eq!(writer.finish(), expected.finish());
+
+    definition.type_parameters = vec![0];
+    definition.body = TypeParameter(0);
+    let mut writer = wire::Writer::default();
+    ScalarPredicate::write(&mut writer, &definition).unwrap();
+    let mut bytes = writer.finish();
+    assert_eq!(
+        bytes,
+        [
+            5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0
+        ]
+    );
+    for end in 0..bytes.len() {
+        assert!(ScalarPredicate::read(&mut wire::Reader::new(&bytes[..end])).is_err());
+    }
+    bytes[16] = 0;
+    assert!(matches!(
+        ScalarPredicate::read(&mut wire::Reader::new(&bytes)),
+        Err(CodecError::InvalidTag("MathematicalPredicateBody", 0))
+    ));
+}
+
+#[test]
+fn projection_requires_a_declared_type_even_in_a_scalar_only_definition() {
+    let mut module = predicate_module();
+    module.scalars.scalar_predicate_definitions[0].body =
+        terminal_psi::MathematicalPredicateBody::TypeParameter(0);
+    assert!(encode_module(&module).is_err());
+    assert!(decode_module(&module_wire::encode_raw(&module).unwrap()).is_err());
+}
+
+#[test]
 fn an_erased_type_projection_roundtrips_only_in_its_declared_scope() {
     use terminal_psi::MathematicalPredicateBody::TypeParameter;
     let mut module = predicate_module();

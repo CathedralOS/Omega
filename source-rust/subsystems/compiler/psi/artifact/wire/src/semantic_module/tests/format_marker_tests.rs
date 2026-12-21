@@ -19,20 +19,15 @@ fn predecessor_vocabularies_are_refused_before_payload_interpretation() {
 }
 
 #[test]
-fn legacy_semantic_markers_are_refused_before_payload_interpretation() {
-    // The independent predecessors both used 284 for different grammars.
-    // None may enter the combined grammar, regardless of payload.
-    for legacy in [
-        250u16, 251, 252, 256, 260, 261, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274,
-        275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 323, 324,
-    ] {
+fn unsupported_semantic_markers_are_refused_before_payload_interpretation() {
+    for unsupported in (0..FORMAT_MARKER).chain([FORMAT_MARKER + 1, u16::MAX]) {
         for payload in [&[][..], &[0xff, 0xff, 0xff][..]] {
             let mut bytes = MAGIC.to_vec();
-            bytes.extend_from_slice(&legacy.to_le_bytes());
+            bytes.extend_from_slice(&unsupported.to_le_bytes());
             bytes.extend_from_slice(payload);
             assert!(matches!(
                 decode_module(&bytes),
-                Err(CodecError::UnsupportedFormatMarker(marker)) if marker == legacy
+                Err(CodecError::UnsupportedFormatMarker(marker)) if marker == unsupported
             ));
         }
     }

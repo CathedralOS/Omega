@@ -43,7 +43,7 @@ public machine test_provider_candidate_record_and_markers()
     let enc: |pcw|::WireCursor = |pcw|::encode_provider_candidate_record(@mutable buf[..], rec);
     assert_true(enc.code == |pcw|::OK);
     assert_true(enc.offset == 68u64);
-    assert_true(|pcw|::FORMAT_MARKER == 325u16 && buf[0] == 69u8 && buf[1] == 1u8);
+    assert_true(|pcw|::FORMAT_MARKER == 326u16 && buf[0] == 70u8 && buf[1] == 1u8);
 
     let dec: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buf[..]);
     assert_true(dec.code == |pcw|::OK);

@@ -244,13 +244,6 @@ data ReadSpanHandleResult [copy] {
     is_empty: bool;
 }
 
-data ReadTypeParametersResult [copy] {
-    status: u8;
-    parameter_count: u64;
-    start_offset: u64;
-    last_ordinal: u32;
-}
-
 data ReadLiveValuesResult [copy] {
     status: u8;
     live_value_count: u64;
@@ -352,8 +345,7 @@ public machine decode_float_meaning_catalogs(
 // `proposition_applications`, `evidence_terms`, and `evidence_contract_lanes`.
 public machine decode_proof_declarations_and_evidence(
     bytes: @[u8],
-    offset: u64,
-    scratch: @mutable [|fields|::CanonicalStructuralSegment]
+    offset: u64
 ) -> ProofDeclarationsAndEvidenceResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let declaration_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 12u64);
@@ -364,10 +356,10 @@ public machine decode_proof_declarations_and_evidence(
     transition {
         declaration_status != |codec|::CODEC_OK -> failed_proof_declarations_result(declaration_status, offset),
         _ -> {
-            let predicate_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+            let predicate_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 13u64);
             let predicate_status: u8 = match predicate_count.status != |codec|::CODEC_OK {
                 true -> predicate_count.status,
-                false -> decode_scalar_predicates_loop(@mutable reader, bytes, scratch, 0u64, predicate_count.value, 0u32)
+                false -> decode_scalar_predicates_loop(@mutable reader, bytes, 0u64, predicate_count.value, 0u32)
             };
             transition {
                 predicate_status != |codec|::CODEC_OK -> failed_proof_declarations_result(predicate_status, offset),
@@ -664,7 +656,7 @@ public machine index_proof_and_crash_catalogs(
     transition {
         float_result.status != |codec|::CODEC_OK -> failed_combined_result(float_result.status, offset),
         _ -> {
-            let proof_decl_result: ProofDeclarationsAndEvidenceResult = decode_proof_declarations_and_evidence(bytes, float_result.next_offset, scratch);
+            let proof_decl_result: ProofDeclarationsAndEvidenceResult = decode_proof_declarations_and_evidence(bytes, float_result.next_offset);
             transition {
                 proof_decl_result.status != |codec|::CODEC_OK -> failed_combined_result(proof_decl_result.status, offset),
                 _ -> {
@@ -1516,67 +1508,57 @@ machine decode_proposition_evidence(
 machine decode_scalar_predicates_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment],
     predicate_index: u64,
     predicate_count: u64,
     previous_declaration: u32
 ) -> u8
     requires predicate_index <= predicate_count
     terminates by predicate_count - predicate_index {
-    match predicate_index == predicate_count {
+    transition predicate_index == predicate_count {
         true -> |codec|::CODEC_OK,
         false -> {
-            let leading_index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            match leading_index.status != |codec|::CODEC_OK {
-                true -> leading_index.status,
-                false -> {
-                    let type_parameters: ReadTypeParametersResult = match leading_index.value == 0u32 {
-                        true -> read_erased_type_parameters(reader, bytes),
-                        false -> ReadTypeParametersResult {
-                                status: |codec|::CODEC_OK,
-                                parameter_count: 0u64,
-                                start_offset: 0u64,
-                                last_ordinal: 0u32
-                            }
-                    };
-                    let declaration_result: |wire|::ReadU32Result = match type_parameters.status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU32Result { status: type_parameters.status, value: 0u32 },
-                        false ->
-                            match leading_index.value == 0u32 {
-                                true -> |wire|::read_u32(reader, bytes),
-                                false -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: leading_index.value }
-                            }
-                    };
+            let declaration: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            transition {
+                declaration.status != |codec|::CODEC_OK -> declaration.status,
+                declaration.value == 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                declaration.value <= previous_declaration -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> {
+                    let status: u8 = decode_predicate_definition(reader, bytes);
                     transition {
-                        declaration_result.status != |codec|::CODEC_OK -> declaration_result.status,
-                        predicate_index > 0u64 && declaration_result.value <= previous_declaration -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                        status != |codec|::CODEC_OK -> status,
+                        _ -> decode_scalar_predicates_loop(reader, bytes, predicate_index + 1u64, predicate_count, declaration.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Section 36 always contains both lists, including the empty type list.
+// A projected type must occur in the sorted list of erased ordinals.
+machine decode_predicate_definition(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let types: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
+    transition {
+        types.status != |codec|::CODEC_OK -> types.status,
+        _ -> {
+            let start: u64 = reader.offset;
+            let last: |wire|::ReadU32Result = read_strictly_increasing_u32_list(reader, bytes, 0u64, types.value, 0u32);
+            transition {
+                last.status != |codec|::CODEC_OK -> last.status,
+                _ -> {
+                    let parameters: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                    transition {
+                        parameters.status != |codec|::CODEC_OK -> parameters.status,
+                        parameters.value > U64_MAX_VALUE - types.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        types.value > 0u64 && (last.value as u64) >= parameters.value + types.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         _ -> {
-                            let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                            let parameters_status: u8 = match parameter_count.status != |codec|::CODEC_OK {
-                                true -> parameter_count.status,
-                                false -> decode_value_declarations_loop(reader, bytes, 0u64, parameter_count.value, 0u64)
-                            };
+                            let status: u8 = decode_value_declarations_loop(reader, bytes, 0u64, parameters.value, 0u64);
                             transition {
-                                parameters_status != |codec|::CODEC_OK -> parameters_status,
-                                type_parameters.parameter_count > 0u64 && parameter_count.value > U64_MAX_VALUE - type_parameters.parameter_count ->
-                                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                type_parameters.parameter_count > 0u64 && (type_parameters.last_ordinal as u64) >= parameter_count.value + type_parameters.parameter_count ->
-                                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                _ -> {
-                                    let body_status: u8 = decode_scalar_predicate_body(reader, bytes, scratch, type_parameters);
-                                    match body_status != |codec|::CODEC_OK {
-                                        true -> body_status,
-                                        false ->
-                                            decode_scalar_predicates_loop(
-                                                reader,
-                                                bytes,
-                                                scratch,
-                                                predicate_index + 1u64,
-                                                predicate_count,
-                                                declaration_result.value
-                                            )
-                                    }
-                                }
+                                status != |codec|::CODEC_OK -> status,
+                                _ -> decode_scalar_predicate_body(reader, bytes, start, types.value)
                             }
                         }
                     }
@@ -1586,45 +1568,25 @@ machine decode_scalar_predicates_loop(
     }
 }
 
-machine read_erased_type_parameters(
+machine decode_scalar_predicate_body(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> ReadTypeParametersResult {
-    let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    bytes: @[u8],
+    start: u64,
+    count: u64
+) -> u8 {
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
-        parameter_count.status != |codec|::CODEC_OK ->
-            ReadTypeParametersResult {
-                status: parameter_count.status,
-                parameter_count: 0u64,
-                start_offset: 0u64,
-                last_ordinal: 0u32
-            },
-        parameter_count.value == 0u64 ->
-            ReadTypeParametersResult {
-                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                parameter_count: 0u64,
-                start_offset: 0u64,
-                last_ordinal: 0u32
-            },
-        _ -> {
-            let start_offset: u64 = reader.offset;
-            let last_result: |wire|::ReadU32Result = read_strictly_increasing_u32_list(reader, bytes, 0u64, parameter_count.value, 0u32);
-            match last_result.status != |codec|::CODEC_OK {
-                true -> ReadTypeParametersResult {
-                        status: last_result.status,
-                        parameter_count: 0u64,
-                        start_offset: 0u64,
-                        last_ordinal: 0u32
-                    },
-                false ->
-                    ReadTypeParametersResult {
-                        status: |codec|::CODEC_OK,
-                        parameter_count: parameter_count.value,
-                        start_offset: start_offset,
-                        last_ordinal: last_result.value
-                    }
+        tag.status != |codec|::CODEC_OK -> tag.status,
+        tag.value == 1u8 -> |callable_contract|::decode_proposition_stream(reader, bytes),
+        tag.value == 2u8 -> {
+            let slot: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            transition {
+                slot.status != |codec|::CODEC_OK -> slot.status,
+                wire_u32_list_contains(bytes, start, count, slot.value) -> |codec|::CODEC_OK,
+                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
             }
-        }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
 
@@ -1677,32 +1639,6 @@ machine scan_u32_list_for_value(
                 entry.status != |codec|::CODEC_OK -> false,
                 entry.value == target_slot -> true,
                 _ -> scan_u32_list_for_value(reader, bytes, item_index + 1u64, item_count, target_slot)
-            }
-        }
-    }
-}
-
-machine decode_scalar_predicate_body(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    type_parameters: ReadTypeParametersResult
-) -> u8 {
-    match type_parameters.parameter_count == 0u64 {
-        true -> |callable_contract|::decode_proposition_stream(reader, bytes),
-        false -> {
-            let is_type_parameter: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            transition {
-                is_type_parameter.status != |codec|::CODEC_OK -> is_type_parameter.status,
-                !is_type_parameter.value -> |callable_contract|::decode_proposition_stream(reader, bytes),
-                _ -> {
-                    let slot_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    transition {
-                        slot_result.status != |codec|::CODEC_OK -> slot_result.status,
-                        wire_u32_list_contains(bytes, type_parameters.start_offset, type_parameters.parameter_count, slot_result.value) -> |codec|::CODEC_OK,
-                        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-                    }
-                }
             }
         }
     }

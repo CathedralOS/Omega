@@ -84,7 +84,7 @@ public machine test_reach_wire_codec_kinds_dependencies_and_write_frames()
     require_true(m1.ok && m1.kind == 1u8 && m1.target_kind == 1u8 && m1.field_count == 0u64 && m1.next_offset == 23u64);
 }
 
-public machine test_proof_formals_binder_args_and_predicate_telescopes()
+public machine test_proof_formals_binder_args_and_catalog_tags()
     satisfies ReachAndProofDeclarationsTests::run
     crashes? Trap {
     // 1. Two erased proof formals: ValueParameter(0, ty=1) and GenericParameter(0, ty=1)
@@ -160,11 +160,6 @@ public machine test_proof_formals_binder_args_and_predicate_telescopes()
     let h1: |pdfc|::BinderArgumentHeader = |pdfc|::decode_binder_argument_header(@ba_proj[..], 0u64);
     require_true(h1.ok && h1.kind == 3u8 && h1.has_projection && h1.next_offset == 2u64);
 
-    // 3. Scalar predicate telescope & catalog/proposition tag validation
-    require_true(|pdfc|::validate_scalar_predicate_telescope(true, 2u64, true));
-    require_true(!|pdfc|::validate_scalar_predicate_telescope(true, 0u64, false));
-    require_true(|pdfc|::validate_scalar_predicate_telescope(false, 0u64, false));
-    require_true(!|pdfc|::validate_scalar_predicate_telescope(false, 0u64, true));
     require_true(|pdfc|::is_valid_proposition_binder_kind(3u8) && !|pdfc|::is_valid_proposition_binder_kind(4u8));
     require_true(|pdfc|::is_valid_proposition_evidence_tag(2u8) && !|pdfc|::is_valid_proposition_evidence_tag(0u8));
     require_true(|pdfc|::is_valid_callable_invocation_tag(3u8) && !|pdfc|::is_valid_callable_invocation_tag(0u8));
