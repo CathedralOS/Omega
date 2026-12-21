@@ -683,3 +683,216 @@ fn a_folded_cycle_machine_starts_its_own_declaration_at_entry_and_folded_head() 
     packet.joins.push(join(3));
     assert!(validate_selection_questions(&module, &packet).is_err());
 }
+
+#[test]
+fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
+    use semantic_vocabulary::{
+        CallableContractId, MachineDescriptorId, ScalarQualificationSetId, ScalarType, ValueId,
+    };
+    use terminal_psi::{
+        TerminalCallableContract, TerminalCallableEnvelope, TerminalCallableTermination,
+        TerminalMachineDescriptor, TerminalMachineDescriptorOrigin, ValueDeclaration,
+    };
+
+    let mut module = TerminalModule::declarations();
+    let mut identities = TerminalIdentityTableBuilder::default();
+    let mut packet = SelectionQuestions::default();
+
+    let caller_id = MachineId::new(1).unwrap();
+    let target_id = MachineId::new(2).unwrap();
+    let caller_name = identities.intern("caller");
+    let target_name = identities.intern("target");
+    let contract_name = identities.intern("closed callable");
+
+    let mut caller_machine = machine(caller_id, caller_name);
+    let mut target_machine = machine(target_id, target_name);
+    target_machine.blocks.push(Block::plain(
+        BlockId::new(2).unwrap(),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(2).unwrap(),
+            cleanup_actions: Vec::new(),
+        },
+    ));
+
+    let contract = CallableContractId::new(1).unwrap();
+    let descriptor = MachineDescriptorId::new(1).unwrap();
+    module
+        .execution
+        .callables
+        .contracts
+        .push(TerminalCallableContract {
+            id: contract,
+            identity: contract_name,
+            requirement: None,
+            scalar_parameters: Vec::new(),
+            parameter_order: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: terminal_psi::BoundaryMachineResult::Unit,
+            proof_result: TerminalMachineResult::Unit,
+            entry_claim_paths: Vec::new(),
+            result_claim_paths: Vec::new(),
+            result_reference_regions: Vec::new(),
+            proof: MachineContract::empty(ContractId::new(1).unwrap()),
+            evidence_contract: Vec::new(),
+            envelope: TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::NotGuaranteed,
+            },
+        });
+    module
+        .execution
+        .callables
+        .descriptors
+        .push(TerminalMachineDescriptor {
+            id: descriptor,
+            contract,
+            machine: target_id,
+            origin: TerminalMachineDescriptorOrigin {
+                application: contract_name,
+                conformance: None,
+                requirement: None,
+            },
+            refinement_obligations: Vec::new(),
+            refinement_evidence: Vec::new(),
+        });
+
+    caller_machine.blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: target_id,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        ));
+    caller_machine.blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: ValueId::new(1).unwrap(),
+                scalar_type: ScalarType::Callable(contract),
+                qualifications: ScalarQualificationSetId::ZERO,
+            }),
+            OperationKind::SelectMachine { descriptor },
+        ));
+    module.machines.push(caller_machine);
+    module.machines.push(target_machine);
+    module.identities = identities.build();
+
+    let caller_decl = packet.declarations.push(declaration_row(
+        "caller",
+        package(1),
+        SelectionPurpose::Product,
+    ));
+    let target_decl = packet.declarations.push(declaration_row(
+        "target",
+        package(2),
+        SelectionPurpose::Product,
+    ));
+    let folded_helper_decl = packet.declarations.push(declaration_row(
+        "folded_helper",
+        package(1),
+        SelectionPurpose::Product,
+    ));
+
+    let mut call_question = source_question(
+        caller_decl,
+        SelectionReference::Declaration(target_decl),
+        SelectionPurpose::Product,
+    );
+    call_question.form = SelectionForm::Published;
+    call_question.role = SelectionRole::Executable;
+    let call_qid = packet.questions.push(call_question);
+
+    let mut desc_question = source_question(
+        caller_decl,
+        SelectionReference::Declaration(target_decl),
+        SelectionPurpose::Product,
+    );
+    desc_question.form = SelectionForm::Published;
+    desc_question.role = SelectionRole::MachineValue;
+    let desc_qid = packet.questions.push(desc_question);
+
+    packet.joins.push(SelectionJoin::Machine {
+        declaration: caller_decl,
+        machine: caller_id,
+        head: BlockId::new(1).unwrap(),
+    });
+    packet.joins.push(SelectionJoin::Machine {
+        declaration: target_decl,
+        machine: target_id,
+        head: BlockId::new(1).unwrap(),
+    });
+    packet.joins.push(SelectionJoin::Machine {
+        declaration: folded_helper_decl,
+        machine: target_id,
+        head: BlockId::new(2).unwrap(),
+    });
+    packet.joins.push(SelectionJoin::Invocation {
+        question: call_qid,
+        original_caller: caller_decl,
+        machine: caller_id,
+        site: CallableInvocationSite::Invocation(InvocationSite::Operation(
+            OperationId::new(1).unwrap(),
+        )),
+        target: SelectionCallTarget::Declared(TargetMachineCallable::Machine(target_id)),
+    });
+    packet.joins.push(SelectionJoin::Descriptor {
+        question: desc_qid,
+        machine: caller_id,
+        operation: OperationId::new(2).unwrap(),
+        descriptor,
+        selected: target_decl,
+    });
+
+    // Baseline with distinct heads and target entry declaration selected is valid.
+    assert!(validate_selection_questions(&module, &packet).is_ok());
+
+    // Direct call cannot attribute execution to a folded non-entry helper inside `target`.
+    let mut bad_call = packet.clone();
+    bad_call.questions.get_mut(call_qid).unwrap().selected =
+        SelectionReference::Declaration(folded_helper_decl);
+    assert!(
+        validate_selection_questions(&module, &bad_call)
+            .unwrap_err()
+            .contains("exact selected source declaration")
+    );
+
+    // Machine descriptor cannot attribute execution to a folded non-entry helper inside `target`.
+    let mut bad_desc = packet.clone();
+    bad_desc.questions.get_mut(desc_qid).unwrap().selected =
+        SelectionReference::Declaration(folded_helper_decl);
+    if let SelectionJoin::Descriptor { selected, .. } = bad_desc.joins.last_mut().unwrap() {
+        *selected = folded_helper_decl;
+    }
+    assert!(
+        validate_selection_questions(&module, &bad_desc)
+            .unwrap_err()
+            .contains("original selected declaration")
+    );
+
+    // Two distinct declarations cannot share the same `(machine, head)` block.
+    let mut colliding_head = packet;
+    colliding_head.joins.push(SelectionJoin::Machine {
+        declaration: folded_helper_decl,
+        machine: target_id,
+        head: BlockId::new(1).unwrap(),
+    });
+    assert!(
+        validate_selection_questions(&module, &colliding_head)
+            .unwrap_err()
+            .contains("assigns multiple declarations to one machine head")
+    );
+}

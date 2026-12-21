@@ -617,6 +617,19 @@ fn origin(
         .map(|(_, head)| *head)
 }
 
+fn is_machine_entry_origin(
+    module: &TerminalModule,
+    rows: &[MachineOrigin],
+    machine: MachineId,
+    source: SelectionDeclarationId,
+) -> bool {
+    module.machine(machine).is_some_and(|body| {
+        origin_heads(rows, machine, source)
+            .iter()
+            .any(|(_, head)| *head == body.entry)
+    })
+}
+
 fn cleanup_author(
     module: &TerminalModule,
     packet: &SelectionQuestions,
@@ -884,6 +897,18 @@ pub fn validate_selection_questions(
             return Err("source selection repeats a machine origin".into());
         }
     }
+    let mut machine_heads: Vec<_> = origins
+        .iter()
+        .map(|&((machine, _), head)| (machine, head))
+        .collect();
+    if machine_heads.len() > 1 && !machine_heads.windows(2).all(|pair| pair[0] < pair[1]) {
+        machine_heads.sort_unstable();
+        if machine_heads.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(
+                "source selection assigns multiple declarations to one machine head".into(),
+            );
+        }
+    }
     if boundary_origins.len() > 1
         && !boundary_origins
             .windows(2)
@@ -995,7 +1020,7 @@ pub fn validate_selection_questions(
                 if let SelectionReference::Declaration(selected) = &row.selected {
                     let same = match target {
                         SelectionCallTarget::Declared(TargetMachineCallable::Machine(target)) => {
-                            origin(&origins, *target, *selected).is_some()
+                            is_machine_entry_origin(module, &origins, *target, *selected)
                         }
                         SelectionCallTarget::Declared(TargetMachineCallable::Boundary(target)) => {
                             lookup_boundary_origin(&boundary_origins, *target) == Some(selected)
@@ -1071,7 +1096,7 @@ pub fn validate_selection_questions(
                     .callables
                     .descriptor(*descriptor)
                     .ok_or("descriptor selection names no descriptor")?;
-                if origin(&origins, value.machine, *selected).is_none() {
+                if !is_machine_entry_origin(module, &origins, value.machine, *selected) {
                     return Err(
                         "descriptor selection lost its original selected declaration".into(),
                     );
