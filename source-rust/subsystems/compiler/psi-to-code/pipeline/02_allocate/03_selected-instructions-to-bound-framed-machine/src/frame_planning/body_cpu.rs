@@ -82,27 +82,6 @@ fn collect(
         MachineStateSet::empty(),
         MachineStateSet::empty(),
     );
-    // Post-allocation validation keeps the selected and allocated function
-    // rosters in one order, and frame layout derives its rows in that order.
-    // Binary-search the roster directly when already sorted, and only build
-    // an index table when unsorted.
-    let sorted_function_positions = if source
-        .machine
-        .functions
-        .is_sorted_by_key(|function| function.machine)
-    {
-        None
-    } else {
-        let mut positions = source
-            .machine
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(function_index, function)| (function.machine, function_index))
-            .collect::<Vec<_>>();
-        positions.sort_unstable_by_key(|(machine, _)| *machine);
-        Some(positions)
-    };
     let frame_layouts = &layout.functions;
     let mut visited = arena::IdSet::<MachineId>::default();
     let mut pending = vec![entry];
@@ -113,36 +92,21 @@ fn collect(
         if !visited.insert(machine) {
             continue;
         }
-        let function_index = match &sorted_function_positions {
-            None => {
-                let first = source
-                    .machine
-                    .functions
-                    .partition_point(|candidate| candidate.machine < machine);
-                source
-                    .machine
-                    .functions
-                    .get(first)
-                    .filter(|candidate| candidate.machine == machine)
-                    .map(|_| first)
-            }
-            Some(positions) => {
-                let first = positions.partition_point(|(candidate, _)| *candidate < machine);
-                positions
-                    .get(first)
-                    .filter(|(candidate, _)| *candidate == machine)
-                    .map(|(_, position)| *position)
-            }
-        };
-        let function = function_index
-            .and_then(|position| source.machine.functions.get(position))
-            .ok_or(Error::Mismatch("interrupt callee lacks final native body"))?;
-        let selected = function_index
-            .and_then(|position| source.functions.get(position))
-            .filter(|selected| selected.machine == machine)
+        // Post-allocation, layout and protocol planning preserve selected
+        // roster order. Resolve the machine once and check each parallel row.
+        let function_index = source
+            .functions
+            .function_index(machine)
             .ok_or(Error::Mismatch("interrupt callee lacks selected contract"))?;
-        let frame_layout = function_index
-            .and_then(|position| frame_layouts.get(position))
+        let selected = &source.functions[function_index];
+        let function = source
+            .machine
+            .functions
+            .get(function_index)
+            .filter(|row| row.machine == machine)
+            .ok_or(Error::Mismatch("interrupt callee lacks final native body"))?;
+        let frame_layout = frame_layouts
+            .get(function_index)
             .filter(|frame| frame.machine == machine)
             .ok_or(Error::Mismatch(
                 "entry callee lacks its actual frame layout",
@@ -159,9 +123,14 @@ fn collect(
                 frame_floating_control |= unit.kind == RegisterUnitKind::FloatingControl;
             }
         }
-        generated_effects = generated_effects.compose(protocols.function_effects(machine).ok_or(
-            Error::Mismatch("entry callee lacks its planned frame effects"),
-        )?);
+        let protocol = protocols
+            .functions()
+            .get(function_index)
+            .filter(|row| row.machine == machine)
+            .ok_or(Error::Mismatch(
+                "entry callee lacks its planned frame effects",
+            ))?;
+        generated_effects = generated_effects.compose(&protocol.effects);
         for instruction in selected.instructions_and_terminators() {
             if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
                 instruction.kind

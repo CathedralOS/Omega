@@ -30,33 +30,6 @@ pub enum FrameRecipe {
 }
 
 impl<Origin> PlannedTargetFrameProtocols<Origin> {
-    // Fast-paths dense 1-based `MachineId` indexing (`id - 1`), falls back to binary search
-    // on sorted slices longer than 4, and linearly scans small or unsorted function lists.
-    pub fn function_effects(
-        &self,
-        machine: semantic_vocabulary::MachineId,
-    ) -> Option<&calling_conventions::StateEffectsEvidence> {
-        let functions = &self.instructions.functions;
-        let probe = machine.get().saturating_sub(1) as usize;
-        if let Some(function) = functions.get(probe)
-            && function.machine == machine
-        {
-            return Some(&function.effects);
-        }
-        if functions.len() > 4 && functions.is_sorted_by_key(|function| function.machine) {
-            return functions
-                .binary_search_by_key(&machine, |function| function.machine)
-                .ok()
-                .map(|pos| &functions[pos].effects);
-        }
-        functions
-            .iter()
-            .find(|function| function.machine == machine)
-            .map(|function| &function.effects)
-    }
-}
-
-impl<Origin> PlannedTargetFrameProtocols<Origin> {
     pub fn frame_layout(&self) -> Arc<TargetFrameLayoutPlan> {
         Arc::clone(&self.instructions.frame_layout)
     }

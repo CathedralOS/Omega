@@ -3,7 +3,7 @@
 use semantic_vocabulary::MachineId;
 use std::fmt;
 use std::ops::{Index, IndexMut};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::{
     SelectedBlocks, SelectedBoundarySettlement, SelectedFunction, SelectedLocalStorageSlot,
@@ -26,7 +26,10 @@ impl FunctionPage {
 #[derive(Clone, Default)]
 pub struct SelectedFunctions {
     pages: Vec<Arc<FunctionPage>>, // All pages except possibly the last hold exactly `FUNCTION_PAGE_SIZE` entries.
-    len: usize,                    // Exact total function count across all pages.
+    len: usize,
+    // Built on the first sparse lookup. Clones can share the index until
+    // either roster exposes mutable rows or changes membership.
+    machine_positions: OnceLock<Arc<[(MachineId, usize)]>>,
 }
 
 impl PartialEq for SelectedFunctions {
@@ -69,6 +72,7 @@ impl SelectedFunctions {
         if index >= self.len {
             return None;
         }
+        self.machine_positions.take();
         let page = Arc::make_mut(self.pages.get_mut(index / FUNCTION_PAGE_SIZE)?);
         page.entries.get_mut(index % FUNCTION_PAGE_SIZE)
     }
@@ -153,6 +157,7 @@ impl SelectedFunctions {
     }
 
     pub fn iter_mut(&mut self) -> IterMut<'_> {
+        self.machine_positions.take();
         let mut pages = self.pages.iter_mut();
         let current_front = pages.next().map_or_else(
             || [].iter_mut(),
@@ -167,6 +172,7 @@ impl SelectedFunctions {
     }
 
     pub fn push(&mut self, function: SelectedFunction) {
+        self.machine_positions.take();
         let entry = Arc::new(function);
         if let Some(last_page) = self.pages.last_mut()
             && last_page.entries.len() < FUNCTION_PAGE_SIZE
@@ -181,20 +187,43 @@ impl SelectedFunctions {
     }
 
     pub fn clear(&mut self) {
+        self.machine_positions.take();
         self.pages.clear();
         self.len = 0;
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&SelectedFunction> {
-        // Machine IDs are 1-based and usually stored at `id - 1`; probe that
-        // slot in O(1) before scanning the full table.
+        self.get(self.function_index(machine)?)
+    }
+
+    /// Return the roster position shared by selected and allocated rows.
+    /// Removing a single machine can shift every subsequent one-based ID.
+    pub fn function_index(&self, machine: MachineId) -> Option<usize> {
         let probe = machine.get().saturating_sub(1) as usize;
-        if let Some(function) = self.entry(probe)
-            && function.machine == machine
-        {
-            return Some(function);
+        if self.entry(probe).is_some_and(|row| row.machine == machine) {
+            return Some(probe);
         }
-        self.iter().find(|function| function.machine == machine)
+        if self.len <= FUNCTION_PAGE_SIZE {
+            return self.iter().position(|row| row.machine == machine);
+        }
+        let positions = self.machine_positions.get_or_init(|| {
+            let mut positions: Vec<_> = self
+                .iter()
+                .enumerate()
+                .map(|(position, row)| (row.machine, position))
+                .collect();
+            // Sorting by position within equal IDs preserves the first match
+            // of the linear fallback even before uniqueness is verified.
+            if !positions.is_sorted() {
+                positions.sort_unstable();
+            }
+            positions.into()
+        });
+        let start = positions.partition_point(|&(candidate, _)| candidate < machine);
+        positions
+            .get(start)
+            .filter(|&&(candidate, _)| candidate == machine)
+            .map(|&(_, position)| position)
     }
 
     pub fn shares_function_storage(&self, other: &Self, index: usize) -> bool {
@@ -211,6 +240,7 @@ impl SelectedFunctions {
         Self {
             pages: vec![FunctionPage::new(vec![function])],
             len: 1,
+            machine_positions: OnceLock::new(),
         }
     }
 
@@ -353,7 +383,11 @@ impl FromIterator<SelectedFunction> for SelectedFunctions {
         if !current.is_empty() {
             pages.push(FunctionPage::new(current));
         }
-        Self { pages, len }
+        Self {
+            pages,
+            len,
+            machine_positions: OnceLock::new(),
+        }
     }
 }
 
@@ -440,6 +474,54 @@ mod tests {
                 },
             }]),
         }
+    }
+
+    #[test]
+    fn sparse_machine_lookup_tracks_roster_mutations_across_shared_pages() {
+        let machine = |number| MachineId::new(number).unwrap();
+        let original: SelectedFunctions = (1..=130)
+            .map(|number| dummy_function(number * 10, 0))
+            .collect();
+        assert_eq!(original.function_index(machine(650)), Some(64));
+        assert!(original.function(machine(651)).is_none());
+
+        let mut edited = original.clone();
+        edited[64].machine = machine(9999);
+        assert!(edited.function(machine(650)).is_none());
+        assert_eq!(edited.function_index(machine(9999)), Some(64));
+        assert_eq!(original.function_index(machine(650)), Some(64));
+        assert!(original.function(machine(9999)).is_none());
+
+        edited.iter_mut().next_back().unwrap().machine = machine(2001);
+        assert!(edited.function(machine(1300)).is_none());
+        assert_eq!(edited.function_index(machine(2001)), Some(129));
+        assert!(edited.replace_shared(129, Arc::new(dummy_function(3001, 1))));
+        assert!(edited.function(machine(2001)).is_none());
+        assert_eq!(
+            edited.function(machine(3001)).unwrap().entry_block,
+            SelectedBlockId(1)
+        );
+        edited.push(dummy_function(u64::MAX, 2));
+        assert_eq!(edited.function_index(machine(u64::MAX)), Some(130));
+        edited.clear();
+        assert!(edited.function_index(machine(u64::MAX)).is_none());
+    }
+
+    #[test]
+    fn sparse_lookup_preserves_direct_slot_then_first_match() {
+        let mut functions: SelectedFunctions =
+            (1..=130).map(|number| dummy_function(number, 0)).collect();
+        functions[0] = dummy_function(80, 1);
+        functions[1] = dummy_function(900, 2);
+        functions[129] = dummy_function(900, 3);
+        assert_eq!(
+            functions.function_index(MachineId::new(80).unwrap()),
+            Some(79)
+        );
+        assert_eq!(
+            functions.function_index(MachineId::new(900).unwrap()),
+            Some(1)
+        );
     }
 
     #[test]
