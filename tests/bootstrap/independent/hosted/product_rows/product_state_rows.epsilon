@@ -17,21 +17,21 @@ machine Main::main(@mutable self) {
     self.compiler.parser.sources.single(source.len);
     self.compiler.entry_unit = 0;
     self.compiler.reset_construction_directory();
-    self.compiler.construction.total.state_count = 32766;
+    self.compiler.construction.total.state_count = 65534;
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 1;
-    assert self.compiler.program_state_count() == 32768;
-    assert self.compiler.construction.states[32767].name_start == 40;
+    assert self.compiler.program_state_count() == 65536;
+    assert self.compiler.construction.states[65535].name_start == 40;
     self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
     assert self.compiler.parser.machine_state_count == 2;
-    assert self.compiler.parser.machine_items[0].first_state == 32766;
-    assert self.compiler.parser.machine_states[0].subtree_end == 32768;
-    assert self.compiler.parser.machine_states[1].lexical_parent == 32766;
-    assert self.compiler.local_state_row(32767) == 1;
+    assert self.compiler.parser.machine_items[0].first_state == 65534;
+    assert self.compiler.parser.machine_states[0].subtree_end == 65536;
+    assert self.compiler.parser.machine_states[1].lexical_parent == 65534;
+    assert self.compiler.local_state_row(65535) == 1;
 
     self.compiler.reset_construction_directory();
-    self.compiler.construction.total.state_count = 32767;
+    self.compiler.construction.total.state_count = 65535;
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     assert self.compiler.construction.ineligible_coordinate == 0;
@@ -53,7 +53,7 @@ machine Main::array_results(@mutable self) {
     self.compiler.parser.sources.single(source.len);
     self.compiler.entry_unit = 0;
     self.compiler.reset_construction_directory();
-    self.compiler.construction.total.state_count = 32765;
+    self.compiler.construction.total.state_count = 65533;
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 1;
     self.compiler.load_construction_unit(source, 0, 1);
@@ -63,7 +63,7 @@ machine Main::array_results(@mutable self) {
     self.compiler.construction.element_shape_count = 1;
     self.compiler.construction.arrays[73728].count = 17;
     assert self.compiler.check_signatures(source, 0) == 1;
-    assert self.compiler.fixed_array_row(self.compiler.state_types[32765]) == 90111;
+    assert self.compiler.fixed_array_row(self.compiler.state_types[65533]) == 90111;
     assert self.compiler.array_count(source, 90111) == 2;
     assert self.compiler.check_signatures(source, 1) == 1;
     assert self.compiler.construction.result_shape_count == 16384;

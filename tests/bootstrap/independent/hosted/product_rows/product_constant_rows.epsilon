@@ -17,47 +17,47 @@ machine Main::main(@mutable self) {
     self.compiler.parser.sources.single(source.len);
     self.compiler.entry_unit = 0;
     self.compiler.reset_construction_directory();
-    self.compiler.construction.total.const_count = 16380;
+    self.compiler.construction.total.const_count = 49148;
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 1;
-    assert self.compiler.parser.const_count == 16384;
+    assert self.compiler.parser.const_count == 49152;
     assert self.compiler.selected_machine == 0;
     self.compiler.index_product_declarations(source);
     assert self.compiler.names.active == 1;
-    assert self.compiler.resolve_declaration(source, 6, 11, OmegaDeclarationKind::Const) == 16380;
-    self.compiler.demand_const(16380);
-    self.compiler.demand_const(16380);
+    assert self.compiler.resolve_declaration(source, 6, 11, OmegaDeclarationKind::Const) == 49148;
+    self.compiler.demand_const(49148);
+    self.compiler.demand_const(49148);
     assert self.compiler.demand.tail == 1;
     self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
-    assert self.compiler.parser.consts[16380].name.start == 6;
-    assert self.compiler.eval_const_decl(source, 16380, 0) == 1;
-    assert self.compiler.const_lows[16380] == 3;
+    assert self.compiler.parser.consts[49148].name.start == 6;
+    assert self.compiler.eval_const_decl(source, 49148, 0) == 1;
+    assert self.compiler.const_lows[49148] == 3;
     assert self.compiler.constant_image.shape_count == 0;
 
     // A forward alias must reserve its own shape before evaluating Table.
     // Both high declaration indices share the same three image bytes.
     self.compiler.constant_image.shape_count = 8190;
     self.compiler.construction.arrays[57344].count = 17;
-    assert self.compiler.eval_const_decl(source, 16381, 0) == 1;
-    assert self.compiler.fixed_array_row(self.compiler.const_types[16381]) == 73726;
-    assert self.compiler.fixed_array_row(self.compiler.const_types[16382]) == 73727;
+    assert self.compiler.eval_const_decl(source, 49149, 0) == 1;
+    assert self.compiler.fixed_array_row(self.compiler.const_types[49149]) == 73726;
+    assert self.compiler.fixed_array_row(self.compiler.const_types[49150]) == 73727;
     assert self.compiler.array_count(source, 73726) == 3;
     assert self.compiler.array_count(source, 73727) == 3;
-    assert self.compiler.constant_image.offsets[16381] == self.compiler.constant_image.offsets[16382];
-    assert self.compiler.constant_image.bytes[self.compiler.constant_image.offsets[16381]] == 42;
-    assert self.compiler.eval_const_decl(source, 16382, 0) == 1;
+    assert self.compiler.constant_image.offsets[49149] == self.compiler.constant_image.offsets[49150];
+    assert self.compiler.constant_image.bytes[self.compiler.constant_image.offsets[49149]] == 42;
+    assert self.compiler.eval_const_decl(source, 49150, 0) == 1;
     assert self.compiler.constant_image.shape_count == 8192;
 
     // The next array would alias the first state result.
     self.compiler.status = OmegaScalarCompilationStatus::Pending;
-    assert self.compiler.eval_const_decl(source, 16383, 0) == 0;
+    assert self.compiler.eval_const_decl(source, 49151, 0) == 0;
     self.exhausted();
     assert self.compiler.constant_image.shape_count == 8192;
     assert self.compiler.construction.arrays[57344].count == 17;
 
     self.compiler.reset_construction_directory();
-    self.compiler.construction.total.const_count = 16381;
+    self.compiler.construction.total.const_count = 49149;
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     assert self.compiler.construction.ineligible_coordinate == 0;
