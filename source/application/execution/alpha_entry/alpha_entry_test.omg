@@ -361,7 +361,7 @@ machine build_two_package_ocreq(
     reaches none
     crashes? Trap {
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 2u32);
-    // Package 0: named dependency `my-lib` (ROLE_PACKAGE).
+    // Package 0: named dependency `my_lib` (ROLE_PACKAGE).
     let p0_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_NAMED);
     let p0_build: u64 = put_u32_checked(buffer, p0_owner, dep_build_kind);
     let p0_core: u64 = put_revision(buffer, p0_build, |installed|::snapshot());
@@ -369,7 +369,7 @@ machine build_two_package_ocreq(
         true -> put_revision(buffer, p0_core, |installed|::default_build()),
         false -> p0_core
     };
-    let p0_ident: u64 = put_named_workspace_identity(buffer, p0_revs, "my-lib");
+    let p0_ident: u64 = put_named_workspace_identity(buffer, p0_revs, "my_lib");
     let p0_role: u64 = put_u32_checked(buffer, p0_ident, |standalone|::ROLE_PACKAGE);
     let p0_snaps: u64 = match include_invalid_unused_dep_file {
         false -> {
@@ -442,10 +442,11 @@ machine build_owner_graph(
     reaches none
     crashes? Trap {
     let count: u64 = put_u32_checked(buffer, 16u64, 4u32);
+    // Workspace PackageKey prefixes in canonical order: 3619, b08c, d6d6, fa58.
     let shared: u64 = put_local_owner(buffer, count, "shared", |standalone|::ROLE_PACKAGE);
     let left: u64 = put_local_owner(buffer, shared, "left", |standalone|::ROLE_PACKAGE);
     let right: u64 = put_local_owner(buffer, left, "right", |standalone|::ROLE_PACKAGE);
-    let app: u64 = put_local_owner(buffer, right, "app", |standalone|::ROLE_APPLICATION);
+    let app: u64 = put_local_owner(buffer, right, "top", |standalone|::ROLE_APPLICATION);
     let edges: u64 = put_u32_checked(buffer, app, 4u32);
     let a: u64 = put_edge(buffer, edges, 1u32, |standalone|::EDGE_SCOPE_PRODUCT, "shared", left_target);
     let b: u64 = put_edge(buffer, a, 2u32, |standalone|::EDGE_SCOPE_BUILD, "shared", right_target);
@@ -820,6 +821,30 @@ machine check_owner_graph(
     require_ok(both.encoded && both.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
     require_ok((response[16u64] as u64) + (response[17u64] as u64) * 256u64 == rows.edges_end);
     require_ok(response[18u64] == 0u8 && response[19u64] == 0u8);
+
+    // The graph still wins over a malformed invocation. An invalid
+    // package name in the same request must then win over both.
+    require_ok(rows.subject_end < disconnected && disconnected <= buffer.length);
+    buffer[rows.subject_end] = 255u8;
+    let late: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..disconnected], false, workspace, response);
+    require_ok(late.encoded && late.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    require_ok((response[16u64] as u64) + (response[17u64] as u64) * 256u64 == rows.edges_end);
+    let name: u64 = match first.origin {
+        |standalone|::PackageOrigin::Named { name as start,.. } -> start,
+        _ -> disconnected
+    };
+    require_ok(name < disconnected && name < buffer.length);
+    buffer[name] = 45u8;
+    let early: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..disconnected], false, workspace, response);
+    require_ok(early.encoded && early.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
+    require_ok((response[16u64] as u64) + (response[17u64] as u64) * 256u64 == name);
+
+    // "chared" with the original lineage hashes to dc9e..., past
+    // "left". Strict order fails at the following owner row.
+    buffer[name] = 99u8;
+    let unordered: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..disconnected], false, workspace, response);
+    require_ok(unordered.encoded && unordered.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
+    require_ok((response[16u64] as u64) + (response[17u64] as u64) * 256u64 == manifest.next);
 
     let incoming: u64 = build_owner_graph(buffer, 3u32, 0u32, 2u32);
     let back: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..incoming], false, workspace, response);

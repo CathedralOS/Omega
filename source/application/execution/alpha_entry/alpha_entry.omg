@@ -9,6 +9,8 @@
 
 use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
 use {pm_bundled_build_store}/member.omg;
+use {pm_dependency_declarations_edit}/identity.omg;
+use {omega}/language/core/cryptography/blake3.omg;
 use installed_core.omg as installed;
 use {standalone_request}/standalone_request.omg as standalone;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
@@ -683,10 +685,10 @@ machine extract_ocreq_subject(
     let root: u64 = structure.root_package as u64;
     mutable owners: [OwnerDependencies; ALPHA_MAX_OWNERS];
     transition {
-        !structure.complete || structure.packages_start > structure.packages_end || structure.packages_end > structure.edges_start || structure.edges_start > structure.edges_end || structure.edges_end > request_bytes.length ->
+        !structure.subject_complete || structure.packages_start > structure.packages_end || structure.packages_end > structure.edges_start || structure.edges_start > structure.edges_end || structure.edges_end > request_bytes.length ->
             extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
         count > ALPHA_MAX_OWNERS || count > activation_order.length -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
-        count == 0u64 || root >= count -> extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
+        root >= count -> extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
         _ -> {
             // The structural decoder has already walked both tables. Validate
             // the graph before materializing any snapshot or charging file slots.
@@ -750,6 +752,8 @@ machine extract_ocreq_subject(
                     transition {
                         snapshots.status != EXTRACT_OK -> extraction_failure(snapshots.status, snapshots.error_offset),
                         snapshots.cursor != structure.packages_end -> extraction_failure(EXTRACT_MALFORMED, snapshots.cursor),
+                        !structure.complete -> extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
+                        !supports_invocation(request_bytes, structure) -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
                         !needs_activation && snapshots.root_file_count == 0u64 -> extraction_failure(EXTRACT_EMPTY_SUBJECT, 0u64),
                         !needs_activation && candidate >= snapshots.file_count -> extraction_failure(EXTRACT_REJECT_SUBJECT, |standalone|::OCREQ_HEADER_BYTES),
                         _ ->
@@ -964,6 +968,38 @@ public machine unsupported_request(
     dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response.length)
 }
 
+machine supports_invocation(
+    bytes: @[u8],
+    structure: |standalone|::RequestStructureResult
+) -> bool
+    reaches none {
+    let start: u64 = structure.target_start;
+    let end: u64 = structure.target_end;
+    start <= end && end <= bytes.length && structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && structure.root_role == |standalone|::ROLE_APPLICATION
+        && structure.admission_count == 0u32 && (byte_order(@bytes[start..end], "alpha_bootstrap") in ByteOrder::Equal)
+}
+
+machine malformed_request(
+    response: @mutable [u8],
+    offset: u64
+) -> Dispatch
+    reaches none {
+    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+        response,
+        |standalone|::HALT_REJECT,
+        |standalone|::SPACE_REQUEST,
+        1u32,
+        offset,
+        0u32,
+        0u32,
+        0u64,
+        0u64
+    );
+    Dispatch::Respond {
+        outcome: dispatch_result(encoded, ALPHA_EXIT_REJECT, response.length)
+    }
+}
+
 public machine dispatch(
     request_bytes: @[u8],
     truncated: bool,
@@ -992,138 +1028,93 @@ public machine dispatch(
         },
         false -> {
             let structure: |standalone|::RequestStructureResult = |standalone|::check_ocreq_structure(request_bytes);
-            transition structure.complete {
-                false -> {
-                    transition structure.has_malformed_offset {
-                        true -> {
-                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                response_output,
-                                |standalone|::HALT_REJECT,
-                                |standalone|::SPACE_REQUEST,
-                                1u32,
-                                structure.malformed_offset,
-                                0u32,
-                                0u32,
-                                0u64,
-                                0u64
-                            );
-                            Dispatch::Respond {
-                                outcome: dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
-                            }
-                        },
-                        false -> {
-                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                response_output,
-                                structure.outcome_tag,
-                                structure.outcome_space,
-                                structure.outcome_code,
-                                structure.outcome_coordinate,
-                                0u32,
-                                0u32,
-                                structure.outcome_limit,
-                                structure.outcome_requested
-                            );
-                            Dispatch::Respond {
-                                outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                            }
-                        }
+            transition {
+                !structure.subject_complete -> {
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        structure.outcome_tag,
+                        structure.outcome_space,
+                        structure.outcome_code,
+                        structure.outcome_coordinate,
+                        0u32,
+                        0u32,
+                        structure.outcome_limit,
+                        structure.outcome_requested
+                    );
+                    let exit: i32 = match structure.has_malformed_offset {
+                        true -> ALPHA_EXIT_REJECT,
+                        false -> ALPHA_EXIT_INCOMPLETE
+                    };
+                    Dispatch::Respond {
+                        outcome: dispatch_result(encoded, exit, response_output.length)
                     }
                 },
-                true -> {
-                    let target_start: u64 = structure.target_start;
-                    let target_end: u64 = structure.target_end;
-                    transition target_end <= request_bytes.length && target_start <= target_end && structure.root_package < structure.package_count {
-                        false -> {
-                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                response_output,
-                                |standalone|::HALT_REJECT,
-                                |standalone|::SPACE_REQUEST,
-                                1u32,
-                                structure.edges_end,
-                                0u32,
-                                0u32,
-                                0u64,
-                                0u64
-                            );
-                            Dispatch::Respond {
-                                outcome: dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
-                            }
-                        },
+                structure.subject_end < |standalone|::OCREQ_HEADER_BYTES || structure.subject_end > request_bytes.length ->
+                    malformed_request(response_output, |standalone|::OCREQ_HEADER_BYTES),
+                (structure.package_count as u64) > ALPHA_MAX_OWNERS -> Dispatch::Respond { outcome: unsupported_request(response_output) },
+                _ -> {
+                    // Check canonical keys before interpreting any edge ordinal.
+                    mutable hasher: |blake3|::Hasher;
+                    let keys: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+                        @mutable hasher,
+                        request_bytes,
+                        |standalone|::OCREQ_HEADER_BYTES,
+                        structure.subject_end
+                    );
+                    transition keys.complete {
+                        false -> malformed_request(response_output, keys.malformed_offset),
                         true -> {
-                            let supported_request: bool = structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && (byte_order(
-                                @request_bytes[target_start..target_end],
-                                "alpha_bootstrap"
-                            ) in ByteOrder::Equal) && structure.root_role == |standalone|::ROLE_APPLICATION && structure.admission_count == 0u32;
-                            transition !supported_request {
-                                true -> Dispatch::Respond { outcome: unsupported_request(response_output) },
-                                false -> {
-                                    let extracted: SubjectExtraction = extract_ocreq_subject(
-                                        request_bytes,
-                                        structure,
-                                        @mutable workspace.catalog_files[..],
-                                        @mutable workspace.builds,
-                                        @mutable workspace.product_edges[..],
-                                        @mutable workspace.build_edges[..],
-                                        @mutable workspace.activation_order[..]
+                            let extracted: SubjectExtraction = extract_ocreq_subject(
+                                request_bytes,
+                                structure,
+                                @mutable workspace.catalog_files[..],
+                                @mutable workspace.builds,
+                                @mutable workspace.product_edges[..],
+                                @mutable workspace.build_edges[..],
+                                @mutable workspace.activation_order[..]
+                            );
+                            transition {
+                                extracted.status == EXTRACT_OK ->
+                                    Dispatch::Respond {
+                                        outcome: compile_extracted_subject_to_alpha(
+                                            request_bytes,
+                                            extracted.file_count,
+                                            extracted.edge_count,
+                                            extracted.entry_file_index,
+                                            workspace,
+                                            response_output
+                                        )
+                                    },
+                                extracted.status == EXTRACT_NEEDS_ACTIVATION ->
+                                    Dispatch::Activate {
+                                        subject: BuildSubject {
+                                            package_count: structure.package_count as u64,
+                                            root: structure.root_package,
+                                            member_count: extracted.member_count,
+                                            file_count: extracted.file_count,
+                                            product_edge_count: extracted.edge_count,
+                                            build_edge_count: extracted.build_edge_count
+                                        }
+                                    },
+                                extracted.status == EXTRACT_MALFORMED || extracted.status == EXTRACT_REJECT_SUBJECT ->
+                                    malformed_request(response_output, extracted.error_offset),
+                                extracted.status == EXTRACT_EMPTY_SUBJECT -> {
+                                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                        response_output,
+                                        |standalone|::HALT_INCOMPLETE,
+                                        |standalone|::SPACE_NONE,
+                                        CODE_COVERAGE_EMPTY_SUBJECT,
+                                        0u64,
+                                        0u32,
+                                        0u32,
+                                        0u64,
+                                        0u64
                                     );
-                                    transition {
-                                        extracted.status == EXTRACT_OK ->
-                                            Dispatch::Respond {
-                                                outcome: compile_extracted_subject_to_alpha(
-                                                    request_bytes,
-                                                    extracted.file_count,
-                                                    extracted.edge_count,
-                                                    extracted.entry_file_index,
-                                                    workspace,
-                                                    response_output
-                                                )
-                                            },
-                                        extracted.status == EXTRACT_NEEDS_ACTIVATION ->
-                                            Dispatch::Activate {
-                                                subject: BuildSubject {
-                                                    package_count: structure.package_count as u64,
-                                                    root: structure.root_package,
-                                                    member_count: extracted.member_count,
-                                                    file_count: extracted.file_count,
-                                                    product_edge_count: extracted.edge_count,
-                                                    build_edge_count: extracted.build_edge_count
-                                                }
-                                            },
-                                        extracted.status == EXTRACT_MALFORMED || extracted.status == EXTRACT_REJECT_SUBJECT -> {
-                                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                                response_output,
-                                                |standalone|::HALT_REJECT,
-                                                |standalone|::SPACE_REQUEST,
-                                                1u32,
-                                                extracted.error_offset,
-                                                0u32,
-                                                0u32,
-                                                0u64,
-                                                0u64
-                                            );
-                                            Dispatch::Respond {
-                                                outcome: dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
-                                            }
-                                        },
-                                        extracted.status == EXTRACT_EMPTY_SUBJECT -> {
-                                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                                response_output,
-                                                |standalone|::HALT_INCOMPLETE,
-                                                |standalone|::SPACE_NONE,
-                                                CODE_COVERAGE_EMPTY_SUBJECT,
-                                                0u64,
-                                                0u32,
-                                                0u32,
-                                                0u64,
-                                                0u64
-                                            );
-                                            Dispatch::Respond {
-                                                outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                                            }
-                                        },
-                                        _ -> Dispatch::Respond { outcome: unsupported_request(response_output) }
+                                    Dispatch::Respond {
+                                        outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
                                     }
-                                }
+                                },
+                                _ -> Dispatch::Respond { outcome: unsupported_request(response_output) }
                             }
                         }
                     }
