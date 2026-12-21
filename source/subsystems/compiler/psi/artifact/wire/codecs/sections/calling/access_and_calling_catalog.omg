@@ -201,6 +201,7 @@ public data BoundaryMachineRow [copy] {
     scalar_parameter_count: u64;
     structural_parameter_count: u64;
     result_tag: u8;
+    result_structural_type: u64;
     has_result_lifetimes: bool;
     result_lifetime_count: u64;
     has_contract_clauses: bool;
@@ -285,6 +286,7 @@ public data CallingAbiSignatureRow [copy] {
     physical_owner_ok: bool;
     physical_owner_tag: u8;
     storage_ok: bool;
+    storage_parameters_start: u64;
     storage_parameter_count: u64;
     storage_has_result: bool;
     storage_result_id: u64;
@@ -1910,7 +1912,7 @@ machine read_boundary_machine_signature_and_contracts(
         row: @mutable BoundaryMachineRow
     ) -> u8 {
         row.result_start = reader.offset;
-        let tag: |wire|::ReadU8Result = skip_call_result(reader, bytes);
+        let tag: |wire|::ReadU8Result = read_call_result(reader, bytes, row);
         let regions: u8 = match tag.status == |codec|::CODEC_OK {
             true -> skip_reference_regions(reader, bytes),
             false -> tag.status
@@ -2416,10 +2418,12 @@ machine skip_crash_route_guards(
     }
 }
 
-machine skip_call_result(
+machine read_call_result(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable BoundaryMachineRow
 ) -> |wire|::ReadU8Result {
+    row.result_structural_type = 0;
     let result_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         result_tag.status != |codec|::CODEC_OK -> result_tag,
@@ -2433,10 +2437,11 @@ machine skip_call_result(
             |wire|::ReadU8Result { status: quals_status, value: result_tag.value }
         },
         result_tag.value == |tags|::CALL_RESULT_STRUCTURAL -> {
-            let type_status: u8 = |wire|::read_id(reader, bytes).status;
-            let mult_status: u8 = match type_status == |codec|::CODEC_OK {
+            let storage: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            row.result_structural_type = storage.value;
+            let mult_status: u8 = match storage.status == |codec|::CODEC_OK {
                 true -> read_multiplicity(reader, bytes).status,
-                false -> type_status
+                false -> storage.status
             };
             let quals_status: u8 = match mult_status == |codec|::CODEC_OK {
                 true -> ordered_ids(reader, bytes).status,
@@ -3571,7 +3576,8 @@ machine read_calling_abi_owner_and_storage(
                                     row.physical_owner_ok = owner_ok.value;
                                     row.physical_owner_tag = owner_tag.value;
                                     row.storage_ok = false;
-                                    row.storage_parameter_count = 0u64;
+                                    row.storage_parameters_start = 0;
+                                    row.storage_parameter_count = 0;
                                     row.storage_has_result = false;
                                     row.storage_result_id = 0u64;
                                     row.end = reader.offset;
@@ -3584,6 +3590,7 @@ machine read_calling_abi_owner_and_storage(
                             match param_count.status != |codec|::CODEC_OK {
                                 true -> param_count.status,
                                 false -> {
+                                    row.storage_parameters_start = reader.offset;
                                     let params_status: u8 = skip_abi_parameters(reader, bytes, param_count.value);
                                     match params_status != |codec|::CODEC_OK {
                                         true -> params_status,
@@ -3694,34 +3701,54 @@ machine skip_generic_formals(
     }
 }
 
+// The parameter and its optional backing both name structural storage.
+// A missing backing has ID zero. Keep the Boolean tag and access checks
+// identical for catalog admission and later walks of the checked list.
+public data AbiParameter [copy] {
+    status: u8;
+    structural_type: u64;
+    callback_backing: u64;
+}
+
+public machine read_abi_parameter(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> AbiParameter {
+    let storage: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition storage.status != |codec|::CODEC_OK {
+        true -> AbiParameter { status: storage.status, .. },
+        false -> {
+            let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            let backing: |wire|::ReadU64Result = match {
+                present.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: present.status, .. },
+                present.value -> |wire|::read_id(reader, bytes),
+                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, .. }
+            };
+            transition backing.status != |codec|::CODEC_OK {
+                true -> AbiParameter { status: backing.status, .. },
+                false -> AbiParameter {
+                        status: read_structural_access(reader, bytes).status,
+                        structural_type: storage.value,
+                        callback_backing: backing.value
+                    }
+            }
+        }
+    }
+}
+
 machine skip_abi_parameters(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_parameters: u64
 ) -> u8
     terminates by remaining_parameters {
-    match remaining_parameters == 0u64 {
+    transition remaining_parameters == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let structural_type_status: u8 = |wire|::read_id(reader, bytes).status;
-            match structural_type_status != |codec|::CODEC_OK {
-                true -> structural_type_status,
-                false -> {
-                    let has_backing: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                    let backing_status: u8 = match {
-                        has_backing.status != |codec|::CODEC_OK -> has_backing.status,
-                        has_backing.value -> |wire|::read_id(reader, bytes).status,
-                        _ -> |codec|::CODEC_OK
-                    };
-                    let access_status: u8 = match backing_status == |codec|::CODEC_OK {
-                        true -> read_structural_access(reader, bytes).status,
-                        false -> backing_status
-                    };
-                    match access_status != |codec|::CODEC_OK {
-                        true -> access_status,
-                        false -> skip_abi_parameters(reader, bytes, remaining_parameters - 1u64)
-                    }
-                }
+            let parameter: AbiParameter = read_abi_parameter(reader, bytes);
+            transition parameter.status == |codec|::CODEC_OK {
+                true -> skip_abi_parameters(reader, bytes, remaining_parameters - 1),
+                false -> parameter.status
             }
         }
     }
