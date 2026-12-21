@@ -27,27 +27,25 @@ machine unary_parameter(
     }
 }
 
-// Both D's const bound and P's trait application must name the same
-// trait with their own first parameter. No spelling from the user file
-// participates in either resolution.
-machine bound(
+// Resolve each subject in its own declaration scope.
+machine subject(
     table: @|symbols|::ResolvedSyntaxSideTable,
-    declaration: u32,
-    parameter: u32
+    declaration: u32
 ) -> u32 {
     let at: u64 = declaration as u64;
     transition {
-        parameter == 0 || at == 0 || at > table.implementation_heads.length -> 0,
+        at == 0 || at > table.implementation_heads.length -> 0,
         _ -> {
             let name: u32 = table.implementation_heads[at - 1].subject_name;
-            transition name != 0 && |symbols|::lookup_lexical(table, declaration, name, |symbols|::NS_TYPE) == parameter {
-                true -> |implementations|::trait_symbol(table, declaration),
-                false -> 0
+            transition name == 0 {
+                true -> 0,
+                false -> |symbols|::lookup_lexical(table, declaration, name, |symbols|::NS_TYPE)
             }
         }
     }
 }
 
+// D's const bound must apply the selected trait to D's first binder.
 machine requirement(
     table: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -66,9 +64,9 @@ machine requirement(
                 false -> {
                     let parameter: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first - 1, |symbols|::KIND_GENERIC_PARAM);
                     let binder: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first, |symbols|::KIND_GENERIC_PARAM);
-                    let required: u32 = bound(table, binder, parameter);
-                    let supplied_type: u32 = unary_parameter(table, provider, |symbols|::KIND_CONFORMANCE);
-                    transition required != 0 && bound(table, provider, supplied_type) == required && unary_parameter(table, required, |symbols|::KIND_TRAIT) != 0 {
+                    let required: u32 = |implementations|::trait_symbol(table, binder);
+                    transition parameter != 0 && subject(table, binder) == parameter && required != 0 && |implementations|::trait_symbol(table, provider) == required
+                            && unary_parameter(table, required, |symbols|::KIND_TRAIT) != 0 {
                         true -> required,
                         false -> 0
                     }
@@ -162,8 +160,7 @@ public machine select(
     let id: u64 = alias as u64;
     let scope: u64 = resolved.active_module as u64;
     transition {
-        !resolved.has_file_selection || scope <= |symbols|::ROOT_SYMBOL as u64 || scope > resolved.module_is_toolchain.length || !resolved.module_is_toolchain[scope - 1] ->
-            false,
+        !resolved.has_file_selection || scope <= |symbols|::ROOT_SYMBOL as u64 || scope > resolved.module_is_toolchain.length -> false,
         id == 0 || id > |symbols|::MAX_SYMBOLS || resolved.symbol_parent[id - 1] != resolved.active_module -> false,
         _ -> {
             let parameter: u32 = unary_parameter(resolved, alias, |symbols|::KIND_TYPE_ALIAS);
@@ -173,11 +170,20 @@ public machine select(
                     let target: Application = application(source, tables, alias, expansion, false, resolved);
                     let provider: Application = application(source, tables, alias, target.second, true, resolved);
                     let required: u32 = requirement(resolved, target.declaration, provider.declaration);
+                    let supplied: u32 = unary_parameter(resolved, provider.declaration, |symbols|::KIND_CONFORMANCE);
+                    let actual: u32 = subject(resolved, provider.declaration);
                     transition {
-                        required == 0 -> false,
+                        required == 0 || supplied == 0 || actual == 0 -> false,
                         !refers(source, tables, alias, target.first, parameter, resolved) || !refers(source, tables, alias, provider.first, parameter, resolved) ->
                             false,
-                        id == 0 || id > resolved.provider_aliases.length -> false,
+                        id == 0 || id > resolved.provider_aliases.length || id > resolved.alias_targets.length -> false,
+                        // P<X> supplies the same subject for every X. Keep that
+                        // obligation even when the caller's page is typed first.
+                        actual != supplied -> {
+                            resolved.alias_targets[id - 1].fixed_subject = actual;
+                            false
+                        },
+                        !resolved.module_is_toolchain[scope - 1] -> false,
                         _ -> {
                             resolved.provider_aliases[id -| 1] = |symbols|::ProviderAlias {
                                 owner: target.declaration,

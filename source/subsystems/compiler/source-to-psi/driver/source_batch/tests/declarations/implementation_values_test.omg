@@ -56,8 +56,7 @@ machine check_value(
     check(|types|::type_data_a(@typed.pool, instance) == data_owner && |types|::type_data_c(@typed.pool, instance) == 2);
     // A local provider symbol has no portable artifact identity yet.
     check(|types|::structured_argument(symbols, @typed.pool, instance) == |types|::TYPE_NONE);
-    let supplier: u64 = provider as u64;
-    check(supplier > 0 && supplier <= typed.sym_types.length && typed.sym_types[supplier - 1] == |types|::TYPE_NONE);
+    check_provider(typed, provider, bound, |types|::TYPE_U8, false);
     let start: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
     match start < typed.pool.args.length && start + 1 < typed.pool.args.length {
         false -> {
@@ -160,11 +159,11 @@ public machine test_data_implementation_values_match_the_applied_trait()
 }
 
 data AliasResult [copy] {
-    case Closed;
-    case Direct;
+    case Closed(view: u8);
+    case Direct(view: u8);
     case UserTarget;
     case WrongSubject;
-    case Unresolved;
+    case Ordinary;
     case WrongArity;
     case OpenSubject;
 }
@@ -177,6 +176,30 @@ machine symbol_type(
     match id > 0 && id <= typed.sym_types.length {
         true -> typed.sym_types[id - 1],
         false -> |types|::TYPE_NONE
+    }
+}
+
+// The provider keeps its declared trait application. Only the use site
+// closes a generic provider over the actual record.
+machine check_provider(
+    typed: @|types|::TypedSyntaxSideTable,
+    provider: u32,
+    bound: u32,
+    subject: u32,
+    generic: bool8
+)
+    crashes? Trap {
+    let application: u32 = symbol_type(typed, provider);
+    check(provider != 0 && |types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@typed.pool, application) == bound && |types|::type_data_c(@typed.pool, application) == 1);
+    let start: u64 = |types|::type_data_b(@typed.pool, application) as u64;
+    let argument: u32 = match start < typed.pool.args.length {
+        true -> typed.pool.args[start],
+        false -> |types|::TYPE_NONE
+    };
+    match generic {
+        true -> check(|types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_GENERIC_PARAM),
+        false -> check(argument == subject)
     }
 }
 
@@ -198,13 +221,15 @@ machine check_instance(
     policy: @|resolve_batch|::ResolvedPage,
     provider: u32,
     template: u32,
-    direct: u32
+    direct: u32,
+    root: u8
 )
     crashes? Trap {
+    let view_root: u64 = root as u64;
     let subject: u32 = symbol_type(typed, page.root_syms[1]);
-    let view: u32 = symbol_type(typed, page.root_syms[2]);
+    let view: u32 = symbol_type(typed, page.root_syms[view_root]);
     check(subject != 0 && |types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_DATA);
-    check(provider != 0 && symbol_type(typed, provider) == |types|::TYPE_NONE);
+    check_provider(typed, provider, policy.root_syms[0], subject, template != 0);
     check(|types|::type_kind(@typed.pool, view) == |types|::TY_KIND_GENERIC_INSTANCE);
     check(|types|::type_data_a(@typed.pool, view) == policy.root_syms[1] && |types|::type_data_c(@typed.pool, view) == 2);
     let start: u64 = |types|::type_data_b(@typed.pool, view) as u64;
@@ -222,13 +247,13 @@ machine check_instance(
     };
     // All three alias declarations erase to the same carrier. Only the
     // unmodified application carries its selected target across pages.
-    check(view == symbol_type(typed, page.root_syms[4]));
-    check(view == symbol_type(typed, page.root_syms[5]));
-    check_targets(typed, page.root_syms[2], template, direct);
-    check_targets(typed, page.root_syms[4], 0, 0);
-    check_targets(typed, page.root_syms[5], 0, 0);
+    check(view == symbol_type(typed, page.root_syms[view_root + 2]));
+    check(view == symbol_type(typed, page.root_syms[view_root + 3]));
+    check_targets(typed, page.root_syms[view_root], template, direct);
+    check_targets(typed, page.root_syms[view_root + 2], 0, 0);
+    check_targets(typed, page.root_syms[view_root + 3], 0, 0);
     |types|::init_typed_side_table(typed);
-    check_targets(typed, page.root_syms[2], 0, 0);
+    check_targets(typed, page.root_syms[view_root], 0, 0);
 }
 
 machine imported_alias(
@@ -308,9 +333,6 @@ machine imported_alias(
                 @mutable symbols
             );
             match resolution {
-                |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                    check(expected in AliasResult::Unresolved && source_id == 2 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
-                },
                 |resolve_batch|::ModuleResult::Complete -> {
                     mutable typed: |types|::TypedSyntaxSideTable;
                     mutable output: [|type_batch|::TypedPage; 4];
@@ -328,17 +350,25 @@ machine imported_alias(
                     match result {
                         |type_batch|::ModuleResult::Complete -> {
                             match expected {
-                                AliasResult::Closed -> {
+                                AliasResult::Closed { view } -> {
                                     let template: u32 = bindings[1].root_syms[1];
                                     check(template != 0 && symbol_type(@typed, template) == |types|::TYPE_NONE);
-                                    check_instance(@mutable typed, @bindings[0], @bindings[2], bindings[1].root_syms[2], template, 0);
+                                    check_instance(@mutable typed, @bindings[0], @bindings[2], bindings[1].root_syms[2], template, 0, view);
                                 },
-                                AliasResult::Direct -> {
+                                AliasResult::Ordinary -> {
+                                    let view: u32 = bindings[0].root_syms[2];
+                                    let expansion: u32 = symbol_type(@typed, bindings[1].root_syms[1]);
+                                    check(|types|::type_kind(@typed.pool, expansion) == |types|::TY_KIND_GENERIC_INSTANCE);
+                                    check(|types|::type_data_a(@typed.pool, expansion) == bindings[2].root_syms[1]);
+                                    check(|types|::type_kind(@typed.pool, symbol_type(@typed, view)) == |types|::TY_KIND_GENERIC_INSTANCE);
+                                    check_targets(@typed, view, 0, 0);
+                                },
+                                AliasResult::Direct { view } -> {
                                     let direct: u32 = bindings[2].root_syms[1];
                                     check(direct != 0);
-                                    check_instance(@mutable typed, @bindings[1], @bindings[2], bindings[1].root_syms[6], 0, direct);
+                                    check_instance(@mutable typed, @bindings[1], @bindings[2], bindings[1].root_syms[(view as u64) + 4], 0, direct, view);
                                 },
-                                AliasResult::UserTarget -> check_instance(@mutable typed, @bindings[1], @bindings[2], bindings[1].root_syms[6], 0, 0),
+                                AliasResult::UserTarget -> check_instance(@mutable typed, @bindings[1], @bindings[2], bindings[1].root_syms[6], 0, 0, 2),
                                 _ -> {
                                     crash Trap;
                                 }
@@ -372,14 +402,12 @@ public machine test_installed_provider_alias_closes_on_the_selected_record()
     crashes? Trap {
     let entry: @[u8] = "use policy_alias.omg as a; public data Probe { x: u64; } public data View = |a|::Installed<Probe>; public domain<T> T::Ready; public data Wrapped = |a|::Installed<Probe> in Ready; public data Forward = View;";
     let library: @[u8] = "use policy.omg as p; public data Installed<T> = |p|::Storage<T, Local<T>>; public Local<T> satisfies |p|::Layout<T> {}";
-    imported_alias(entry, library, true, AliasResult::Closed);
-    imported_alias(entry, library, false, AliasResult::Unresolved);
-    imported_alias(
-        entry,
-        "use policy.omg as p; public data Installed<T> = |p|::Storage<T, Local<T>>; public Local<T> satisfies |p|::Layout<u8> {}",
-        true,
-        AliasResult::Unresolved
-    );
+    imported_alias(entry, library, true, AliasResult::Closed { view: 2 });
+    imported_alias(entry, library, false, AliasResult::Ordinary);
+    let fixed: @[u8] = "use policy.omg as p; public data Installed<T> = |p|::Storage<T, Local<T>>; public Local<T> satisfies |p|::Layout<u8> {}";
+    imported_alias(entry, fixed, true, AliasResult::OpenSubject);
+    imported_alias(entry, fixed, false, AliasResult::OpenSubject);
+    imported_alias("use policy_alias.omg as a; public data Byte = u8; public data View = |a|::Installed<Byte>;", fixed, false, AliasResult::Ordinary);
     imported_alias(
         "use policy_alias.omg as a; public data Probe { x: u64; } public data View = |a|::Installed<Probe, Probe>;",
         library,
@@ -405,12 +433,42 @@ public machine test_explicit_provider_checks_nominal_identity_and_installed_owne
     crashes? Trap {
     let user: @[u8] = "use body.omg; public data Driver2 {}";
     let applied: @[u8] = "use policy.omg as p; public data Probe { x: u64; } public data View = |p|::Storage<Probe, Local>; public domain<T> T::Ready; public data Wrapped = |p|::Storage<Probe, Local> in Ready; public data Forward = View; public Local satisfies |p|::Layout<Probe> {}";
-    imported_alias(user, applied, false, AliasResult::Direct);
+    imported_alias(user, applied, false, AliasResult::Direct { view: 2 });
     imported_alias(user, applied, false, AliasResult::UserTarget);
     imported_alias(
         user,
         "use policy.omg as p; public data Probe { x: u64; } public data Other { x: u64; } public Local satisfies |p|::Layout<Probe> {} public data View = |p|::Storage<Other, Local>;",
         false,
         AliasResult::WrongSubject
+    );
+}
+
+public machine test_selected_implementation_uses_the_expanded_subject()
+    satisfies ImplementationValueTests::run
+    crashes? Trap {
+    let user: @[u8] = "use body.omg; public data Driver2 {}";
+    imported_alias(
+        user,
+        "use policy.omg as p; public data Probe { x: u64; } public data Packet = Probe; public data Envelope = Packet; public data View = |p|::Storage<Envelope, Local>; public domain<T> T::Ready; public data Wrapped = |p|::Storage<Probe, Local> in Ready; public data Forward = View; public Local satisfies |p|::Layout<Packet> {}",
+        false,
+        AliasResult::Direct { view: 4 }
+    );
+    imported_alias(
+        user,
+        "use policy.omg as p; public data Probe { x: u64; } public data Other { x: u64; } public data Packet = Other; public Local satisfies |p|::Layout<Probe> {} public data View = |p|::Storage<Packet, Local>;",
+        false,
+        AliasResult::WrongSubject
+    );
+    imported_alias(
+        "use policy_alias.omg as a; public data Probe { x: u64; } public data Packet = Probe; public data View = |a|::Installed<Packet>; public domain<T> T::Ready; public data Wrapped = |a|::Installed<Probe> in Ready; public data Forward = View;",
+        "use policy.omg as p; public data Installed<T> = |p|::Storage<T, Local<T>>; public Local<T> satisfies |p|::Layout<T> {}",
+        true,
+        AliasResult::Closed { view: 3 }
+    );
+    imported_alias(
+        "use policy_alias.omg as a; public data Probe { x: u64; } public domain<T> T::Ready; public data Packet = Probe in Ready; public data View = |a|::Installed<Packet>;",
+        "use policy.omg as p; public data Installed<T> = |p|::Storage<T, Local<T>>; public Local<T> satisfies |p|::Layout<T> {}",
+        true,
+        AliasResult::OpenSubject
     );
 }
