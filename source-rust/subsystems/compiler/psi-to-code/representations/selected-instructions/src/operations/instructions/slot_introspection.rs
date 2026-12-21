@@ -460,6 +460,13 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedAndU8x32Reg
         | SelectedInstructionKind::PackedOrU8x32Reg
         | SelectedInstructionKind::PackedSaturatingAddI8x32Reg
+        | SelectedInstructionKind::PackedSaturatingAddU16x16Reg
+        | SelectedInstructionKind::PackedSaturatingSubU16x16Reg
+        | SelectedInstructionKind::PackedCmpEqI16x16Reg
+        | SelectedInstructionKind::PackedAddI64x4Reg
+        | SelectedInstructionKind::PackedSubI64x4Reg
+        | SelectedInstructionKind::PackedCmpEqI64x4Reg
+        | SelectedInstructionKind::PackedCmpGtI64x4Reg
         | SelectedInstructionKind::PackedSaturatingSubI8x32Reg
         | SelectedInstructionKind::PackedMinI8x32Reg
         | SelectedInstructionKind::PackedMaxI8x32Reg

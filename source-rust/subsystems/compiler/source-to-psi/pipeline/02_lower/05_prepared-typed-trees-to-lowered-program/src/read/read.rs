@@ -401,6 +401,216 @@ impl Program {
                     PackedIntegerBinaryOperation::SaturatingAddI8x32,
                 )
             }
+            PackedIntegerPrimitive::WrappingAddU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddU16x16,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubU16x16,
+                )
+            }
+            PackedIntegerPrimitive::WrappingMulU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingMulU16x16,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingAddU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddU16x16,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubU16x16,
+                )
+            }
+            PackedIntegerPrimitive::MinU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MinU16x16,
+                )
+            }
+            PackedIntegerPrimitive::MaxU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MaxU16x16,
+                )
+            }
+            PackedIntegerPrimitive::CmpEqU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::CmpEqU16x16,
+                )
+            }
+            PackedIntegerPrimitive::BitAndU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitAndU16x16,
+                )
+            }
+            PackedIntegerPrimitive::BitOrU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitOrU16x16,
+                )
+            }
+            PackedIntegerPrimitive::BitXorU16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitXorU16x16,
+                )
+            }
+            PackedIntegerPrimitive::WrappingAddI64x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddI64x4,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubI64x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubI64x4,
+                )
+            }
+            PackedIntegerPrimitive::CmpEqI64x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::CmpEqI64x4,
+                )
+            }
+            PackedIntegerPrimitive::CmpGtI64x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::CmpGtI64x4,
+                )
+            }
+            PackedIntegerPrimitive::BitAndI64x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitAndI64x4,
+                )
+            }
+            PackedIntegerPrimitive::BitOrI64x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitOrI64x4,
+                )
+            }
+            PackedIntegerPrimitive::BitXorI64x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitXorI64x4,
+                )
+            }
+            PackedIntegerPrimitive::WrappingAddU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddU16x32,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubU16x32,
+                )
+            }
+            PackedIntegerPrimitive::WrappingMulU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingMulU16x32,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingAddU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddU16x32,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubU16x32,
+                )
+            }
+            PackedIntegerPrimitive::MinU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MinU16x32,
+                )
+            }
+            PackedIntegerPrimitive::MaxU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MaxU16x32,
+                )
+            }
+            PackedIntegerPrimitive::BitAndU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitAndU16x32,
+                )
+            }
+            PackedIntegerPrimitive::BitOrU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitOrU16x32,
+                )
+            }
+            PackedIntegerPrimitive::BitXorU16x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitXorU16x32,
+                )
+            }
+            PackedIntegerPrimitive::WrappingAddI64x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddI64x8,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubI64x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubI64x8,
+                )
+            }
+            PackedIntegerPrimitive::BitAndI64x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitAndI64x8,
+                )
+            }
+            PackedIntegerPrimitive::BitOrI64x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitOrI64x8,
+                )
+            }
+            PackedIntegerPrimitive::BitXorI64x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitXorI64x8,
+                )
+            }
+            PackedIntegerPrimitive::WrappingAddI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddI8x64,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubI8x64,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingAddI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddI8x64,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubI8x64,
+                )
+            }
+            PackedIntegerPrimitive::MinI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MinI8x64,
+                )
+            }
+            PackedIntegerPrimitive::MaxI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MaxI8x64,
+                )
+            }
+            PackedIntegerPrimitive::BitAndI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitAndI8x64,
+                )
+            }
+            PackedIntegerPrimitive::BitOrI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitOrI8x64,
+                )
+            }
+            PackedIntegerPrimitive::BitXorI8x64 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitXorI8x64,
+                )
+            }
             PackedIntegerPrimitive::SaturatingSubI8x32 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::SaturatingSubI8x32,

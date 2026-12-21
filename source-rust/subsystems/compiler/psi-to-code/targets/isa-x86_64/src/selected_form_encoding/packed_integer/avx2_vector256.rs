@@ -180,6 +180,13 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedAndU8x32Reg
             | Kind::PackedOrU8x32Reg
             | Kind::PackedSaturatingAddI8x32Reg
+            | Kind::PackedSaturatingAddU16x16Reg
+            | Kind::PackedSaturatingSubU16x16Reg
+            | Kind::PackedCmpEqI16x16Reg
+            | Kind::PackedAddI64x4Reg
+            | Kind::PackedSubI64x4Reg
+            | Kind::PackedCmpEqI64x4Reg
+            | Kind::PackedCmpGtI64x4Reg
             | Kind::PackedSaturatingSubI8x32Reg
             | Kind::PackedMinI8x32Reg
             | Kind::PackedMaxI8x32Reg
@@ -496,6 +503,16 @@ fn spec(
                     Binary::SubWord => ZmmBinary::SubWord,
                     Binary::AddDword => ZmmBinary::AddDword,
                     Binary::SubDword => ZmmBinary::SubDword,
+                    Binary::AddUnsignedWordSaturating => ZmmBinary::AddUnsignedWordSaturating,
+                    Binary::SubUnsignedWordSaturating => ZmmBinary::SubUnsignedWordSaturating,
+                    Binary::MinUnsignedWord => ZmmBinary::MinUnsignedWord,
+                    Binary::MaxUnsignedWord => ZmmBinary::MaxUnsignedWord,
+                    Binary::AddQword => ZmmBinary::AddQword,
+                    Binary::SubQword => ZmmBinary::SubQword,
+                    Binary::AddSignedByteSaturating => ZmmBinary::AddSignedByteSaturating,
+                    Binary::SubSignedByteSaturating => ZmmBinary::SubSignedByteSaturating,
+                    Binary::MinSignedByte => ZmmBinary::MinSignedByte,
+                    Binary::MaxSignedByte => ZmmBinary::MaxSignedByte,
                     Binary::AddUnsignedByteSaturating => ZmmBinary::AddUnsignedByteSaturating,
                     Binary::SubUnsignedByteSaturating => ZmmBinary::SubUnsignedByteSaturating,
                     Binary::AddSignedWordSaturating => ZmmBinary::AddSignedWordSaturating,
@@ -941,6 +958,13 @@ fn spec(
         | Kind::PackedAndU8x32Reg
         | Kind::PackedOrU8x32Reg
         | Kind::PackedSaturatingAddI8x32Reg
+        | Kind::PackedSaturatingAddU16x16Reg
+        | Kind::PackedSaturatingSubU16x16Reg
+        | Kind::PackedCmpEqI16x16Reg
+        | Kind::PackedAddI64x4Reg
+        | Kind::PackedSubI64x4Reg
+        | Kind::PackedCmpEqI64x4Reg
+        | Kind::PackedCmpGtI64x4Reg
         | Kind::PackedSaturatingSubI8x32Reg
         | Kind::PackedMinI8x32Reg
         | Kind::PackedMaxI8x32Reg
@@ -1004,6 +1028,13 @@ fn spec(
                 Kind::PackedAndU8x32Reg => Family::PackedAndU8x32Reg,
                 Kind::PackedOrU8x32Reg => Family::PackedOrU8x32Reg,
                 Kind::PackedSaturatingAddI8x32Reg => Family::PackedSaturatingAddI8x32Reg,
+                Kind::PackedSaturatingAddU16x16Reg => Family::PackedSaturatingAddU16x16Reg,
+                Kind::PackedSaturatingSubU16x16Reg => Family::PackedSaturatingSubU16x16Reg,
+                Kind::PackedCmpEqI16x16Reg => Family::PackedCmpEqI16x16Reg,
+                Kind::PackedAddI64x4Reg => Family::PackedAddI64x4Reg,
+                Kind::PackedSubI64x4Reg => Family::PackedSubI64x4Reg,
+                Kind::PackedCmpEqI64x4Reg => Family::PackedCmpEqI64x4Reg,
+                Kind::PackedCmpGtI64x4Reg => Family::PackedCmpGtI64x4Reg,
                 Kind::PackedSaturatingSubI8x32Reg => Family::PackedSaturatingSubI8x32Reg,
                 Kind::PackedMinI8x32Reg => Family::PackedMinI8x32Reg,
                 Kind::PackedMaxI8x32Reg => Family::PackedMaxI8x32Reg,
@@ -1238,6 +1269,41 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedSaturatingAddI8x32Reg => Insn::VpaddsbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingAddU16x16Reg => Insn::VpadduswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingSubU16x16Reg => Insn::VpsubuswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedCmpEqI16x16Reg => Insn::VpcmpeqwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedAddI64x4Reg => Insn::VpaddqYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSubI64x4Reg => Insn::VpsubqYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedCmpEqI64x4Reg => Insn::VpcmpeqqYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedCmpGtI64x4Reg => Insn::VpcmpgtqYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,

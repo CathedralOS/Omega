@@ -11,6 +11,27 @@ under `{hardware}/simd/`. Lane zero corresponds to the first element in memory.
 - For specialized operations, follow [bit manipulation](bit_manipulation.omg),
   [CRC32C](crc32c.omg), [AES](aes.omg) or [SHA-256](sha256.omg).
 
+## Standard integer widths
+
+| Lanes | 256 bits | 512 bits |
+| --- | --- | --- |
+| Signed bytes | [i8x32](i8x32.omg) | [i8x64](i8x64.omg) |
+| Unsigned words | [u16x16](u16x16.omg) | [u16x32](u16x32.omg) |
+| Signed 64-bit integers | [i64x4](i64x4.omg) | [i64x8](i64x8.omg) |
+
+Import the width file for operations or use a [shared constructor](simd.omg)
+such as `|simd|::u16x32(65535u16)` to fill every lane. `from_halves` places
+the low half first. Comparisons produce unsigned masks of the same lane
+width. True sets every bit. Byte and word saturation clamps to the element
+range. Signed 64-bit addition and subtraction wrap, and min/max use signed
+comparison followed by bitwise selection.
+
+Packed arithmetic requires AVX2 on x86-64. With a deployment guarantee,
+512-bit arithmetic uses AVX-512BW for bytes and words or AVX-512F for
+qword addition, subtraction and bitwise operations. Without that guarantee
+the same operations use two AVX2 halves. Comparisons use packed halves.
+AArch64 uses two or four NEON registers.
+
 ## 32-byte signed vectors
 
 Use [i8x32](i8x32.omg) for signed byte arithmetic. Saturating operations

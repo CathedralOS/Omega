@@ -341,6 +341,48 @@ pub const fn packed_primitive_features(
         | P::WrappingSubU8x32
         | P::SaturatingAddU8x32
         | P::SaturatingAddI8x32
+        | P::WrappingAddU16x16
+        | P::WrappingSubU16x16
+        | P::WrappingMulU16x16
+        | P::SaturatingAddU16x16
+        | P::SaturatingSubU16x16
+        | P::MinU16x16
+        | P::MaxU16x16
+        | P::CmpEqU16x16
+        | P::BitAndU16x16
+        | P::BitOrU16x16
+        | P::BitXorU16x16
+        | P::WrappingAddI64x4
+        | P::WrappingSubI64x4
+        | P::CmpEqI64x4
+        | P::CmpGtI64x4
+        | P::BitAndI64x4
+        | P::BitOrI64x4
+        | P::BitXorI64x4
+        | P::WrappingAddU16x32
+        | P::WrappingSubU16x32
+        | P::WrappingMulU16x32
+        | P::SaturatingAddU16x32
+        | P::SaturatingSubU16x32
+        | P::MinU16x32
+        | P::MaxU16x32
+        | P::BitAndU16x32
+        | P::BitOrU16x32
+        | P::BitXorU16x32
+        | P::WrappingAddI64x8
+        | P::WrappingSubI64x8
+        | P::BitAndI64x8
+        | P::BitOrI64x8
+        | P::BitXorI64x8
+        | P::WrappingAddI8x64
+        | P::WrappingSubI8x64
+        | P::SaturatingAddI8x64
+        | P::SaturatingSubI8x64
+        | P::MinI8x64
+        | P::MaxI8x64
+        | P::BitAndI8x64
+        | P::BitOrI8x64
+        | P::BitXorI8x64
         | P::SaturatingSubI8x32
         | P::MinI8x32
         | P::MaxI8x32

@@ -423,6 +423,13 @@ impl Expected {
                 | Kind::PackedAndU8x32Reg
                 | Kind::PackedOrU8x32Reg
                 | Kind::PackedSaturatingAddI8x32Reg
+                | Kind::PackedSaturatingAddU16x16Reg
+                | Kind::PackedSaturatingSubU16x16Reg
+                | Kind::PackedCmpEqI16x16Reg
+                | Kind::PackedAddI64x4Reg
+                | Kind::PackedSubI64x4Reg
+                | Kind::PackedCmpEqI64x4Reg
+                | Kind::PackedCmpGtI64x4Reg
                 | Kind::PackedSaturatingSubI8x32Reg
                 | Kind::PackedMinI8x32Reg
                 | Kind::PackedMaxI8x32Reg
@@ -1204,6 +1211,13 @@ impl Expected {
                 | Kind::PackedAndU8x32Reg
                 | Kind::PackedOrU8x32Reg
                 | Kind::PackedSaturatingAddI8x32Reg
+                | Kind::PackedSaturatingAddU16x16Reg
+                | Kind::PackedSaturatingSubU16x16Reg
+                | Kind::PackedCmpEqI16x16Reg
+                | Kind::PackedAddI64x4Reg
+                | Kind::PackedSubI64x4Reg
+                | Kind::PackedCmpEqI64x4Reg
+                | Kind::PackedCmpGtI64x4Reg
                 | Kind::PackedSaturatingSubI8x32Reg
                 | Kind::PackedMinI8x32Reg
                 | Kind::PackedMaxI8x32Reg

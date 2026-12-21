@@ -1462,6 +1462,132 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::SaturatingAddI8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, out);
         }
+        PackedIntegerBinaryOperation::WrappingAddU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_ADD, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_SUB, out);
+        }
+        PackedIntegerBinaryOperation::WrappingMulU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MUL, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_ADD_SAT_U, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_SUB_SAT_U, out);
+        }
+        PackedIntegerBinaryOperation::MinU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MIN_U, out);
+        }
+        PackedIntegerBinaryOperation::MaxU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MAX_U, out);
+        }
+        PackedIntegerBinaryOperation::CmpEqU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_EQ, out);
+        }
+        PackedIntegerBinaryOperation::BitAndU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, out);
+        }
+        PackedIntegerBinaryOperation::BitOrU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_OR, out);
+        }
+        PackedIntegerBinaryOperation::BitXorU16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, out);
+        }
+        PackedIntegerBinaryOperation::WrappingAddI64x4 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_ADD, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubI64x4 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_SUB, out);
+        }
+        PackedIntegerBinaryOperation::CmpEqI64x4 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_EQ, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtI64x4 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_GT_S, out);
+        }
+        PackedIntegerBinaryOperation::BitAndI64x4 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, out);
+        }
+        PackedIntegerBinaryOperation::BitOrI64x4 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_OR, out);
+        }
+        PackedIntegerBinaryOperation::BitXorI64x4 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, out);
+        }
+        PackedIntegerBinaryOperation::WrappingAddU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_ADD, 64, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_SUB, 64, out);
+        }
+        PackedIntegerBinaryOperation::WrappingMulU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MUL, 64, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_ADD_SAT_U, 64, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_SUB_SAT_U, 64, out);
+        }
+        PackedIntegerBinaryOperation::MinU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MIN_U, 64, out);
+        }
+        PackedIntegerBinaryOperation::MaxU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MAX_U, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitAndU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitOrU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_OR, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitXorU16x32 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, 64, out);
+        }
+        PackedIntegerBinaryOperation::WrappingAddI64x8 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_ADD, 64, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubI64x8 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_SUB, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitAndI64x8 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitOrI64x8 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_OR, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitXorI64x8 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, 64, out);
+        }
+        PackedIntegerBinaryOperation::WrappingAddI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD, 64, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB, 64, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, 64, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB_SAT_S, 64, out);
+        }
+        PackedIntegerBinaryOperation::MinI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MIN_S, 64, out);
+        }
+        PackedIntegerBinaryOperation::MaxI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MAX_S, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitAndI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitOrI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_OR, 64, out);
+        }
+        PackedIntegerBinaryOperation::BitXorI8x64 => {
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, 64, out);
+        }
         PackedIntegerBinaryOperation::SaturatingSubI8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB_SAT_S, out);
         }

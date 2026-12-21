@@ -339,6 +339,48 @@ pub enum PackedIntegerPrimitive {
     AbsI8x32,
     BitcastI8x32ToU8x32,
     BitcastU8x32ToI8x32,
+    WrappingAddU16x16,
+    WrappingSubU16x16,
+    WrappingMulU16x16,
+    SaturatingAddU16x16,
+    SaturatingSubU16x16,
+    MinU16x16,
+    MaxU16x16,
+    CmpEqU16x16,
+    BitAndU16x16,
+    BitOrU16x16,
+    BitXorU16x16,
+    WrappingAddI64x4,
+    WrappingSubI64x4,
+    CmpEqI64x4,
+    CmpGtI64x4,
+    BitAndI64x4,
+    BitOrI64x4,
+    BitXorI64x4,
+    WrappingAddU16x32,
+    WrappingSubU16x32,
+    WrappingMulU16x32,
+    SaturatingAddU16x32,
+    SaturatingSubU16x32,
+    MinU16x32,
+    MaxU16x32,
+    BitAndU16x32,
+    BitOrU16x32,
+    BitXorU16x32,
+    WrappingAddI64x8,
+    WrappingSubI64x8,
+    BitAndI64x8,
+    BitOrI64x8,
+    BitXorI64x8,
+    WrappingAddI8x64,
+    WrappingSubI8x64,
+    SaturatingAddI8x64,
+    SaturatingSubI8x64,
+    MinI8x64,
+    MaxI8x64,
+    BitAndI8x64,
+    BitOrI8x64,
+    BitXorI8x64,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -361,7 +403,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 332] = [
+    pub const ALL: [Self; 374] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -694,6 +736,48 @@ impl PackedIntegerPrimitive {
         Self::AbsI8x32,
         Self::BitcastI8x32ToU8x32,
         Self::BitcastU8x32ToI8x32,
+        Self::WrappingAddU16x16,
+        Self::WrappingSubU16x16,
+        Self::WrappingMulU16x16,
+        Self::SaturatingAddU16x16,
+        Self::SaturatingSubU16x16,
+        Self::MinU16x16,
+        Self::MaxU16x16,
+        Self::CmpEqU16x16,
+        Self::BitAndU16x16,
+        Self::BitOrU16x16,
+        Self::BitXorU16x16,
+        Self::WrappingAddI64x4,
+        Self::WrappingSubI64x4,
+        Self::CmpEqI64x4,
+        Self::CmpGtI64x4,
+        Self::BitAndI64x4,
+        Self::BitOrI64x4,
+        Self::BitXorI64x4,
+        Self::WrappingAddU16x32,
+        Self::WrappingSubU16x32,
+        Self::WrappingMulU16x32,
+        Self::SaturatingAddU16x32,
+        Self::SaturatingSubU16x32,
+        Self::MinU16x32,
+        Self::MaxU16x32,
+        Self::BitAndU16x32,
+        Self::BitOrU16x32,
+        Self::BitXorU16x32,
+        Self::WrappingAddI64x8,
+        Self::WrappingSubI64x8,
+        Self::BitAndI64x8,
+        Self::BitOrI64x8,
+        Self::BitXorI64x8,
+        Self::WrappingAddI8x64,
+        Self::WrappingSubI8x64,
+        Self::SaturatingAddI8x64,
+        Self::SaturatingSubI8x64,
+        Self::MinI8x64,
+        Self::MaxI8x64,
+        Self::BitAndI8x64,
+        Self::BitOrI8x64,
+        Self::BitXorI8x64,
     ];
 
     packed_integer_mnemonics! {
@@ -1032,6 +1116,48 @@ impl PackedIntegerPrimitive {
             Self::AbsI8x32 => "vpabsb_i8x32",
             Self::BitcastI8x32ToU8x32 => "bitcast_i8x32_to_u8x32",
             Self::BitcastU8x32ToI8x32 => "bitcast_u8x32_to_i8x32",
+            Self::WrappingAddU16x16 => "vpaddw_u16x16",
+            Self::WrappingSubU16x16 => "vpsubw_u16x16",
+            Self::WrappingMulU16x16 => "vpmullw_u16x16",
+            Self::SaturatingAddU16x16 => "vpaddusw_u16x16",
+            Self::SaturatingSubU16x16 => "vpsubusw_u16x16",
+            Self::MinU16x16 => "vpminuw_u16x16",
+            Self::MaxU16x16 => "vpmaxuw_u16x16",
+            Self::CmpEqU16x16 => "vpcmpeqw_u16x16",
+            Self::BitAndU16x16 => "vpand_u16x16",
+            Self::BitOrU16x16 => "vpor_u16x16",
+            Self::BitXorU16x16 => "vpxor_u16x16",
+            Self::WrappingAddI64x4 => "vpaddq_i64x4",
+            Self::WrappingSubI64x4 => "vpsubq_i64x4",
+            Self::CmpEqI64x4 => "vpcmpeqq_i64x4",
+            Self::CmpGtI64x4 => "vpcmpgtq_i64x4",
+            Self::BitAndI64x4 => "vpand_i64x4",
+            Self::BitOrI64x4 => "vpor_i64x4",
+            Self::BitXorI64x4 => "vpxor_i64x4",
+            Self::WrappingAddU16x32 => "vpaddw_u16x32",
+            Self::WrappingSubU16x32 => "vpsubw_u16x32",
+            Self::WrappingMulU16x32 => "vpmullw_u16x32",
+            Self::SaturatingAddU16x32 => "vpaddusw_u16x32",
+            Self::SaturatingSubU16x32 => "vpsubusw_u16x32",
+            Self::MinU16x32 => "vpminuw_u16x32",
+            Self::MaxU16x32 => "vpmaxuw_u16x32",
+            Self::BitAndU16x32 => "vpand_u16x32",
+            Self::BitOrU16x32 => "vpor_u16x32",
+            Self::BitXorU16x32 => "vpxor_u16x32",
+            Self::WrappingAddI64x8 => "vpaddq_i64x8",
+            Self::WrappingSubI64x8 => "vpsubq_i64x8",
+            Self::BitAndI64x8 => "vpand_i64x8",
+            Self::BitOrI64x8 => "vpor_i64x8",
+            Self::BitXorI64x8 => "vpxor_i64x8",
+            Self::WrappingAddI8x64 => "vpaddb_i8x64",
+            Self::WrappingSubI8x64 => "vpsubb_i8x64",
+            Self::SaturatingAddI8x64 => "vpaddsb_i8x64",
+            Self::SaturatingSubI8x64 => "vpsubsb_i8x64",
+            Self::MinI8x64 => "vpminsb_i8x64",
+            Self::MaxI8x64 => "vpmaxsb_i8x64",
+            Self::BitAndI8x64 => "vpand_i8x64",
+            Self::BitOrI8x64 => "vpor_i8x64",
+            Self::BitXorI8x64 => "vpxor_i8x64",
     }
 
     pub fn inputs(self) -> usize {
@@ -1178,6 +1304,48 @@ impl PackedIntegerPrimitive {
             | Self::WrappingSubU8x32
             | Self::SaturatingAddU8x32
             | Self::SaturatingAddI8x32
+            | Self::WrappingAddU16x16
+            | Self::WrappingSubU16x16
+            | Self::WrappingMulU16x16
+            | Self::SaturatingAddU16x16
+            | Self::SaturatingSubU16x16
+            | Self::MinU16x16
+            | Self::MaxU16x16
+            | Self::CmpEqU16x16
+            | Self::BitAndU16x16
+            | Self::BitOrU16x16
+            | Self::BitXorU16x16
+            | Self::WrappingAddI64x4
+            | Self::WrappingSubI64x4
+            | Self::CmpEqI64x4
+            | Self::CmpGtI64x4
+            | Self::BitAndI64x4
+            | Self::BitOrI64x4
+            | Self::BitXorI64x4
+            | Self::WrappingAddU16x32
+            | Self::WrappingSubU16x32
+            | Self::WrappingMulU16x32
+            | Self::SaturatingAddU16x32
+            | Self::SaturatingSubU16x32
+            | Self::MinU16x32
+            | Self::MaxU16x32
+            | Self::BitAndU16x32
+            | Self::BitOrU16x32
+            | Self::BitXorU16x32
+            | Self::WrappingAddI64x8
+            | Self::WrappingSubI64x8
+            | Self::BitAndI64x8
+            | Self::BitOrI64x8
+            | Self::BitXorI64x8
+            | Self::WrappingAddI8x64
+            | Self::WrappingSubI8x64
+            | Self::SaturatingAddI8x64
+            | Self::SaturatingSubI8x64
+            | Self::MinI8x64
+            | Self::MaxI8x64
+            | Self::BitAndI8x64
+            | Self::BitOrI8x64
+            | Self::BitXorI8x64
             | Self::SaturatingSubI8x32
             | Self::MinI8x32
             | Self::MaxI8x32

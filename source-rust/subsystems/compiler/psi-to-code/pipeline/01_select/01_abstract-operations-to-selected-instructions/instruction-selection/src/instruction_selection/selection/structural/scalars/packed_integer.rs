@@ -968,6 +968,48 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::WrappingSubU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddI8x32
+                | PackedIntegerBinaryOperation::WrappingAddU16x16
+                | PackedIntegerBinaryOperation::WrappingSubU16x16
+                | PackedIntegerBinaryOperation::WrappingMulU16x16
+                | PackedIntegerBinaryOperation::SaturatingAddU16x16
+                | PackedIntegerBinaryOperation::SaturatingSubU16x16
+                | PackedIntegerBinaryOperation::MinU16x16
+                | PackedIntegerBinaryOperation::MaxU16x16
+                | PackedIntegerBinaryOperation::CmpEqU16x16
+                | PackedIntegerBinaryOperation::BitAndU16x16
+                | PackedIntegerBinaryOperation::BitOrU16x16
+                | PackedIntegerBinaryOperation::BitXorU16x16
+                | PackedIntegerBinaryOperation::WrappingAddI64x4
+                | PackedIntegerBinaryOperation::WrappingSubI64x4
+                | PackedIntegerBinaryOperation::CmpEqI64x4
+                | PackedIntegerBinaryOperation::CmpGtI64x4
+                | PackedIntegerBinaryOperation::BitAndI64x4
+                | PackedIntegerBinaryOperation::BitOrI64x4
+                | PackedIntegerBinaryOperation::BitXorI64x4
+                | PackedIntegerBinaryOperation::WrappingAddU16x32
+                | PackedIntegerBinaryOperation::WrappingSubU16x32
+                | PackedIntegerBinaryOperation::WrappingMulU16x32
+                | PackedIntegerBinaryOperation::SaturatingAddU16x32
+                | PackedIntegerBinaryOperation::SaturatingSubU16x32
+                | PackedIntegerBinaryOperation::MinU16x32
+                | PackedIntegerBinaryOperation::MaxU16x32
+                | PackedIntegerBinaryOperation::BitAndU16x32
+                | PackedIntegerBinaryOperation::BitOrU16x32
+                | PackedIntegerBinaryOperation::BitXorU16x32
+                | PackedIntegerBinaryOperation::WrappingAddI64x8
+                | PackedIntegerBinaryOperation::WrappingSubI64x8
+                | PackedIntegerBinaryOperation::BitAndI64x8
+                | PackedIntegerBinaryOperation::BitOrI64x8
+                | PackedIntegerBinaryOperation::BitXorI64x8
+                | PackedIntegerBinaryOperation::WrappingAddI8x64
+                | PackedIntegerBinaryOperation::WrappingSubI8x64
+                | PackedIntegerBinaryOperation::SaturatingAddI8x64
+                | PackedIntegerBinaryOperation::SaturatingSubI8x64
+                | PackedIntegerBinaryOperation::MinI8x64
+                | PackedIntegerBinaryOperation::MaxI8x64
+                | PackedIntegerBinaryOperation::BitAndI8x64
+                | PackedIntegerBinaryOperation::BitOrI8x64
+                | PackedIntegerBinaryOperation::BitXorI8x64
                 | PackedIntegerBinaryOperation::SaturatingSubI8x32
                 | PackedIntegerBinaryOperation::MinI8x32
                 | PackedIntegerBinaryOperation::MaxI8x32

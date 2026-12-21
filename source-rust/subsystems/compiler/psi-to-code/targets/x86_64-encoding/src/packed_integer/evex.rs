@@ -35,6 +35,16 @@ register_opcodes!(ZmmBinary {
     SubWord => (1, 0xf9),
     AddDword => (1, 0xfe),
     SubDword => (1, 0xfa),
+    AddUnsignedWordSaturating => (1, 0xdd),
+    SubUnsignedWordSaturating => (1, 0xd9),
+    MinUnsignedWord => (2, 0x3a),
+    MaxUnsignedWord => (2, 0x3e),
+    AddQword => (1, 0xd4),
+    SubQword => (1, 0xfb),
+    AddSignedByteSaturating => (1, 0xec),
+    SubSignedByteSaturating => (1, 0xe8),
+    MinSignedByte => (2, 0x38),
+    MaxSignedByte => (2, 0x3c),
     AddUnsignedByteSaturating => (1, 0xdc),
     SubUnsignedByteSaturating => (1, 0xd8),
     AddSignedWordSaturating => (1, 0xed),
@@ -274,7 +284,10 @@ impl Instruction {
             } => {
                 let (map, opcode) = operation.encoding();
                 // EVEX.W selects VPANDNQ over VPANDND.
-                let prefix = if matches!(operation, ZmmBinary::AndNot) {
+                let prefix = if matches!(
+                    operation,
+                    ZmmBinary::AndNot | ZmmBinary::AddQword | ZmmBinary::SubQword
+                ) {
                     0x81
                 } else {
                     1

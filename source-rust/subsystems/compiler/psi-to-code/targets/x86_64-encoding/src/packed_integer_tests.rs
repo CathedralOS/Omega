@@ -4,7 +4,7 @@ use super::Instruction::*;
 use super::*;
 
 #[test]
-fn signed_byte_ymm_operations_round_trip_extended_registers() {
+fn packed_integer_ymm_operations_round_trip_extended_registers() {
     for (instruction, expected) in [
         (
             VpaddsbYmm {
@@ -13,6 +13,54 @@ fn signed_byte_ymm_operations_round_trip_extended_registers() {
                 right_ymm: 11,
             },
             [0xc4, 0x41, 0x2d, 0xec, 0xcb],
+        ),
+        (
+            VpadduswYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x41, 0x2d, 0xdd, 0xcb],
+        ),
+        (
+            VpsubuswYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x41, 0x2d, 0xd9, 0xcb],
+        ),
+        (
+            VpaddqYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x41, 0x2d, 0xd4, 0xcb],
+        ),
+        (
+            VpsubqYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x41, 0x2d, 0xfb, 0xcb],
+        ),
+        (
+            VpcmpeqqYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x42, 0x2d, 0x29, 0xcb],
+        ),
+        (
+            VpcmpgtqYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x42, 0x2d, 0x37, 0xcb],
         ),
         (
             VpsubsbYmm {
@@ -2638,5 +2686,32 @@ fn wide_moves_round_trip_stack_and_frame_displacements() {
                 assert_eq!(bytes[if bytes[0] == 0xc5 { 3 } else { 4 }] >> 6, mode);
             }
         }
+    }
+}
+
+#[test]
+fn wide_integer_binary_encodings_distinguish_opcode_maps_and_qword_width() {
+    for (operation, map, prefix, opcode) in [
+        (ZmmBinary::AddSignedByteSaturating, 0xa1, 0x7d, 0xec),
+        (ZmmBinary::SubSignedByteSaturating, 0xa1, 0x7d, 0xe8),
+        (ZmmBinary::MinSignedByte, 0xa2, 0x7d, 0x38),
+        (ZmmBinary::MaxSignedByte, 0xa2, 0x7d, 0x3c),
+        (ZmmBinary::AddUnsignedWordSaturating, 0xa1, 0x7d, 0xdd),
+        (ZmmBinary::SubUnsignedWordSaturating, 0xa1, 0x7d, 0xd9),
+        (ZmmBinary::MinUnsignedWord, 0xa2, 0x7d, 0x3a),
+        (ZmmBinary::MaxUnsignedWord, 0xa2, 0x7d, 0x3e),
+        (ZmmBinary::AddQword, 0xa1, 0xfd, 0xd4),
+        (ZmmBinary::SubQword, 0xa1, 0xfd, 0xfb),
+    ] {
+        let instruction = BinaryZmm {
+            operation,
+            destination_zmm: 16,
+            left_zmm: 16,
+            right_zmm: 17,
+        };
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, [0x62, map, prefix, 0x40, opcode, 0xc1]);
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
     }
 }

@@ -2398,6 +2398,48 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::WrappingSubU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddI8x32
+                | PackedIntegerBinaryOperation::WrappingAddU16x16
+                | PackedIntegerBinaryOperation::WrappingSubU16x16
+                | PackedIntegerBinaryOperation::WrappingMulU16x16
+                | PackedIntegerBinaryOperation::SaturatingAddU16x16
+                | PackedIntegerBinaryOperation::SaturatingSubU16x16
+                | PackedIntegerBinaryOperation::MinU16x16
+                | PackedIntegerBinaryOperation::MaxU16x16
+                | PackedIntegerBinaryOperation::CmpEqU16x16
+                | PackedIntegerBinaryOperation::BitAndU16x16
+                | PackedIntegerBinaryOperation::BitOrU16x16
+                | PackedIntegerBinaryOperation::BitXorU16x16
+                | PackedIntegerBinaryOperation::WrappingAddI64x4
+                | PackedIntegerBinaryOperation::WrappingSubI64x4
+                | PackedIntegerBinaryOperation::CmpEqI64x4
+                | PackedIntegerBinaryOperation::CmpGtI64x4
+                | PackedIntegerBinaryOperation::BitAndI64x4
+                | PackedIntegerBinaryOperation::BitOrI64x4
+                | PackedIntegerBinaryOperation::BitXorI64x4
+                | PackedIntegerBinaryOperation::WrappingAddU16x32
+                | PackedIntegerBinaryOperation::WrappingSubU16x32
+                | PackedIntegerBinaryOperation::WrappingMulU16x32
+                | PackedIntegerBinaryOperation::SaturatingAddU16x32
+                | PackedIntegerBinaryOperation::SaturatingSubU16x32
+                | PackedIntegerBinaryOperation::MinU16x32
+                | PackedIntegerBinaryOperation::MaxU16x32
+                | PackedIntegerBinaryOperation::BitAndU16x32
+                | PackedIntegerBinaryOperation::BitOrU16x32
+                | PackedIntegerBinaryOperation::BitXorU16x32
+                | PackedIntegerBinaryOperation::WrappingAddI64x8
+                | PackedIntegerBinaryOperation::WrappingSubI64x8
+                | PackedIntegerBinaryOperation::BitAndI64x8
+                | PackedIntegerBinaryOperation::BitOrI64x8
+                | PackedIntegerBinaryOperation::BitXorI64x8
+                | PackedIntegerBinaryOperation::WrappingAddI8x64
+                | PackedIntegerBinaryOperation::WrappingSubI8x64
+                | PackedIntegerBinaryOperation::SaturatingAddI8x64
+                | PackedIntegerBinaryOperation::SaturatingSubI8x64
+                | PackedIntegerBinaryOperation::MinI8x64
+                | PackedIntegerBinaryOperation::MaxI8x64
+                | PackedIntegerBinaryOperation::BitAndI8x64
+                | PackedIntegerBinaryOperation::BitOrI8x64
+                | PackedIntegerBinaryOperation::BitXorI8x64
                 | PackedIntegerBinaryOperation::SaturatingSubI8x32
                 | PackedIntegerBinaryOperation::MinI8x32
                 | PackedIntegerBinaryOperation::MaxI8x32
@@ -2639,6 +2681,48 @@ impl TerminalExecution<'_> {
                     | PackedIntegerBinaryOperation::WrappingSubU8x32
                     | PackedIntegerBinaryOperation::SaturatingAddU8x32
                     | PackedIntegerBinaryOperation::SaturatingAddI8x32
+                    | PackedIntegerBinaryOperation::WrappingAddU16x16
+                    | PackedIntegerBinaryOperation::WrappingSubU16x16
+                    | PackedIntegerBinaryOperation::WrappingMulU16x16
+                    | PackedIntegerBinaryOperation::SaturatingAddU16x16
+                    | PackedIntegerBinaryOperation::SaturatingSubU16x16
+                    | PackedIntegerBinaryOperation::MinU16x16
+                    | PackedIntegerBinaryOperation::MaxU16x16
+                    | PackedIntegerBinaryOperation::CmpEqU16x16
+                    | PackedIntegerBinaryOperation::BitAndU16x16
+                    | PackedIntegerBinaryOperation::BitOrU16x16
+                    | PackedIntegerBinaryOperation::BitXorU16x16
+                    | PackedIntegerBinaryOperation::WrappingAddI64x4
+                    | PackedIntegerBinaryOperation::WrappingSubI64x4
+                    | PackedIntegerBinaryOperation::CmpEqI64x4
+                    | PackedIntegerBinaryOperation::CmpGtI64x4
+                    | PackedIntegerBinaryOperation::BitAndI64x4
+                    | PackedIntegerBinaryOperation::BitOrI64x4
+                    | PackedIntegerBinaryOperation::BitXorI64x4
+                    | PackedIntegerBinaryOperation::WrappingAddU16x32
+                    | PackedIntegerBinaryOperation::WrappingSubU16x32
+                    | PackedIntegerBinaryOperation::WrappingMulU16x32
+                    | PackedIntegerBinaryOperation::SaturatingAddU16x32
+                    | PackedIntegerBinaryOperation::SaturatingSubU16x32
+                    | PackedIntegerBinaryOperation::MinU16x32
+                    | PackedIntegerBinaryOperation::MaxU16x32
+                    | PackedIntegerBinaryOperation::BitAndU16x32
+                    | PackedIntegerBinaryOperation::BitOrU16x32
+                    | PackedIntegerBinaryOperation::BitXorU16x32
+                    | PackedIntegerBinaryOperation::WrappingAddI64x8
+                    | PackedIntegerBinaryOperation::WrappingSubI64x8
+                    | PackedIntegerBinaryOperation::BitAndI64x8
+                    | PackedIntegerBinaryOperation::BitOrI64x8
+                    | PackedIntegerBinaryOperation::BitXorI64x8
+                    | PackedIntegerBinaryOperation::WrappingAddI8x64
+                    | PackedIntegerBinaryOperation::WrappingSubI8x64
+                    | PackedIntegerBinaryOperation::SaturatingAddI8x64
+                    | PackedIntegerBinaryOperation::SaturatingSubI8x64
+                    | PackedIntegerBinaryOperation::MinI8x64
+                    | PackedIntegerBinaryOperation::MaxI8x64
+                    | PackedIntegerBinaryOperation::BitAndI8x64
+                    | PackedIntegerBinaryOperation::BitOrI8x64
+                    | PackedIntegerBinaryOperation::BitXorI8x64
                     | PackedIntegerBinaryOperation::SaturatingSubI8x32
                     | PackedIntegerBinaryOperation::MinI8x32
                     | PackedIntegerBinaryOperation::MaxI8x32
@@ -2873,6 +2957,48 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::WrappingSubU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddI8x32
+                | PackedIntegerBinaryOperation::WrappingAddU16x16
+                | PackedIntegerBinaryOperation::WrappingSubU16x16
+                | PackedIntegerBinaryOperation::WrappingMulU16x16
+                | PackedIntegerBinaryOperation::SaturatingAddU16x16
+                | PackedIntegerBinaryOperation::SaturatingSubU16x16
+                | PackedIntegerBinaryOperation::MinU16x16
+                | PackedIntegerBinaryOperation::MaxU16x16
+                | PackedIntegerBinaryOperation::CmpEqU16x16
+                | PackedIntegerBinaryOperation::BitAndU16x16
+                | PackedIntegerBinaryOperation::BitOrU16x16
+                | PackedIntegerBinaryOperation::BitXorU16x16
+                | PackedIntegerBinaryOperation::WrappingAddI64x4
+                | PackedIntegerBinaryOperation::WrappingSubI64x4
+                | PackedIntegerBinaryOperation::CmpEqI64x4
+                | PackedIntegerBinaryOperation::CmpGtI64x4
+                | PackedIntegerBinaryOperation::BitAndI64x4
+                | PackedIntegerBinaryOperation::BitOrI64x4
+                | PackedIntegerBinaryOperation::BitXorI64x4
+                | PackedIntegerBinaryOperation::WrappingAddU16x32
+                | PackedIntegerBinaryOperation::WrappingSubU16x32
+                | PackedIntegerBinaryOperation::WrappingMulU16x32
+                | PackedIntegerBinaryOperation::SaturatingAddU16x32
+                | PackedIntegerBinaryOperation::SaturatingSubU16x32
+                | PackedIntegerBinaryOperation::MinU16x32
+                | PackedIntegerBinaryOperation::MaxU16x32
+                | PackedIntegerBinaryOperation::BitAndU16x32
+                | PackedIntegerBinaryOperation::BitOrU16x32
+                | PackedIntegerBinaryOperation::BitXorU16x32
+                | PackedIntegerBinaryOperation::WrappingAddI64x8
+                | PackedIntegerBinaryOperation::WrappingSubI64x8
+                | PackedIntegerBinaryOperation::BitAndI64x8
+                | PackedIntegerBinaryOperation::BitOrI64x8
+                | PackedIntegerBinaryOperation::BitXorI64x8
+                | PackedIntegerBinaryOperation::WrappingAddI8x64
+                | PackedIntegerBinaryOperation::WrappingSubI8x64
+                | PackedIntegerBinaryOperation::SaturatingAddI8x64
+                | PackedIntegerBinaryOperation::SaturatingSubI8x64
+                | PackedIntegerBinaryOperation::MinI8x64
+                | PackedIntegerBinaryOperation::MaxI8x64
+                | PackedIntegerBinaryOperation::BitAndI8x64
+                | PackedIntegerBinaryOperation::BitOrI8x64
+                | PackedIntegerBinaryOperation::BitXorI8x64
                 | PackedIntegerBinaryOperation::SaturatingSubI8x32
                 | PackedIntegerBinaryOperation::MinI8x32
                 | PackedIntegerBinaryOperation::MaxI8x32
@@ -2956,7 +3082,7 @@ impl TerminalExecution<'_> {
                         PackedIntegerBinaryOperation::BitAndNotI32x4 => (!lv) & rv,
                         PackedIntegerBinaryOperation::BitOrI32x4 => lv | rv,
                         PackedIntegerBinaryOperation::BitXorI32x4 => lv ^ rv,
-                        PackedIntegerBinaryOperation::WrappingAddI16x8 | PackedIntegerBinaryOperation::WrappingSubI16x8 | PackedIntegerBinaryOperation::ShuffleI16x8 { .. } | PackedIntegerBinaryOperation::WrappingAddU8x16 | PackedIntegerBinaryOperation::MinI16x8 | PackedIntegerBinaryOperation::CmpGtI16x8 | PackedIntegerBinaryOperation::BitAndI16x8 | PackedIntegerBinaryOperation::BitAndNotI16x8 | PackedIntegerBinaryOperation::WrappingAddU32x4 | PackedIntegerBinaryOperation::UdotU8x16ToU32x4 | PackedIntegerBinaryOperation::BitXorU64x2 | PackedIntegerBinaryOperation::ClmulStepU64x2 | PackedIntegerBinaryOperation::AbsDiffI16x8 | PackedIntegerBinaryOperation::WrappingMulI16x8 | PackedIntegerBinaryOperation::ShuffleBytesU8x16 | PackedIntegerBinaryOperation::BitOrU8x16 | PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating | PackedIntegerBinaryOperation::ConcatU8x8 | PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating | PackedIntegerBinaryOperation::CmpEqU8x16 | PackedIntegerBinaryOperation::CmpGtI8x16 | PackedIntegerBinaryOperation::BitAndU8x16 | PackedIntegerBinaryOperation::BitAndU32x4 | PackedIntegerBinaryOperation::BitAndNotU32x4 | PackedIntegerBinaryOperation::BitXorU32x4 | PackedIntegerBinaryOperation::BitOrU32x4 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 | PackedIntegerBinaryOperation::WrappingSubU8x16 | PackedIntegerBinaryOperation::MinU8x16 | PackedIntegerBinaryOperation::MaxU8x16 | PackedIntegerBinaryOperation::CmpEqU32x4 | PackedIntegerBinaryOperation::MulHighI16x8 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 | PackedIntegerBinaryOperation::WrappingAddU64x2 | PackedIntegerBinaryOperation::WrappingSubU64x2 | PackedIntegerBinaryOperation::MaxI16x8 | PackedIntegerBinaryOperation::CmpEqI16x8 | PackedIntegerBinaryOperation::WrappingSubU32x4 | PackedIntegerBinaryOperation::SaturatingAddU8x16 | PackedIntegerBinaryOperation::SaturatingSubU8x16 | PackedIntegerBinaryOperation::SaturatingAddI8x16 | PackedIntegerBinaryOperation::SaturatingSubI8x16 | PackedIntegerBinaryOperation::SaturatingAddI16x8 | PackedIntegerBinaryOperation::SaturatingSubI16x8 | PackedIntegerBinaryOperation::SaturatingAddU16x8 | PackedIntegerBinaryOperation::SaturatingSubU16x8 | PackedIntegerBinaryOperation::MinI8x16 | PackedIntegerBinaryOperation::MaxI8x16 | PackedIntegerBinaryOperation::MinU16x8 | PackedIntegerBinaryOperation::MaxU16x8 | PackedIntegerBinaryOperation::MinU32x4 | PackedIntegerBinaryOperation::MaxU32x4 | PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 | PackedIntegerBinaryOperation::AvgU16x8 | PackedIntegerBinaryOperation::MulHighU16x8 | PackedIntegerBinaryOperation::MulAddWordsToI32x4 | PackedIntegerBinaryOperation::CmpEqU64x2 | PackedIntegerBinaryOperation::CmpGtI64x2 | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. } | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 | PackedIntegerBinaryOperation::BitOrI16x8 | PackedIntegerBinaryOperation::BitXorI16x8 | PackedIntegerBinaryOperation::BitAndU16x8 | PackedIntegerBinaryOperation::BitAndNotU16x8 | PackedIntegerBinaryOperation::BitOrU16x8 | PackedIntegerBinaryOperation::BitXorU16x8 | PackedIntegerBinaryOperation::BitAndI8x16 | PackedIntegerBinaryOperation::BitAndNotI8x16 | PackedIntegerBinaryOperation::BitOrI8x16 | PackedIntegerBinaryOperation::BitXorI8x16 | PackedIntegerBinaryOperation::BitAndNotU8x16 | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 | PackedIntegerBinaryOperation::WrappingAddI16x16 | PackedIntegerBinaryOperation::WrappingSubI16x16 | PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8 | PackedIntegerBinaryOperation::WrappingAddI32x8 | PackedIntegerBinaryOperation::WrappingSubI32x8 | PackedIntegerBinaryOperation::WrappingMulI32x8 | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::WrappingAddU8x32 | PackedIntegerBinaryOperation::WrappingSubU8x32 | PackedIntegerBinaryOperation::SaturatingAddU8x32 | PackedIntegerBinaryOperation::SaturatingAddI8x32 | PackedIntegerBinaryOperation::SaturatingSubI8x32 | PackedIntegerBinaryOperation::MinI8x32 | PackedIntegerBinaryOperation::MaxI8x32 | PackedIntegerBinaryOperation::CmpGtI8x32 | PackedIntegerBinaryOperation::BitAndNotU8x32 | PackedIntegerBinaryOperation::SaturatingSubU8x32 | PackedIntegerBinaryOperation::BitXorU8x32 | PackedIntegerBinaryOperation::BitAndU8x32 | PackedIntegerBinaryOperation::BitOrU8x32 | PackedIntegerBinaryOperation::MinU8x32 | PackedIntegerBinaryOperation::ShuffleBytesU8x32 | PackedIntegerBinaryOperation::MaxU8x32 | PackedIntegerBinaryOperation::EqualU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16 | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 | PackedIntegerBinaryOperation::CmpGeU16x8 | PackedIntegerBinaryOperation::CmpGtU16x8 | PackedIntegerBinaryOperation::SubHalvingU16x8 | PackedIntegerBinaryOperation::ShiftLanesI16x8 | PackedIntegerBinaryOperation::ShiftLanesU16x8 | PackedIntegerBinaryOperation::WrappingMulI16x16 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 | PackedIntegerBinaryOperation::MinI32x8 | PackedIntegerBinaryOperation::MaxI32x8 | PackedIntegerBinaryOperation::BitAndI32x8 | PackedIntegerBinaryOperation::BitOrI32x8 | PackedIntegerBinaryOperation::PermuteVarI32x8 | PackedIntegerBinaryOperation::MinI16x16 | PackedIntegerBinaryOperation::MaxI16x16 | PackedIntegerBinaryOperation::BitOrI16x16 | PackedIntegerBinaryOperation::CmpGtI16x16 | PackedIntegerBinaryOperation::BitAndI16x16 | PackedIntegerBinaryOperation::BitAndNotI16x16 | PackedIntegerBinaryOperation::AbsDiffI16x16 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 | PackedIntegerBinaryOperation::ConcatPairI32x4ToI32x8 | PackedIntegerBinaryOperation::MulHighI16x16 | PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 | PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. } | PackedIntegerBinaryOperation::Permute2x128I16x16 { .. } | PackedIntegerBinaryOperation::UnpackLowBytesU8x16 | PackedIntegerBinaryOperation::UnpackHighBytesU8x16 | PackedIntegerBinaryOperation::UnpackLowWordsU8x16 | PackedIntegerBinaryOperation::UnpackHighWordsU8x16 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => unreachable!(),
+                        PackedIntegerBinaryOperation::WrappingAddI16x8 | PackedIntegerBinaryOperation::WrappingSubI16x8 | PackedIntegerBinaryOperation::ShuffleI16x8 { .. } | PackedIntegerBinaryOperation::WrappingAddU8x16 | PackedIntegerBinaryOperation::MinI16x8 | PackedIntegerBinaryOperation::CmpGtI16x8 | PackedIntegerBinaryOperation::BitAndI16x8 | PackedIntegerBinaryOperation::BitAndNotI16x8 | PackedIntegerBinaryOperation::WrappingAddU32x4 | PackedIntegerBinaryOperation::UdotU8x16ToU32x4 | PackedIntegerBinaryOperation::BitXorU64x2 | PackedIntegerBinaryOperation::ClmulStepU64x2 | PackedIntegerBinaryOperation::AbsDiffI16x8 | PackedIntegerBinaryOperation::WrappingMulI16x8 | PackedIntegerBinaryOperation::ShuffleBytesU8x16 | PackedIntegerBinaryOperation::BitOrU8x16 | PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating | PackedIntegerBinaryOperation::ConcatU8x8 | PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating | PackedIntegerBinaryOperation::CmpEqU8x16 | PackedIntegerBinaryOperation::CmpGtI8x16 | PackedIntegerBinaryOperation::BitAndU8x16 | PackedIntegerBinaryOperation::BitAndU32x4 | PackedIntegerBinaryOperation::BitAndNotU32x4 | PackedIntegerBinaryOperation::BitXorU32x4 | PackedIntegerBinaryOperation::BitOrU32x4 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 | PackedIntegerBinaryOperation::WrappingSubU8x16 | PackedIntegerBinaryOperation::MinU8x16 | PackedIntegerBinaryOperation::MaxU8x16 | PackedIntegerBinaryOperation::CmpEqU32x4 | PackedIntegerBinaryOperation::MulHighI16x8 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 | PackedIntegerBinaryOperation::WrappingAddU64x2 | PackedIntegerBinaryOperation::WrappingSubU64x2 | PackedIntegerBinaryOperation::MaxI16x8 | PackedIntegerBinaryOperation::CmpEqI16x8 | PackedIntegerBinaryOperation::WrappingSubU32x4 | PackedIntegerBinaryOperation::SaturatingAddU8x16 | PackedIntegerBinaryOperation::SaturatingSubU8x16 | PackedIntegerBinaryOperation::SaturatingAddI8x16 | PackedIntegerBinaryOperation::SaturatingSubI8x16 | PackedIntegerBinaryOperation::SaturatingAddI16x8 | PackedIntegerBinaryOperation::SaturatingSubI16x8 | PackedIntegerBinaryOperation::SaturatingAddU16x8 | PackedIntegerBinaryOperation::SaturatingSubU16x8 | PackedIntegerBinaryOperation::MinI8x16 | PackedIntegerBinaryOperation::MaxI8x16 | PackedIntegerBinaryOperation::MinU16x8 | PackedIntegerBinaryOperation::MaxU16x8 | PackedIntegerBinaryOperation::MinU32x4 | PackedIntegerBinaryOperation::MaxU32x4 | PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 | PackedIntegerBinaryOperation::AvgU16x8 | PackedIntegerBinaryOperation::MulHighU16x8 | PackedIntegerBinaryOperation::MulAddWordsToI32x4 | PackedIntegerBinaryOperation::CmpEqU64x2 | PackedIntegerBinaryOperation::CmpGtI64x2 | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. } | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 | PackedIntegerBinaryOperation::BitOrI16x8 | PackedIntegerBinaryOperation::BitXorI16x8 | PackedIntegerBinaryOperation::BitAndU16x8 | PackedIntegerBinaryOperation::BitAndNotU16x8 | PackedIntegerBinaryOperation::BitOrU16x8 | PackedIntegerBinaryOperation::BitXorU16x8 | PackedIntegerBinaryOperation::BitAndI8x16 | PackedIntegerBinaryOperation::BitAndNotI8x16 | PackedIntegerBinaryOperation::BitOrI8x16 | PackedIntegerBinaryOperation::BitXorI8x16 | PackedIntegerBinaryOperation::BitAndNotU8x16 | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 | PackedIntegerBinaryOperation::WrappingAddI16x16 | PackedIntegerBinaryOperation::WrappingSubI16x16 | PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8 | PackedIntegerBinaryOperation::WrappingAddI32x8 | PackedIntegerBinaryOperation::WrappingSubI32x8 | PackedIntegerBinaryOperation::WrappingMulI32x8 | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::WrappingAddU8x32 | PackedIntegerBinaryOperation::WrappingSubU8x32 | PackedIntegerBinaryOperation::SaturatingAddU8x32 | PackedIntegerBinaryOperation::WrappingAddU16x16 | PackedIntegerBinaryOperation::WrappingSubU16x16 | PackedIntegerBinaryOperation::WrappingMulU16x16 | PackedIntegerBinaryOperation::SaturatingAddU16x16 | PackedIntegerBinaryOperation::SaturatingSubU16x16 | PackedIntegerBinaryOperation::MinU16x16 | PackedIntegerBinaryOperation::MaxU16x16 | PackedIntegerBinaryOperation::CmpEqU16x16 | PackedIntegerBinaryOperation::BitAndU16x16 | PackedIntegerBinaryOperation::BitOrU16x16 | PackedIntegerBinaryOperation::BitXorU16x16 | PackedIntegerBinaryOperation::WrappingAddI64x4 | PackedIntegerBinaryOperation::WrappingSubI64x4 | PackedIntegerBinaryOperation::CmpEqI64x4 | PackedIntegerBinaryOperation::CmpGtI64x4 | PackedIntegerBinaryOperation::BitAndI64x4 | PackedIntegerBinaryOperation::BitOrI64x4 | PackedIntegerBinaryOperation::BitXorI64x4 | PackedIntegerBinaryOperation::WrappingAddU16x32 | PackedIntegerBinaryOperation::WrappingSubU16x32 | PackedIntegerBinaryOperation::WrappingMulU16x32 | PackedIntegerBinaryOperation::SaturatingAddU16x32 | PackedIntegerBinaryOperation::SaturatingSubU16x32 | PackedIntegerBinaryOperation::MinU16x32 | PackedIntegerBinaryOperation::MaxU16x32 | PackedIntegerBinaryOperation::BitAndU16x32 | PackedIntegerBinaryOperation::BitOrU16x32 | PackedIntegerBinaryOperation::BitXorU16x32 | PackedIntegerBinaryOperation::WrappingAddI64x8 | PackedIntegerBinaryOperation::WrappingSubI64x8 | PackedIntegerBinaryOperation::BitAndI64x8 | PackedIntegerBinaryOperation::BitOrI64x8 | PackedIntegerBinaryOperation::BitXorI64x8 | PackedIntegerBinaryOperation::WrappingAddI8x64 | PackedIntegerBinaryOperation::WrappingSubI8x64 | PackedIntegerBinaryOperation::SaturatingAddI8x64 | PackedIntegerBinaryOperation::SaturatingSubI8x64 | PackedIntegerBinaryOperation::MinI8x64 | PackedIntegerBinaryOperation::MaxI8x64 | PackedIntegerBinaryOperation::BitAndI8x64 | PackedIntegerBinaryOperation::BitOrI8x64 | PackedIntegerBinaryOperation::BitXorI8x64 | PackedIntegerBinaryOperation::SaturatingAddI8x32 | PackedIntegerBinaryOperation::SaturatingSubI8x32 | PackedIntegerBinaryOperation::MinI8x32 | PackedIntegerBinaryOperation::MaxI8x32 | PackedIntegerBinaryOperation::CmpGtI8x32 | PackedIntegerBinaryOperation::BitAndNotU8x32 | PackedIntegerBinaryOperation::SaturatingSubU8x32 | PackedIntegerBinaryOperation::BitXorU8x32 | PackedIntegerBinaryOperation::BitAndU8x32 | PackedIntegerBinaryOperation::BitOrU8x32 | PackedIntegerBinaryOperation::MinU8x32 | PackedIntegerBinaryOperation::ShuffleBytesU8x32 | PackedIntegerBinaryOperation::MaxU8x32 | PackedIntegerBinaryOperation::EqualU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16 | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 | PackedIntegerBinaryOperation::CmpGeU16x8 | PackedIntegerBinaryOperation::CmpGtU16x8 | PackedIntegerBinaryOperation::SubHalvingU16x8 | PackedIntegerBinaryOperation::ShiftLanesI16x8 | PackedIntegerBinaryOperation::ShiftLanesU16x8 | PackedIntegerBinaryOperation::WrappingMulI16x16 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 | PackedIntegerBinaryOperation::MinI32x8 | PackedIntegerBinaryOperation::MaxI32x8 | PackedIntegerBinaryOperation::BitAndI32x8 | PackedIntegerBinaryOperation::BitOrI32x8 | PackedIntegerBinaryOperation::PermuteVarI32x8 | PackedIntegerBinaryOperation::MinI16x16 | PackedIntegerBinaryOperation::MaxI16x16 | PackedIntegerBinaryOperation::BitOrI16x16 | PackedIntegerBinaryOperation::CmpGtI16x16 | PackedIntegerBinaryOperation::BitAndI16x16 | PackedIntegerBinaryOperation::BitAndNotI16x16 | PackedIntegerBinaryOperation::AbsDiffI16x16 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 | PackedIntegerBinaryOperation::ConcatPairI32x4ToI32x8 | PackedIntegerBinaryOperation::MulHighI16x16 | PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 | PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. } | PackedIntegerBinaryOperation::Permute2x128I16x16 { .. } | PackedIntegerBinaryOperation::UnpackLowBytesU8x16 | PackedIntegerBinaryOperation::UnpackHighBytesU8x16 | PackedIntegerBinaryOperation::UnpackLowWordsU8x16 | PackedIntegerBinaryOperation::UnpackHighWordsU8x16 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => unreachable!(),
                     }
                     })
                 }
@@ -3988,6 +4114,48 @@ fn packed_binary_lanes(
         | WrappingSubU8x32
         | SaturatingAddU8x32
         | SaturatingAddI8x32
+        | WrappingAddU16x16
+        | WrappingSubU16x16
+        | WrappingMulU16x16
+        | SaturatingAddU16x16
+        | SaturatingSubU16x16
+        | MinU16x16
+        | MaxU16x16
+        | CmpEqU16x16
+        | BitAndU16x16
+        | BitOrU16x16
+        | BitXorU16x16
+        | WrappingAddI64x4
+        | WrappingSubI64x4
+        | CmpEqI64x4
+        | CmpGtI64x4
+        | BitAndI64x4
+        | BitOrI64x4
+        | BitXorI64x4
+        | WrappingAddU16x32
+        | WrappingSubU16x32
+        | WrappingMulU16x32
+        | SaturatingAddU16x32
+        | SaturatingSubU16x32
+        | MinU16x32
+        | MaxU16x32
+        | BitAndU16x32
+        | BitOrU16x32
+        | BitXorU16x32
+        | WrappingAddI64x8
+        | WrappingSubI64x8
+        | BitAndI64x8
+        | BitOrI64x8
+        | BitXorI64x8
+        | WrappingAddI8x64
+        | WrappingSubI8x64
+        | SaturatingAddI8x64
+        | SaturatingSubI8x64
+        | MinI8x64
+        | MaxI8x64
+        | BitAndI8x64
+        | BitOrI8x64
+        | BitXorI8x64
         | SaturatingSubI8x32
         | MinI8x32
         | MaxI8x32

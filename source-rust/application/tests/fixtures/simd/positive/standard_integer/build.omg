@@ -1,0 +1,49 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Avx2);
+}
+
+machine build_profile_foundation(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Avx512f);
+}
+
+machine build_profile_unoptimized(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Avx2);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+}
+
+machine build_profile_avx512(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Avx512bw);
+}
+
+machine configure(
+    builder: @mutable BuildPlan,
+    feature: |x86|::Feature
+) {
+    builder.product = BuildProduct::Application { name: "standard_integer" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set { feature: feature, policy: CpuFeaturePolicy::Guaranteed };
+    builder.cpu_features.macos_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set { feature: feature, policy: CpuFeaturePolicy::Guaranteed };
+    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set { feature: feature, policy: CpuFeaturePolicy::Guaranteed };
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::StandardInteger::check>();
+}

@@ -4,7 +4,7 @@
 use language-core/bundled_files.omg;
 use language-core/intrinsics/sealed_intrinsics.omg;
 
-public const PACKED_INTEGER_PRIMITIVE_COUNT: u64 = 332u64;
+public const PACKED_INTEGER_PRIMITIVE_COUNT: u64 = 374u64;
 
 public const PACKED_WRAPPING_ADD_I16X8: u16 = 0u16;
 public const PACKED_WRAPPING_SUB_I16X8: u16 = 1u16;
@@ -338,6 +338,48 @@ public const PACKED_BIT_AND_NOT_U8X32: u16 = 328u16;
 public const PACKED_ABS_I8X32: u16 = 329u16;
 public const PACKED_BITCAST_I8X32_TO_U8X32: u16 = 330u16;
 public const PACKED_BITCAST_U8X32_TO_I8X32: u16 = 331u16;
+public const PACKED_WRAPPING_ADD_U16X16: u16 = 332u16;
+public const PACKED_WRAPPING_SUB_U16X16: u16 = 333u16;
+public const PACKED_WRAPPING_MUL_U16X16: u16 = 334u16;
+public const PACKED_SATURATING_ADD_U16X16: u16 = 335u16;
+public const PACKED_SATURATING_SUB_U16X16: u16 = 336u16;
+public const PACKED_MIN_U16X16: u16 = 337u16;
+public const PACKED_MAX_U16X16: u16 = 338u16;
+public const PACKED_CMP_EQ_U16X16: u16 = 339u16;
+public const PACKED_BIT_AND_U16X16: u16 = 340u16;
+public const PACKED_BIT_OR_U16X16: u16 = 341u16;
+public const PACKED_BIT_XOR_U16X16: u16 = 342u16;
+public const PACKED_WRAPPING_ADD_I64X4: u16 = 343u16;
+public const PACKED_WRAPPING_SUB_I64X4: u16 = 344u16;
+public const PACKED_CMP_EQ_I64X4: u16 = 345u16;
+public const PACKED_CMP_GT_I64X4: u16 = 346u16;
+public const PACKED_BIT_AND_I64X4: u16 = 347u16;
+public const PACKED_BIT_OR_I64X4: u16 = 348u16;
+public const PACKED_BIT_XOR_I64X4: u16 = 349u16;
+public const PACKED_WRAPPING_ADD_U16X32: u16 = 350u16;
+public const PACKED_WRAPPING_SUB_U16X32: u16 = 351u16;
+public const PACKED_WRAPPING_MUL_U16X32: u16 = 352u16;
+public const PACKED_SATURATING_ADD_U16X32: u16 = 353u16;
+public const PACKED_SATURATING_SUB_U16X32: u16 = 354u16;
+public const PACKED_MIN_U16X32: u16 = 355u16;
+public const PACKED_MAX_U16X32: u16 = 356u16;
+public const PACKED_BIT_AND_U16X32: u16 = 357u16;
+public const PACKED_BIT_OR_U16X32: u16 = 358u16;
+public const PACKED_BIT_XOR_U16X32: u16 = 359u16;
+public const PACKED_WRAPPING_ADD_I64X8: u16 = 360u16;
+public const PACKED_WRAPPING_SUB_I64X8: u16 = 361u16;
+public const PACKED_BIT_AND_I64X8: u16 = 362u16;
+public const PACKED_BIT_OR_I64X8: u16 = 363u16;
+public const PACKED_BIT_XOR_I64X8: u16 = 364u16;
+public const PACKED_WRAPPING_ADD_I8X64: u16 = 365u16;
+public const PACKED_WRAPPING_SUB_I8X64: u16 = 366u16;
+public const PACKED_SATURATING_ADD_I8X64: u16 = 367u16;
+public const PACKED_SATURATING_SUB_I8X64: u16 = 368u16;
+public const PACKED_MIN_I8X64: u16 = 369u16;
+public const PACKED_MAX_I8X64: u16 = 370u16;
+public const PACKED_BIT_AND_I8X64: u16 = 371u16;
+public const PACKED_BIT_OR_I8X64: u16 = 372u16;
+public const PACKED_BIT_XOR_I8X64: u16 = 373u16;
 
 public data PackedIntegerResult [copy] {
     found: bool;
@@ -719,7 +761,49 @@ const MNEMONICS: [@[u8]; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     "vpandn_u8x32",
     "vpabsb_i8x32",
     "bitcast_i8x32_to_u8x32",
-    "bitcast_u8x32_to_i8x32"
+    "bitcast_u8x32_to_i8x32",
+    "vpaddw_u16x16",
+    "vpsubw_u16x16",
+    "vpmullw_u16x16",
+    "vpaddusw_u16x16",
+    "vpsubusw_u16x16",
+    "vpminuw_u16x16",
+    "vpmaxuw_u16x16",
+    "vpcmpeqw_u16x16",
+    "vpand_u16x16",
+    "vpor_u16x16",
+    "vpxor_u16x16",
+    "vpaddq_i64x4",
+    "vpsubq_i64x4",
+    "vpcmpeqq_i64x4",
+    "vpcmpgtq_i64x4",
+    "vpand_i64x4",
+    "vpor_i64x4",
+    "vpxor_i64x4",
+    "vpaddw_u16x32",
+    "vpsubw_u16x32",
+    "vpmullw_u16x32",
+    "vpaddusw_u16x32",
+    "vpsubusw_u16x32",
+    "vpminuw_u16x32",
+    "vpmaxuw_u16x32",
+    "vpand_u16x32",
+    "vpor_u16x32",
+    "vpxor_u16x32",
+    "vpaddq_i64x8",
+    "vpsubq_i64x8",
+    "vpand_i64x8",
+    "vpor_i64x8",
+    "vpxor_i64x8",
+    "vpaddb_i8x64",
+    "vpsubb_i8x64",
+    "vpaddsb_i8x64",
+    "vpsubsb_i8x64",
+    "vpminsb_i8x64",
+    "vpmaxsb_i8x64",
+    "vpand_i8x64",
+    "vpor_i8x64",
+    "vpxor_i8x64"
 ];
 
 // Shorter names first, then byte order within the same length.
@@ -859,7 +943,10 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_BIT_OR_I16X8,
     PACKED_BIT_OR_I32X4,
     PACKED_BIT_OR_I32X8,
+    PACKED_BIT_OR_I64X4,
+    PACKED_BIT_OR_I64X8,
     PACKED_BIT_OR_I8X16,
+    PACKED_BIT_OR_I8X64,
     PACKED_BIT_OR_U16X8,
     PACKED_BIT_OR_U32X4,
     PACKED_BIT_OR_U8X32,
@@ -876,18 +963,26 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_CLMUL_STEP_U64X2,
     PACKED_BIT_AND_I32X4,
     PACKED_BIT_AND_I32X8,
+    PACKED_BIT_AND_I64X4,
+    PACKED_BIT_AND_I64X8,
     PACKED_BIT_AND_I8X16,
+    PACKED_BIT_AND_I8X64,
     PACKED_BIT_AND_U16X8,
     PACKED_BIT_AND_U32X4,
     PACKED_BIT_AND_U8X16,
     PACKED_BIT_AND_U8X32,
     PACKED_AVG_U8X8,
     PACKED_BIT_OR_I16X16,
+    PACKED_BIT_OR_U16X16,
+    PACKED_BIT_OR_U16X32,
     PACKED_UNPACK_HIGH_QUADWORDS,
     PACKED_UNPACK_LOW_QUADWORDS,
     PACKED_BIT_XOR_I16X8,
     PACKED_BIT_XOR_I32X4,
+    PACKED_BIT_XOR_I64X4,
+    PACKED_BIT_XOR_I64X8,
     PACKED_BIT_XOR_I8X16,
+    PACKED_BIT_XOR_I8X64,
     PACKED_BIT_XOR_U16X8,
     PACKED_BIT_XOR_U32X4,
     PACKED_BIT_XOR_U8X32,
@@ -898,9 +993,14 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_CONCAT_U8X8,
     PACKED_NEG_F32X8,
     PACKED_ABS_I8X32,
+    PACKED_WRAPPING_ADD_I8X64,
     PACKED_WRAPPING_ADD_U8X32,
     PACKED_WRAPPING_ADD_I32X8,
+    PACKED_WRAPPING_ADD_I64X4,
+    PACKED_WRAPPING_ADD_I64X8,
     PACKED_BIT_AND_I16X16,
+    PACKED_BIT_AND_U16X16,
+    PACKED_BIT_AND_U16X32,
     PACKED_BIT_AND_NOT_I32X4,
     PACKED_BIT_AND_NOT_I8X16,
     PACKED_BIT_AND_NOT_U16X8,
@@ -912,8 +1012,13 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_SHIFT_RIGHT_I32X8,
     PACKED_SHIFT_RIGHT_LOGICAL_I32X4,
     PACKED_SHIFT_RIGHT_LOGICAL_I32X8,
+    PACKED_WRAPPING_SUB_I8X64,
     PACKED_WRAPPING_SUB_U8X32,
     PACKED_WRAPPING_SUB_I32X8,
+    PACKED_WRAPPING_SUB_I64X4,
+    PACKED_WRAPPING_SUB_I64X8,
+    PACKED_BIT_XOR_U16X16,
+    PACKED_BIT_XOR_U16X32,
     PACKED_REDUCE_MAX_I16X8,
     PACKED_REDUCE_MAX_I32X4,
     PACKED_REDUCE_MIN_I16X8,
@@ -925,12 +1030,17 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_REDUCE_MIN_U32X4,
     PACKED_REDUCE_MIN_U8X16,
     PACKED_SATURATING_ADD_I8X32,
+    PACKED_SATURATING_ADD_I8X64,
     PACKED_WRAPPING_ADD_I16X16,
+    PACKED_WRAPPING_ADD_U16X16,
+    PACKED_WRAPPING_ADD_U16X32,
     PACKED_BIT_AND_NOT_I16X16,
     PACKED_MAX_I8X32,
+    PACKED_MAX_I8X64,
     PACKED_MAX_I32X8,
     PACKED_MAX_U8X32,
     PACKED_MIN_I8X32,
+    PACKED_MIN_I8X64,
     PACKED_MIN_I32X8,
     PACKED_MIN_U8X32,
     PACKED_WRAPPING_MUL_I32X8,
@@ -939,7 +1049,10 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_SHIFT_LEFT_I16X16,
     PACKED_SHIFT_RIGHT_I16X16,
     PACKED_SATURATING_SUB_I8X32,
+    PACKED_SATURATING_SUB_I8X64,
     PACKED_WRAPPING_SUB_I16X16,
+    PACKED_WRAPPING_SUB_U16X16,
+    PACKED_WRAPPING_SUB_U16X32,
     PACKED_CMP_EQ_F32X8,
     PACKED_CMP_LE_F32X8,
     PACKED_CMP_LT_F32X8,
@@ -955,14 +1068,22 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_SATURATING_ADD_U8X32,
     PACKED_ALIGN_RIGHT_BYTES_U8X32,
     PACKED_EQUAL_U8X32,
+    PACKED_CMP_EQ_I64X4,
     PACKED_CMP_GT_I8X32,
+    PACKED_CMP_GT_I64X4,
     PACKED_MAX_I16X16,
+    PACKED_MAX_U16X16,
+    PACKED_MAX_U16X32,
     PACKED_MIN_I16X16,
+    PACKED_MIN_U16X16,
+    PACKED_MIN_U16X32,
     PACKED_WIDEN_I16X4_TO_I32X4,
     PACKED_WIDEN_U8X8_TO_I32X8,
     PACKED_WIDEN_U8X4_TO_I16X8,
     PACKED_MUL_HIGH_I16X16,
     PACKED_WRAPPING_MUL_I16X16,
+    PACKED_WRAPPING_MUL_U16X16,
+    PACKED_WRAPPING_MUL_U16X32,
     PACKED_SATURATING_SUB_U8X32,
     PACKED_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING,
     PACKED_ABS_DIFF_I16X16,
@@ -972,10 +1093,15 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING,
     PACKED_PACK_I32X8_PAIR_TO_I16X16_SATURATING,
     PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING,
+    PACKED_SATURATING_ADD_U16X16,
+    PACKED_SATURATING_ADD_U16X32,
+    PACKED_CMP_EQ_U16X16,
     PACKED_CMP_GT_I16X16,
     PACKED_MUL_ADD_WORDS_I16X16_TO_I32X8,
     PACKED_WIDEN_I16X8_TO_I32X8,
     PACKED_WIDEN_U8X16_TO_I16X16,
+    PACKED_SATURATING_SUB_U16X16,
+    PACKED_SATURATING_SUB_U16X32,
     PACKED_SDOT_ADD_I8X32_TO_I32X8,
     PACKED_ROUNDING_SHIFT_RIGHT_NARROW_I16X8_TO_U8X8_UNSIGNED_SATURATING,
     PACKED_STORE_LE_F32X4,
@@ -1391,7 +1517,49 @@ const OPERAND_COUNTS: [[u8; 2]; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     [2u8, 0u8], // vpandn_u8x32
     [1u8, 0u8], // vpabsb_i8x32
     [1u8, 0u8], // bitcast_i8x32_to_u8x32
-    [1u8, 0u8] // bitcast_u8x32_to_i8x32
+    [1u8, 0u8], // bitcast_u8x32_to_i8x32
+    [2u8, 0u8], // vpaddw_u16x16
+    [2u8, 0u8], // vpsubw_u16x16
+    [2u8, 0u8], // vpmullw_u16x16
+    [2u8, 0u8], // vpaddusw_u16x16
+    [2u8, 0u8], // vpsubusw_u16x16
+    [2u8, 0u8], // vpminuw_u16x16
+    [2u8, 0u8], // vpmaxuw_u16x16
+    [2u8, 0u8], // vpcmpeqw_u16x16
+    [2u8, 0u8], // vpand_u16x16
+    [2u8, 0u8], // vpor_u16x16
+    [2u8, 0u8], // vpxor_u16x16
+    [2u8, 0u8], // vpaddq_i64x4
+    [2u8, 0u8], // vpsubq_i64x4
+    [2u8, 0u8], // vpcmpeqq_i64x4
+    [2u8, 0u8], // vpcmpgtq_i64x4
+    [2u8, 0u8], // vpand_i64x4
+    [2u8, 0u8], // vpor_i64x4
+    [2u8, 0u8], // vpxor_i64x4
+    [2u8, 0u8], // vpaddw_u16x32
+    [2u8, 0u8], // vpsubw_u16x32
+    [2u8, 0u8], // vpmullw_u16x32
+    [2u8, 0u8], // vpaddusw_u16x32
+    [2u8, 0u8], // vpsubusw_u16x32
+    [2u8, 0u8], // vpminuw_u16x32
+    [2u8, 0u8], // vpmaxuw_u16x32
+    [2u8, 0u8], // vpand_u16x32
+    [2u8, 0u8], // vpor_u16x32
+    [2u8, 0u8], // vpxor_u16x32
+    [2u8, 0u8], // vpaddq_i64x8
+    [2u8, 0u8], // vpsubq_i64x8
+    [2u8, 0u8], // vpand_i64x8
+    [2u8, 0u8], // vpor_i64x8
+    [2u8, 0u8], // vpxor_i64x8
+    [2u8, 0u8], // vpaddb_i8x64
+    [2u8, 0u8], // vpsubb_i8x64
+    [2u8, 0u8], // vpaddsb_i8x64
+    [2u8, 0u8], // vpsubsb_i8x64
+    [2u8, 0u8], // vpminsb_i8x64
+    [2u8, 0u8], // vpmaxsb_i8x64
+    [2u8, 0u8], // vpand_i8x64
+    [2u8, 0u8], // vpor_i8x64
+    [2u8, 0u8] // vpxor_i8x64
 ];
 
 public machine packed_integer_mnemonic(
