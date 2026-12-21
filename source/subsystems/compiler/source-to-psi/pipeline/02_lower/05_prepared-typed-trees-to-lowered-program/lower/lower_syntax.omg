@@ -1009,7 +1009,7 @@ machine emit_literal(
         requires slot < |rside|::MAX_SYMBOLS {
         let operand: u32 = match {
             operands[slot] != |lpir|::VALUE_NONE -> operands[slot],
-            zero_omitted -> omitted_field(tables, resolved, typed, block, variant, slot, program),
+            zero_omitted -> omitted_field(tables, resolved, typed, block, owner, variant, slot, program),
             _ -> |lpir|::VALUE_NONE
         };
         match operand == |lpir|::VALUE_NONE {
@@ -1094,25 +1094,45 @@ machine emit_literal(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         block: u32,
+        owner: u32,
         variant: bool8,
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     ) -> u32
         requires slot < |rside|::MAX_SYMBOLS {
-        let index: u64 = resolved.symbol_decl_index[slot] as u64;
-        let field: |decl|::DataField = match {
-            variant && index < tables.payload_field_count && index < tables.payload_fields.length -> tables.payload_fields[index],
-            !variant && index < tables.data_member_count && index < tables.data_members.length ->
-                match tables.data_members[index] {
-                    |decl|::DataMember::Field { value } -> value,
+        // Imported records have already been proven zero-defaultable on their
+        // defining page; their field AST does not live in the caller's tables.
+        transition !variant && |lpir|::can_zero_record(program, owner) && slot < typed.sym_types.length {
+            true -> zero_verified_field(typed, typed.sym_types[slot], block, program),
+            false -> {
+                let index: u64 = resolved.symbol_decl_index[slot] as u64;
+                let field: |decl|::DataField = match {
+                    variant && index < tables.payload_field_count && index < tables.payload_fields.length -> tables.payload_fields[index],
+                    !variant && index < tables.data_member_count && index < tables.data_members.length ->
+                        match tables.data_members[index] {
+                            |decl|::DataMember::Field { value } -> value,
+                            _ -> |decl|::DataField { .. }
+                        },
                     _ -> |decl|::DataField { .. }
-                },
-            _ -> |decl|::DataField { .. }
-        };
-        // Imported record fields retain their defining file's nonzero generation.
-        transition !field.is_erased && field.type_reference.generation != 0 && slot < typed.sym_types.length {
-            false -> |lpir|::VALUE_NONE,
-            true -> declared_zero(tables, resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
+                };
+                transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && slot < typed.sym_types.length {
+                    false -> |lpir|::VALUE_NONE,
+                    true -> declared_zero(tables, resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
+                }
+            }
+        }
+    }
+
+    machine zero_verified_field(
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32,
+        block: u32,
+        program: @mutable |lpir|::LoweredProgram
+    ) -> u32 {
+        let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+        match kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+            true -> |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
+            false -> scalar_zero(typed, ty, block, program)
         }
     }
 }
