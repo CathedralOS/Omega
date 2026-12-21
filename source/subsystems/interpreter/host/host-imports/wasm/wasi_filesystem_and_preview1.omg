@@ -1295,7 +1295,7 @@ machine path_contains_byte_loop(
 // rejects NUL bytes with `WASI_P1_EINVAL`, collapses `.` / `..`, rejects leading
 // `/`, backslashes, `:` in segments, and escapes above root with `WASI_P1_EACCES`,
 // and fails closed with `WASI_P1_EINVAL` when active depth exceeds `segments.length`.
-public machine normalize_wasi_rel_path_with_scratch(
+public machine normalize_wasi_rel_path(
     raw: @[u8],
     segments: @mutable [PathSegmentSpan],
     out_buf: @mutable [u8]
@@ -1331,13 +1331,4 @@ public machine normalize_wasi_rel_path_with_scratch(
             }
         }
     }
-}
-
-// Mirrors `wasm/mod.rs::normalize_rel_path` with a 64-segment fixed stack scratch.
-public machine normalize_wasi_rel_path(
-    raw: @[u8],
-    out_buf: @mutable [u8]
-) -> WasiPathNormalizeResult {
-    mutable segments: [PathSegmentSpan; 64];
-    normalize_wasi_rel_path_with_scratch(raw, @mutable segments[..], out_buf)
 }

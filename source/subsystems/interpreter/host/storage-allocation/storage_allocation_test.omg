@@ -96,7 +96,15 @@ public machine test_borrowed_storage_geometry_expansion_and_cases()
     ];
     mutable out_cells: [|bg|::ExpandedCell; 8];
     mutable out_paths: [|bg|::PathSegment; 32];
-    let exp: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable path[..], 16u64, @dims[..], @mutable out_cells[..], @mutable out_paths[..]);
+    mutable coord_indices: [u64; 2];
+    let exp: |bg|::ExpandResult = |bg|::expand_coordinates(
+        @mutable path[..],
+        16u64,
+        @dims[..],
+        @mutable coord_indices[..],
+        @mutable out_cells[..],
+        @mutable out_paths[..]
+    );
     require_true(exp.err == |bg|::GEOM_OK && exp.cell_count == 6u64 && exp.path_pool_len == 18u64);
     // Cell 0 -> offset 16, Cell 5 -> offset 16 + 1*24 + 2*8 = 56, path restored to [F(1), I(0), I(0)].
     require_true(out_cells[0u64].byte_offset == 16u64 && out_cells[5u64].byte_offset == 56u64);
@@ -104,7 +112,14 @@ public machine test_borrowed_storage_geometry_expansion_and_cases()
 
     // 2. Zero-length dimension yields 0 cells cleanly.
     let zero_dims: [|bg|::StorageRepetition; 1] = [|bg|::StorageRepetition { path_position: 1u64, length: 0u64, byte_stride: 8u32 }];
-    let exp0: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable path[..], 0u64, @zero_dims[..], @mutable out_cells[..], @mutable out_paths[..]);
+    let exp0: |bg|::ExpandResult = |bg|::expand_coordinates(
+        @mutable path[..],
+        0u64,
+        @zero_dims[..],
+        @mutable coord_indices[..],
+        @mutable out_cells[..],
+        @mutable out_paths[..]
+    );
     require_true(exp0.err == |bg|::GEOM_OK && exp0.cell_count == 0u64);
 
     // 3. Active case check via O(log V) binary search over discriminator records.
@@ -1299,7 +1314,7 @@ machine init_deep_geom_loop(
     }
 }
 
-public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
+public machine test_expand_coordinates_exceeds_16_dims()
     satisfies StorageAllocationTests::run
     crashes? Trap {
     mutable path: [|bg|::PathSegment; 20];
@@ -1309,7 +1324,7 @@ public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
 
     mutable out_cells: [|bg|::ExpandedCell; 8];
     mutable out_paths: [|bg|::PathSegment; 160];
-    let res: |bg|::ExpandResult = |sa_ep|::sa_expand_coordinates_with_scratch(
+    let res: |bg|::ExpandResult = |sa_ep|::sa_expand_coordinates(
         @mutable path[..],
         100u64,
         @dims[..],
@@ -1323,9 +1338,9 @@ public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
     require_true(out_paths[78u64].value == 1u64 && out_paths[79u64].value == 1u64);
     require_true(path[18u64].value == 0u64 && path[19u64].value == 0u64);
 
-    // Undersized scratch (19 < 20) and legacy 16-dimension wrapper fail closed with GEOM_ERR_CAPACITY.
+    // Undersized scratch (19 < 20) fails closed with GEOM_ERR_CAPACITY.
     mutable short_indices: [u64; 19];
-    let short_res: |bg|::ExpandResult = |sa_ep|::sa_expand_coordinates_with_scratch(
+    let short_res: |bg|::ExpandResult = |sa_ep|::sa_expand_coordinates(
         @mutable path[..],
         100u64,
         @dims[..],
@@ -1334,8 +1349,6 @@ public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
         @mutable out_paths[..]
     );
     require_true(short_res.err == |bg|::GEOM_ERR_CAPACITY && short_res.cell_count == 0u64);
-    let legacy_res: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable path[..], 100u64, @dims[..], @mutable out_cells[..], @mutable out_paths[..]);
-    require_true(legacy_res.err == |bg|::GEOM_ERR_CAPACITY && legacy_res.cell_count == 0u64);
 
     // Wired `sa_compare_path_slices`: equal, less, greater, and out-of-bounds fail-closed twin.
     let segs: [|bsv|::PathSegment; 4] = [
@@ -1456,7 +1469,15 @@ public machine test_hardened_ledger_overlap_geometry_intervals_plan_and_vm()
     ];
     mutable g_cells: [|bg|::ExpandedCell; 8];
     mutable g_paths: [|bg|::PathSegment; 16];
-    let dup_res: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable dup_path[..], 0u64, @dup_dims[..], @mutable g_cells[..], @mutable g_paths[..]);
+    mutable coord_indices: [u64; 2];
+    let dup_res: |bg|::ExpandResult = |bg|::expand_coordinates(
+        @mutable dup_path[..],
+        0u64,
+        @dup_dims[..],
+        @mutable coord_indices[..],
+        @mutable g_cells[..],
+        @mutable g_paths[..]
+    );
     require_true(dup_res.err == |bg|::GEOM_ERR_INVALID_OPERANDS && dup_res.cell_count == 0u64);
 
     mutable unwind_path: [|bg|::PathSegment; 2] = [
@@ -1472,6 +1493,7 @@ public machine test_hardened_ledger_overlap_geometry_intervals_plan_and_vm()
         @mutable unwind_path[..],
         0u64,
         @unwind_dims[..],
+        @mutable coord_indices[..],
         @mutable tiny_cells[..],
         @mutable g_paths[..]
     );

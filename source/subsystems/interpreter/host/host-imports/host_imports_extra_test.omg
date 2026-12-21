@@ -2303,26 +2303,27 @@ public machine test_wasi_preview1_and_wasm_host_normalization()
     require_true(!|wp1|::wasm_import_serves_contained_execution(false, true, false, false, false));
 
     // 3. Relative path normalization (mirrors normalize_rel_path_collapses_dots_and_refuses_escapes).
+    mutable path_slots: [|wp1|::PathSegmentSpan; 2];
     mutable norm_buf: [u8; 32];
-    let n_empty: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("", @mutable norm_buf[..]);
+    let n_empty: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("", @mutable path_slots[..], @mutable norm_buf[..]);
     require_true(n_empty.errno == |wp1|::WASI_P1_ESUCCESS && n_empty.length == 1u64 && norm_buf[0u64] == 47u8);
-    let n_dot: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("./", @mutable norm_buf[..]);
+    let n_dot: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("./", @mutable path_slots[..], @mutable norm_buf[..]);
     require_true(n_dot.errno == |wp1|::WASI_P1_ESUCCESS && n_dot.length == 1u64 && norm_buf[0u64] == 47u8);
-    let n_collapse: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("./a/b/../c", @mutable norm_buf[..]);
+    let n_collapse: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("./a/b/../c", @mutable path_slots[..], @mutable norm_buf[..]);
     // "/a/c" = [47, 97, 47, 99]
     require_true(n_collapse.errno == |wp1|::WASI_P1_ESUCCESS && n_collapse.length == 4u64 && norm_buf[0u64] == 47u8 && norm_buf[1u64] == 97u8
         && norm_buf[2u64] == 47u8 && norm_buf[3u64] == 99u8);
-    let n_double_slash: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path(".//a", @mutable norm_buf[..]);
+    let n_double_slash: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path(".//a", @mutable path_slots[..], @mutable norm_buf[..]);
     require_true(n_double_slash.errno == |wp1|::WASI_P1_ESUCCESS && n_double_slash.length == 2u64 && norm_buf[0u64] == 47u8 && norm_buf[1u64] == 97u8);
-    require_true(|wp1|::normalize_wasi_rel_path("../escape", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
-    require_true(|wp1|::normalize_wasi_rel_path("/abs", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
-    require_true(|wp1|::normalize_wasi_rel_path("a\\b", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
-    require_true(|wp1|::normalize_wasi_rel_path("\\abs", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
-    require_true(|wp1|::normalize_wasi_rel_path("a:b", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("../escape", @mutable path_slots[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("/abs", @mutable path_slots[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("a\\b", @mutable path_slots[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("\\abs", @mutable path_slots[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("a:b", @mutable path_slots[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
     let nul_path: [u8; 3] = [97u8, 0u8, 98u8];
-    require_true(|wp1|::normalize_wasi_rel_path(@nul_path[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EINVAL);
+    require_true(|wp1|::normalize_wasi_rel_path(@nul_path[..], @mutable path_slots[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EINVAL);
     let leading_slash_nul: [u8; 4] = [47u8, 97u8, 0u8, 98u8];
-    require_true(|wp1|::normalize_wasi_rel_path(@leading_slash_nul[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EINVAL);
+    require_true(|wp1|::normalize_wasi_rel_path(@leading_slash_nul[..], @mutable path_slots[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EINVAL);
 
     // 4. path_open rights, poll_oneoff wait & event encoding, handle slots, and io_error mapping.
     let rights: |wp1|::WasiP1OpenRights = |wp1|::decode_wasi_p1_path_open_rights(66u64, 1u16);
@@ -2776,7 +2777,7 @@ machine fill_repeating_a_slash_loop(
     }
 }
 
-public machine test_wasi_rel_path_normalize_with_scratch_exceeds_64_segments()
+public machine test_wasi_rel_path_uses_peak_segment_depth()
     satisfies InterpreterHostImportsExtraTests::run
     crashes? Trap {
     // 71 "a/" segments (142 bytes) + "x/../z" (6 bytes) -> peak depth 72, normalized length 144 ("/a" * 71 + "/z").
@@ -2790,19 +2791,22 @@ public machine test_wasi_rel_path_normalize_with_scratch_exceeds_64_segments()
     deep_raw[147u64] = 122u8;
     mutable segs: [|wp1|::PathSegmentSpan; 72];
     mutable norm_out: [u8; 160];
-    let ok: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable segs[..], @mutable norm_out[..]);
+    let ok: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path(@deep_raw[..], @mutable segs[..], @mutable norm_out[..]);
     require_true(ok.errno == |wp1|::WASI_P1_ESUCCESS && ok.length == 144u64);
     require_true(norm_out[0u64] == 47u8 && norm_out[1u64] == 97u8 && norm_out[142u64] == 47u8 && norm_out[143u64] == 122u8);
 
-    // Undersized scratch (71 < 72 peak depth) and legacy 64-segment wrapper fail closed with EINVAL.
+    // Undersized scratch (71 < 72 peak depth) fails closed with EINVAL.
+    mutable single: [|wp1|::PathSegmentSpan; 1];
+    let reused: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path("a/../b", @mutable single[..], @mutable norm_out[..]);
+    require_true(reused.errno == |wp1|::WASI_P1_ESUCCESS && reused.length == 2u64 && norm_out[1u64] == 98u8);
+    require_true(|hie|::hi_normalize_wasi_rel_path("a/b/..", @mutable single[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
     mutable short_segs: [|wp1|::PathSegmentSpan; 71];
-    require_true(|hie|::hi_normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable short_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
-    require_true(|wp1|::normalize_wasi_rel_path(@deep_raw[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
+    require_true(|hie|::hi_normalize_wasi_rel_path(@deep_raw[..], @mutable short_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
 
     // Empty scratch refuses non-empty segments but still collapses "./" to "/".
     mutable empty_segs: [|wp1|::PathSegmentSpan; 0];
-    require_true(|hie|::hi_normalize_wasi_rel_path_with_scratch("a", @mutable empty_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
-    let root_only: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path_with_scratch("./", @mutable empty_segs[..], @mutable norm_out[..]);
+    require_true(|hie|::hi_normalize_wasi_rel_path("a", @mutable empty_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
+    let root_only: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path("./", @mutable empty_segs[..], @mutable norm_out[..]);
     require_true(root_only.errno == |wp1|::WASI_P1_ESUCCESS && root_only.length == 1u64 && norm_out[0u64] == 47u8);
 }
 
