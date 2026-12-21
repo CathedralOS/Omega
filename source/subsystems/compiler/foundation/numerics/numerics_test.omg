@@ -424,6 +424,44 @@ public machine test_intrinsics_and_core_integer_operators(
     require_true(|intr|::numeric_signature_accepts(conv_sig, @params_ok[..], true, res_ok));
     require_true(!|intr|::numeric_signature_accepts(conv_sig, @params_ok[..], false, res_ok));
 
+    let unknown: |intr|::NumericType = |intr|::NumericType { kind: 255u8, carrier: i257.carrier };
+    let bad_sign: |intr|::NumericType = |intr|::NumericType {
+        kind: |intr|::NUMERIC_TYPE_INTEGER,
+        carrier: |ic|::FixedInteger { sign: 255u8, width: 257u64 }
+    };
+    reject_invalid_operand(unknown);
+    reject_invalid_operand(bad_sign);
+    let boolean: |intr|::NumericResult = |intr|::NumericResult { kind: |intr|::NUMERIC_RES_BOOLEAN, primitive: i257 };
+    let unknown_result: |intr|::NumericResult = |intr|::NumericResult { kind: 255u8, primitive: i257 };
+    require_true(|intr|::numeric_result_eq(boolean, boolean));
+    require_true(!|intr|::numeric_result_eq(unknown_result, unknown_result));
+    let negation: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_negation(0u8);
+    require_true(|intr|::numeric_intrinsic_eq(negation, negation));
+    reject_invalid_intrinsic(|intr|::NumericIntrinsic { kind: 255u8, op_tag: 0u8, format: 0u8, source: negation.source, target: negation.target });
+    reject_invalid_intrinsic(|intr|::NumericIntrinsic { kind: negation.kind, op_tag: 255u8, format: 0u8, source: negation.source, target: negation.target });
+    reject_invalid_intrinsic(|intr|::NumericIntrinsic { kind: ic_intr.kind, op_tag: ic_intr.op_tag, format: 255u8, source: i257, target: ic_intr.target });
+    reject_invalid_intrinsic(|intr|::NumericIntrinsic { kind: conv_ok.kind, op_tag: conv_ok.op_tag, format: 255u8, source: conv_ok.source, target: i257 });
+
+    machine reject_invalid_operand(
+        operand: |intr|::NumericType
+    )
+        crashes? Trap {
+        require_true(!|intr|::numeric_type_eq(operand, operand));
+        require_true(!|intr|::numeric_type_from_canonical_encoding(|intr|::numeric_type_canonical_encoding(operand)).some);
+        reject_invalid_intrinsic(|intr|::numeric_intrinsic_int_cmp(|intr|::PINT_CMP_LESS, operand));
+        reject_invalid_intrinsic(|intr|::numeric_intrinsic_conversion(operand, |intr|::numeric_type_f64(), |arith|::ARITH_EXACT));
+        reject_invalid_intrinsic(|intr|::numeric_intrinsic_conversion(|intr|::numeric_type_f64(), operand, |arith|::ARITH_SATURATING));
+    }
+
+    machine reject_invalid_intrinsic(
+        invalid: |intr|::NumericIntrinsic
+    )
+        crashes? Trap {
+        require_true(!|intr|::numeric_intrinsic_signature(invalid).valid);
+        require_true(!|intr|::numeric_intrinsic_eq(invalid, invalid));
+        require_true(!|intr|::numeric_intrinsic_canonical_encoding(invalid).ok);
+    }
+
     machine verify_all_float_builtins(
         tag_index: u64,
         bufs: @mutable NumericsTestBufs

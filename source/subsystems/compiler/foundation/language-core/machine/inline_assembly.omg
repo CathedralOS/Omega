@@ -992,14 +992,14 @@ public machine asm_control_reg_from_write_intrinsic_name(
 
 public machine asm_control_reg_sysreg_id(
     register_id: u8
-) -> u8
+) -> |register_operations|::SysRegResult
     reaches none {
     match register_id {
-        0u8 -> |register_operations|::SYSREG_CR0,
-        1u8 -> |register_operations|::SYSREG_CR2,
-        2u8 -> |register_operations|::SYSREG_CR3,
-        3u8 -> |register_operations|::SYSREG_CR4,
-        _ -> 0u8
+        0u8 -> |register_operations|::sysreg_from_catalog_id(|register_operations|::SYSREG_CR0),
+        1u8 -> |register_operations|::sysreg_from_catalog_id(|register_operations|::SYSREG_CR2),
+        2u8 -> |register_operations|::sysreg_from_catalog_id(|register_operations|::SYSREG_CR3),
+        3u8 -> |register_operations|::sysreg_from_catalog_id(|register_operations|::SYSREG_CR4),
+        _ -> |register_operations|::SysRegResult { found: false, catalog_id: 0u8 }
     }
 }
 

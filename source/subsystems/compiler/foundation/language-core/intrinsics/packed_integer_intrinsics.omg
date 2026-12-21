@@ -1582,24 +1582,30 @@ public machine packed_integer_from_mnemonic(
     machine search(
         mnemonic: @[u8],
         begin: u64,
-        end: u64
+        remaining: u64
     ) -> PackedIntegerResult
-        requires begin <= end, end <= PACKED_INTEGER_PRIMITIVE_COUNT
         reaches none
-        terminates by end - begin {
-        transition begin < end {
-            true -> {
-                let middle: u64 = begin + (end - begin) / 2u64;
-                let primitive: u16 = BY_MNEMONIC[middle];
-                let candidate: @[u8] = packed_integer_mnemonic(primitive);
-                let order: i32 = compare_names(mnemonic, candidate, 0u64);
-                transition {
-                    order < 0 -> search(mnemonic, begin, middle),
-                    order > 0 -> search(mnemonic, middle + 1u64, end),
-                    _ -> found_primitive(primitive)
+        terminates by remaining {
+        let half: u64 = remaining / 2u64;
+        transition {
+            remaining == 0 || half >= remaining -> missing_primitive(),
+            begin >= PACKED_INTEGER_PRIMITIVE_COUNT || remaining > PACKED_INTEGER_PRIMITIVE_COUNT - begin -> missing_primitive(),
+            _ -> {
+                let middle: u64 = begin + half;
+                transition middle < BY_MNEMONIC.length {
+                    true -> {
+                        let primitive: u16 = BY_MNEMONIC[middle];
+                        let candidate: @[u8] = packed_integer_mnemonic(primitive);
+                        let order: i32 = compare_names(mnemonic, candidate, 0u64);
+                        transition {
+                            order < 0 -> search(mnemonic, begin, half),
+                            order > 0 -> search(mnemonic, middle + 1u64, remaining - half - 1u64),
+                            _ -> found_primitive(primitive)
+                        }
+                    },
+                    false -> missing_primitive()
                 }
-            },
-            false -> missing_primitive()
+            }
         }
     }
 
