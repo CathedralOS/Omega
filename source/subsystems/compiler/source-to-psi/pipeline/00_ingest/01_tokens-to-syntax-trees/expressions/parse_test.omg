@@ -106,25 +106,25 @@ machine test_evidence_terms_require_a_complete_argument_lane()
     |tokens|::stream_finish(@mutable stream);
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     mutable table: |values|::ExpressionTable;
-    table.evidence[0] = field_name(42);
-    table.evidence_count = 1u32;
+    table.path_members[0] = field_name(42);
+    table.path_count = 1u32;
     mutable truncated: |input|::ParserCursor = start;
     truncated.end = 3;
     check(|calls|::finish_argument_lanes(@stream, truncated, 7u32, @mutable table) in |calls|::Lanes::Expected);
-    check(table.evidence_count == 1);
+    check(table.path_count == 1);
     truncated.end = 4;
     check(|calls|::finish_argument_lanes(@stream, truncated, 7u32, @mutable table) in |calls|::Lanes::Expected);
-    check(table.evidence_count == 1);
+    check(table.path_count == 1);
     truncated.end = 5;
     check(|calls|::finish_argument_lanes(@stream, truncated, 7u32, @mutable table) in |calls|::Lanes::Expected);
-    check(table.evidence_count == 1 && table.evidence[0].source_span.span.start == 42);
+    check(table.path_count == 1 && table.path_members[0].source_span.span.start == 42);
     mutable closing_only: |input|::ParserCursor = start;
     closing_only.pos = 5;
     match |calls|::finish_argument_lanes(@stream, closing_only, 7u32, @mutable table) {
         |calls|::Lanes::Closed { evidence, closing } -> check(evidence.start.arena_index == 0 && evidence.count == 0 && closing.pos == 5),
         _ -> check(false)
     };
-    check(table.evidence_count == 1);
+    check(table.path_count == 1);
     match |calls|::finish_argument_lanes(@stream, start, 7u32, @mutable table) {
         |calls|::Lanes::Closed { evidence, closing } -> {
             check(evidence.start.arena_index == 2 && evidence.start.generation == 7 && evidence.count == 2 && closing.pos == 5);
@@ -133,12 +133,56 @@ machine test_evidence_terms_require_a_complete_argument_lane()
             crash Trap;
         }
     };
-    check(table.evidence_count == 3 && table.evidence[0].source_span.span.start == 42);
-    check(table.evidence[1].source_span.span.start == 1 && table.evidence[2].source_span.span.start == 7);
-    let last: u32 = (table.evidence.length - 1) as u32;
-    table.evidence_count = last;
+    check(table.path_count == 3 && table.path_members[0].source_span.span.start == 42);
+    check(table.path_members[1].source_span.span.start == 1 && table.path_members[2].source_span.span.start == 7);
+    let last: u32 = (table.path_members.length - 1) as u32;
+    table.path_count = last;
     check(|calls|::finish_argument_lanes(@stream, start, 7u32, @mutable table) in |calls|::Lanes::Full);
-    check(table.evidence_count == last);
+    check(table.path_count == last);
+}
+
+// Exercise a single lane past the former 128-term page limit.
+machine test_long_evidence_lane_shares_path_storage()
+    satisfies ExpressionListTests::run
+    crashes? Trap {
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 2 + 8 * 129);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 0));
+    witnesses(@mutable stream, 0);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 1 + 8 * 129));
+    |tokens|::stream_finish(@mutable stream);
+    mutable table: |values|::ExpressionTable;
+    table.path_members[0] = field_name(42);
+    table.path_count = 1;
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 7);
+    match |calls|::finish_argument_lanes(@stream, start, 3, @mutable table) {
+        |calls|::Lanes::Closed { evidence, closing } -> {
+            check(evidence.start.arena_index == 2 && evidence.start.generation == 3 && evidence.count == 129);
+            check(|input|::cursor_code(@stream, closing) == |input|::PUNCT_RIGHT_PAREN);
+        },
+        _ -> check(false)
+    };
+    check(table.path_count == 130 && table.path_members[0].source_span.span.start == 42);
+    check(table.path_members[1].source_span.span.start == 1 && table.path_members[129].source_span.span.start == 1 + 8 * 128);
+
+    // Each "witness," occupies eight bytes.
+    machine witnesses(
+        stream: @mutable |tokens|::CompactTokenStream,
+        index: u32
+    )
+        requires index <= 129
+        terminates by 129u32 - index
+        crashes? Trap {
+        transition index < 129 {
+            true -> {
+                let offset: u32 = 1 + 8 * index;
+                check(|tokens|::stream_push_raw(stream, |tokens|::KIND_IDENTIFIER, offset));
+                check(|tokens|::stream_push_raw(stream, |input|::PUNCT_COMMA, offset + 7));
+                witnesses(stream, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 machine test_uninvoked_arguments_need_a_live_name_after_rewind()

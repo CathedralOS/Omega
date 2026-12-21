@@ -185,8 +185,15 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     check(file.roots.tables.statements.selectors[1].binding.source_span.span.start == 40);
     check(file.roots.tables.statements.selectors[2].binding.source_span.span.start == 56);
     let call_index: u64 = mixed.call.arena_index as u64;
-    check(call_index > 0 && call_index <= file.roots.tables.expressions.nodes.length && (file.roots.tables.expressions.nodes[call_index - 1] in |values|::ExpressionNode::Call));
-    check(file.roots.tables.expressions.evidence_count == 1 && file.roots.imports[0].qualifiers.count == 1);
+    match call_index > 0 && call_index <= file.roots.tables.expressions.nodes.length {
+        true ->
+            match file.roots.tables.expressions.nodes[call_index - 1] {
+                |values|::ExpressionNode::Call { value } -> check(value.evidence_arguments.count == 1),
+                _ -> check(false)
+            },
+        false -> check(false)
+    };
+    check(file.roots.imports[0].qualifiers.count == 1);
     let proof_only: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[1]);
     let value_only: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[2]);
     check(proof_only.bindings.start.arena_index == 4 && proof_only.bindings.count == 1);

@@ -1,4 +1,6 @@
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
@@ -152,4 +154,35 @@ public machine test_packed_imports_preserve_page_local_handles()
     check(|packed|::read(@blocks[..], 0, @mutable page));
     check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 2 && page.roots.items[0] in |parser|::Root::Machine);
     check(!|packed|::read(@blocks[..], 2, @mutable page));
+}
+
+public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "machine first() { encode(; proof) }machine second() { verify(; witness) }";
+    let files: [|custody|::SourceFile; 3] = [file(0, 0, 0), file(1, 0, 35), file(2, 35, 38)];
+    mutable blocks: [|batch|::ParsedSource; 1];
+    mutable page: |syntax|::ParsedText;
+    check(|batch|::parse_range(@files[..], bytes, 1, @mutable blocks[..]) in |batch|::BatchResult::Complete);
+    check(|packed|::read(@blocks[..], 1, @mutable page));
+    verify(@page, 3, 28);
+    check(|packed|::read(@blocks[..], 0, @mutable page));
+    verify(@page, 2, 27);
+
+    machine verify(
+        page: @|syntax|::ParsedText,
+        generation: u32,
+        start: u64
+    )
+        crashes? Trap {
+        check(page.roots.tables.expressions.path_count == 2);
+        match page.roots.tables.expressions.nodes[1] {
+            |values|::ExpressionNode::Call { value } -> {
+                let evidence: |rel|::PageHandleSpan = value.evidence_arguments;
+                check(evidence.start.arena_index == 2 && evidence.start.generation == generation && evidence.count == 1);
+                check(page.roots.tables.expressions.path_members[1].source_span.span.start == start);
+            },
+            _ -> check(false)
+        }
+    }
 }

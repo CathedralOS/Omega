@@ -43,16 +43,15 @@ public machine test_nested_call_arguments_and_statements()
             check(!value.target_is_static && value.callee.arena_index == 2 && value.receiver.arena_index == 1);
             check(value.target.source_span.span.start == 37 && value.target.source_span.span.end == 43);
             check(value.arguments.start.arena_index == 4 && value.arguments.start.generation == 1 && value.arguments.count == 2);
-            check(value.evidence_arguments.start.arena_index == 1 && value.evidence_arguments.count == 2);
+            check(value.evidence_arguments.start.arena_index == 3 && value.evidence_arguments.count == 2);
             check(file.roots.tables.expressions.spans[8].span.start == 30 && file.roots.tables.expressions.spans[8].span.end == 80);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.evidence_count == 2);
-    check(file.roots.tables.expressions.evidence[0].source_span.span.start == 63);
-    check(file.roots.tables.expressions.evidence[1].source_span.span.start == 70);
+    check(file.roots.tables.expressions.path_members[2].source_span.span.start == 63);
+    check(file.roots.tables.expressions.path_members[3].source_span.span.start == 70);
     match file.roots.tables.expressions.nodes[11] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.target_is_static && value.callee.arena_index == 10 && value.receiver.arena_index == 11);
@@ -133,14 +132,14 @@ public machine test_call_refusals_rewind_every_argument_page()
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine process_batch() { encode(validate(1; witness), [2,3]; source, self) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
-    check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.evidence_count == 0);
+    check(file.roots.tables.expressions.path_count == 0);
     check(|syntax|::parse_text("machine process_batch() { encode(record;) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine process_batch() { encode(record,,index) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine process_batch() { _ = encode().record; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine process_batch() { _ = encode() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine process_batch() { builder.roots.bind(1); }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine process_batch() { encode(; witness) }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.evidence_count == 1 && file.roots.tables.expressions.handle_count == 0);
+    check(file.roots.tables.expressions.path_count == 2 && file.roots.tables.expressions.handle_count == 0);
 }
 
 public machine test_evidence_projections_retain_identifiers_without_a_path()

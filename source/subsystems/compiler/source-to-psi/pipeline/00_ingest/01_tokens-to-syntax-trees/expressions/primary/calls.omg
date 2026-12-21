@@ -25,7 +25,7 @@ public machine finish_argument_lanes(
         |input|::PUNCT_RIGHT_PAREN -> Lanes::Closed { evidence: |rel|::PageHandleSpan { .. }, closing: cursor },
         |input|::PUNCT_SEMICOLON -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let base: u32 = table.evidence_count;
+            let base: u32 = table.path_count;
             transition |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN {
                 true -> Lanes::EmptyEvidence { site: first },
                 false -> evidence_terms(stream, first, generation, base, table)
@@ -35,8 +35,8 @@ public machine finish_argument_lanes(
     }
 }
 
-// Write into the unpublished tail. A malformed lane or a full page leaves
-// the existing span intact without requiring an outer expression rewind.
+// Evidence contains only identifiers, so nested expressions cannot
+// interrupt this span. Publish the shared path tail only at the closing ).
 machine evidence_terms(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -45,14 +45,14 @@ machine evidence_terms(
     table: @mutable |values|::ExpressionTable
 ) -> Lanes
     terminates by 4294967295u32 - slot {
-    let base: u32 = table.evidence_count;
+    let base: u32 = table.path_count;
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Lanes::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition slot >= base && slot < 4294967295u32 && (slot as u64) < table.evidence.length {
+            transition slot >= base && slot < 4294967295u32 && (slot as u64) < table.path_members.length {
                 false -> Lanes::Full,
                 true -> {
-                    table.evidence[slot as u64] = member;
+                    table.path_members[slot as u64] = member;
                     let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
                     let next: |input|::ParserCursor = match comma {
                         true -> |input|::cursor_advance(stream, rest),
@@ -62,15 +62,10 @@ machine evidence_terms(
                         |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN -> {
                             let end: u32 = slot + 1u32;
                             let count: u64 = (end - base) as u64;
-                            transition count <= 4294967295u64 - (base as u64) {
-                                true -> {
-                                    table.evidence_count = end;
-                                    Lanes::Closed {
-                                        evidence: |values|::appended_span(base, generation, count),
-                                        closing: next
-                                    }
-                                },
-                                false -> Lanes::Full
+                            table.path_count = end;
+                            Lanes::Closed {
+                                evidence: |values|::appended_span(base, generation, count),
+                                closing: next
                             }
                         },
                         comma -> evidence_terms(stream, next, generation, slot + 1u32, table),

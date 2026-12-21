@@ -3,6 +3,30 @@
 use crate::expressions::postfix::*;
 
 #[test]
+fn long_evidence_lane_shares_path_storage() {
+    let source = format!(";{})", "witness,".repeat(129));
+    let tokens = crate::frontend_fixture::Lexer::new(&source)
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId(7);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let before = syntax
+        .expressions
+        .append_identifier_path_member(Identifier::generated("before"));
+    let ((evidence, _), rest) = finish_argument_lanes(&mut syntax, input).unwrap();
+    let after = syntax
+        .expressions
+        .append_identifier_path_member(Identifier::generated("after"));
+    assert!(rest.is_empty());
+    assert_eq!(evidence.start().arena_index(), before.arena_index() + 1);
+    let terms = syntax.expressions.evidence_arguments(evidence);
+    assert_eq!(terms.len(), 129);
+    assert!(terms.iter().all(|term| term.as_str(&syntax) == "witness"));
+    assert_eq!(after.arena_index(), before.arena_index() + 130);
+}
+
+#[test]
 fn evidence_terms_require_a_complete_argument_lane() {
     for (source, expected) in [
         (")", &[][..]),

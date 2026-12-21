@@ -64,7 +64,6 @@ public data DirectoryEntry [copy] {
     expr_path_members: Range;
     expr_path_text_owned_bytes: Range;
     expr_fields: Range;
-    expr_evidence: Range;
     expr_static_arguments: Range;
     expr_static_argument_ends: Range;
     expr_lifetimes: Range;
@@ -188,7 +187,6 @@ machine describe(
         expr_path_members: append_range(prior.expr_path_members, parsed.roots.tables.expressions.path_count as u64),
         expr_path_text_owned_bytes: append_range(prior.expr_path_text_owned_bytes, parsed.roots.tables.expressions.path_text.owned_len as u64),
         expr_fields: append_range(prior.expr_fields, parsed.roots.tables.expressions.field_count as u64),
-        expr_evidence: append_range(prior.expr_evidence, parsed.roots.tables.expressions.evidence_count as u64),
         expr_static_arguments: append_range(prior.expr_static_arguments, parsed.roots.tables.expressions.static_count as u64),
         expr_static_argument_ends: append_range(prior.expr_static_argument_ends, parsed.roots.tables.expressions.static_count as u64),
         expr_lifetimes: append_range(prior.expr_lifetimes, parsed.roots.tables.expressions.lifetime_count as u64),
@@ -584,23 +582,17 @@ machine store_expr_nodes_through_expr_fields(
     }
 }
 
-machine store_expr_evidence_through_flow_assembly_blocks(
+machine store_expr_static_arguments_through_flow_assembly_blocks(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool {
-    let expr_evidence: Split = split(entry.expr_evidence, page.roots.tables.expressions.evidence.length);
     let expr_static_arguments: Split = split(entry.expr_static_arguments, page.roots.tables.expressions.static_arguments.length);
     let expr_static_argument_ends: Split = split(entry.expr_static_argument_ends, page.roots.tables.expressions.static_argument_ends.length);
     let expr_lifetimes: Split = split(entry.expr_lifetimes, page.roots.tables.expressions.lifetimes.length);
     let flow_assembly_graphs: Split = split(entry.flow_assembly_graphs, page.roots.tables.statements.assembly.graphs.length);
     let flow_assembly_blocks: Split = split(entry.flow_assembly_blocks, page.roots.tables.statements.assembly.blocks.length);
     transition {
-        !expr_evidence.valid || expr_evidence.block >= blocks.length -> false,
-        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.evidence[..], @mutable blocks[expr_evidence.block].parsed.roots.tables.expressions.evidence[..], 0, expr_evidence.slot, expr_evidence.first) ->
-            false,
-        expr_evidence.second > 0 && (expr_evidence.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.evidence[..], @mutable blocks[expr_evidence.block + 1].parsed.roots.tables.expressions.evidence[..], expr_evidence.first, 0, expr_evidence.second)) ->
-            false,
         !expr_static_arguments.valid || expr_static_arguments.block >= blocks.length -> false,
         !|slice|::copy_range::<|values|::StaticMachineArgument>(@page.roots.tables.expressions.static_arguments[..], @mutable blocks[expr_static_arguments.block].parsed.roots.tables.expressions.static_arguments[..], 0, expr_static_arguments.slot, expr_static_arguments.first) ->
             false,
@@ -1155,23 +1147,17 @@ machine load_expr_nodes_through_expr_fields(
     }
 }
 
-machine load_expr_evidence_through_flow_assembly_blocks(
+machine load_expr_static_arguments_through_flow_assembly_blocks(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool {
-    let expr_evidence: Split = split(entry.expr_evidence, page.roots.tables.expressions.evidence.length);
     let expr_static_arguments: Split = split(entry.expr_static_arguments, page.roots.tables.expressions.static_arguments.length);
     let expr_static_argument_ends: Split = split(entry.expr_static_argument_ends, page.roots.tables.expressions.static_argument_ends.length);
     let expr_lifetimes: Split = split(entry.expr_lifetimes, page.roots.tables.expressions.lifetimes.length);
     let flow_assembly_graphs: Split = split(entry.flow_assembly_graphs, page.roots.tables.statements.assembly.graphs.length);
     let flow_assembly_blocks: Split = split(entry.flow_assembly_blocks, page.roots.tables.statements.assembly.blocks.length);
     transition {
-        !expr_evidence.valid || expr_evidence.block >= blocks.length -> false,
-        !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_evidence.block].parsed.roots.tables.expressions.evidence[..], @mutable page.roots.tables.expressions.evidence[..], expr_evidence.slot, 0, expr_evidence.first) ->
-            false,
-        expr_evidence.second > 0 && (expr_evidence.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_evidence.block + 1].parsed.roots.tables.expressions.evidence[..], @mutable page.roots.tables.expressions.evidence[..], 0, expr_evidence.first, expr_evidence.second)) ->
-            false,
         !expr_static_arguments.valid || expr_static_arguments.block >= blocks.length -> false,
         !|slice|::copy_range::<|values|::StaticMachineArgument>(@blocks[expr_static_arguments.block].parsed.roots.tables.expressions.static_arguments[..], @mutable page.roots.tables.expressions.static_arguments[..], expr_static_arguments.slot, 0, expr_static_arguments.first) ->
             false,
@@ -1438,7 +1424,7 @@ public machine append(
                 !store_trees_mathematics_parameters_through_trees_capability_members(blocks, parsed, @entry) -> false,
                 !store_trees_nested_machines_items_through_expr_qualifiers(blocks, parsed, @entry) -> false,
                 !store_expr_nodes_through_expr_fields(blocks, parsed, @entry) -> false,
-                !store_expr_evidence_through_flow_assembly_blocks(blocks, parsed, @entry) -> false,
+                !store_expr_static_arguments_through_flow_assembly_blocks(blocks, parsed, @entry) -> false,
                 !store_flow_assembly_instructions_through_flow_block_statements(blocks, parsed, @entry) -> false,
                 !store_flow_dispatches_items_through_flow_statements(blocks, parsed, @entry) -> false,
                 !store_flow_targets_through_refs_names(blocks, parsed, @entry) -> false,
@@ -1505,7 +1491,6 @@ machine restore(
         entry.expr_expression_handles.len > 4294967295u64 -> false,
         entry.expr_path_members.len > 4294967295u64 -> false,
         entry.expr_fields.len > 4294967295u64 -> false,
-        entry.expr_evidence.len > 4294967295u64 -> false,
         entry.expr_static_arguments.len > 4294967295u64 -> false,
         entry.expr_lifetimes.len > 4294967295u64 -> false,
         entry.flow_assembly_graphs.len > 4294967295u64 -> false,
@@ -1530,7 +1515,7 @@ machine restore(
         !load_trees_mathematics_parameters_through_trees_capability_members(blocks, page, entry) -> false,
         !load_trees_nested_machines_items_through_expr_qualifiers(blocks, page, entry) -> false,
         !load_expr_nodes_through_expr_fields(blocks, page, entry) -> false,
-        !load_expr_evidence_through_flow_assembly_blocks(blocks, page, entry) -> false,
+        !load_expr_static_arguments_through_flow_assembly_blocks(blocks, page, entry) -> false,
         !load_flow_assembly_instructions_through_flow_block_statements(blocks, page, entry) -> false,
         !load_flow_dispatches_items_through_flow_statements(blocks, page, entry) -> false,
         !load_flow_targets_through_refs_names(blocks, page, entry) -> false,
@@ -1572,7 +1557,6 @@ machine restore(
             page.roots.tables.expressions.path_count = entry.expr_path_members.len as u32;
             page.roots.tables.expressions.path_text.owned_len = entry.expr_path_text_owned_bytes.len;
             page.roots.tables.expressions.field_count = entry.expr_fields.len as u32;
-            page.roots.tables.expressions.evidence_count = entry.expr_evidence.len as u32;
             page.roots.tables.expressions.static_count = entry.expr_static_arguments.len as u32;
             page.roots.tables.expressions.lifetime_count = entry.expr_lifetimes.len as u32;
             page.roots.tables.statements.assembly.used.graphs = entry.flow_assembly_graphs.len as u32;
