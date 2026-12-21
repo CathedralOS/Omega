@@ -18,6 +18,7 @@ use driver/source_batch/type_source_batch.omg as typing;
 
 data Pass [copy] {
     case Declarations;
+    case Constants(allow_wait: bool8);
     case Bodies;
     case Requested;
     case Records;
@@ -45,7 +46,9 @@ public machine prepare_file_headers(
     requires roots.count <= roots.items.length {
     |stage04_prepare|::init_prepared_side_table(prepared);
     let empty_syms: [u32; 0] = [];
-    prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared);
+    mutable progress: |stage04_prepare|::ConstPassOutcome;
+    prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared, @mutable progress);
+    prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Constants { allow_wait: false }, prepared, @mutable progress);
     prepare_non_machine_predicates(roots, resolved, typed, @empty_syms[..], 0, prepared);
 
     machine prepare_non_machine_predicates(
@@ -113,17 +116,32 @@ machine prepare_page(
     typed: @|tside|::TypedSyntaxSideTable,
     symbols: @[u32],
     phase: Pass,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    progress: @mutable |stage04_prepare|::ConstPassOutcome
 )
     requires roots.count <= roots.items.length {
     transition phase {
         Pass::Declarations -> {
-            // A constant can call a machine declared later on the same page.
+            // Prepare declarations before any constant calls a machine or reads
+            // a constant declared on another page.
             prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
+        },
+        Pass::Constants { allow_wait } -> {
             mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
             let count: u64 = collect_constants(roots, resolved, symbols, 0, @mutable constants[..], 0);
             match count <= constants.length {
-                true -> |stage04_prepare|::prepare_constants(@roots.tables, resolved, typed, @mutable constants[..count], prepared),
+                true -> {
+                    let outcome: |stage04_prepare|::ConstPassOutcome = |stage04_prepare|::prepare_constants_pass(
+                        @roots.tables,
+                        resolved,
+                        typed,
+                        @mutable constants[..count],
+                        prepared,
+                        allow_wait
+                    );
+                    progress.advanced = progress.advanced +| outcome.advanced;
+                    progress.waiting = progress.waiting || outcome.waiting;
+                },
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
         },
@@ -719,8 +737,10 @@ public machine prepare_typed_file(
     transition roots.count <= roots.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            prepare_page(roots, resolved, typed, @single[..], Pass::Declarations, prepared);
-            prepare_page(roots, resolved, typed, @single[..], Pass::Bodies, prepared);
+            mutable progress: |stage04_prepare|::ConstPassOutcome;
+            prepare_page(roots, resolved, typed, @single[..], Pass::Declarations, prepared, @mutable progress);
+            prepare_page(roots, resolved, typed, @single[..], Pass::Constants { allow_wait: false }, prepared, @mutable progress);
+            prepare_page(roots, resolved, typed, @single[..], Pass::Bodies, prepared, @mutable progress);
             |stage04_prepare|::close_applications(resolved, typed, prepared);
         }
     }
@@ -782,6 +802,7 @@ machine visit(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    progress: @mutable |stage04_prepare|::ConstPassOutcome,
     page: @mutable PreparedPage
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
@@ -810,7 +831,7 @@ machine visit(
                         true -> |adapter_requests|::seed_page(roots, binding, resolved, typed, requests, coverage, prepared),
                         false -> {}
                     };
-                    prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared);
+                    prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared, progress);
                     save_page(prepared, page);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
@@ -887,6 +908,7 @@ public machine prepare_forwarding_call(
             |stage04_prepare|::init_prepared_side_table(prepared);
             let empty: [|adapter_requests|::Request; 0] = [];
             mutable coverage: |adapter_requests|::Coverage;
+            mutable progress: |stage04_prepare|::ConstPassOutcome;
             let layouts: ModuleResult = visit(
                 vocabulary,
                 records,
@@ -897,6 +919,7 @@ public machine prepare_forwarding_call(
                 resolved,
                 typed,
                 prepared,
+                @mutable progress,
                 @mutable output[2]
             );
             // The provider and helper bindings contain only machine roots.
@@ -905,19 +928,47 @@ public machine prepare_forwarding_call(
             let headers: Pass = Pass::Machines { declarations: true };
             let bodies: Pass = Pass::Machines { declarations: false };
             let first: ModuleResult = match layouts in ModuleResult::Complete {
-                true -> visit(roots, entry, entry_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[0]),
+                true ->
+                    visit(roots, entry, entry_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, @mutable output[0]),
                 false -> layouts
             };
             let declarations: ModuleResult = match first in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[1]),
+                true ->
+                    visit(
+                        helpers,
+                        imported,
+                        helper_types,
+                        headers,
+                        @empty[..],
+                        @mutable coverage,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable progress,
+                        @mutable output[1]
+                    ),
                 false -> first
             };
             let body: ModuleResult = match declarations in ModuleResult::Complete {
-                true -> visit(roots, entry, entry_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[0]),
+                true ->
+                    visit(roots, entry, entry_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, @mutable output[0]),
                 false -> declarations
             };
             let result: ModuleResult = match body in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[1]),
+                true ->
+                    visit(
+                        helpers,
+                        imported,
+                        helper_types,
+                        bodies,
+                        @empty[..],
+                        @mutable coverage,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable progress,
+                        @mutable output[1]
+                    ),
                 false -> body
             };
             |typing|::load_binding(entry, resolved);
@@ -973,6 +1024,7 @@ public machine prepare_with_adapters(
             mutable prior: |typing|::TypedPage;
             |typing|::save_page(typed, @mutable prior);
             mutable coverage: |adapter_requests|::Coverage = |adapter_requests|::Coverage { remaining: requests.length };
+            mutable progress: |stage04_prepare|::ConstPassOutcome;
             let declarations: ModuleResult = walk(
                 roots,
                 entry,
@@ -986,12 +1038,48 @@ public machine prepare_with_adapters(
                 Pass::Declarations,
                 requests,
                 @mutable coverage,
+                @mutable progress,
                 0,
                 0
             );
-            let bodies: ModuleResult = match declarations in ModuleResult::Complete {
+            let constants: ModuleResult = match declarations in ModuleResult::Complete {
                 false -> declarations,
-                true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, requests, @mutable coverage, 0, 0)
+                true ->
+                    prepare_constants_loop(
+                        roots,
+                        entry,
+                        additional,
+                        bindings,
+                        pages,
+                        resolved,
+                        typed,
+                        prepared,
+                        output,
+                        requests,
+                        @mutable coverage,
+                        |pside|::MAX_PREPARED_SYMS
+                    )
+            };
+            let bodies: ModuleResult = match constants in ModuleResult::Complete {
+                false -> constants,
+                true ->
+                    walk(
+                        roots,
+                        entry,
+                        additional,
+                        bindings,
+                        pages,
+                        resolved,
+                        typed,
+                        prepared,
+                        output,
+                        Pass::Bodies,
+                        requests,
+                        @mutable coverage,
+                        @mutable progress,
+                        0,
+                        0
+                    )
             };
             // A skipped or absent page cannot be rescued by an ordinary
             // call that happened to create the same specialization.
@@ -1008,6 +1096,74 @@ public machine prepare_with_adapters(
             };
             |typing|::restore_binding(@saved, resolved);
             finish(complete, entry.source_id, @prior, resolved, typed, prepared)
+        }
+    }
+
+    // A constant on an earlier page can reference a constant declared on a later
+    // page. Repeat while at least one constant advances; if waiting stalls, run
+    // one strict pass so cycles and non-const dependencies fail closed.
+    machine prepare_constants_loop(
+        roots: @|parser|::ParsedRootItems,
+        entry: @|resolve|::ResolvedPage,
+        additional: @[|batch|::ParsedSource],
+        bindings: @[|resolve|::ResolvedPage],
+        pages: @[|typing|::TypedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        output: @mutable [PreparedPage],
+        requests: @[|adapter_requests|::Request],
+        coverage: @mutable |adapter_requests|::Coverage,
+        fuel: u64
+    ) -> ModuleResult
+        requires output.length > 0 && pages.length > 0
+        terminates by fuel {
+        transition fuel > 0 {
+            false -> ModuleResult::Capacity,
+            true -> {
+                mutable progress: |stage04_prepare|::ConstPassOutcome;
+                let result: ModuleResult = walk(
+                    roots,
+                    entry,
+                    additional,
+                    bindings,
+                    pages,
+                    resolved,
+                    typed,
+                    prepared,
+                    output,
+                    Pass::Constants { allow_wait: true },
+                    requests,
+                    coverage,
+                    @mutable progress,
+                    0,
+                    0
+                );
+                transition {
+                    !(result in ModuleResult::Complete) || !progress.waiting -> result,
+                    progress.advanced == 0 -> {
+                        mutable strict_progress: |stage04_prepare|::ConstPassOutcome;
+                        walk(
+                            roots,
+                            entry,
+                            additional,
+                            bindings,
+                            pages,
+                            resolved,
+                            typed,
+                            prepared,
+                            output,
+                            Pass::Constants { allow_wait: false },
+                            requests,
+                            coverage,
+                            @mutable strict_progress,
+                            0,
+                            0
+                        )
+                    },
+                    _ -> prepare_constants_loop(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, requests, coverage, fuel - 1)
+                }
+            }
         }
     }
 
@@ -1033,6 +1189,7 @@ public machine prepare_with_adapters(
                 let prior: u64 = prepared.prepared_bodies;
                 let empty: [|adapter_requests|::Request; 0] = [];
                 mutable coverage: |adapter_requests|::Coverage;
+                mutable progress: |stage04_prepare|::ConstPassOutcome;
                 let result: ModuleResult = walk(
                     roots,
                     entry,
@@ -1046,6 +1203,7 @@ public machine prepare_with_adapters(
                     Pass::Requested,
                     @empty[..],
                     @mutable coverage,
+                    @mutable progress,
                     0,
                     0
                 );
@@ -1074,6 +1232,7 @@ public machine prepare_with_adapters(
         phase: Pass,
         requests: @[|adapter_requests|::Request],
         coverage: @mutable |adapter_requests|::Coverage,
+        progress: @mutable |stage04_prepare|::ConstPassOutcome,
         index: u64,
         start: u64
     ) -> ModuleResult
@@ -1081,7 +1240,7 @@ public machine prepare_with_adapters(
         terminates by bindings.length - index {
         mutable restored: |batch|::ParsedSource;
         let result: ModuleResult = match index == 0 {
-            true -> visit(roots, entry, @pages[0], phase, requests, coverage, resolved, typed, prepared, @mutable output[0]),
+            true -> visit(roots, entry, @pages[0], phase, requests, coverage, resolved, typed, prepared, progress, @mutable output[0]),
             false -> {
                 let prior: u64 = index - 1;
                 let id: u64 = |packed|::source_file(additional, prior).source_id.index;
@@ -1107,6 +1266,7 @@ public machine prepare_with_adapters(
                             resolved,
                             typed,
                             prepared,
+                            progress,
                             @mutable output[1..],
                             prior,
                             start
@@ -1123,7 +1283,23 @@ public machine prepare_with_adapters(
                 transition start > 18446744073709551615u64 - count {
                     true -> ModuleResult::Capacity,
                     false ->
-                        walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, phase, requests, coverage, index + 1, start + count)
+                        walk(
+                            roots,
+                            entry,
+                            additional,
+                            bindings,
+                            pages,
+                            resolved,
+                            typed,
+                            prepared,
+                            output,
+                            phase,
+                            requests,
+                            coverage,
+                            progress,
+                            index + 1,
+                            start + count
+                        )
                 }
             },
             false -> result
@@ -1228,6 +1404,7 @@ machine visit_packed(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    progress: @mutable |stage04_prepare|::ConstPassOutcome,
     blocks: @mutable [PreparedPage],
     index: u64,
     start: u64
@@ -1240,7 +1417,7 @@ machine visit_packed(
         !declares(phase) && (!unpack(@blocks[..], index, start, count, @mutable page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope) ->
             ModuleResult::InvalidPage { source_id: binding.source_id },
         _ -> {
-            let result: ModuleResult = visit(roots, binding, types, phase, requests, coverage, resolved, typed, prepared, @mutable page);
+            let result: ModuleResult = visit(roots, binding, types, phase, requests, coverage, resolved, typed, prepared, progress, @mutable page);
             transition {
                 !(result in ModuleResult::Complete) -> result,
                 !write_rows(blocks, @page, start, count, 0) -> ModuleResult::Capacity,
