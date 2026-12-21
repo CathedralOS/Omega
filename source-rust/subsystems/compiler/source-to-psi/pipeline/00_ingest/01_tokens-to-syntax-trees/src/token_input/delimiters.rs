@@ -59,16 +59,22 @@ pub(crate) fn find_top_level_punctuation(
     scan_top_level(input.compact_kinds(), delimiter, ScanScope::Input)
 }
 
+/// Return the raw index of the closing parenthesis of the leading group.
+pub(crate) fn closing_parenthesis(kinds: &[u8]) -> Option<usize> {
+    let [LEFT_PAREN, body @ ..] = kinds else {
+        return None;
+    };
+    scan_top_level(body, PunctuationKind::RightParen, ScanScope::LeadingGroup)
+        .map(|offset| offset + 1)
+}
+
 /// A contextual word followed by a single argument list can be the callee
 /// itself. An acknowledged parenthesized callee needs a second opening paren.
 pub(crate) fn starts_parenthesized_call(kinds: &[u8]) -> bool {
-    let [LEFT_PAREN, body @ ..] = kinds else {
+    let Some(closing) = closing_parenthesis(kinds) else {
         return false;
     };
-    let Some(close) = scan_top_level(body, PunctuationKind::RightParen, ScanScope::Input) else {
-        return false;
-    };
-    body[close + 1..]
+    kinds[closing + 1..]
         .iter()
         .copied()
         .find(|&code| !CompactTokenKind(code).is_trivia())
@@ -90,13 +96,12 @@ pub(crate) fn starts_fixed_array_type(kinds: &[u8]) -> bool {
     let [LEFT_BRACKET, body @ ..] = kinds else {
         return false;
     };
-    scan_top_level(body, PunctuationKind::Semicolon, ScanScope::LeadingArray).is_some()
+    scan_top_level(body, PunctuationKind::Semicolon, ScanScope::LeadingGroup).is_some()
 }
 
 enum ScanScope {
     Input,        // Scan to the end of the cursor slice; unmatched closers saturate at zero depth.
-    LeadingGroup, // Stop at the unmatched `)` that closes a leading `(...)` group.
-    LeadingArray, // Stop at an unmatched `]`, `)`, or `}` that closes a leading `[...]` bracket.
+    LeadingGroup, // Stop at the first unmatched closer, even on incomplete input.
 }
 
 fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) -> Option<usize> {
@@ -111,17 +116,17 @@ fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) ->
         }
         match code {
             LEFT_PAREN => paren_depth += 1,
-            RIGHT_PAREN if paren_depth == 0 && !matches!(scope, ScanScope::Input) => {
+            RIGHT_PAREN if paren_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
                 return None;
             }
             RIGHT_PAREN => paren_depth = paren_depth.saturating_sub(1),
             LEFT_BRACKET => bracket_depth += 1,
-            RIGHT_BRACKET if bracket_depth == 0 && matches!(scope, ScanScope::LeadingArray) => {
+            RIGHT_BRACKET if bracket_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
                 return None;
             }
             RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
             LEFT_BRACE => brace_depth += 1,
-            RIGHT_BRACE if brace_depth == 0 && matches!(scope, ScanScope::LeadingArray) => {
+            RIGHT_BRACE if brace_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
                 return None;
             }
             RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
@@ -199,6 +204,8 @@ mod tests {
             (" (ready(a, b), c)", true),
             ("(a,)", true),
             ("(a,", true),
+            ("(first], later)", false),
+            ("(first}, later)", false),
         ] {
             let tokens = Lexer::new(source).tokenize().unwrap();
             let source_id = SourceId(7);
@@ -242,6 +249,9 @@ mod tests {
             ("([next)(args)", false),
             ("({next)(args)", false),
             ("((next)(args)", false),
+            ("(next])(args)", false),
+            ("(next})(args)", false),
+            ("([next)] )(args)", false),
         ] {
             let tokens = Lexer::new(source).tokenize().unwrap();
             assert_eq!(

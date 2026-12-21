@@ -71,8 +71,24 @@ public machine closing_angle(
 
 public data ScanScope [copy] {
     case Input;
+    // Stop at the first unmatched closer, even on incomplete input.
     case LeadingGroup;
-    case LeadingArray;
+}
+
+// Return the raw index of the closing parenthesis or kinds.length.
+public machine closing_parenthesis(
+    kinds: @[u8],
+    opening: u64
+) -> u64
+    ensures result <= kinds.length {
+    transition opening < kinds.length && kinds[opening] == LEFT_PAREN {
+        false -> kinds.length,
+        true -> {
+            let first: u64 = opening + 1;
+            let body: @[u8] = @kinds[first..];
+            first + scan_top_level(body, RIGHT_PAREN, ScanScope::LeadingGroup)
+        }
+    }
 }
 
 public machine scan_top_level(
@@ -102,8 +118,7 @@ public machine scan_top_level(
                 transition {
                     !|tokens|::compact_is_punctuation(code) -> scan(kinds, index + 1u64, delimiter, scope, paren_depth, bracket_depth, brace_depth),
                     code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
-                    code == RIGHT_PAREN && paren_depth == 0u64 && (scope in ScanScope::LeadingGroup) -> kinds.length,
-                    (scope in ScanScope::LeadingArray) && ((code == RIGHT_BRACKET && bracket_depth == 0u64) || (code == RIGHT_PAREN && paren_depth == 0u64) || (code == RIGHT_BRACE && brace_depth == 0u64)) ->
+                    (scope in ScanScope::LeadingGroup) && ((code == RIGHT_BRACKET && bracket_depth == 0u64) || (code == RIGHT_PAREN && paren_depth == 0u64) || (code == RIGHT_BRACE && brace_depth == 0u64)) ->
                         kinds.length,
                     _ ->
                         scan(

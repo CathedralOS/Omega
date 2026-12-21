@@ -118,6 +118,22 @@ fn ordinary_entry_named_calls_do_not_become_retired_members() {
 }
 
 #[test]
+fn malformed_entry_call_reports_the_broken_group() {
+    for (source, unexpected) in [
+        ("machine run() { entry([value) {} }", ")"),
+        ("machine run() { entry(value]) {} }", "]"),
+    ] {
+        let error = crate::tests::parse_error(source);
+        let span = error.source_span.span;
+        assert_eq!(
+            &source[span.start..span.end],
+            unexpected,
+            "{source}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn retired_explicit_machine_entry_members_name_the_machine_body_migration() {
     for retired in [
         "machine run { entry() {} }",

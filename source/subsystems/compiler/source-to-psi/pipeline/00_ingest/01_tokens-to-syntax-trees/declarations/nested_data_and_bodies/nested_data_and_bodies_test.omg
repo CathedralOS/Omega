@@ -157,6 +157,23 @@ public machine test_machine_body_member_dispatch()
     check_member(entry, @stream, 19u64, 26u64, |bodies|::BODY_MEMBER_STATEMENT);
 }
 
+public machine test_unclosed_array_does_not_introduce_an_entry_signature()
+    satisfies Stage01NestedDataAndBodiesTests::run
+    crashes? Trap {
+    let source: @[u8] = "entry([value) {";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 15u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
+    push(@mutable stream, |delimiters|::LEFT_PAREN, 5u32);
+    push(@mutable stream, |delimiters|::LEFT_BRACKET, 6u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32);
+    push(@mutable stream, |delimiters|::RIGHT_PAREN, 12u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 13u32);
+    push(@mutable stream, |delimiters|::LEFT_BRACE, 14u32);
+    |tokens|::stream_finish(@mutable stream);
+    check_member(source, @stream, 0u64, 7u64, |bodies|::BODY_MEMBER_STATEMENT);
+}
+
 // The three-token prefix is the same for a call and a retired signature.
 machine check_entry_tail(
     source: @[u8],
