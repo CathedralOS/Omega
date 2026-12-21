@@ -765,6 +765,25 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine plain_payload_type(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
+        transition self.field_types[65536 + slot] == 0 {
+            true -> zero_payload_layout(index, offset, slot, limit, row)
+            _ -> ordinary_payload_type(index, offset, slot, limit, row)
+        }
+    }
+    machine zero_payload_layout(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::BorrowOnly -> qualified_linear_payload_public(index, offset, slot, limit, row)
+            _ -> ordinary_payload_type(index, offset, slot, limit, row)
+        }
+    }
+    machine qualified_linear_payload_public(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
+        transition self.public_template_type(source, 0, 0, row.type_reference) {
+            OmegaTypeVisibility::Public -> payloads(index, offset, slot + 1, limit)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
+            _ -> fail(row.start)
+        }
+    }
+    machine ordinary_payload_type(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
             OmegaTypeVisibility::Public -> payloads(index, offset, slot + 1, limit)
             OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)

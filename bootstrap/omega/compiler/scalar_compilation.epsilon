@@ -9699,8 +9699,14 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
 machine OmegaScalarCompiler::qualified_linear_field_extent(
     @mutable self, source: @[u8], owner: i32, slot: i32
 ) -> i32 {
+    return self.qualified_linear_ref_extent(source, owner, self.parser.data_fields[slot].type_reference);
+}
+
+machine OmegaScalarCompiler::qualified_linear_ref_extent(
+    @mutable self, source: @[u8], owner: i32, type_reference: i32
+) -> i32 {
     transition self.select_construction_unit(source, self.construction.types[owner].unit) {
-        1 -> inspect_ref(self.parser.type_references[self.parser.data_fields[slot].type_reference])
+        1 -> inspect_ref(self.parser.type_references[type_reference])
         _ -> 0
     }
     machine inspect_ref(row: OmegaTypeReferenceSyntax) {
@@ -10265,6 +10271,27 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     machine scoped_kind(slot: i32, limit: i32, size: i32, kind: i32) {
         transition (self.data_is_lifetime_only(owner) == 1) && (self.scoped_reference_valid(kind) == 1) {
             true -> extent(slot, limit, size, kind, self.type_size(source, kind))
+            _ -> qualified_linear_kind(slot, limit, size, kind)
+        }
+    }
+    machine qualified_linear_kind(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition (kind == 0) && (owner < self.parser.data_count) {
+            true -> qualified_linear_mult(slot, limit, size)
+            _ -> unsupported(slot)
+        }
+    }
+    machine qualified_linear_mult(slot: i32, limit: i32, size: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> qualified_linear_extent(
+                slot, limit, size,
+                self.qualified_linear_ref_extent(source, owner, self.parser.data_payload_fields[slot].type_reference)
+            )
+            _ -> unsupported(slot)
+        }
+    }
+    machine qualified_linear_extent(slot: i32, limit: i32, size: i32, extent: i32) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
+            true -> loan(slot, limit, size, 0, extent)
             _ -> unsupported(slot)
         }
     }

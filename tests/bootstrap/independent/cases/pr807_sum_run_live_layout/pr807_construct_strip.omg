@@ -1,0 +1,7 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Holder {
+    case Ready(storage: Extent in Extent::Granted);
+    case Failed;
+}
+machine make() -> Holder { Holder::Failed }
+machine main() -> u8 { 42 }

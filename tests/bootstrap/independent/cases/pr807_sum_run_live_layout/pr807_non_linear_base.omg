@@ -1,0 +1,6 @@
+public data Plain { x: u64; }
+public data Bad {
+    case Ready(p: Plain in Plain::Tag);
+    case Failed;
+}
+machine main() -> u8 { 42 }
