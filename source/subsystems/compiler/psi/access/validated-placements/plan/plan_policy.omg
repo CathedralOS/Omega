@@ -2,6 +2,7 @@
 // Transfer range, field policy, logical extent coverage, unit overlap checks,
 // zero-allocation canonical field-access encoding, and FNV-1a plan fingerprints.
 
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 use access/access_fields.omg as af;
 
 const LOCAL_U64_MAX: u64 = 18446744073709551615u64;
@@ -50,22 +51,10 @@ public machine validate_region_access_spec(
     let perms_bad: bool8 = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation >= |af|::OBS_ATOMIC
         || spec.exposure > |af|::EXPOSURE_BINDING_PRIVATE || (spec.observation == |af|::OBS_EXTERNAL && (spec.permissions.swap || (spec.permissions.read
         && spec.permissions.take)));
-    transition perms_bad {
-        true -> |af|::ADM_INVALID_REGION_PERMISSIONS,
-        _ -> {
-            let width_u64: u64 = spec.transfer_width_bits as u64;
-            let transfer_bytes: u64 = width_u64 / 8u64;
-            transition transfer_bytes > 0u64 && spec.byte_length > 0u64 && |af|::is_power_of_two_u64(spec.byte_alignment) && spec.transfer_width_bits > 0u16
-                    && spec.transfer_width_bits <= 128u16 && (width_u64 % 8u64) == 0u64 && |af|::is_power_of_two_u64(transfer_bytes) {
-                false -> |af|::ADM_INVALID_REGION_GEOMETRY,
-                true -> {
-                    transition (spec.byte_length % transfer_bytes) == 0u64 && (spec.byte_alignment % transfer_bytes) == 0u64 {
-                        false -> |af|::ADM_INVALID_REGION_GEOMETRY,
-                        true -> validate_transfer_range(offset, spec.byte_length, layout_size)
-                    }
-                }
-            }
-        }
+    transition {
+        perms_bad -> |af|::ADM_INVALID_REGION_PERMISSIONS,
+        |geometry|::region_transfer_bytes(spec.byte_length, spec.byte_alignment, spec.transfer_width_bits) == 0u64 -> |af|::ADM_INVALID_REGION_GEOMETRY,
+        _ -> validate_transfer_range(offset, spec.byte_length, layout_size)
     }
 }
 

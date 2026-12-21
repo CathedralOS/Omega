@@ -2,6 +2,8 @@
 // model, atomic ordering plans, and live current/source borrow polarities.
 // Mirrors `source-rust/subsystems/interpreter/memory/storage_access/authorization.rs`.
 
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
+
 public const BORROW_SHARED: u8 = 0u8;
 public const BORROW_EXCLUSIVE: u8 = 1u8;
 
@@ -67,7 +69,7 @@ public data FieldRegionDescriptor [copy] {
     field_key: u64;
     observation: u8;
     permissions_mask: u64;
-    region_length: u64;
+    geometry: |geometry|::RegionGeometry;
 }
 
 public machine ordering_valid_for_load(
@@ -286,9 +288,8 @@ public machine authorize_descriptor(
     }
 }
 
-// Mirrors `authorize_region_projection`: validates exact power-of-two transfer
-// width, natural offset alignment, and byte window inside region before
-// authorizing the projected primitive access.
+// The admitted geometry owns width, relative alignment, byte containment and
+// bit representability. Operation and borrow checks stay with the interpreter.
 public machine authorize_region_projection(
     region: FieldRegionDescriptor,
     byte_offset: u64,
@@ -299,24 +300,18 @@ public machine authorize_region_projection(
     ordering_primary: u8,
     ordering_failure: u8
 ) -> u8 {
-    let valid_width: bool8 = transfer_width_bits == 8u64 || transfer_width_bits == 16u64 || transfer_width_bits == 32u64 || transfer_width_bits == 64u64;
-    transition (!valid_width) {
-        true -> AUTH_ERR_PROJECTION_BOUNDS,
-        false -> {
-            let width_bytes: u64 = transfer_width_bits / 8u64;
-            transition (byte_offset % width_bytes != 0u64 || byte_offset > 18446744073709551615u64 - width_bytes || byte_offset + width_bytes > region.region_length) {
-                true -> AUTH_ERR_PROJECTION_BOUNDS,
-                false -> {
-                    let projected: FieldAccessDescriptor = FieldAccessDescriptor {
-                        field_key: region.field_key,
-                        observation: region.observation,
-                        permissions_mask: region.permissions_mask,
-                        byte_offset: byte_offset,
-                        byte_width: width_bytes
-                    };
-                    authorize_descriptor(projected, current_borrow, source_loan, op_kind, ordering_primary, ordering_failure)
-                }
-            }
+    let projection: |geometry|::Projection = |geometry|::project_region(region.geometry, byte_offset, transfer_width_bits);
+    transition projection in |geometry|::Projection::Leaf {
+        false -> AUTH_ERR_PROJECTION_BOUNDS,
+        true -> {
+            let descriptor: FieldAccessDescriptor = FieldAccessDescriptor {
+                field_key: region.field_key,
+                observation: region.observation,
+                permissions_mask: region.permissions_mask,
+                byte_offset: byte_offset,
+                byte_width: transfer_width_bits / 8u64
+            };
+            authorize_descriptor(descriptor, current_borrow, source_loan, op_kind, ordering_primary, ordering_failure)
         }
     }
 }

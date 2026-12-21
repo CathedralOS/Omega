@@ -822,6 +822,8 @@ public machine test_placed_authorization_and_backing()
     slot_stable.has_field_region = true;
     slot_stable.region_byte_offset = 8u64;
     slot_stable.region_byte_length = 16u64;
+    slot_stable.region_byte_alignment = 8u64;
+    slot_stable.expected_width_bits = 64u16;
 
     assert_condition(|placed|::authorize_ram_transfer(ram_ref, slot_stable, |placed|::ACCESSOR_SWAP, 8u64, 64u16) == |placed|::PLACED_ERR_OK);
     mutable slot_volatile: |placed|::AccessViewPlanSlot = slot_stable;
@@ -915,6 +917,8 @@ public machine test_placed_projection_and_dispatch()
     slot_stable.has_field_region = true;
     slot_stable.region_byte_offset = 8u64;
     slot_stable.region_byte_length = 16u64;
+    slot_stable.region_byte_alignment = 8u64;
+    slot_stable.expected_width_bits = 64u16;
 
     let empty_slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
     let slots: [|placed|::AccessViewPlanSlot; 8] = [
@@ -1207,6 +1211,8 @@ public machine test_placed_transfer_geometry_overlap_and_custody()
     slot.observation = |placed|::OBSERVATION_STABLE;
     slot.region_byte_offset = 16u64;
     slot.region_byte_length = 32u64;
+    slot.region_byte_alignment = 8u64;
+    slot.expected_width_bits = 64u16;
 
     mutable row: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
     row.transfer_width_bits = 64u16;
@@ -1576,6 +1582,8 @@ public machine test_projected_scalar_write_requires_matching_leaf()
     region_slot.has_field_region = true;
     region_slot.region_byte_offset = 0u64;
     region_slot.region_byte_length = 16u64;
+    region_slot.region_byte_alignment = 2u64;
+    region_slot.expected_width_bits = 16u16;
     region_slot.observation = |placed|::OBSERVATION_STABLE;
 
     let parent_row: |placed|::AccessRamFieldRow = |placed|::AccessRamFieldRow {
@@ -1764,36 +1772,58 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     assert_condition(!|projection|::captured_byte_owner_binding_at_slice(@over_owner_rows[..], 1u64, 11u64, 22u64, 5u64, 1u64, 2u64, 3u64, 4u64).found);
 }
 
+machine authorize_region_read(
+    reference: |placed|::AccessReference,
+    slot: |placed|::AccessViewPlanSlot,
+    byte_offset: u64,
+    width_bits: u16
+) -> u8 {
+    |placed|::authorize_ram_transfer(reference, slot, |placed|::ACCESSOR_READ, byte_offset, width_bits)
+}
+
 public machine test_ram_transfer_alignment_width_and_wrapping_bounds()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap {
-    // 1. authorize_ram_transfer enforces 8/16/32/64-bit widths and natural alignment on region projections.
+    // Check authorization against the transfer width admitted by the region.
     mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
     ram_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
     ram_ref.ram_home_kind = |placed|::RAM_HOME_FRAME;
     ram_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
     ram_ref.source_byte_length = 32u64;
 
+    // Width belongs to the region. A smaller transfer cannot stand in for it.
     mutable region_slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
-    region_slot.access_slot = 0u32;
     region_slot.has_field_region = true;
-    region_slot.region_byte_offset = 0u64;
     region_slot.region_byte_length = 32u64;
+    region_slot.region_byte_alignment = 16u64;
     region_slot.observation = |placed|::OBSERVATION_STABLE;
+    region_slot.expected_width_bits = 8u16;
+    assert_condition(authorize_region_read(ram_ref, region_slot, 1u64, 8u16) == |placed|::PLACED_ERR_OK);
+    region_slot.expected_width_bits = 16u16;
+    assert_condition(authorize_region_read(ram_ref, region_slot, 2u64, 16u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(authorize_region_read(ram_ref, region_slot, 1u64, 16u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    region_slot.expected_width_bits = 32u16;
+    assert_condition(authorize_region_read(ram_ref, region_slot, 4u64, 32u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(authorize_region_read(ram_ref, region_slot, 0u64, 16u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    assert_condition(authorize_region_read(ram_ref, region_slot, 2u64, 32u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
 
-    // Positive: power-of-two aligned region transfers succeed.
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 1u64, 8u16) == |placed|::PLACED_ERR_OK);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 2u64, 16u16) == |placed|::PLACED_ERR_OK);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 4u64, 32u16) == |placed|::PLACED_ERR_OK);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 8u64, 64u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(authorize_region_read(ram_ref, region_slot, 0u64, 128u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    mutable other_width: |placed|::AccessViewPlanSlot = region_slot;
+    other_width.expected_width_bits = 64u16;
+    assert_condition(authorize_region_read(ram_ref, other_width, 8u64, 64u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(authorize_region_read(ram_ref, other_width, 4u64, 64u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    other_width.expected_width_bits = 24u16;
+    assert_condition(authorize_region_read(ram_ref, other_width, 0u64, 24u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    other_width.expected_width_bits = 48u16;
+    assert_condition(authorize_region_read(ram_ref, other_width, 0u64, 48u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
 
-    // Negative: non-power-of-two byte widths (24-bit, 48-bit, 128-bit) and misaligned offsets fail closed.
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 0u64, 24u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 0u64, 48u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 0u64, 128u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 1u64, 16u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 2u64, 32u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
-    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 4u64, 64u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    // The second 16-byte leaf starts at 18, measured from the region origin at 2.
+    other_width.expected_width_bits = 128u16;
+    other_width.region_byte_offset = 2u64;
+    assert_condition(authorize_region_read(ram_ref, other_width, 18u64, 128u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(authorize_region_read(ram_ref, other_width, 16u64, 128u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    other_width.region_byte_alignment = 8u64;
+    assert_condition(authorize_region_read(ram_ref, other_width, 18u64, 128u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
 
     // 2. plan_placed_scalar_execution_slice rejects wrapping reference.byte_offset + selected_offset + width_bytes.
     let scalar_row: |placed|::AccessRamFieldRow = |placed|::AccessRamFieldRow {

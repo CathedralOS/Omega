@@ -1,6 +1,9 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi/access/validated-placements/access_fields.rs`.
 // Per-field access descriptors, logical bit extents, byte footprints, and region projections.
 
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
+use {omega}/language/core/types/option.omg;
+
 public const U64_MAX: u64 = 18446744073709551615u64;
 public const MAX_LAYOUT_BYTE_FOR_BITS: u64 = 2305843009213693951u64; // u64::MAX / 8
 
@@ -118,7 +121,7 @@ public machine is_power_of_two_u64(
     value: u64
 ) -> bool8
     reaches none {
-    value > 0u64 && (value & (value - 1u64)) == 0u64
+    |geometry|::is_power_of_two(value)
 }
 
 public machine permissions_any(
@@ -230,38 +233,25 @@ public machine logical_field_fragment_from_layout_placement(
     width_bits: u64
 ) -> LogicalFieldFragmentResult
     reaches none {
-    let empty: LogicalFieldFragment = LogicalFieldFragment {
-        layout_bit_offset: 0u64,
-        source_bit_offset: 0u64,
-        width_bits: 0u64
-    };
-    transition container_byte_offset <= MAX_LAYOUT_BYTE_FOR_BITS {
-        false -> LogicalFieldFragmentResult { valid: false, fragment: empty },
-        true -> {
-            let base_bits: u64 = container_byte_offset * 8u64;
-            transition destination_lsb <= U64_MAX - base_bits {
-                false -> LogicalFieldFragmentResult { valid: false, fragment: empty },
-                true -> {
-                    let layout_bit_offset: u64 = base_bits + destination_lsb;
-                    let last_delta: u64 = match width_bits > 0u64 {
-                        true -> width_bits - 1u64,
-                        false -> 0u64
-                    };
-                    transition last_delta <= U64_MAX - layout_bit_offset {
-                        false -> LogicalFieldFragmentResult { valid: false, fragment: empty },
-                        true ->
-                            LogicalFieldFragmentResult {
-                                valid: true,
-                                fragment: LogicalFieldFragment {
-                                    layout_bit_offset: layout_bit_offset,
-                                    source_bit_offset: source_bit_offset,
-                                    width_bits: width_bits
-                                }
-                            }
-                    }
+    transition |geometry|::fragment_bit_offset(container_byte_offset, destination_lsb, source_bit_offset, width_bits) {
+        |option|::Optional::None ->
+            LogicalFieldFragmentResult {
+                valid: false,
+                fragment: LogicalFieldFragment {
+                    layout_bit_offset: 0u64,
+                    source_bit_offset: 0u64,
+                    width_bits: 0u64
+                }
+            },
+        |option|::Optional::Some { value } ->
+            LogicalFieldFragmentResult {
+                valid: true,
+                fragment: LogicalFieldFragment {
+                    layout_bit_offset: value,
+                    source_bit_offset: source_bit_offset,
+                    width_bits: width_bits
                 }
             }
-        }
     }
 }
 
@@ -355,19 +345,21 @@ public machine region_scalar_access(
     }
 }
 
-// 1:1 port of `ValidatedAccessFields::validate_region_projection`.
+// Mirrors ValidatedAccessFields::validate_region_projection.
 public machine validate_region_projection(
     region: FieldRegion,
     byte_offset: u64,
     transfer_width_bits: u16
 ) -> RegionProjectionResult
     reaches none {
-    let empty_frag: LogicalFieldFragment = LogicalFieldFragment {
-        layout_bit_offset: 0u64,
-        source_bit_offset: 0u64,
-        width_bits: 0u64
+    let bounds: |geometry|::RegionGeometry = |geometry|::RegionGeometry {
+        byte_offset: region.byte_offset,
+        byte_length: region.byte_length,
+        byte_alignment: region.byte_alignment,
+        transfer_width_bits: region.transfer_width_bits
     };
-    let empty_desc: FieldAccessDescriptor = FieldAccessDescriptor {
+    let width: u64 = transfer_width_bits as u64;
+    mutable descriptor: FieldAccessDescriptor = FieldAccessDescriptor {
         key: region.key,
         container_byte_offset: 0u64,
         transfer_width_bits: 0u16,
@@ -378,52 +370,34 @@ public machine validate_region_projection(
         permissions: region.permissions,
         exposure: region.exposure
     };
-    let width_u64: u64 = transfer_width_bits as u64;
-    let length_bytes: u64 = width_u64 / 8u64;
-    let width_ok: bool8 = transfer_width_bits == region.transfer_width_bits && transfer_width_bits > 0u16 && transfer_width_bits <= 128u16 && (width_u64 % 8u64) == 0u64
-        && is_power_of_two_u64(length_bytes);
-    transition width_ok && length_bytes > 0u64 && byte_offset >= region.byte_offset && region.byte_length <= U64_MAX - region.byte_offset {
-        false -> RegionProjectionResult {
+    let empty: LogicalFieldFragment = LogicalFieldFragment {
+        layout_bit_offset: 0u64,
+        source_bit_offset: 0u64,
+        width_bits: 0u64
+    };
+    transition |geometry|::project_region(bounds, byte_offset, width) {
+        |geometry|::Projection::Invalid -> RegionProjectionResult {
                 status: ADM_INVALID_PROJECTION,
-                descriptor: empty_desc,
-                fragment: empty_frag
+                descriptor: descriptor,
+                fragment: empty
             },
-        true -> {
-            let region_end: u64 = region.byte_offset + region.byte_length;
-            let rel_offset: u64 = byte_offset - region.byte_offset;
-            let bounds_ok: bool8 = length_bytes <= U64_MAX - byte_offset && byte_offset + length_bytes <= region_end && (rel_offset % length_bytes) == 0u64
-                && (region.byte_alignment % length_bytes) == 0u64;
-            transition bounds_ok {
-                false -> RegionProjectionResult {
-                        status: ADM_INVALID_PROJECTION,
-                        descriptor: empty_desc,
-                        fragment: empty_frag
-                    },
-                true -> {
-                    let frag_res: LogicalFieldFragmentResult = logical_field_fragment_from_layout_placement(byte_offset, 0u64, 0u64, width_u64);
-                    transition frag_res.valid {
-                        false -> RegionProjectionResult {
-                                status: ADM_PROJECTION_BIT_OVERFLOW,
-                                descriptor: empty_desc,
-                                fragment: empty_frag
-                            },
-                        true ->
-                            RegionProjectionResult {
-                                status: ADM_OK,
-                                descriptor: FieldAccessDescriptor {
-                                    key: region.key,
-                                    container_byte_offset: byte_offset,
-                                    transfer_width_bits: transfer_width_bits,
-                                    fragment_start: 0u64,
-                                    fragment_count: 1u64,
-                                    effect_footprint: ByteFootprint { start: byte_offset, length_bytes: length_bytes },
-                                    observation: region.observation,
-                                    permissions: region.permissions,
-                                    exposure: region.exposure
-                                },
-                                fragment: frag_res.fragment
-                            }
-                    }
+        |geometry|::Projection::BitOverflow -> RegionProjectionResult {
+                status: ADM_PROJECTION_BIT_OVERFLOW,
+                descriptor: descriptor,
+                fragment: empty
+            },
+        |geometry|::Projection::Leaf { layout_bit_offset } -> {
+            descriptor.container_byte_offset = byte_offset;
+            descriptor.transfer_width_bits = transfer_width_bits;
+            descriptor.fragment_count = 1u64;
+            descriptor.effect_footprint = ByteFootprint { start: byte_offset, length_bytes: width / 8u64 };
+            RegionProjectionResult {
+                status: ADM_OK,
+                descriptor: descriptor,
+                fragment: LogicalFieldFragment {
+                    layout_bit_offset: layout_bit_offset,
+                    source_bit_offset: 0u64,
+                    width_bits: width
                 }
             }
         }

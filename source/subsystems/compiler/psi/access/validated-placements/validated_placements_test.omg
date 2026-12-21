@@ -1,6 +1,7 @@
 // Requirement-based tests for `source/subsystems/compiler/psi/access/validated-placements/`.
 // Mirrors Rust tests in `source-rust/subsystems/compiler/psi/access/validated-placements/tests.rs`.
 
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 use access/access_fields.omg as af;
 use plan/plan.omg as pl;
 use plan/plan_policy.omg as pp;
@@ -110,6 +111,32 @@ machine make_stable_region(
     }
 }
 
+// Mirrors region_projection_uses_declared_width_and_region_relative_alignment.
+public machine test_region_projection_width_and_alignment()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap {
+    let region: |af|::FieldRegion = |af|::FieldRegion {
+        key: make_key(1u64, 0u32),
+        byte_offset: 2u64,
+        byte_length: 32u64,
+        byte_alignment: 16u64,
+        transfer_width_bits: 128u16,
+        observation: |af|::OBS_EXTERNAL,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    require_true(|geometry|::region_transfer_bytes(32u64, 16u64, 128u16) == 16u64);
+    require_true(|geometry|::region_transfer_bytes(31u64, 16u64, 128u16) == 0u64);
+    require_true(|geometry|::region_transfer_bytes(32u64, 0u64, 128u16) == 0u64);
+    require_true(|geometry|::region_transfer_bytes(32u64, 16u64, 0u16) == 0u64);
+    let last: |af|::RegionProjectionResult = |af|::validate_region_projection(region, 18u64, 128u16);
+    require_true(last.status == |af|::ADM_OK && last.descriptor.container_byte_offset == 18u64 && last.descriptor.transfer_width_bits == 128u16);
+    require_true(last.fragment.layout_bit_offset == 144u64 && last.descriptor.effect_footprint.length_bytes == 16u64);
+    require_true(|af|::validate_region_projection(region, 2u64, 64u16).status == |af|::ADM_INVALID_PROJECTION);
+    require_true(|af|::validate_region_projection(region, 16u64, 128u16).status == |af|::ADM_INVALID_PROJECTION);
+    require_true(|af|::validate_region_projection(region, 34u64, 128u16).status == |af|::ADM_INVALID_PROJECTION);
+}
+
 // 1:1 port of `field_access_bit_positions_must_fit_the_logical_extent` and
 // `region_projection_checks_the_last_layout_bit`.
 public machine test_bit_positions_and_region_projection_edge()
@@ -118,6 +145,9 @@ public machine test_bit_positions_and_region_projection_edge()
     let last_byte: u64 = |af|::MAX_LAYOUT_BYTE_FOR_BITS;
 
     // 1-bit fragment at (last_byte, lsb=7) lands exactly on bit u64::MAX.
+    require_true(!|af|::logical_field_fragment_from_layout_placement(0u64, 0u64, 0u64, 0u64).valid);
+    require_true(|af|::logical_field_fragment_from_layout_placement(0u64, 0u64, |af|::U64_MAX, 1u64).valid);
+    require_true(!|af|::logical_field_fragment_from_layout_placement(0u64, 0u64, |af|::U64_MAX, 2u64).valid);
     let edge: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 7u64, 0u64, 1u64);
     let ov1: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte + 1u64, 0u64, 0u64, 8u64);
     let ov2: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 8u64, 0u64, 1u64);

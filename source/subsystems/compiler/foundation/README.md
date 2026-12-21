@@ -18,6 +18,8 @@ use the same names for the shared concepts.
 ## Follow a value
 
 [Language vocabulary](language-core/core_vocabulary.omg) names operations.
+[Region geometry](semantic-records/storage/region_geometry.omg) checks transfer widths,
+relative offsets and bit ranges for Psi placements and interpreter access.
 [Semantic records](semantic-records) carry scalar, proof and storage facts
 between stages. For a number, follow [literal parsing](numeric-literals/numeric_literals.omg)
 to [arithmetic](numerics/arithmetic.omg). For facts that propagate across

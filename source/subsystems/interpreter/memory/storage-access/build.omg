@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use storage_access_test.omg as satest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_storage_access" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/foundation" }));
     _ = builder.tests.group::<|satest|::InterpreterStorageAccessTests::run>();
 }
