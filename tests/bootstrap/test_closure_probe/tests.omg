@@ -15,7 +15,7 @@ public trait ClosureProbeTests {
     machine run()
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort;
 }
@@ -353,7 +353,7 @@ machine all_paths_unique_and_non_test(
 public machine test_source_text_packet_preserves_files_and_dependency()
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
@@ -365,14 +365,7 @@ public machine test_source_text_packet_preserves_files_and_dependency()
         },
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
-            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
-                repo_root,
-                "omega_source_text",
-                "source_text.omg",
-                "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64",
-                false,
-                ""
-            );
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 0u64);
             require_true(packet.ok && packet.package_count == 2u64 && packet.unit_count == 3u64);
             let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
             transition packet.wire_bytes.length <= wire_slice.length && packet.wire_bytes.length >= 36u64 {
@@ -423,7 +416,7 @@ public machine test_source_text_packet_preserves_files_and_dependency()
 public machine test_standalone_request_packet_uses_the_sealed_request_and_product_codec()
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
@@ -435,73 +428,51 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
         },
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
-            let check_grow: |byte_buffer|::BufferGrowOutcome = blocks? |closure_probe|::build_standalone_request_check(repo_root, open_buffer_or_trap(2048u64));
-            match move check_grow {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |byte_buffer|::buffer_close(move kept);
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 1u64);
+            require_true(packet.ok && packet.package_count == 3u64 && packet.unit_count > 2u64);
+            require_true(count_location_path(
+                @packet.location_records,
+                @packet.location_paths,
+                "source/library/core/cryptography/blake3.omg"
+            ) == 1u64);
+            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            transition packet.wire_bytes.length <= wire_slice.length {
+                false -> {
+                    |closure_probe|::close_packet_build_outcome(move packet);
                     |byte_buffer|::buffer_close(move repo_buffer);
                     crash Trap;
                 },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as check_buffer } -> {
-                    let check_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@check_buffer.run);
-                    transition check_buffer.length <= check_slice.length {
+                true -> {
+                    let arena: @[u8] = packet_arena_slice(@wire_slice[0..packet.wire_bytes.length]);
+                    let loc_driver: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 0u64);
+                    let loc_unit: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 1u64);
+                    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.location_paths.run);
+                    let locs_valid: bool8 = loc_driver.ok && loc_unit.ok && packet.location_paths.length <= paths_slice.length
+                        && loc_unit.path_start <= loc_unit.path_end && loc_unit.path_end <= packet.location_paths.length && loc_driver.start <= loc_driver.end
+                        && loc_driver.end <= arena.length;
+                    transition locs_valid {
                         false -> {
-                            |byte_buffer|::buffer_close(move check_buffer);
+                            |closure_probe|::close_packet_build_outcome(move packet);
                             |byte_buffer|::buffer_close(move repo_buffer);
                             crash Trap;
                         },
                         true -> {
-                            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
-                                repo_root,
-                                "standalone_request",
-                                "standalone_request.omg",
-                                @check_slice[0..check_buffer.length],
-                                false,
-                                ""
-                            );
-                            |byte_buffer|::buffer_close(move check_buffer);
-                            require_true(packet.ok && packet.package_count == 2u64 && packet.unit_count == 2u64);
-                            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
-                            transition packet.wire_bytes.length <= wire_slice.length {
-                                false -> {
-                                    |closure_probe|::close_packet_build_outcome(move packet);
-                                    |byte_buffer|::buffer_close(move repo_buffer);
-                                    crash Trap;
-                                },
-                                true -> {
-                                    let arena: @[u8] = packet_arena_slice(@wire_slice[0..packet.wire_bytes.length]);
-                                    let loc_driver: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 0u64);
-                                    let loc_unit: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 1u64);
-                                    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.location_paths.run);
-                                    let locs_valid: bool8 = loc_driver.ok && loc_unit.ok && packet.location_paths.length <= paths_slice.length
-                                        && loc_unit.path_start <= loc_unit.path_end && loc_unit.path_end <= packet.location_paths.length && loc_driver.start <= loc_driver.end
-                                        && loc_driver.end <= arena.length;
-                                    transition locs_valid {
-                                        false -> {
-                                            |closure_probe|::close_packet_build_outcome(move packet);
-                                            |byte_buffer|::buffer_close(move repo_buffer);
-                                            crash Trap;
-                                        },
-                                        true -> {
-                                            let unit_path: @[u8] = @paths_slice[loc_unit.path_start..loc_unit.path_end];
-                                            require_true(|byte_buffer|::bytes_equal(
-                                                unit_path,
-                                                "source/subsystems/compiler/facade/standalone_request/standalone_request.omg"
-                                            ));
-                                            require_true(blocks? check_unit_matches_disk(repo_root, arena, loc_unit.start, loc_unit.end, unit_path));
-                                            let driver: @[u8] = @arena[loc_driver.start..loc_driver.end];
-                                            require_true(|byte_buffer|::bytes_count(driver, "|subject|::check_ocreq_structure(") == 2u64);
-                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "|subject|::encode_ocout_frame(", 0u64) in |byte_buffer|::FindOutcome::Missing));
-                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "mutable request: [u8;", 0u64) in |byte_buffer|::FindOutcome::Missing));
-                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "valid.complete &&", 0u64) in |byte_buffer|::FindOutcome::Missing));
-                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "result.encoded && result.length == 40u64", 0u64) in |byte_buffer|::FindOutcome::Missing));
-                                            require_true(blocks? check_driver_request_matches_disk(repo_root, driver));
-                                            |closure_probe|::close_packet_build_outcome(move packet);
-                                            |byte_buffer|::buffer_close(move repo_buffer);
-                                        }
-                                    }
-                                }
-                            }
+                            let unit_path: @[u8] = @paths_slice[loc_unit.path_start..loc_unit.path_end];
+                            require_true(|byte_buffer|::bytes_equal(
+                                unit_path,
+                                "source/subsystems/compiler/facade/standalone_request/standalone_request.omg"
+                            ));
+                            require_true(blocks? check_unit_matches_disk(repo_root, arena, loc_unit.start, loc_unit.end, unit_path));
+                            let driver: @[u8] = @arena[loc_driver.start..loc_driver.end];
+                            require_true(|byte_buffer|::bytes_count(driver, "|subject|::check_ocreq_structure(") == 2u64);
+                            require_true(|byte_buffer|::bytes_count(driver, "|subject|::check_commitment(") == 2u64);
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "|subject|::encode_ocout_frame(", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "mutable request: [u8;", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "valid.complete &&", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "result.encoded && result.length == 40u64", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                            require_true(blocks? check_driver_request_matches_disk(repo_root, driver));
+                            |closure_probe|::close_packet_build_outcome(move packet);
+                            |byte_buffer|::buffer_close(move repo_buffer);
                         }
                     }
                 }
@@ -688,7 +659,7 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
 public machine test_backend_packet_includes_implicit_core_and_transitive_sources()
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
@@ -700,14 +671,7 @@ public machine test_backend_packet_includes_implicit_core_and_transitive_sources
         },
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
-            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
-                repo_root,
-                "backend_isa_alpha",
-                "tape.omg",
-                "match |subject|::RET == 20u8",
-                true,
-                "encoding.omg"
-            );
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 6u64);
             require_true(packet.ok);
             let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
             transition packet.wire_bytes.length <= wire_slice.length {
@@ -758,7 +722,7 @@ public machine test_backend_packet_includes_implicit_core_and_transitive_sources
 public machine test_source_to_psi_packet_supplies_the_implicit_core_import()
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
@@ -770,14 +734,7 @@ public machine test_source_to_psi_packet_supplies_the_implicit_core_import()
         },
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
-            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
-                repo_root,
-                "compiler_source_to_psi",
-                "source_to_psi_envelope.omg",
-                "match |subject|::STAGE02_ROOT_SYMBOL == 1u32",
-                false,
-                ""
-            );
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 7u64);
             require_true(packet.ok);
             let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
             transition packet.wire_bytes.length <= wire_slice.length {
@@ -797,7 +754,7 @@ public machine test_source_to_psi_packet_supplies_the_implicit_core_import()
                         },
                         true -> {
                             let driver: @[u8] = @arena[loc_driver.start..loc_driver.end];
-                            require_true(!(|byte_buffer|::bytes_find_from(driver, "|subject|::STAGE02_ROOT_SYMBOL == 1u32", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "|subject|::parse_scalar_page(", 0u64) in |byte_buffer|::FindOutcome::Missing));
                             require_true(count_location_path(
                                 @packet.location_records,
                                 @packet.location_paths,
@@ -902,7 +859,7 @@ data TestHistogramTables [linear] {
 public machine test_histogram_counts_zero_and_repeated_offsets_only_on_refusal()
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
@@ -914,14 +871,7 @@ public machine test_histogram_counts_zero_and_repeated_offsets_only_on_refusal()
         },
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
-            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
-                repo_root,
-                "omega_source_text",
-                "source_text.omg",
-                "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64",
-                false,
-                ""
-            );
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 0u64);
             require_true(packet.ok);
             let found_loc: LocationMatchOutcome = has_location_path(
                 @packet.location_records,
@@ -1523,7 +1473,7 @@ public machine test_histogram_counts_zero_and_repeated_offsets_in_memory()
 public machine run_all_host_tests()
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
     blocks? test_source_text_packet_preserves_files_and_dependency();
