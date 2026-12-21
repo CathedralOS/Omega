@@ -95,8 +95,7 @@ public data ByteSubsliceSpec [copy] {
 }
 
 public data NarrowBindingSpec [copy] {
-    binding_kind: u32;
-    representation_access: u32;
+    binding: |bsb|::ByteSequenceBinding;
     access: u32;
     window_start: u64;
     window_end: u64;
@@ -104,12 +103,6 @@ public data NarrowBindingSpec [copy] {
     source_qualifications_empty: bool8;
     dest_qualifications_empty: bool8;
     dest_is_borrowed_byte_view: bool8;
-    matches_descriptor_home: bool8;
-    mutable_referent_valid: bool8;
-    binding_offset: u64;
-    binding_length: u64;
-    stored_array_length: u64;
-    descriptor_length: u64;
 }
 
 public data NarrowBindingOutcome [copy] {
@@ -136,13 +129,15 @@ public data OwnedByteStorageSpec [copy] {
     byte_predicates_valid: bool8;
     is_bounded_owned: bool8;
     capacity: u64;
-    binding_is_immutable: bool8;
-    byte_length: u64;
+    binding: |bsb|::ByteSequenceBinding;
 }
 
 public data MutableByteStorageSpec [copy] {
-    is_bounded_owned_route: bool8;
-    owned_spec: OwnedByteStorageSpec;
+    case Owned(spec: OwnedByteStorageSpec);
+    case Borrowed(spec: BorrowedByteStorageSpec);
+}
+
+public data BorrowedByteStorageSpec [copy] {
     is_op_result: bool8;
     op_result_access: u32;
     op_result_matches_slot_and_type: bool8;
@@ -158,18 +153,13 @@ public data MutableByteStorageSpec [copy] {
     slot_is_claimed: bool8;
     value_type_matches: bool8;
     is_borrowed_carrier_or_bounded_owner: bool8;
-    mutable_referent_valid: bool8;
-    binding_kind: u32;
-    representation_access: u32;
-    array_offset: u64;
-    array_window_length: u64;
-    array_extent_matches_stored: bool8;
-    view_or_owner_length: u64;
+    binding: |bsb|::ByteSequenceBinding;
 }
 
 public data MutableStorageOutcome [copy] {
     status: u32;
     storage_kind: u32;
+    capacity: u64;
     offset: u64;
     length: u64;
 }
@@ -181,15 +171,15 @@ public data WriteRetainedOutcome [copy] {
     invalidates_provenance: bool8;
 }
 
+public data ByteStoreDestination [copy] {
+    case Owned(owned: OwnedByteStorageSpec);
+    case Bound(binding: |bsb|::ByteSequenceBinding);
+}
+
 public data ByteStoreSpec [copy] {
     result_is_unit: bool8;
     source_equals_destination: bool8;
-    binding_kind: u32;
-    mutable_referent_valid: bool8;
-    immutable_destination_is_bounded_owned: bool8;
-    immutable_mutable_storage_ok: bool8;
-    immutable_storage_kind: u32;
-    capacity: u64;
+    destination: ByteStoreDestination;
     length_is_unsigned_u64: bool8;
     claimed_length: u64;
     source_length: u64;
@@ -584,73 +574,61 @@ public machine plan_narrow_byte_sequence_binding(
     let reading_borrow: bool8 = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW;
     let meta_ok: bool8 = reading_borrow && spec.descriptor_reborrow_matches && (spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.source_qualifications_empty)
         && spec.dest_qualifications_empty && spec.dest_is_borrowed_byte_view;
-    let bk: u32 = spec.binding_kind;
-    match meta_ok && spec.window_start <= spec.window_end {
+    let borrow: |bsb|::ReborrowBindingResult = |bsb|::classify_byte_descriptor_reborrow(spec.binding, spec.access);
+    match meta_ok && spec.window_start <= spec.window_end && borrow.status == |bsb|::BSB_OK {
         false -> fail,
         true -> {
-            let win_len: u64 = spec.window_end - spec.window_start;
-            transition {
-                bk == |bsb|::BSB_BINDING_REPRESENTATION -> {
-                    let covers: bool8 = bso_access_covers(spec.representation_access, spec.access);
-                    match covers && spec.matches_descriptor_home && spec.window_end <= spec.descriptor_length {
-                        true ->
-                            NarrowBindingOutcome {
-                                status: BSO_OK,
-                                action_kind: BSO_NARROW_REPRESENTATION,
-                                new_offset: spec.window_start,
-                                new_length: win_len
-                            },
-                        false -> fail
-                    }
-                },
-                bk == |bsb|::BSB_BINDING_IMMUTABLE ->
-                    match spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW && spec.matches_descriptor_home && spec.window_end <= spec.descriptor_length {
+            let size: u64 = spec.window_end - spec.window_start;
+            match spec.binding {
+                |bsb|::ByteSequenceBinding::Immutable { length,.. } ->
+                    match spec.window_end <= length {
                         true ->
                             NarrowBindingOutcome {
                                 status: BSO_OK,
                                 action_kind: BSO_NARROW_IMMUTABLE_SUBSLICE,
                                 new_offset: spec.window_start,
-                                new_length: win_len
+                                new_length: size
                             },
                         false -> fail
                     },
-                bk == |bsb|::BSB_BINDING_MUTABLE_ARRAY ->
-                    match spec.mutable_referent_valid && spec.window_end <= spec.binding_length && spec.window_end <= spec.stored_array_length
-                            && spec.binding_offset <= spec.stored_array_length - spec.window_end && spec.window_start <= spec.stored_array_length
-                            && spec.binding_offset <= spec.stored_array_length - spec.window_start {
-                        false -> fail,
-                        true -> {
-                            let abs_start: u64 = spec.binding_offset + spec.window_start;
-                            match spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW {
-                                true ->
-                                    NarrowBindingOutcome {
-                                        status: BSO_OK,
-                                        action_kind: BSO_NARROW_MUTABLE_ARRAY,
-                                        new_offset: abs_start,
-                                        new_length: win_len
-                                    },
-                                false ->
-                                    NarrowBindingOutcome {
-                                        status: BSO_OK,
-                                        action_kind: BSO_NARROW_ARRAY_SNAPSHOT,
-                                        new_offset: abs_start,
-                                        new_length: win_len
-                                    }
-                            }
-                        }
+                |bsb|::ByteSequenceBinding::Representation { length,.. } ->
+                    match spec.window_end <= length {
+                        true -> NarrowBindingOutcome {
+                                status: BSO_OK,
+                                action_kind: BSO_NARROW_REPRESENTATION,
+                                new_offset: spec.window_start,
+                                new_length: size
+                            },
+                        false -> fail
                     },
-                bk == |bsb|::BSB_BINDING_MUTABLE_OWNER ->
-                    match spec.window_start == 0u64 && spec.window_end == spec.descriptor_length && spec.mutable_referent_valid {
-                        true ->
+                |bsb|::ByteSequenceBinding::MutableArray { window } ->
+                    match spec.window_end <= window.length && spec.window_end <= window.stored_length && window.offset <= window.stored_length - spec.window_end
+                            && window.offset <= |bsb|::BSB_U64_MAX - spec.window_start {
+                        true -> {
+                            let action: u32 = match spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW {
+                                true -> BSO_NARROW_MUTABLE_ARRAY,
+                                false -> BSO_NARROW_ARRAY_SNAPSHOT
+                            };
                             NarrowBindingOutcome {
+                                status: BSO_OK,
+                                action_kind: action,
+                                new_offset: window.offset + spec.window_start,
+                                new_length: size
+                            }
+                        },
+                        false -> fail
+                    },
+                |bsb|::ByteSequenceBinding::MutableOwner { owner } ->
+                    match spec.window_start == 0u64 && spec.window_end == owner.length {
+                        true -> NarrowBindingOutcome {
                                 status: BSO_OK,
                                 action_kind: BSO_NARROW_WHOLE_MUTABLE_OWNER,
                                 new_offset: 0u64,
-                                new_length: spec.descriptor_length
+                                new_length: size
                             },
                         false -> fail
                     },
-                _ -> fail
+                |bsb|::ByteSequenceBinding::MutableField { .. } -> fail
             }
         }
     }
@@ -660,47 +638,101 @@ public machine plan_narrow_byte_sequence_binding(
 // 4. Mutable & Owned Byte Storage and Byte Writes (`write.rs`)
 // =========================================================================
 
-// Mirrors `owned_byte_sequence_storage`.
-public machine admit_owned_byte_sequence_storage(
-    spec: OwnedByteStorageSpec
+machine invalid_storage(
 ) -> MutableStorageOutcome {
-    let fail: MutableStorageOutcome = MutableStorageOutcome {
+    MutableStorageOutcome {
         status: BSO_ERR_MALFORMED,
         storage_kind: BSO_MUT_STORAGE_NONE,
         offset: 0u64,
-        length: 0u64
-    };
+        length: 0u64,
+        capacity: 0u64
+    }
+}
+
+// Derive the window from the same binding that established its referent.
+machine bound_storage(
+    binding: |bsb|::ByteSequenceBinding
+) -> MutableStorageOutcome {
+    match |bsb|::valid_mutable_referent(binding) {
+        false -> invalid_storage(),
+        true ->
+            match binding {
+                |bsb|::ByteSequenceBinding::Immutable { .. } -> invalid_storage(),
+                |bsb|::ByteSequenceBinding::MutableArray { window } ->
+                    match window.extent == window.stored_length {
+                        true ->
+                            MutableStorageOutcome {
+                                status: BSO_OK,
+                                storage_kind: BSO_MUT_STORAGE_ARRAY,
+                                offset: window.offset,
+                                length: window.length,
+                                capacity: window.length
+                            },
+                        false -> invalid_storage()
+                    },
+                |bsb|::ByteSequenceBinding::Representation { length,.. } ->
+                    MutableStorageOutcome {
+                        status: BSO_OK,
+                        storage_kind: BSO_MUT_STORAGE_REPRESENTATION,
+                        offset: 0u64,
+                        length: length,
+                        capacity: length
+                    },
+                |bsb|::ByteSequenceBinding::MutableField { field } ->
+                    MutableStorageOutcome {
+                        status: BSO_OK,
+                        storage_kind: BSO_MUT_STORAGE_FIELD,
+                        offset: 0u64,
+                        length: field.length,
+                        capacity: field.capacity
+                    },
+                |bsb|::ByteSequenceBinding::MutableOwner { owner } ->
+                    MutableStorageOutcome {
+                        status: BSO_OK,
+                        storage_kind: BSO_MUT_STORAGE_OWNED,
+                        offset: 0u64,
+                        length: owner.length,
+                        capacity: owner.capacity
+                    }
+            }
+    }
+}
+
+machine owned_storage(
+    spec: OwnedByteStorageSpec
+) -> MutableStorageOutcome {
     let origin_ok: bool8 = match spec.is_parameter {
         true -> spec.parameter_access == |bsb|::BSB_ACCESS_OWNED,
         false -> spec.op_is_concatenation && spec.op_result_matches_slot_and_type && spec.op_result_establishments_empty && spec.op_result_claims_empty
     };
     let ok: bool8 = origin_ok && spec.multiplicity == |bsb|::BSB_MULT_UNRESTRICTED && spec.projected_qualifications_empty && spec.value_type_matches
         && spec.value_qualifications_match && spec.value_segment_empty && !spec.slot_is_claimed && !spec.has_live_affine_discard && spec.byte_predicates_valid
-        && spec.is_bounded_owned && spec.binding_is_immutable && spec.byte_length <= spec.capacity;
-    match ok {
-        true -> MutableStorageOutcome {
-                status: BSO_OK,
-                storage_kind: BSO_MUT_STORAGE_OWNED,
-                offset: 0u64,
-                length: spec.byte_length
+        && spec.is_bounded_owned;
+    match spec.binding {
+        |bsb|::ByteSequenceBinding::Immutable { matches_home, length,.. } ->
+            match ok && matches_home && length <= spec.capacity {
+                true -> MutableStorageOutcome {
+                        status: BSO_OK,
+                        storage_kind: BSO_MUT_STORAGE_OWNED,
+                        offset: 0u64,
+                        length: length,
+                        capacity: spec.capacity
+                    },
+                false -> invalid_storage()
             },
-        false -> fail
+        |bsb|::ByteSequenceBinding::MutableArray { .. } -> invalid_storage(),
+        |bsb|::ByteSequenceBinding::Representation { .. } -> invalid_storage(),
+        |bsb|::ByteSequenceBinding::MutableOwner { .. } -> invalid_storage(),
+        |bsb|::ByteSequenceBinding::MutableField { .. } -> invalid_storage()
     }
 }
 
-// Mirrors `mutable_byte_sequence_storage`.
 public machine admit_mutable_byte_sequence_storage(
-    spec: MutableByteStorageSpec
+    source: MutableByteStorageSpec
 ) -> MutableStorageOutcome {
-    let fail: MutableStorageOutcome = MutableStorageOutcome {
-        status: BSO_ERR_MALFORMED,
-        storage_kind: BSO_MUT_STORAGE_NONE,
-        offset: 0u64,
-        length: 0u64
-    };
-    match spec.is_bounded_owned_route {
-        true -> admit_owned_byte_sequence_storage(spec.owned_spec),
-        false -> {
+    match source {
+        MutableByteStorageSpec::Owned { spec } -> owned_storage(spec),
+        MutableByteStorageSpec::Borrowed { spec } -> {
             let origin_ok: bool8 = match spec.is_op_result {
                 true ->
                     spec.op_result_access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && spec.op_result_matches_slot_and_type && spec.op_result_multiplicity == |bsb|::BSB_MULT_AFFINE
@@ -708,52 +740,10 @@ public machine admit_mutable_byte_sequence_storage(
                 false ->
                     spec.param_access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && (spec.param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || spec.param_is_view_descriptor)
             };
-            let common_ok: bool8 = origin_ok && spec.byte_predicates_valid && spec.projected_qualifications_empty && !spec.slot_is_claimed && spec.value_type_matches
-                && spec.is_borrowed_carrier_or_bounded_owner && spec.mutable_referent_valid;
-            let bk: u32 = spec.binding_kind;
-            match common_ok {
-                false -> fail,
-                true -> {
-                    transition {
-                        bk == |bsb|::BSB_BINDING_MUTABLE_ARRAY ->
-                            match spec.array_extent_matches_stored {
-                                true ->
-                                    MutableStorageOutcome {
-                                        status: BSO_OK,
-                                        storage_kind: BSO_MUT_STORAGE_ARRAY,
-                                        offset: spec.array_offset,
-                                        length: spec.array_window_length
-                                    },
-                                false -> fail
-                            },
-                        bk == |bsb|::BSB_BINDING_REPRESENTATION ->
-                            match spec.representation_access == |bsb|::BSB_ACCESS_MUTABLE_BORROW {
-                                true ->
-                                    MutableStorageOutcome {
-                                        status: BSO_OK,
-                                        storage_kind: BSO_MUT_STORAGE_REPRESENTATION,
-                                        offset: 0u64,
-                                        length: spec.view_or_owner_length
-                                    },
-                                false -> fail
-                            },
-                        bk == |bsb|::BSB_BINDING_MUTABLE_FIELD ->
-                            MutableStorageOutcome {
-                                status: BSO_OK,
-                                storage_kind: BSO_MUT_STORAGE_FIELD,
-                                offset: 0u64,
-                                length: spec.view_or_owner_length
-                            },
-                        bk == |bsb|::BSB_BINDING_MUTABLE_OWNER ->
-                            MutableStorageOutcome {
-                                status: BSO_OK,
-                                storage_kind: BSO_MUT_STORAGE_OWNED,
-                                offset: 0u64,
-                                length: spec.view_or_owner_length
-                            },
-                        _ -> fail
-                    }
-                }
+            match origin_ok && spec.byte_predicates_valid && spec.projected_qualifications_empty && !spec.slot_is_claimed && spec.value_type_matches
+                    && spec.is_borrowed_carrier_or_bounded_owner {
+                true -> bound_storage(spec.binding),
+                false -> invalid_storage()
             }
         }
     }
@@ -810,62 +800,24 @@ public machine execute_byte_sequence_write(
 
 // Mirrors `write.rs::write_retained_byte`.
 public machine admit_write_retained_byte(
-    binding_kind: u32,
-    representation_access: u32,
-    offset: u64,
-    length: u64,
+    binding: |bsb|::ByteSequenceBinding,
     byte_index: u64
 ) -> WriteRetainedOutcome {
-    let fail: WriteRetainedOutcome = WriteRetainedOutcome {
-        status: BSO_ERR_MALFORMED,
-        storage_kind: BSO_MUT_STORAGE_NONE,
-        resolved_index: 0u64,
-        invalidates_provenance: false
-    };
-    transition {
-        binding_kind == |bsb|::BSB_BINDING_MUTABLE_ARRAY ->
-            match byte_index < length && offset <= |bsb|::BSB_U64_MAX - byte_index {
-                true ->
-                    WriteRetainedOutcome {
-                        status: BSO_OK,
-                        storage_kind: BSO_MUT_STORAGE_ARRAY,
-                        resolved_index: offset + byte_index,
-                        invalidates_provenance: false
-                    },
-                false -> fail
+    let storage: MutableStorageOutcome = bound_storage(binding);
+    match storage.status == BSO_OK && byte_index < storage.length && byte_index <= |bsb|::BSB_U64_MAX - storage.offset {
+        true ->
+            WriteRetainedOutcome {
+                status: BSO_OK,
+                storage_kind: storage.storage_kind,
+                resolved_index: storage.offset + byte_index,
+                invalidates_provenance: storage.storage_kind == BSO_MUT_STORAGE_FIELD
             },
-        binding_kind == |bsb|::BSB_BINDING_MUTABLE_OWNER ->
-            match byte_index < length {
-                true -> WriteRetainedOutcome {
-                        status: BSO_OK,
-                        storage_kind: BSO_MUT_STORAGE_OWNED,
-                        resolved_index: byte_index,
-                        invalidates_provenance: false
-                    },
-                false -> fail
-            },
-        binding_kind == |bsb|::BSB_BINDING_MUTABLE_FIELD ->
-            match byte_index < length {
-                true -> WriteRetainedOutcome {
-                        status: BSO_OK,
-                        storage_kind: BSO_MUT_STORAGE_FIELD,
-                        resolved_index: byte_index,
-                        invalidates_provenance: true
-                    },
-                false -> fail
-            },
-        binding_kind == |bsb|::BSB_BINDING_REPRESENTATION ->
-            match representation_access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && byte_index < length {
-                true ->
-                    WriteRetainedOutcome {
-                        status: BSO_OK,
-                        storage_kind: BSO_MUT_STORAGE_REPRESENTATION,
-                        resolved_index: byte_index,
-                        invalidates_provenance: false
-                    },
-                false -> fail
-            },
-        _ -> fail
+        false -> WriteRetainedOutcome {
+                status: BSO_ERR_MALFORMED,
+                storage_kind: BSO_MUT_STORAGE_NONE,
+                resolved_index: 0u64,
+                invalidates_provenance: false
+            }
     }
 }
 
@@ -885,31 +837,6 @@ public machine check_byte_store_length(
     }
 }
 
-machine store_target_storage_kind(
-    spec: ByteStoreSpec
-) -> u32 {
-    let bk: u32 = spec.binding_kind;
-    transition {
-        bk == |bsb|::BSB_BINDING_MUTABLE_FIELD ->
-            match spec.mutable_referent_valid {
-                true -> BSO_MUT_STORAGE_FIELD,
-                false -> BSO_MUT_STORAGE_NONE
-            },
-        bk == |bsb|::BSB_BINDING_MUTABLE_OWNER ->
-            match spec.mutable_referent_valid {
-                true -> BSO_MUT_STORAGE_OWNED,
-                false -> BSO_MUT_STORAGE_NONE
-            },
-        bk == |bsb|::BSB_BINDING_IMMUTABLE ->
-            match spec.immutable_destination_is_bounded_owned && spec.immutable_mutable_storage_ok && (spec.immutable_storage_kind == BSO_MUT_STORAGE_FIELD
-                    || spec.immutable_storage_kind == BSO_MUT_STORAGE_OWNED) {
-                true -> spec.immutable_storage_kind,
-                false -> BSO_MUT_STORAGE_NONE
-            },
-        _ -> BSO_MUT_STORAGE_NONE
-    }
-}
-
 // Mirrors `store.rs::execute_byte_sequence_store`.
 public machine admit_byte_sequence_store(
     spec: ByteStoreSpec
@@ -922,9 +849,16 @@ public machine admit_byte_sequence_store(
     match spec.result_is_unit && !spec.source_equals_destination {
         false -> fail,
         true -> {
-            let target_kind: u32 = store_target_storage_kind(spec);
-            match target_kind != BSO_MUT_STORAGE_NONE && check_byte_store_length(spec.length_is_unsigned_u64, spec.claimed_length, spec.capacity) == BSO_OK
-                    && spec.source_length == spec.claimed_length {
+            let target: MutableStorageOutcome = match spec.destination {
+                ByteStoreDestination::Owned { owned } -> owned_storage(owned),
+                ByteStoreDestination::Bound { binding } -> bound_storage(binding)
+            };
+            let target_kind: u32 = target.storage_kind;
+            match target.status == BSO_OK && (target_kind == BSO_MUT_STORAGE_OWNED || target_kind == BSO_MUT_STORAGE_FIELD) && check_byte_store_length(
+                    spec.length_is_unsigned_u64,
+                    spec.claimed_length,
+                    target.capacity
+                ) == BSO_OK && spec.source_length == spec.claimed_length {
                 true -> ByteStoreOutcome {
                         status: BSO_OK,
                         target_storage_kind: target_kind,
@@ -1099,8 +1033,8 @@ public machine admit_field_byte_store(
     transition {
         !result_is_unit || live_length > capacity || byte_index >= live_length -> BSO_ERR_MALFORMED,
         !slot_present -> BSO_ERR_MISSING_SLOT,
-        stored_length != live_length -> BSO_ERR_MALFORMED,
-        _ -> BSO_OK
+        stored_length == live_length -> BSO_OK,
+        _ -> BSO_ERR_MALFORMED
     }
 }
 

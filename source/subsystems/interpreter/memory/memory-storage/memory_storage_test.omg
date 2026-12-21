@@ -414,6 +414,200 @@ public machine test_resident_custody_transfer_and_receipts()
     assert_true(|rc|::validate_resident_custody_transfer(take_ok, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH);
 }
 
+machine test_array_window(
+    offset: u64,
+    length: u64,
+    extent: u64
+) -> |bsb|::ArrayWindow
+    requires length <= extent && offset <= extent - length {
+    |bsb|::ArrayWindow {
+        home: |bsb|::ArrayHome::Referent,
+        range: |bsb|::ArrayRange::Fixed { start: offset, end: offset + length },
+        offset: offset,
+        length: length,
+        extent: extent,
+        stored_length: extent,
+        value_matches_home_or_referent: true,
+        backing_identity_and_path_match: true,
+        projected_empty: true,
+        byte_predicates_hold: true
+    }
+}
+
+machine frame_binding(
+    length: u64
+) -> |bsb|::ByteSequenceBinding {
+    |bsb|::ByteSequenceBinding::MutableOwner {
+        owner: |bsb|::ByteOwner {
+            home: |bsb|::OwnerHome::Frame { path_empty: true },
+            value_matches_home_or_referent: true,
+            capacity: length,
+            declared_capacity: length,
+            length: length
+        }
+    }
+}
+
+machine field_binding(
+    length: u64
+) -> |bsb|::ByteSequenceBinding {
+    |bsb|::ByteSequenceBinding::MutableField {
+        field: |bsb|::ByteField {
+            value_matches_home_or_referent: true,
+            parent_and_prefix_match: true,
+            has_trailing_field_segment: true,
+            qualifications_empty: true,
+            bounded_owned_referent: true,
+            active_field_matches_bounded_owned: true,
+            capacity: length,
+            length: length
+        }
+    }
+}
+
+machine representation_binding(
+    length: u64
+) -> |bsb|::ByteSequenceBinding {
+    |bsb|::ByteSequenceBinding::Representation {
+        access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        matches_home: true,
+        unqualified: true,
+        length: length
+    }
+}
+
+public machine test_mutable_storage_requires_live_backing_and_current_owner()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap {
+    mutable window: |bsb|::ArrayWindow = test_array_window(3u64, 7u64, 14u64);
+    mutable borrowed: |bso|::BorrowedByteStorageSpec = |bso|::BorrowedByteStorageSpec {
+        is_op_result: false,
+        op_result_access: |bsb|::BSB_ACCESS_NONE,
+        op_result_matches_slot_and_type: false,
+        op_result_multiplicity: |bsb|::BSB_MULT_UNRESTRICTED,
+        op_result_establishments_empty: true,
+        op_result_claims_empty: true,
+        frontier_has_whole_discard: false,
+        param_access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        param_multiplicity: |bsb|::BSB_MULT_AFFINE,
+        param_is_view_descriptor: true,
+        byte_predicates_valid: true,
+        projected_qualifications_empty: true,
+        slot_is_claimed: false,
+        value_type_matches: true,
+        is_borrowed_carrier_or_bounded_owner: true,
+        binding: |bsb|::ByteSequenceBinding::MutableArray { window: window }
+    };
+    let current: |bso|::MutableStorageOutcome = |bso|::admit_mutable_byte_sequence_storage(|bso|::MutableByteStorageSpec::Borrowed { spec: borrowed });
+    assert_true(current.status == |bso|::BSO_OK && current.offset == 3u64 && current.length == 7u64 && current.storage_kind == |bso|::BSO_MUT_STORAGE_ARRAY);
+    window.stored_length = 13u64;
+    borrowed.binding = |bsb|::ByteSequenceBinding::MutableArray { window: window };
+    assert_true(|bso|::admit_mutable_byte_sequence_storage(|bso|::MutableByteStorageSpec::Borrowed { spec: borrowed }).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bsb|::byte_descriptor_length(borrowed.binding).status == |bsb|::BSB_ERR_MALFORMED);
+    mutable owner: |bsb|::ByteOwner = |bsb|::ByteOwner {
+        home: |bsb|::OwnerHome::Storage { place_matches: true, type_matches: true },
+        value_matches_home_or_referent: true,
+        length: 4u64,
+        capacity: 9u64,
+        declared_capacity: 9u64
+    };
+    borrowed.binding = |bsb|::ByteSequenceBinding::MutableOwner { owner: owner };
+    let stored: |bso|::MutableStorageOutcome = |bso|::admit_mutable_byte_sequence_storage(|bso|::MutableByteStorageSpec::Borrowed { spec: borrowed });
+    assert_true(stored.status == |bso|::BSO_OK && stored.length == 4u64 && stored.capacity == 9u64);
+    owner.declared_capacity = 8u64;
+    assert_true(!|bsb|::valid_mutable_referent(|bsb|::ByteSequenceBinding::MutableOwner { owner: owner }));
+    owner.declared_capacity = 9u64;
+    owner.home = |bsb|::OwnerHome::Storage { place_matches: true, type_matches: false };
+    assert_true(!|bsb|::valid_mutable_referent(|bsb|::ByteSequenceBinding::MutableOwner { owner: owner }));
+    owner.home = |bsb|::OwnerHome::Frame { path_empty: false };
+    assert_true(!|bsb|::valid_mutable_referent(|bsb|::ByteSequenceBinding::MutableOwner { owner: owner }));
+    borrowed.binding = representation_binding(6u64);
+    borrowed.slot_is_claimed = true;
+    assert_true(|bso|::admit_mutable_byte_sequence_storage(|bso|::MutableByteStorageSpec::Borrowed { spec: borrowed }).status == |bso|::BSO_ERR_MALFORMED);
+}
+
+public machine test_reborrows_require_the_presented_binding_and_original_storage()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap {
+    let shared: u32 = |bsb|::BSB_ACCESS_SHARED_BORROW;
+    let exclusive: u32 = |bsb|::BSB_ACCESS_MUTABLE_BORROW;
+    let representation: |bsb|::ByteSequenceBinding = representation_binding(8u64);
+    let immutable: |bsb|::ByteSequenceBinding = |bsb|::ByteSequenceBinding::Immutable {
+        matches_home: true,
+        length: 8u64,
+        original: |bsb|::OriginalBacking::Snapshot
+    };
+    let detached: |bsb|::ByteSequenceBinding = |bsb|::ByteSequenceBinding::Immutable {
+        matches_home: false,
+        length: 8u64,
+        original: |bsb|::OriginalBacking::Snapshot
+    };
+    assert_true(|bsb|::binding_access_kind(immutable) == shared);
+    assert_true(|bsb|::binding_access_kind(representation) == exclusive);
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(immutable, shared).action_kind == |bsb|::BSB_REBORROW_CLONE);
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(detached, shared).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(immutable, exclusive).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(representation, shared).action_kind == |bsb|::BSB_REBORROW_NARROW_REPRESENTATION);
+    assert_true(|bsb|::classify_exclusive_reborrow(representation).status == |bsb|::BSB_ERR_UNSUPPORTED);
+    assert_true(|bsb|::classify_exclusive_reborrow(immutable).status == |bsb|::BSB_ERR_UNSUPPORTED);
+    let original: |bsb|::ByteSequenceBinding = |bsb|::ByteSequenceBinding::Immutable {
+        matches_home: true,
+        length: 8u64,
+        original: |bsb|::OriginalBacking::Owner { bound_home_matches: true }
+    };
+    assert_true(|bsb|::classify_exclusive_reborrow(original).action_kind == |bsb|::BSB_UPGRADE_LEND_ORIGINAL_OWNER);
+    mutable window: |bsb|::ArrayWindow = test_array_window(4u64, 8u64, 16u64);
+    let array: |bsb|::ByteSequenceBinding = |bsb|::ByteSequenceBinding::MutableArray { window: window };
+    let snapshot: |bsb|::ByteSequenceBinding = |bsb|::ByteSequenceBinding::Immutable {
+        matches_home: true,
+        length: 8u64,
+        original: |bsb|::OriginalBacking::Array { window: window }
+    };
+    assert_true(|bsb|::classify_exclusive_reborrow(snapshot).action_kind == |bsb|::BSB_UPGRADE_MUTABLE_ARRAY);
+    assert_true(|bsb|::binding_access_kind(array) == exclusive);
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(array, shared).action_kind == |bsb|::BSB_REBORROW_SNAPSHOT_IMMUTABLE);
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(array, 99u32).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(array, 7u64).resolved_index == 11u64);
+    window.stored_length = 11u64;
+    let truncated: |bsb|::ByteSequenceBinding = |bsb|::ByteSequenceBinding::Immutable {
+        matches_home: true,
+        length: 8u64,
+        original: |bsb|::OriginalBacking::Array { window: window }
+    };
+    assert_true(|bsb|::classify_exclusive_reborrow(truncated).status == |bsb|::BSB_ERR_MALFORMED);
+    window.stored_length = 16u64;
+    window.home = |bsb|::ArrayHome::Descriptor {
+        reborrow_matches: true,
+        qualifications_match: true,
+        projected_empty: true
+    };
+    assert_true(|bsb|::valid_mutable_referent(|bsb|::ByteSequenceBinding::MutableArray { window: window }));
+    window.range = |bsb|::ArrayRange::Fixed { start: 4u64, end: 13u64 };
+    let mismatch: |bsb|::ByteSequenceBinding = |bsb|::ByteSequenceBinding::MutableArray { window: window };
+    assert_true(!|bsb|::valid_mutable_referent(mismatch));
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(mismatch, shared).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bsb|::byte_descriptor_length(mismatch).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bsb|::byte_descriptor_length(detached).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bsb|::byte_descriptor_length(immutable).length == 8u64);
+    assert_true(|bsb|::byte_descriptor_length(array).length == 8u64);
+    window.range = |bsb|::ArrayRange::Whole;
+    window.offset = 0u64;
+    window.length = 16u64;
+    window.home = |bsb|::ArrayHome::Descriptor {
+        reborrow_matches: false,
+        qualifications_match: true,
+        projected_empty: true
+    };
+    assert_true(!|bsb|::valid_mutable_referent(|bsb|::ByteSequenceBinding::MutableArray { window: window }));
+    window.home = |bsb|::ArrayHome::Referent;
+    assert_true(|bsb|::valid_mutable_referent(|bsb|::ByteSequenceBinding::MutableArray { window: window }));
+    window.offset = 18446744073709551615u64;
+    assert_true(!|bsb|::valid_mutable_referent(|bsb|::ByteSequenceBinding::MutableArray { window: window }));
+    assert_true(|bsb|::classify_byte_descriptor_reborrow(mismatch, exclusive).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bsb|::classify_exclusive_reborrow(mismatch).status == |bsb|::BSB_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(mismatch, 0u64).status == |bso|::BSO_ERR_MALFORMED);
+}
+
 public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap {
@@ -486,141 +680,12 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     let req_carrier_mismatch: [u64; 1] = [50u64];
     assert_true(|bsb|::validate_byte_descriptor_qualifications(@sparse_domains[..], 10u64, @quals[..], @req_carrier_mismatch[..]) == |bsb|::BSB_ERR_MALFORMED);
 
-    // 3. Access classification & exclusive reborrow upgrade paths.
-    assert_true(|bsb|::binding_access_kind(|bsb|::BSB_BINDING_IMMUTABLE, |bsb|::BSB_ACCESS_MUTABLE_BORROW) == |bsb|::BSB_ACCESS_SHARED_BORROW);
-    assert_true(|bsb|::binding_access_kind(|bsb|::BSB_BINDING_REPRESENTATION, |bsb|::BSB_ACCESS_MUTABLE_BORROW) == |bsb|::BSB_ACCESS_MUTABLE_BORROW);
-    assert_true(|bsb|::binding_access_kind(|bsb|::BSB_BINDING_MUTABLE_ARRAY, |bsb|::BSB_ACCESS_SHARED_BORROW) == |bsb|::BSB_ACCESS_MUTABLE_BORROW);
-
-    let up_arr: |bsb|::ExclusiveReborrowResult = |bsb|::classify_exclusive_reborrow(
-        |bsb|::BSB_BINDING_IMMUTABLE,
-        true,
-        4u64,
-        8u64,
-        8u64,
-        16u64,
-        false,
-        false,
-        true
-    );
-    assert_true(up_arr.status == |bsb|::BSB_OK && up_arr.action_kind == |bsb|::BSB_UPGRADE_MUTABLE_ARRAY);
-    let up_owner: |bsb|::ExclusiveReborrowResult = |bsb|::classify_exclusive_reborrow(
-        |bsb|::BSB_BINDING_IMMUTABLE,
-        false,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        true,
-        true,
-        false
-    );
-    assert_true(up_owner.status == |bsb|::BSB_OK && up_owner.action_kind == |bsb|::BSB_UPGRADE_LEND_ORIGINAL_OWNER);
-    assert_true(|bsb|::classify_exclusive_reborrow(|bsb|::BSB_BINDING_IMMUTABLE, true, 12u64, 8u64, 8u64, 16u64, false, false, true).status == |bsb|::BSB_ERR_MALFORMED);
-    assert_true(|bsb|::classify_exclusive_reborrow(|bsb|::BSB_BINDING_REPRESENTATION, false, 0u64, 0u64, 0u64, 0u64, false, false, true).status == |bsb|::BSB_ERR_UNSUPPORTED);
-
-    // 4. validate_mutable_referent across Representation, MutableArray, MutableOwner, MutableField.
-    let mut_arr_ok: |bsb|::MutableReferentSpec = |bsb|::MutableReferentSpec {
-        binding_kind: |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        representation_access: |bsb|::BSB_ACCESS_NONE,
-        matches_descriptor_home: false,
-        value_matches_home_or_referent: true,
-        value_qualifications_empty: true,
-        value_projected_qualifications_empty: true,
-        has_descriptor_home: true,
-        descriptor_home_reborrow_matches: true,
-        descriptor_home_qualifications_ok: true,
-        descriptor_home_projected_empty: true,
-        has_fixed_range_segment: true,
-        range_start: 4u64,
-        range_end: 12u64,
-        offset: 4u64,
-        length: 8u64,
-        has_array_extent: true,
-        array_extent: 16u64,
-        backing_identity_and_path_match: true,
-        referent_projected_empty: true,
-        byte_qualification_predicates_ok: true,
-        owner_home_kind: |bsb|::BSB_OWNER_HOME_FRAME,
-        referent_path_empty: false,
-        storage_home_and_type_match: false,
-        referent_is_bounded_owned_capacity: false,
-        has_trailing_field_segment: false,
-        field_parent_and_prefix_match: false,
-        referent_qualifications_empty: true,
-        active_field_matches_bounded_owned: false
-    };
-    assert_true(|bsb|::validate_mutable_referent(mut_arr_ok) == |bsb|::BSB_OK);
-    let mut_arr_bad_range: |bsb|::MutableReferentSpec = |bsb|::MutableReferentSpec {
-        binding_kind: |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        representation_access: |bsb|::BSB_ACCESS_NONE,
-        matches_descriptor_home: false,
-        value_matches_home_or_referent: true,
-        value_qualifications_empty: true,
-        value_projected_qualifications_empty: true,
-        has_descriptor_home: false,
-        descriptor_home_reborrow_matches: false,
-        descriptor_home_qualifications_ok: false,
-        descriptor_home_projected_empty: false,
-        has_fixed_range_segment: true,
-        range_start: 4u64,
-        range_end: 13u64,
-        offset: 4u64,
-        length: 8u64,
-        has_array_extent: true,
-        array_extent: 16u64,
-        backing_identity_and_path_match: true,
-        referent_projected_empty: true,
-        byte_qualification_predicates_ok: true,
-        owner_home_kind: |bsb|::BSB_OWNER_HOME_FRAME,
-        referent_path_empty: false,
-        storage_home_and_type_match: false,
-        referent_is_bounded_owned_capacity: false,
-        has_trailing_field_segment: false,
-        field_parent_and_prefix_match: false,
-        referent_qualifications_empty: true,
-        active_field_matches_bounded_owned: false
-    };
-    assert_true(|bsb|::validate_mutable_referent(mut_arr_bad_range) == |bsb|::BSB_ERR_MALFORMED);
-
-    // 5. Reborrow classification (representation narrow, immutable shared, mutable->shared snapshot).
-    let narrow: |bsb|::ReborrowBindingResult = |bsb|::classify_byte_descriptor_reborrow(
-        |bsb|::BSB_BINDING_REPRESENTATION,
-        |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        |bsb|::BSB_ACCESS_SHARED_BORROW,
-        true,
-        false,
-        0u64,
-        0u64
-    );
-    assert_true(narrow.status == |bsb|::BSB_OK && narrow.action_kind == |bsb|::BSB_REBORROW_NARROW_REPRESENTATION);
-    let snap: |bsb|::ReborrowBindingResult = |bsb|::classify_byte_descriptor_reborrow(
-        |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        |bsb|::BSB_ACCESS_NONE,
-        |bsb|::BSB_ACCESS_SHARED_BORROW,
-        true,
-        true,
-        4u64,
-        8u64
-    );
-    assert_true(snap.status == |bsb|::BSB_OK && snap.action_kind == |bsb|::BSB_REBORROW_SNAPSHOT_IMMUTABLE);
-    assert_true(|bsb|::classify_byte_descriptor_reborrow(
-        |bsb|::BSB_BINDING_IMMUTABLE,
-        |bsb|::BSB_ACCESS_NONE,
-        |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        true,
-        true,
-        0u64,
-        0u64
-    ).status == |bsb|::BSB_ERR_MALFORMED);
-
-    // 6. Owned & borrowed byte descriptor argument preparation.
+    // 3. Owned & borrowed byte descriptor argument preparation.
     let owned_linear_ok: |bsb|::OwnedByteDescriptorArgSpec = |bsb|::OwnedByteDescriptorArgSpec {
-        binding_kind: |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        representation_access: |bsb|::BSB_ACCESS_NONE,
+        binding: |bsb|::ByteSequenceBinding::MutableArray { window: test_array_window(0u64, 16u64, 16u64) },
         carrier_access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
         has_carrier_capacity: true,
         carrier_capacity: 16u64,
-        descriptor_length: 16u64,
         parameter_multiplicity: |bsb|::BSB_MULT_LINEAR,
         parameter_qualifications_empty: true,
         parameter_projected_empty: true,
@@ -638,32 +703,12 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
         qualifications_hold: false
     };
     assert_true(|bsb|::validate_prepare_owned_byte_descriptor_argument(owned_linear_ok) == |bsb|::BSB_OK);
-    let owned_bad_cap: |bsb|::OwnedByteDescriptorArgSpec = |bsb|::OwnedByteDescriptorArgSpec {
-        binding_kind: |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        representation_access: |bsb|::BSB_ACCESS_NONE,
-        carrier_access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        has_carrier_capacity: true,
-        carrier_capacity: 16u64,
-        descriptor_length: 12u64,
-        parameter_multiplicity: |bsb|::BSB_MULT_LINEAR,
-        parameter_qualifications_empty: true,
-        parameter_projected_empty: true,
-        argument_access: |bsb|::BSB_ACCESS_OWNED,
-        argument_path_empty: false,
-        presented_matches_resolved: true,
-        resolved_type_matches_parameter: true,
-        resolved_qualifications_empty: true,
-        resolved_projected_empty: true,
-        owned_source: false,
-        is_live_activation_descriptor: true,
-        projected_claim_count: 1u64,
-        first_claim_path_empty: true,
-        shared_borrow_valid: false,
-        qualifications_hold: false
-    };
+    mutable owned_bad_cap: |bsb|::OwnedByteDescriptorArgSpec = owned_linear_ok;
+    owned_bad_cap.carrier_capacity = 12u64;
     assert_true(|bsb|::validate_prepare_owned_byte_descriptor_argument(owned_bad_cap) == |bsb|::BSB_ERR_MALFORMED);
 
     let borrowed_shared_ok: |bsb|::BorrowedByteDescriptorArgSpec = |bsb|::BorrowedByteDescriptorArgSpec {
+        binding: frame_binding(4u64),
         is_view_descriptor_parameter: true,
         has_storage_ceiling: false,
         storage_ceiling_access: |bsb|::BSB_ACCESS_NONE,
@@ -679,7 +724,27 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
         qualifications_hold: true
     };
     assert_true(|bsb|::validate_prepare_byte_descriptor_argument(borrowed_shared_ok) == |bsb|::BSB_OK);
+    mutable invalid: |bsb|::BorrowedByteDescriptorArgSpec = borrowed_shared_ok;
+    invalid.parameter_access = 99u32;
+    invalid.argument_access = 99u32;
+    assert_true(|bsb|::validate_prepare_byte_descriptor_argument(invalid) == |bsb|::BSB_ERR_MALFORMED);
+    invalid = borrowed_shared_ok;
+    invalid.binding = |bsb|::ByteSequenceBinding::Immutable {
+        matches_home: false,
+        length: 4u64,
+        original: |bsb|::OriginalBacking::Snapshot
+    };
+    assert_true(|bsb|::validate_prepare_byte_descriptor_argument(invalid) == |bsb|::BSB_ERR_MALFORMED);
+    invalid = borrowed_shared_ok;
+    invalid.qualifications_hold = false;
+    assert_true(|bsb|::validate_prepare_byte_descriptor_argument(invalid) == |bsb|::BSB_ERR_QUALIFICATION_FAILED);
+    invalid.parameter_access = |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW;
+    invalid.argument_access = |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW;
+    invalid.parameter_qualifications_empty = true;
+    invalid.value_qualifications_empty = true;
+    assert_true(|bsb|::validate_prepare_byte_descriptor_argument(invalid) == |bsb|::BSB_OK);
     let borrowed_geom_fail: |bsb|::BorrowedByteDescriptorArgSpec = |bsb|::BorrowedByteDescriptorArgSpec {
+        binding: frame_binding(4u64),
         is_view_descriptor_parameter: true,
         has_storage_ceiling: false,
         storage_ceiling_access: |bsb|::BSB_ACCESS_NONE,
@@ -696,6 +761,7 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     };
     assert_true(|bsb|::validate_prepare_byte_descriptor_argument(borrowed_geom_fail) == |bsb|::BSB_ERR_REFERENCE_FORMATION);
     let borrowed_mut_quals_fail: |bsb|::BorrowedByteDescriptorArgSpec = |bsb|::BorrowedByteDescriptorArgSpec {
+        binding: frame_binding(4u64),
         is_view_descriptor_parameter: true,
         has_storage_ceiling: false,
         storage_ceiling_access: |bsb|::BSB_ACCESS_NONE,
@@ -1006,99 +1072,82 @@ public machine test_byte_sequence_subslice_write_store_and_fields()
     };
     assert_true(|bso|::admit_byte_sequence_subslice(sub_spec) == |bso|::BSO_OK);
 
-    let narrow_arr: |bso|::NarrowBindingSpec = |bso|::NarrowBindingSpec {
-        binding_kind: |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        representation_access: |bsb|::BSB_ACCESS_NONE,
+    mutable narrow: |bso|::NarrowBindingSpec = |bso|::NarrowBindingSpec {
+        binding: |bsb|::ByteSequenceBinding::MutableArray { window: test_array_window(10u64, 6u64, 20u64) },
         access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
         window_start: 2u64,
         window_end: 5u64,
         descriptor_reborrow_matches: true,
         source_qualifications_empty: true,
         dest_qualifications_empty: true,
-        dest_is_borrowed_byte_view: true,
-        matches_descriptor_home: true,
-        mutable_referent_valid: true,
-        binding_offset: 10u64,
-        binding_length: 6u64,
-        stored_array_length: 20u64,
-        descriptor_length: 6u64
+        dest_is_borrowed_byte_view: true
     };
-    let na: |bso|::NarrowBindingOutcome = |bso|::plan_narrow_byte_sequence_binding(narrow_arr);
+    let na: |bso|::NarrowBindingOutcome = |bso|::plan_narrow_byte_sequence_binding(narrow);
     assert_true(na.status == |bso|::BSO_OK && na.action_kind == |bso|::BSO_NARROW_MUTABLE_ARRAY && na.new_offset == 12u64 && na.new_length == 3u64);
-
-    // Whole-only MutableOwner narrowing accepts [0..len], rejects partial window.
-    let narrow_owner_full: |bso|::NarrowBindingSpec = |bso|::NarrowBindingSpec {
-        binding_kind: |bsb|::BSB_BINDING_MUTABLE_OWNER,
-        representation_access: |bsb|::BSB_ACCESS_NONE,
-        access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        window_start: 0u64,
-        window_end: 6u64,
-        descriptor_reborrow_matches: true,
-        source_qualifications_empty: true,
-        dest_qualifications_empty: true,
-        dest_is_borrowed_byte_view: true,
-        matches_descriptor_home: true,
-        mutable_referent_valid: true,
-        binding_offset: 0u64,
-        binding_length: 6u64,
-        stored_array_length: 0u64,
-        descriptor_length: 6u64
+    narrow.binding = frame_binding(6u64);
+    narrow.window_start = 0u64;
+    narrow.window_end = 6u64;
+    assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow).action_kind == |bso|::BSO_NARROW_WHOLE_MUTABLE_OWNER);
+    narrow.window_start = 1u64;
+    assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow).status == |bso|::BSO_ERR_MALFORMED);
+    narrow.access = |bsb|::BSB_ACCESS_SHARED_BORROW;
+    narrow.binding = |bsb|::ByteSequenceBinding::Immutable {
+        matches_home: false,
+        length: 6u64,
+        original: |bsb|::OriginalBacking::Snapshot
     };
-    assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow_owner_full).action_kind == |bso|::BSO_NARROW_WHOLE_MUTABLE_OWNER);
-    let narrow_owner_part: |bso|::NarrowBindingSpec = |bso|::NarrowBindingSpec {
-        binding_kind: |bsb|::BSB_BINDING_MUTABLE_OWNER,
-        representation_access: |bsb|::BSB_ACCESS_NONE,
-        access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        window_start: 1u64,
-        window_end: 6u64,
-        descriptor_reborrow_matches: true,
-        source_qualifications_empty: true,
-        dest_qualifications_empty: true,
-        dest_is_borrowed_byte_view: true,
-        matches_descriptor_home: true,
-        mutable_referent_valid: true,
-        binding_offset: 0u64,
-        binding_length: 6u64,
-        stored_array_length: 0u64,
-        descriptor_length: 6u64
-    };
-    assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow_owner_part).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow).status == |bso|::BSO_ERR_MALFORMED);
 
-    // 2. Retained byte write routing.
-    let wr_field: |bso|::WriteRetainedOutcome = |bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_FIELD, 0u32, 0u64, 8u64, 2u64);
+    let wr_field: |bso|::WriteRetainedOutcome = |bso|::admit_write_retained_byte(field_binding(8u64), 2u64);
     assert_true(wr_field.status == |bso|::BSO_OK && wr_field.invalidates_provenance);
 
-    // 3. Mirrors `store.rs::byte_store_checks_length_before_replacing_the_owner`.
-    let base_store: |bso|::ByteStoreSpec = |bso|::ByteStoreSpec {
+    // A store derives its capacity from the admitted owner.
+    mutable owned: |bso|::OwnedByteStorageSpec = |bso|::OwnedByteStorageSpec {
+        is_parameter: true,
+        parameter_access: |bsb|::BSB_ACCESS_OWNED,
+        op_is_concatenation: false,
+        op_result_matches_slot_and_type: false,
+        op_result_establishments_empty: false,
+        op_result_claims_empty: false,
+        multiplicity: |bsb|::BSB_MULT_UNRESTRICTED,
+        projected_qualifications_empty: true,
+        value_type_matches: true,
+        value_qualifications_match: true,
+        value_segment_empty: true,
+        slot_is_claimed: false,
+        has_live_affine_discard: false,
+        byte_predicates_valid: true,
+        is_bounded_owned: true,
+        capacity: 4u64,
+        binding: |bsb|::ByteSequenceBinding::Immutable {
+            matches_home: true,
+            length: 2u64,
+            original: |bsb|::OriginalBacking::Snapshot
+        }
+    };
+    let storage: |bso|::MutableStorageOutcome = |bso|::admit_mutable_byte_sequence_storage(|bso|::MutableByteStorageSpec::Owned { spec: owned });
+    assert_true(storage.status == |bso|::BSO_OK && storage.length == 2u64 && storage.capacity == 4u64);
+    mutable store: |bso|::ByteStoreSpec = |bso|::ByteStoreSpec {
         result_is_unit: true,
         source_equals_destination: false,
-        binding_kind: |bsb|::BSB_BINDING_IMMUTABLE,
-        mutable_referent_valid: true,
-        immutable_destination_is_bounded_owned: true,
-        immutable_mutable_storage_ok: true,
-        immutable_storage_kind: |bso|::BSO_MUT_STORAGE_OWNED,
-        capacity: 4u64,
+        destination: |bso|::ByteStoreDestination::Owned { owned: owned },
         length_is_unsigned_u64: true,
         claimed_length: 3u64,
         source_length: 3u64
     };
-    assert_true(|bso|::admit_byte_sequence_store(base_store).status == |bso|::BSO_OK);
+    assert_true(|bso|::admit_byte_sequence_store(store).status == |bso|::BSO_OK);
     assert_true(|bso|::check_byte_store_length(false, 3u64, 4u64) == |bso|::BSO_ERR_MALFORMED);
     assert_true(|bso|::check_byte_store_length(true, 5u64, 4u64) == |bso|::BSO_ERR_MALFORMED);
-    let bad_len_store: |bso|::ByteStoreSpec = |bso|::ByteStoreSpec {
-        result_is_unit: true,
-        source_equals_destination: false,
-        binding_kind: |bsb|::BSB_BINDING_IMMUTABLE,
-        mutable_referent_valid: true,
-        immutable_destination_is_bounded_owned: true,
-        immutable_mutable_storage_ok: true,
-        immutable_storage_kind: |bso|::BSO_MUT_STORAGE_OWNED,
-        capacity: 4u64,
-        length_is_unsigned_u64: true,
-        claimed_length: 2u64,
-        source_length: 3u64
-    };
-    assert_true(|bso|::admit_byte_sequence_store(bad_len_store).status == |bso|::BSO_ERR_MALFORMED);
+    store.claimed_length = 2u64;
+    assert_true(|bso|::admit_byte_sequence_store(store).status == |bso|::BSO_ERR_MALFORMED);
+    store.claimed_length = 3u64;
+    owned.slot_is_claimed = true;
+    store.destination = |bso|::ByteStoreDestination::Owned { owned: owned };
+    assert_true(|bso|::admit_byte_sequence_store(store).status == |bso|::BSO_ERR_MALFORMED);
+    store.destination = |bso|::ByteStoreDestination::Bound { binding: field_binding(2u64) };
+    assert_true(|bso|::admit_byte_sequence_store(store).status == |bso|::BSO_ERR_MALFORMED);
+    store.destination = |bso|::ByteStoreDestination::Bound { binding: field_binding(3u64) };
+    assert_true(|bso|::admit_byte_sequence_store(store).invalidates_provenance);
 
     // 4. Mirrors `field_store.rs::release_requires_a_known_disjoint_sibling` & field carrier resolution.
     let fids: [u32; 2] = [1u32, 2u32];
@@ -1127,6 +1176,7 @@ public machine test_byte_sequence_subslice_write_store_and_fields()
     };
     assert_true(|bso|::resolve_byte_field_carrier_admit(rel_spec, @fids[..], @good_claims[..]).status == |bso|::BSO_OK);
     assert_true(|bso|::resolve_byte_field_carrier_admit(rel_spec, @fids[..], @bad_claims[..]).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_field_byte_store(true, 8u64, 2u64, 4u64, 3u64, true) == |bso|::BSO_ERR_MALFORMED);
     assert_true(|bso|::admit_field_byte_store(true, 8u64, 2u64, 4u64, 4u64, true) == |bso|::BSO_OK);
     assert_true(|bso|::admit_field_byte_store(true, 8u64, 2u64, 4u64, 4u64, false) == |bso|::BSO_ERR_MISSING_SLOT);
     assert_true(|bso|::admit_field_byte_read(true, true, 8u64, 3u64, 4u64, 4u64) == |bso|::BSO_OK);
@@ -2601,10 +2651,10 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
     assert_true(bad_origin.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
 
     // 4. admit_write_retained_byte bounds for Owner/Field/Representation + enum validation in byte_sequence_ops and element_views_core.
-    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_OWNER, 0u32, 0u64, 4u64, 4u64).status == |bso|::BSO_ERR_MALFORMED);
-    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_FIELD, 0u32, 0u64, 4u64, 4u64).status == |bso|::BSO_ERR_MALFORMED);
-    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_REPRESENTATION, |bsb|::BSB_ACCESS_MUTABLE_BORROW, 0u64, 4u64, 4u64).status == |bso|::BSO_ERR_MALFORMED);
-    assert_true(|bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_OWNER, 0u32, 0u64, 4u64, 3u64).status == |bso|::BSO_OK);
+    assert_true(|bso|::admit_write_retained_byte(frame_binding(4u64), 4u64).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(field_binding(4u64), 4u64).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(representation_binding(4u64), 4u64).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_write_retained_byte(frame_binding(4u64), 3u64).status == |bso|::BSO_OK);
 
     let bad_purpose_spec: |bso|::ByteFieldCarrierSpec = |bso|::ByteFieldCarrierSpec {
         purpose: 99u32,
