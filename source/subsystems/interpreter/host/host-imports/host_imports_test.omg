@@ -566,75 +566,10 @@ public machine test_descriptor_io_and_process_cmdline_encoding()
     require_true(!r_bad_fd.is_valid);
 }
 
-public machine test_filesystem_guest_descriptors_and_windows_stdio()
+public machine test_filesystem_flags_paths_and_windows_stdio()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap {
-    // 1. Guest descriptor table: POSIX lowest-FD reuse, uncertain tombstones, standard stream guard, AT_FDCWD.
-    mutable slots: [|fsio|::GuestDescriptorSlot; 4] = [
-        |fsio|::GuestDescriptorSlot {
-            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
-            native_descriptor: -1i64
-        },
-        |fsio|::GuestDescriptorSlot {
-            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
-            native_descriptor: -1i64
-        },
-        |fsio|::GuestDescriptorSlot {
-            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
-            native_descriptor: -1i64
-        },
-        |fsio|::GuestDescriptorSlot {
-            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
-            native_descriptor: -1i64
-        }
-    ];
-    mutable table_state: |fsio|::GuestDescriptorTableState = |fsio|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
-    let a0: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 40i64);
-    table_state = a0.table_state;
-    let a1: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 41i64);
-    table_state = a1.table_state;
-    let a2: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 42i64);
-    table_state = a2.table_state;
-    require_true(a0.succeeded && a0.guest_descriptor == 3i64);
-    require_true(a1.succeeded && a1.guest_descriptor == 4i64);
-    require_true(a2.succeeded && a2.guest_descriptor == 5i64);
-
-    // Failed close marks descriptor 4 uncertain; succeeded close frees descriptor 3 for lowest-FD reuse.
-    |fsio|::mark_guest_descriptor_uncertain(@mutable slots[..], table_state.active_length, 4i64);
-    table_state = |fsio|::close_guest_descriptor_succeeded(@mutable slots[..], table_state, 3i64);
-    let a3: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 55i64);
-    table_state = a3.table_state;
-    require_true(a3.succeeded && a3.guest_descriptor == 3i64);
-
-    // Uncertain slot 4 is NOT reused and rejects resolution.
-    let a4: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 56i64);
-    table_state = a4.table_state;
-    require_true(a4.succeeded && a4.guest_descriptor == 6i64);
-
-    let r_open: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 3i64, false);
-    require_true(r_open.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_open.native_descriptor == 55i64);
-    let r_uncertain: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 4i64, false);
-    require_true(r_uncertain.status == |fsio|::DESCRIPTOR_RESOLVE_UNCERTAIN);
-    let r_stdio: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 1i64, false);
-    require_true(r_stdio.status == |fsio|::DESCRIPTOR_RESOLVE_STANDARD_STREAM_FORBIDDEN);
-    let r_cwd_allowed: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(
-        @slots[..],
-        table_state.active_length,
-        |fsio|::DARWIN_AT_FDCWD,
-        true
-    );
-    require_true(r_cwd_allowed.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_cwd_allowed.native_descriptor == |fsio|::DARWIN_AT_FDCWD);
-    let r_cwd_disallowed: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(
-        @slots[..],
-        table_state.active_length,
-        |fsio|::DARWIN_AT_FDCWD,
-        false
-    );
-    require_true(r_cwd_disallowed.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_cwd_disallowed.native_descriptor == -1i64);
-    let r_unknown: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 99i64, false);
-    require_true(r_unknown.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_unknown.native_descriptor == -1i64);
-
-    // 2. O_CREAT without mode guard, modeled stream predicate, and bitmask path-NUL check.
+    // O_CREAT without mode guard, modeled stream predicate, and bitmask path-NUL check.
     require_true(|fsio|::validate_open_without_mode_flags(2i64));
     require_true(!|fsio|::validate_open_without_mode_flags(|fsio|::DARWIN_O_CREAT_FLAG | 2i64));
     require_true(|fsio|::is_modeled_standard_stream_call(true, 2i64));
@@ -648,7 +583,7 @@ public machine test_filesystem_guest_descriptors_and_windows_stdio()
     require_true(!|fsio|::validate_path_argument_terminated(path_mask, 2u64, @unterminated_path[..]));
     require_true(|fsio|::validate_path_argument_terminated(path_mask, 1u64, @unterminated_path[..]));
 
-    // 3. Windows stdio sentinel handles, overlapped/length validation, and IO error classification.
+    // Windows stdio sentinel handles, overlapped/length validation, and IO error classification.
     let h_in: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_INPUT_HANDLE);
     let h_out: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_OUTPUT_HANDLE);
     let h_err: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_ERROR_HANDLE);
@@ -1862,14 +1797,6 @@ public machine test_wired_all_host_imports_entrypoints()
     require_true(|hie|::hi_admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_NONE, 0u64) == |hee|::ENTRY_STATUS_OK_HOSTED_RAM);
     require_true(|hie|::hi_admit_hosted_entry_schema(99u8, 0u64) == |hee|::ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA);
     require_true(|hie|::hi_validate_descriptor_transfer_count(0u8, 64u64));
-
-    mutable gslots: [|fsio|::GuestDescriptorSlot; 2] = [
-        |fsio|::GuestDescriptorSlot { state: 0u8, native_descriptor: -1i64 },
-        |fsio|::GuestDescriptorSlot { state: 0u8, native_descriptor: -1i64 }
-    ];
-    let gstate: |fsio|::GuestDescriptorTableState = |fsio|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
-    let gacq: |fsio|::GuestDescriptorAcquireResult = |hie|::hi_acquire_guest_descriptor(@mutable gslots[..], gstate, 5i64);
-    require_true(gacq.succeeded);
 
     let ab: [u8; 2] = [65u8, 66u8];
     let ac: [u8; 2] = [65u8, 67u8];

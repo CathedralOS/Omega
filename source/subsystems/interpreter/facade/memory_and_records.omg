@@ -25,6 +25,7 @@ use {interpreter_memory_storage}/scalars/scalar_slots.omg as mstor_slots;
 use {interpreter_memory_storage}/scalars/scalar_storage.omg as mstor_scalar;
 use {interpreter_memory_storage}/structures/structural_identities.omg as mstor_id;
 use {interpreter_memory_storage}/arena/resident_custody.omg as mstor_res;
+use {interpreter_host_filesystem}/guest_descriptors.omg as descriptors;
 use {interpreter_original_homes}/original_homes.omg as ohomes;
 use {interpreter_record_constructors}/record_establish.omg as rcons_rec;
 use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
@@ -62,6 +63,13 @@ public const MEMORY_ERR_STRUCTURAL_ESTABLISH: u8 = 13u8;
 public const MEMORY_ERR_STRUCTURAL_STORAGE_GUARD: u8 = 14u8;
 public const MEMORY_ERR_STRUCTURAL_COPY_OBSERVE: u8 = 15u8;
 public const MEMORY_ERR_STRUCTURAL_MUTATE: u8 = 16u8;
+
+// Detail codes for MEMORY_ERR_ORIGINAL_HOME_OR_FD.
+public const FD_STANDARD_STREAM: u8 = 1u8;
+public const FD_UNCERTAIN: u8 = 2u8;
+public const FD_OUTSIDE: u8 = 3u8;
+public const FD_ACQUIRE_FAILED: u8 = 4u8;
+public const HOME_INSERT_FAILED: u8 = 5u8;
 
 public data MemoryExtentAndHomeRequest [copy] {
     root_base: u64;
@@ -295,70 +303,75 @@ public machine admit_memory_extent_and_home(
                                 active_claim_count: establish_res.new_len,
                                 translated_native_fd: -1i32
                             },
-                        false -> {
-                            mutable fd_slots: [|ohomes|::GuestDescriptorSlot; 4] = [
-                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 },
-                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 },
-                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 },
-                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 }
-                            ];
-                            let fd_acq: |ohomes|::DescriptorAcquireResult = |ohomes|::acquire_guest_descriptor(@mutable fd_slots[..], 0u64, request.native_fd);
-                            let fd_trans: |ohomes|::DescriptorTranslateResult = |ohomes|::translate_guest_descriptor(
-                                @fd_slots[..],
-                                fd_acq.new_len,
-                                request.translate_guest_fd,
-                                false
-                            );
-                            mutable home_rows: [|ohomes|::OriginalHomeEntry; 2] = [
-                                |ohomes|::OriginalHomeEntry {
-                                    namespace: 0u64,
-                                    allocation: 0u64,
-                                    home_id: 0u64,
-                                    extent: 0u64,
-                                    alignment: 1u64
-                                },
-                                |ohomes|::OriginalHomeEntry {
-                                    namespace: 0u64,
-                                    allocation: 0u64,
-                                    home_id: 0u64,
-                                    extent: 0u64,
-                                    alignment: 1u64
-                                }
-                            ];
-                            let home_ins: |ohomes|::HomeInsertResult = |ohomes|::ensure_original_home(
-                                @mutable home_rows[..],
-                                0u64,
-                                request.home_namespace,
-                                request.home_allocation,
-                                77u64,
-                                request.home_extent,
-                                8u64
-                            );
-                            match !fd_acq.ok || fd_trans.status != |ohomes|::FD_TRANS_OK || home_ins.status != |ohomes|::HOME_OK {
-                                true ->
-                                    MemoryExtentAndHomeOutcome {
-                                        status: MEMORY_ERR_ORIGINAL_HOME_OR_FD,
-                                        detail_code: fd_trans.status,
-                                        lower_extent_length: split_result.lower.length,
-                                        active_claim_count: establish_res.new_len,
-                                        translated_native_fd: fd_trans.native_fd
-                                    },
-                                false -> {
-                                    let access_status: u8 = validate_ram_access(request, private_entries);
-                                    MemoryExtentAndHomeOutcome {
-                                        status: match access_status == |mref_placed|::PLACED_ERR_OK {
-                                            true -> MEMORY_OK,
-                                            false -> MEMORY_ERR_REFERENCE_OR_RAM_ACCESS
-                                        },
-                                        detail_code: access_status,
-                                        lower_extent_length: split_result.lower.length,
-                                        active_claim_count: establish_res.new_len,
-                                        translated_native_fd: fd_trans.native_fd
-                                    }
-                                }
-                            }
-                        }
+                        false -> admit_extent_home(request, private_entries, split_result.lower.length, establish_res.new_len)
                     }
+                }
+            }
+        }
+    }
+}
+
+// An extent request supplies one native descriptor. Unlike a libc argument,
+// the requested guest number must name an open slot in this admission.
+machine admit_extent_home(
+    request: @MemoryExtentAndHomeRequest,
+    private_entries: @[|mref_placed|::PrivateEntryRecord],
+    lower_extent_length: u64,
+    active_claim_count: u64
+) -> MemoryExtentAndHomeOutcome {
+    mutable slots: [|descriptors|::GuestDescriptorSlot; 1];
+    let empty: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let acquired: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], empty, request.native_fd as i64);
+    let slot: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(
+        @slots[..],
+        acquired.table_state.active_length,
+        request.translate_guest_fd as i64
+    );
+    mutable outcome: MemoryExtentAndHomeOutcome = MemoryExtentAndHomeOutcome {
+        status: MEMORY_ERR_ORIGINAL_HOME_OR_FD,
+        detail_code: FD_OUTSIDE,
+        lower_extent_length: lower_extent_length,
+        active_claim_count: active_claim_count,
+        translated_native_fd: -1i32
+    };
+    transition {
+        !acquired.succeeded -> {
+            outcome.detail_code = FD_ACQUIRE_FAILED;
+            outcome
+        },
+        request.translate_guest_fd >= 0i32 && request.translate_guest_fd <= 2i32 -> {
+            outcome.detail_code = FD_STANDARD_STREAM;
+            outcome
+        },
+        slot.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN -> {
+            outcome.detail_code = FD_UNCERTAIN;
+            outcome
+        },
+        slot.state != |descriptors|::DESCRIPTOR_SLOT_OPEN -> outcome,
+        _ -> {
+            mutable homes: [|ohomes|::OriginalHomeEntry; 1];
+            let home: |ohomes|::HomeInsertResult = |ohomes|::ensure_original_home(
+                @mutable homes[..],
+                0u64,
+                request.home_namespace,
+                request.home_allocation,
+                77u64,
+                request.home_extent,
+                8u64
+            );
+            transition home.status == |ohomes|::HOME_OK {
+                false -> {
+                    outcome.detail_code = HOME_INSERT_FAILED;
+                    outcome
+                },
+                true -> {
+                    outcome.translated_native_fd = slot.native_descriptor;
+                    outcome.detail_code = validate_ram_access(request, private_entries);
+                    outcome.status = match outcome.detail_code == |mref_placed|::PLACED_ERR_OK {
+                        true -> MEMORY_OK,
+                        false -> MEMORY_ERR_REFERENCE_OR_RAM_ACCESS
+                    };
+                    outcome
                 }
             }
         }

@@ -5,6 +5,7 @@
 //   `serial_synchronization.omg`.
 // - `io/`: descriptor/process I/O, filesystem/stdio, macOS/Windows GUI and
 //   network adapters, numerics I/O, launch policy, and Windows handles.
+//   The guest descriptor table belongs to ../filesystem/guest_descriptors.omg.
 // - `native_provider/`: native provider codecs, original homes, reference
 //   outputs, shapes, and Linux static args.
 // - `wasm/`: WASI preview1/preview2, clocks, topology, and Wasm intrinsics.
@@ -12,7 +13,6 @@
 use host_imports_dispatch.omg as hid;
 use hosted_entry_and_execution.omg as hee;
 use io/descriptor_io_and_process.omg as dip;
-use io/filesystem_and_stdio.omg as fsio;
 use io/macos_gui.omg as mgui;
 use io/numerics_and_io.omg as nio;
 use io/program_launch_policy.omg as plp;
@@ -69,18 +69,6 @@ public machine hi_linux_cmdline_read_slice(
     requested_bytes: u64
 ) -> |dip|::CmdlineReadResult {
     |dip|::linux_cmdline_read_slice(slots, slot_count, file_descriptor, payload_length, requested_bytes)
-}
-
-public machine hi_acquire_guest_descriptor(
-    slots: @mutable [|fsio|::GuestDescriptorSlot],
-    table_state: |fsio|::GuestDescriptorTableState,
-    native_descriptor: i64
-) -> |fsio|::GuestDescriptorAcquireResult
-    requires table_state.active_length <= slots.length
-    requires table_state.first_free_slot <= table_state.active_length
-    ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length {
-    |fsio|::acquire_guest_descriptor(slots, table_state, native_descriptor)
 }
 
 public machine hi_macos_bytes_equal(

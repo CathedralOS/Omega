@@ -17,51 +17,6 @@ machine assert_true(
     }
 }
 
-public machine test_posix_guest_descriptor_table()
-    satisfies InterpreterOriginalHomesTests::run
-    crashes? Trap {
-    mutable slots: [|oh|::GuestDescriptorSlot; 8];
-    mutable len: u64 = 0u64;
-
-    // Standard streams 0..=2 are refused; AT_FDCWD (-2) passes through only when allowed.
-    let s0: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 0i32, true);
-    assert_true(s0.status == |oh|::FD_TRANS_STD_REFUSED);
-    let s2: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 2i32, false);
-    assert_true(s2.status == |oh|::FD_TRANS_STD_REFUSED);
-    let cwd_ok: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, -2i32, true);
-    assert_true(cwd_ok.status == |oh|::FD_TRANS_OK && cwd_ok.native_fd == -2i32);
-    let cwd_no: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, -2i32, false);
-    assert_true(cwd_no.status == |oh|::FD_TRANS_OUTSIDE && cwd_no.native_fd == -1i32);
-
-    // Acquire guest fds 3 and 4.
-    let a1: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 91i32);
-    assert_true(a1.ok && a1.guest_fd == 3i32);
-    len = a1.new_len;
-    let a2: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 92i32);
-    assert_true(a2.ok && a2.guest_fd == 4i32);
-    len = a2.new_len;
-
-    let t3: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 3i32, false);
-    assert_true(t3.status == |oh|::FD_TRANS_OK && t3.native_fd == 91i32);
-
-    // Failed close poisons guest 3 as Uncertain; next acquire skips 3 and allocates 5.
-    |oh|::close_guest_descriptor(@mutable slots[..], len, 3i32, false);
-    let tu: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 3i32, false);
-    assert_true(tu.status == |oh|::FD_TRANS_UNCERTAIN);
-
-    let a3: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 93i32);
-    assert_true(a3.ok && a3.guest_fd == 5i32);
-    len = a3.new_len;
-
-    // Successful close frees guest 4; next acquire reuses lowest empty slot (4).
-    |oh|::close_guest_descriptor(@mutable slots[..], len, 4i32, true);
-    let to: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 4i32, false);
-    assert_true(to.status == |oh|::FD_TRANS_OUTSIDE);
-
-    let a4: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 94i32);
-    assert_true(a4.ok && a4.guest_fd == 4i32 && a4.new_len == 3u64);
-}
-
 public machine test_original_homes_and_path_slots()
     satisfies InterpreterOriginalHomesTests::run
     crashes? Trap {

@@ -2,11 +2,12 @@
 // `source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/filesystem.rs`.
 //
 // Manages explicit matching-host filesystem delegation policy, confined
-// namespace classification, isolated guest descriptor tables with lowest-slot
-// reuse and uncertain-close tombstones, formal parameter/signature matching,
+// namespace classification, formal parameter and signature matching,
 // Linux glibc realpath and Darwin libSystem candidate selection, O_CREAT
 // without-mode validation, path-argument bitmask NUL checking, and
-// guest-to-native descriptor translation.
+// guest-to-native descriptor translation. The table lives in guest_descriptors.omg.
+
+use guest_descriptors.omg as descriptors;
 
 public const TARGET_OTHER: u8 = 0u8;
 public const TARGET_LINUX_X64: u8 = 1u8;
@@ -28,14 +29,8 @@ public const NAMESPACE_STATUS_ROOT_UNOPENABLE: u8 = 1u8;
 public const NAMESPACE_STATUS_UNSUPPLIED: u8 = 2u8;
 public const NAMESPACE_STATUS_UNPROVIDED_SERVICE: u8 = 3u8;
 
-public const DESCRIPTOR_SLOT_EMPTY: u8 = 0u8;
-public const DESCRIPTOR_SLOT_OPEN: u8 = 1u8;
-public const DESCRIPTOR_SLOT_UNCERTAIN: u8 = 2u8;
-
-public const FIRST_GUEST_DESCRIPTOR: i64 = 3i64;
 public const DARWIN_AT_FDCWD: i64 = -2i64;
 public const DARWIN_O_CREAT_FLAG: i64 = 512i64;
-public const MAX_GUEST_DESCRIPTOR_SLOT: u64 = 2147483644u64;
 
 public const DESCRIPTOR_EFFECT_NONE: u8 = 0u8;
 public const DESCRIPTOR_EFFECT_ACQUIRE: u8 = 1u8;
@@ -133,28 +128,6 @@ public data FilesystemContextPolicy [copy] {
     is_private: bool8;
 }
 
-public data GuestDescriptorSlot [copy] {
-    state: u8;
-    native_descriptor: i64;
-}
-
-public data GuestDescriptorTableState [copy] {
-    active_length: u64;
-    first_free_slot: u64;
-}
-
-public data GuestDescriptorAcquireResult [copy] {
-    succeeded: bool8;
-    guest_descriptor: i64;
-    table_state: GuestDescriptorTableState;
-}
-
-public data GuestDescriptorLookupResult [copy] {
-    found: bool8;
-    state: u8;
-    native_descriptor: i64;
-}
-
 public data FormalParameter [copy] {
     kind: u8;
     sign: u8;
@@ -223,7 +196,7 @@ public data LibcResultTranslation [copy] {
     result_is_unsigned: bool8;
     signed_result: i64;
     unsigned_result: u64;
-    table_state: GuestDescriptorTableState;
+    table_state: |descriptors|::GuestDescriptorTableState;
 }
 
 machine bytes_equal(
@@ -419,198 +392,6 @@ public machine admit_core_filesystem_services(
                     true -> scan_services(flags, service_index + 1u64),
                     false -> NAMESPACE_STATUS_UNPROVIDED_SERVICE
                 }
-        }
-    }
-}
-
-// Mirrors `GuestDescriptorTable::get`.
-public machine lookup_guest_descriptor(
-    slots: @[GuestDescriptorSlot],
-    active_length: u64,
-    guest_descriptor: i64
-) -> GuestDescriptorLookupResult
-    requires active_length <= slots.length {
-    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
-        false -> GuestDescriptorLookupResult {
-                found: false,
-                state: DESCRIPTOR_SLOT_EMPTY,
-                native_descriptor: -1i64
-            },
-        true -> {
-            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
-            match slot_index < active_length {
-                false -> GuestDescriptorLookupResult {
-                        found: false,
-                        state: DESCRIPTOR_SLOT_EMPTY,
-                        native_descriptor: -1i64
-                    },
-                true -> {
-                    let slot: GuestDescriptorSlot = slots[slot_index];
-                    match slot.state == DESCRIPTOR_SLOT_EMPTY {
-                        true -> GuestDescriptorLookupResult {
-                                found: false,
-                                state: DESCRIPTOR_SLOT_EMPTY,
-                                native_descriptor: -1i64
-                            },
-                        false ->
-                            match slot.state == DESCRIPTOR_SLOT_OPEN && slot.native_descriptor >= 0i64 && slot.native_descriptor <= 2147483647i64 {
-                                true -> GuestDescriptorLookupResult {
-                                        found: true,
-                                        state: DESCRIPTOR_SLOT_OPEN,
-                                        native_descriptor: slot.native_descriptor
-                                    },
-                                false -> GuestDescriptorLookupResult {
-                                        found: true,
-                                        state: DESCRIPTOR_SLOT_UNCERTAIN,
-                                        native_descriptor: -1i64
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine acquire_guest_descriptor_scan(
-    slots: @mutable [GuestDescriptorSlot],
-    table_state: GuestDescriptorTableState,
-    native_descriptor: i64,
-    scan_index: u64
-) -> GuestDescriptorAcquireResult
-    requires table_state.active_length <= slots.length
-    requires table_state.first_free_slot <= table_state.active_length
-    requires scan_index <= table_state.active_length
-    ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates by table_state.active_length - scan_index {
-    match scan_index < table_state.active_length {
-        true ->
-            match slots[scan_index].state == DESCRIPTOR_SLOT_EMPTY {
-                true ->
-                    match scan_index <= MAX_GUEST_DESCRIPTOR_SLOT {
-                        true -> {
-                            slots[scan_index] = GuestDescriptorSlot {
-                                state: DESCRIPTOR_SLOT_OPEN,
-                                native_descriptor: native_descriptor
-                            };
-                            GuestDescriptorAcquireResult {
-                                succeeded: true,
-                                guest_descriptor: (scan_index as i64) + FIRST_GUEST_DESCRIPTOR,
-                                table_state: GuestDescriptorTableState {
-                                    active_length: table_state.active_length,
-                                    first_free_slot: scan_index + 1u64
-                                }
-                            }
-                        },
-                        false -> GuestDescriptorAcquireResult {
-                                succeeded: false,
-                                guest_descriptor: -1i64,
-                                table_state: table_state
-                            }
-                    },
-                false -> acquire_guest_descriptor_scan(slots, table_state, native_descriptor, scan_index + 1u64)
-            },
-        false ->
-            match table_state.active_length < slots.length && table_state.active_length <= MAX_GUEST_DESCRIPTOR_SLOT {
-                true -> {
-                    let appended_index: u64 = table_state.active_length;
-                    slots[appended_index] = GuestDescriptorSlot {
-                        state: DESCRIPTOR_SLOT_OPEN,
-                        native_descriptor: native_descriptor
-                    };
-                    let next_length: u64 = appended_index + 1u64;
-                    GuestDescriptorAcquireResult {
-                        succeeded: true,
-                        guest_descriptor: (appended_index as i64) + FIRST_GUEST_DESCRIPTOR,
-                        table_state: GuestDescriptorTableState { active_length: next_length, first_free_slot: next_length }
-                    }
-                },
-                false -> GuestDescriptorAcquireResult {
-                        succeeded: false,
-                        guest_descriptor: -1i64,
-                        table_state: table_state
-                    }
-            }
-    }
-}
-
-// Mirrors `GuestDescriptorTable::acquire`.
-public machine acquire_guest_descriptor(
-    slots: @mutable [GuestDescriptorSlot],
-    table_state: GuestDescriptorTableState,
-    native_descriptor: i64
-) -> GuestDescriptorAcquireResult
-    requires table_state.active_length <= slots.length
-    requires table_state.first_free_slot <= table_state.active_length
-    ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length {
-    match native_descriptor < 0i64 || native_descriptor > 2147483647i64 {
-        true -> GuestDescriptorAcquireResult {
-                succeeded: false,
-                guest_descriptor: -1i64,
-                table_state: table_state
-            },
-        false -> acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
-    }
-}
-
-// Mirrors `GuestDescriptorTable::close_succeeded`.
-public machine close_guest_descriptor_succeeded(
-    slots: @mutable [GuestDescriptorSlot],
-    table_state: GuestDescriptorTableState,
-    guest_descriptor: i64
-) -> GuestDescriptorTableState
-    requires table_state.active_length <= slots.length
-    requires table_state.first_free_slot <= table_state.active_length
-    ensures result.active_length <= slots.length
-    ensures result.first_free_slot <= result.active_length {
-    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
-        false -> table_state,
-        true -> {
-            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
-            match slot_index < table_state.active_length {
-                false -> table_state,
-                true ->
-                    match slots[slot_index].state == DESCRIPTOR_SLOT_OPEN {
-                        false -> table_state,
-                        true -> {
-                            slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_EMPTY, native_descriptor: -1i64 };
-                            match slot_index < table_state.first_free_slot {
-                                true -> GuestDescriptorTableState {
-                                        active_length: table_state.active_length,
-                                        first_free_slot: slot_index
-                                    },
-                                false -> table_state
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-// Mirrors `GuestDescriptorTable::mark_uncertain`.
-public machine mark_guest_descriptor_uncertain(
-    slots: @mutable [GuestDescriptorSlot],
-    active_length: u64,
-    guest_descriptor: i64
-)
-    requires active_length <= slots.length {
-    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
-        false -> {},
-        true -> {
-            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
-            match slot_index < active_length {
-                false -> {},
-                true ->
-                    match slots[slot_index].state != DESCRIPTOR_SLOT_EMPTY {
-                        true -> {
-                            slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_UNCERTAIN, native_descriptor: -1i64 };
-                        },
-                        false -> {}
-                    }
-            }
         }
     }
 }
@@ -1469,149 +1250,84 @@ public machine is_libc_modeled_stream(
     call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO && has_first_signed_argument && first_signed_argument >= 0i64 && first_signed_argument <= 2i64
 }
 
-// Mirrors `LibcFilesystemCall::arguments`.
+// Mirrors LibcFilesystemCall::arguments. Namespace and flag checks precede any lookup.
 public machine translate_libc_arguments(
     call_state: LibcFilesystemCallState,
-    slots: @[GuestDescriptorSlot],
+    slots: @[|descriptors|::GuestDescriptorSlot],
     active_length: u64,
     signed_arguments: @[i64]
 ) -> LibcArgumentTranslation
     requires active_length <= slots.length {
-    match call_state.namespace_admission_status != NAMESPACE_STATUS_OK {
-        true -> LibcArgumentTranslation {
-                status: LIBC_ARG_ERR_NAMESPACE,
+    let flags_index: u64 = call_state.flags_without_mode_index;
+    let effect: u8 = call_state.descriptor_effect;
+    let index: u64 = match effect == DESCRIPTOR_EFFECT_USE {
+        true -> call_state.descriptor_scalar_index,
+        false -> 0u64
+    };
+    transition {
+        call_state.namespace_admission_status != NAMESPACE_STATUS_OK -> rejected_argument(LIBC_ARG_ERR_NAMESPACE, 0u64),
+        flags_index != NO_FLAGS_WITHOUT_MODE && flags_index >= signed_arguments.length -> rejected_argument(LIBC_ARG_ERR_MISSING_FLAGS, 0u64),
+        flags_index < signed_arguments.length && (signed_arguments[flags_index] & DARWIN_O_CREAT_FLAG) != 0i64 ->
+            rejected_argument(LIBC_ARG_ERR_CREAT_WITHOUT_MODE, 0u64),
+        effect > DESCRIPTOR_EFFECT_IO -> rejected_argument(LIBC_ARG_ERR_BAD_DESCRIPTOR, index),
+        effect == DESCRIPTOR_EFFECT_NONE || effect == DESCRIPTOR_EFFECT_ACQUIRE ->
+            LibcArgumentTranslation {
+                status: LIBC_ARG_OK,
                 translated_index: 0u64,
-                translated_descriptor: -1i64,
+                translated_descriptor: 0i64,
                 has_translation: false
             },
-        false -> {
-            let flags_ok: u8 = check_flags_without_mode(call_state.flags_without_mode_index, signed_arguments);
-            match flags_ok != LIBC_ARG_OK {
-                true -> LibcArgumentTranslation {
-                        status: flags_ok,
-                        translated_index: 0u64,
-                        translated_descriptor: -1i64,
-                        has_translation: false
-                    },
-                false -> translate_descriptor_operand(call_state, slots, active_length, signed_arguments)
-            }
+        index >= signed_arguments.length -> rejected_argument(LIBC_ARG_ERR_BAD_DESCRIPTOR, index),
+        _ -> {
+            let allows_cwd: bool8 = effect == DESCRIPTOR_EFFECT_OPEN_AT || (effect == DESCRIPTOR_EFFECT_USE && call_state.allows_current_directory);
+            translate_descriptor_operand(slots, active_length, index, signed_arguments[index], allows_cwd)
         }
     }
+}
 
-    machine check_flags_without_mode(
-        flags_index: u64,
-        arguments: @[i64]
-    ) -> u8 {
-        match flags_index == NO_FLAGS_WITHOUT_MODE {
-            true -> LIBC_ARG_OK,
-            false ->
-                match flags_index < arguments.length {
-                    false -> LIBC_ARG_ERR_MISSING_FLAGS,
-                    true ->
-                        match (arguments[flags_index] & DARWIN_O_CREAT_FLAG) != 0i64 {
-                            true -> LIBC_ARG_ERR_CREAT_WITHOUT_MODE,
-                            false -> LIBC_ARG_OK
-                        }
-                }
-        }
+machine rejected_argument(
+    status: u8,
+    index: u64
+) -> LibcArgumentTranslation {
+    LibcArgumentTranslation {
+        status: status,
+        translated_index: index,
+        translated_descriptor: -1i64,
+        has_translation: false
     }
+}
 
-    machine translate_descriptor_operand(
-        state: LibcFilesystemCallState,
-        table_slots: @[GuestDescriptorSlot],
-        table_active_length: u64,
-        arguments: @[i64]
-    ) -> LibcArgumentTranslation
-        requires table_active_length <= table_slots.length {
-        match state.descriptor_effect == DESCRIPTOR_EFFECT_NONE || state.descriptor_effect == DESCRIPTOR_EFFECT_ACQUIRE {
-            true -> LibcArgumentTranslation {
-                    status: LIBC_ARG_OK,
-                    translated_index: 0u64,
-                    translated_descriptor: 0i64,
-                    has_translation: false
-                },
-            false -> {
-                let descriptor_index: u64 = match
-                state.descriptor_effect == DESCRIPTOR_EFFECT_USE {
-                    true -> state.descriptor_scalar_index, false -> 0u64
-                }
-                ;
-                let allows_cwd: bool8 = state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT || (state.descriptor_effect == DESCRIPTOR_EFFECT_USE
-                    && state.allows_current_directory);
-                match descriptor_index < arguments.length {
-                    false ->
-                        LibcArgumentTranslation {
-                            status: LIBC_ARG_ERR_BAD_DESCRIPTOR,
-                            translated_index: descriptor_index,
-                            translated_descriptor: -1i64,
-                            has_translation: false
-                        },
-                    true -> {
-                        let guest_descriptor: i64 = arguments[descriptor_index];
-                        match guest_descriptor < -2147483648i64 || guest_descriptor > 2147483647i64 {
-                            true ->
-                                LibcArgumentTranslation {
-                                    status: LIBC_ARG_ERR_BAD_DESCRIPTOR,
-                                    translated_index: descriptor_index,
-                                    translated_descriptor: -1i64,
-                                    has_translation: false
-                                },
-                            false ->
-                                match guest_descriptor >= 0i64 && guest_descriptor <= 2i64 {
-                                    true ->
-                                        LibcArgumentTranslation {
-                                            status: LIBC_ARG_ERR_STANDARD_STREAM,
-                                            translated_index: descriptor_index,
-                                            translated_descriptor: -1i64,
-                                            has_translation: false
-                                        },
-                                    false ->
-                                        match allows_cwd && guest_descriptor == DARWIN_AT_FDCWD {
-                                            true ->
-                                                LibcArgumentTranslation {
-                                                    status: LIBC_ARG_OK,
-                                                    translated_index: descriptor_index,
-                                                    translated_descriptor: DARWIN_AT_FDCWD,
-                                                    has_translation: true
-                                                },
-                                            false -> {
-                                                let lookup: GuestDescriptorLookupResult = lookup_guest_descriptor(
-                                                    table_slots,
-                                                    table_active_length,
-                                                    guest_descriptor
-                                                );
-                                                match lookup.found {
-                                                    false ->
-                                                        LibcArgumentTranslation {
-                                                            status: LIBC_ARG_OK,
-                                                            translated_index: descriptor_index,
-                                                            translated_descriptor: -1i64,
-                                                            has_translation: true
-                                                        },
-                                                    true ->
-                                                        match lookup.state == DESCRIPTOR_SLOT_OPEN {
-                                                            true ->
-                                                                LibcArgumentTranslation {
-                                                                    status: LIBC_ARG_OK,
-                                                                    translated_index: descriptor_index,
-                                                                    translated_descriptor: lookup.native_descriptor,
-                                                                    has_translation: true
-                                                                },
-                                                            false ->
-                                                                LibcArgumentTranslation {
-                                                                    status: LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR,
-                                                                    translated_index: descriptor_index,
-                                                                    translated_descriptor: -1i64,
-                                                                    has_translation: false
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                        }
-                    }
-                }
+machine translated_argument(
+    index: u64,
+    native_descriptor: i64
+) -> LibcArgumentTranslation {
+    LibcArgumentTranslation {
+        status: LIBC_ARG_OK,
+        translated_index: index,
+        translated_descriptor: native_descriptor,
+        has_translation: true
+    }
+}
+
+machine translate_descriptor_operand(
+    slots: @[|descriptors|::GuestDescriptorSlot],
+    active_length: u64,
+    index: u64,
+    guest_descriptor: i64,
+    allows_current_directory: bool8
+) -> LibcArgumentTranslation
+    requires active_length <= slots.length {
+    transition {
+        guest_descriptor < -2147483648i64 || guest_descriptor > 2147483647i64 -> rejected_argument(LIBC_ARG_ERR_BAD_DESCRIPTOR, index),
+        guest_descriptor >= 0i64 && guest_descriptor <= 2i64 -> rejected_argument(LIBC_ARG_ERR_STANDARD_STREAM, index),
+        allows_current_directory && guest_descriptor == DARWIN_AT_FDCWD -> translated_argument(index, DARWIN_AT_FDCWD),
+        _ -> {
+            let slot: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(slots, active_length, guest_descriptor);
+            // Libc receives -1 for an absent guest number. An uncertain close stops the call.
+            transition {
+                slot.state == |descriptors|::DESCRIPTOR_SLOT_OPEN -> translated_argument(index, slot.native_descriptor as i64),
+                slot.state == |descriptors|::DESCRIPTOR_SLOT_EMPTY -> translated_argument(index, -1i64),
+                _ -> rejected_argument(LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR, index)
             }
         }
     }
@@ -1620,8 +1336,8 @@ public machine translate_libc_arguments(
 // Mirrors `LibcFilesystemCall::result`.
 public machine translate_libc_result(
     call_state: LibcFilesystemCallState,
-    slots: @mutable [GuestDescriptorSlot],
-    table_state: GuestDescriptorTableState,
+    slots: @mutable [|descriptors|::GuestDescriptorSlot],
+    table_state: |descriptors|::GuestDescriptorTableState,
     has_closed_guest_argument: bool8,
     closed_guest_argument: i64,
     result_is_unsigned: bool8,
@@ -1632,123 +1348,56 @@ public machine translate_libc_result(
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length {
-    match call_state.descriptor_effect == DESCRIPTOR_EFFECT_NONE && result_is_unsigned {
-        true ->
-            LibcResultTranslation {
-                status: LIBC_RESULT_OK,
-                result_is_unsigned: true,
-                signed_result: 0i64,
-                unsigned_result: unsigned_result,
-                table_state: table_state
-            },
-        false ->
-            match result_is_unsigned {
-                true ->
-                    LibcResultTranslation {
-                        status: LIBC_RESULT_ERR_BAD_RESULT_TYPE,
-                        result_is_unsigned: true,
-                        signed_result: 0i64,
-                        unsigned_result: unsigned_result,
-                        table_state: table_state
-                    },
-                false ->
-                    match call_state.descriptor_effect == DESCRIPTOR_EFFECT_CLOSE {
-                        true ->
-                            match !has_closed_guest_argument || closed_guest_argument < -2147483648i64 || closed_guest_argument > 2147483647i64 {
-                                true ->
-                                    LibcResultTranslation {
-                                        status: LIBC_RESULT_ERR_MISSING_CLOSED_GUEST,
-                                        result_is_unsigned: false,
-                                        signed_result: signed_result,
-                                        unsigned_result: 0u64,
-                                        table_state: table_state
-                                    },
-                                false ->
-                                    match signed_result == 0i64 {
-                                        true -> {
-                                            let next_state: GuestDescriptorTableState = close_guest_descriptor_succeeded(
-                                                slots,
-                                                table_state,
-                                                closed_guest_argument
-                                            );
-                                            LibcResultTranslation {
-                                                status: LIBC_RESULT_OK,
-                                                result_is_unsigned: false,
-                                                signed_result: 0i64,
-                                                unsigned_result: 0u64,
-                                                table_state: next_state
-                                            }
-                                        },
-                                        false -> {
-                                            mark_guest_descriptor_uncertain(slots, table_state.active_length, closed_guest_argument);
-                                            LibcResultTranslation {
-                                                status: LIBC_RESULT_OK,
-                                                result_is_unsigned: false,
-                                                signed_result: signed_result,
-                                                unsigned_result: 0u64,
-                                                table_state: table_state
-                                            }
-                                        }
-                                    }
-                            },
-                        false ->
-                            match signed_result < 0i64 {
-                                true ->
-                                    LibcResultTranslation {
-                                        status: LIBC_RESULT_OK,
-                                        result_is_unsigned: false,
-                                        signed_result: signed_result,
-                                        unsigned_result: 0u64,
-                                        table_state: table_state
-                                    },
-                                false -> {
-                                    let acquires: bool8 = call_state.descriptor_effect == DESCRIPTOR_EFFECT_ACQUIRE || call_state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT
-                                        || call_state.descriptor_effect == DESCRIPTOR_EFFECT_DUPLICATE;
-                                    match !acquires {
-                                        true ->
-                                            LibcResultTranslation {
-                                                status: LIBC_RESULT_OK,
-                                                result_is_unsigned: false,
-                                                signed_result: signed_result,
-                                                unsigned_result: 0u64,
-                                                table_state: table_state
-                                            },
-                                        false ->
-                                            match signed_result > 2147483647i64 {
-                                                true ->
-                                                    LibcResultTranslation {
-                                                        status: LIBC_RESULT_ERR_BAD_RESULT_TYPE,
-                                                        result_is_unsigned: false,
-                                                        signed_result: signed_result,
-                                                        unsigned_result: 0u64,
-                                                        table_state: table_state
-                                                    },
-                                                false -> {
-                                                    let acquired: GuestDescriptorAcquireResult = acquire_guest_descriptor(slots, table_state, signed_result);
-                                                    match acquired.succeeded {
-                                                        true ->
-                                                            LibcResultTranslation {
-                                                                status: LIBC_RESULT_OK,
-                                                                result_is_unsigned: false,
-                                                                signed_result: acquired.guest_descriptor,
-                                                                unsigned_result: 0u64,
-                                                                table_state: acquired.table_state
-                                                            },
-                                                        false ->
-                                                            LibcResultTranslation {
-                                                                status: LIBC_RESULT_ERR_EXHAUSTED,
-                                                                result_is_unsigned: false,
-                                                                signed_result: -1i64,
-                                                                unsigned_result: 0u64,
-                                                                table_state: acquired.table_state
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                    }
+    let effect: u8 = call_state.descriptor_effect;
+    let acquires: bool8 = effect == DESCRIPTOR_EFFECT_ACQUIRE || effect == DESCRIPTOR_EFFECT_OPEN_AT || effect == DESCRIPTOR_EFFECT_DUPLICATE;
+    mutable completion: LibcResultTranslation = LibcResultTranslation {
+        status: LIBC_RESULT_OK,
+        result_is_unsigned: result_is_unsigned,
+        signed_result: match result_is_unsigned {
+            true -> 0i64,
+            false -> signed_result
+        },
+        unsigned_result: match result_is_unsigned {
+            true -> unsigned_result,
+            false -> 0u64
+        },
+        table_state: table_state
+    };
+    transition {
+        effect > DESCRIPTOR_EFFECT_IO || (result_is_unsigned && effect != DESCRIPTOR_EFFECT_NONE) -> {
+            completion.status = LIBC_RESULT_ERR_BAD_RESULT_TYPE;
+            completion
+        },
+        effect == DESCRIPTOR_EFFECT_CLOSE -> {
+            transition {
+                !has_closed_guest_argument || closed_guest_argument < -2147483648i64 || closed_guest_argument > 2147483647i64 -> {
+                    completion.status = LIBC_RESULT_ERR_MISSING_CLOSED_GUEST;
+                    completion
+                },
+                signed_result == 0i64 -> {
+                    completion.table_state = |descriptors|::close_guest_descriptor_succeeded(slots, table_state, closed_guest_argument);
+                    completion
+                },
+                _ -> {
+                    |descriptors|::mark_guest_descriptor_uncertain(slots, table_state.active_length, closed_guest_argument);
+                    completion
+                }
             }
+        },
+        !acquires || signed_result < 0i64 -> completion,
+        signed_result > 2147483647i64 -> {
+            completion.status = LIBC_RESULT_ERR_BAD_RESULT_TYPE;
+            completion
+        },
+        _ -> {
+            let acquired: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(slots, table_state, signed_result);
+            completion.status = match acquired.succeeded {
+                true -> LIBC_RESULT_OK,
+                false -> LIBC_RESULT_ERR_EXHAUSTED
+            };
+            completion.signed_result = acquired.guest_descriptor;
+            completion.table_state = acquired.table_state;
+            completion
+        }
     }
 }
