@@ -562,13 +562,13 @@ public machine classify(
                 (formals.length == 6 || formals.length == 9) && installed_record(resolved, typed, result, "DependencyRegistration") -> {
                     let filesystem: u32 = shared(@typed.pool, formals[formals.length - 1]);
                     transition {
-                        formals[1] != |types|::TYPE_BOOL || !|views|::shared_bytes(@typed.pool, formals[2]) || !|views|::shared_bytes(@typed.pool, formals[3]) ->
+                        !|types|::is_boolean_type(@typed.pool, formals[1]) || !|views|::shared_bytes(@typed.pool, formals[2]) || !|views|::shared_bytes(@typed.pool, formals[3]) ->
                             Request::Unsupported,
                         !installed_record(resolved, typed, formals[formals.length - 2], "DependencyOptions") || !installed_record(resolved, typed, filesystem, "ChildFilesystem") ->
                             Request::Unsupported,
                         formals.length == 6 && role in |lowered|::RequestMember::RegisterPathDependency -> Request::RegisterPath,
                         formals.length == 6 && role in |lowered|::RequestMember::RegisterBundledDependency -> Request::RegisterBundled,
-                        formals.length == 9 && role in |lowered|::RequestMember::RegisterGitDependency && |views|::shared_bytes(@typed.pool, formals[4]) && formals[5] == |types|::TYPE_BOOL && |views|::shared_bytes(@typed.pool, formals[6]) ->
+                        formals.length == 9 && role in |lowered|::RequestMember::RegisterGitDependency && |views|::shared_bytes(@typed.pool, formals[4]) && |types|::is_boolean_type(@typed.pool, formals[5]) && |views|::shared_bytes(@typed.pool, formals[6]) ->
                             Request::RegisterGit,
                         _ -> Request::Unsupported
                     }

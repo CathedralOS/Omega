@@ -165,12 +165,13 @@ public machine consumer_slot(
 // witnesses for every possible source of the returned loan. A literal
 // branch can exclude a disjoint argument, including through a forwarding call.
 public machine invalidate_sources(
+    pool: @|types|::TypePool,
     program: @|ir|::LoweredProgram,
     call: |ir|::LoweredInst,
     places: @[|projection|::Place],
     changed: @mutable [bool]
 ) -> bool {
-    let selected: u64 = origin(program, call, call.arg_a, program.machine_count as u64);
+    let selected: u64 = origin(pool, program, call, call.arg_a, program.machine_count as u64);
     mark(program, call, places, changed, selected, 0)
 
     machine mark(
@@ -251,6 +252,7 @@ machine parameter_read(
 }
 
 machine origin(
+    pool: @|types|::TypePool,
     program: @|ir|::LoweredProgram,
     call: |ir|::LoweredInst,
     spec: u32,
@@ -269,14 +271,14 @@ machine origin(
                     let block: |ir|::LoweredBlock = program.blocks[entry - 1];
                     let edge: u64 = match {
                         block.terminator_kind == |ir|::TERM_RETURN -> entry,
-                        block.terminator_kind == |ir|::TERM_BRANCH -> selected_edge(program, call, block, parameter(program, owner, block.term_val_a)),
+                        block.terminator_kind == |ir|::TERM_BRANCH -> selected_edge(pool, program, call, block, parameter(program, owner, block.term_val_a)),
                         _ -> 0
                     };
                     let returned: |ir|::LoweredInst = return_source(program, owner, edge);
                     transition {
                         returned.op != |ir|::OP_CALL -> parameter_read(program, owner, returned),
                         !forwarded(program, owner, returned, 0) -> 0,
-                        _ -> origin(program, call, returned.arg_a, fuel - 1)
+                        _ -> origin(pool, program, call, returned.arg_a, fuel - 1)
                     }
                 }
             }
@@ -323,6 +325,7 @@ machine origin(
     }
 
     machine selected_edge(
+        pool: @|types|::TypePool,
         program: @|ir|::LoweredProgram,
         call: |ir|::LoweredInst,
         block: |ir|::LoweredBlock,
@@ -336,7 +339,7 @@ machine origin(
                 let slot: u64 = value -| 1;
                 transition {
                     value == 0 || slot >= program.insts.length -> 0,
-                    program.insts[slot].op != |ir|::OP_CONST_BOOL || program.insts[slot].type_id != |types|::TYPE_BOOL -> 0,
+                    program.insts[slot].op != |ir|::OP_CONST_BOOL || !|types|::is_boolean_type(pool, program.insts[slot].type_id) -> 0,
                     program.insts[slot].imm_u64 == 1 -> block.term_target_true as u64,
                     program.insts[slot].imm_u64 == 0 -> block.term_target_false as u64,
                     _ -> 0
