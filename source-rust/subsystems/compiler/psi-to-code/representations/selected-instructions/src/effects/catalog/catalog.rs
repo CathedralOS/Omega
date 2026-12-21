@@ -121,7 +121,7 @@ macro_rules! machine_semantic_kinds {
 
         impl MachineSemanticKind {
             pub const fn indexed_load_bytes(self) -> Option<u16> {
-                match self { Self::Load8Indexed => Some(1), Self::Load16Indexed => Some(2), Self::Load32Indexed => Some(4), Self::Load64Indexed => Some(8), _ => None }
+                match self { Self::Load8Indexed | Self::LoadIndexed8 => Some(1), Self::Load16Indexed | Self::LoadIndexed16 => Some(2), Self::Load32Indexed | Self::LoadIndexed32 => Some(4), Self::Load64Indexed | Self::LoadIndexed64 => Some(8), _ => None }
             }
             #[allow(unused_assignments)]
             const FIXED: [Self; 0 $(+ machine_semantic_kinds!(@count $kind $variant $(($payload))?))*] = {

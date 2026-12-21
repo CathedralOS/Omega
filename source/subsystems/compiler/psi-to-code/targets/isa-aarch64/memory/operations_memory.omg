@@ -22,7 +22,6 @@ public data MemoryEffectClass [copy] {
     case ReadFrameStorage;
     case WriteFrameStorage;
     case ReadIndexedPointer;
-    case ReadScaledIndex;
     case WriteIndexedPointer;
     case ReadPointer;
     case WritePointer;
@@ -291,7 +290,6 @@ public machine encode_selected_frame_pair_with_footprint(
 public machine encode_selected_indexed_memory_with_footprint(
     is_store: bool8,
     sign_extend: bool8,
-    scaled_legacy_load: bool8,
     byte_size: u8,
     scale: u8,
     byte_offset: u32,
@@ -302,18 +300,14 @@ public machine encode_selected_indexed_memory_with_footprint(
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length <= output.length {
-    transition displacement == 0i64 && byte_offset == 0u32 && !(scaled_legacy_load && sign_extend) {
+    transition displacement == 0i64 && byte_offset == 0u32 {
         false -> failed_footprint(),
         true -> {
-            let effective_scale: u8 = match scaled_legacy_load {
-                true -> byte_size,
-                false -> scale
-            };
             let encoded: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(
                 is_store,
                 sign_extend,
                 byte_size,
-                effective_scale,
+                scale,
                 base_gpr,
                 index_gpr,
                 value_or_destination_gpr,
@@ -335,10 +329,6 @@ public machine encode_selected_indexed_memory_with_footprint(
                                 access_bytes: byte_size as u16
                             },
                         false -> {
-                            let effect: MemoryEffectClass = match scaled_legacy_load && byte_size > 1u8 {
-                                true -> MemoryEffectClass::ReadScaledIndex,
-                                false -> MemoryEffectClass::ReadIndexedPointer
-                            };
                             SelectedMemoryFootprint {
                                 ok: true,
                                 encoded_length: encoded.next_len,
@@ -346,7 +336,7 @@ public machine encode_selected_indexed_memory_with_footprint(
                                 write_mask: 4u8,
                                 uses_stack_pointer: false,
                                 may_fault: true,
-                                effect_class: effect,
+                                effect_class: MemoryEffectClass::ReadIndexedPointer,
                                 access_bytes: byte_size as u16
                             }
                         }

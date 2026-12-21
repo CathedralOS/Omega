@@ -117,6 +117,25 @@ public machine test_decoded_parts_admission_and_address_matching()
         is_ordinary_semantic: false
     };
     assert_true(|rv|::admits_address_operation(inst_spec, addr_ok));
+    mutable inst: |rv|::InstructionAddressSpec = inst_spec;
+    mutable addr: |rv|::AddressOperationSpec = addr_ok;
+    inst.scale = 2;
+    addr.scale = 2;
+    assert_true(|rv|::admits_address_operation(inst, addr));
+    inst.scale = 3;
+    addr.scale = 3;
+    assert_true(!|rv|::admits_address_operation(inst, addr));
+    inst.inst_kind = |rv|::KIND_LOAD64_INDEXED;
+    addr.scale = 8;
+    assert_true(!|rv|::admits_address_operation(inst, addr));
+    addr.byte_offset = 0;
+    assert_true(|rv|::admits_address_operation(inst, addr));
+    addr.scale = 4;
+    assert_true(!|rv|::admits_address_operation(inst, addr));
+    inst.inst_kind = |rv|::KIND_LOAD8_INDEXED;
+    addr.scale = 1;
+    addr.byte_size = 1;
+    assert_true(|rv|::admits_address_operation(inst, addr));
 }
 
 public machine test_row_state_counts_and_integrity_roots()

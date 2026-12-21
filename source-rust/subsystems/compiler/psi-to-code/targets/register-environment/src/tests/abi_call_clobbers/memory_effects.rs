@@ -580,15 +580,6 @@ fn row_clobbers_flags(semantic: MachineSemanticKind, architecture: Architecture)
     }
 }
 
-const fn scaled_index_width(semantic: MachineSemanticKind) -> u16 {
-    match semantic {
-        MachineSemanticKind::Load16Indexed => 2,
-        MachineSemanticKind::Load32Indexed => 4,
-        MachineSemanticKind::Load64Indexed => 8,
-        _ => 0,
-    }
-}
-
 const fn packed_load_width(semantic: MachineSemanticKind) -> u16 {
     match semantic {
         MachineSemanticKind::LoadPacked3 => 3,
@@ -623,18 +614,6 @@ fn expected_encoded_memory(
         StorePacked | Store | Store64Pair => {
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 }
         }
-        Load8Indexed => MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
-            pointer_operand: 0,
-            index_operand: 1,
-            byte_count: 1,
-        },
-        Load16Indexed | Load32Indexed | Load64Indexed => {
-            MachineEncodedMemoryEffect::ReadScaledIndexV1 {
-                pointer_operand: 0,
-                index_operand: 1,
-                element_bytes: scaled_index_width(semantic),
-            }
-        }
         Load8
         | Load16
         | Load32
@@ -657,14 +636,15 @@ fn expected_encoded_memory(
                 _ => 8,
             },
         },
-        LoadIndexed8 | LoadIndexed16 | LoadIndexed32 | LoadIndexed64 => {
+        Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | LoadIndexed8
+        | LoadIndexed16 | LoadIndexed32 | LoadIndexed64 => {
             MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
                 pointer_operand: 0,
                 index_operand: 1,
                 byte_count: match semantic {
-                    LoadIndexed8 => 1,
-                    LoadIndexed16 => 2,
-                    LoadIndexed32 => 4,
+                    Load8Indexed | LoadIndexed8 => 1,
+                    Load16Indexed | LoadIndexed16 => 2,
+                    Load32Indexed | LoadIndexed32 => 4,
                     _ => 8,
                 },
             }
@@ -1085,15 +1065,6 @@ fn every_selected_memory_rule_rejects_encoded_memory_forgery_on_every_target() {
                         index_operand: 0,
                     })
                 }
-                MachineEncodedMemoryEffect::ReadScaledIndexV1 {
-                    pointer_operand,
-                    index_operand,
-                    element_bytes,
-                } => Some(MachineEncodedMemoryEffect::ReadScaledIndexV1 {
-                    pointer_operand,
-                    index_operand,
-                    element_bytes: element_bytes / 2,
-                }),
                 MachineEncodedMemoryEffect::WritePointerV1 { .. } => {
                     Some(MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 1 })
                 }

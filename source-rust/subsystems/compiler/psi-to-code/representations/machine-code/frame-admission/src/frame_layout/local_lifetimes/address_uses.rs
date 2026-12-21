@@ -262,8 +262,6 @@ fn classify_pointer_use(
             | Op::Load32 { base_operand, .. }
             | Op::Load64 { base_operand, .. }
             | Op::LoadIndexed { base_operand, .. }
-            | Op::Load8Indexed { base_operand, .. }
-            | Op::LoadScaledIndex { base_operand, .. }
             | Op::LoadPacked { base_operand, .. }
             | Op::CompareMemI64 { base_operand, .. }
             | Op::CompareMemI64Immediate { base_operand, .. }

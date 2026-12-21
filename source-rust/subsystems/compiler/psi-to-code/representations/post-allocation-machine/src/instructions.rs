@@ -97,15 +97,6 @@ pub enum PhysicalAddressOperation {
         base_operand: u16,
         byte_offset: u32,
     },
-    LoadScaledIndex {
-        base_operand: u16,
-        index_operand: u16,
-        element_bytes: u16,
-    },
-    Load8Indexed {
-        base_operand: u16,
-        index_operand: u16,
-    },
     LoadIndexed {
         base_operand: u16,
         index_operand: u16,
@@ -168,4 +159,80 @@ pub enum PhysicalAddressOperation {
         slot: selected_instructions::FrameStorageSlotId,
         byte_offset: u32,
     },
+}
+
+impl PhysicalAddressOperation {
+    pub fn indexed_memory(kind: selected_instructions::SelectedInstructionKind) -> Option<Self> {
+        let access = kind.indexed_memory()?;
+        let selected_instructions::instructions::IndexedMemory {
+            byte_offset,
+            byte_size,
+            scale,
+            ..
+        } = access;
+        Some(if access.is_store() {
+            Self::StoreIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset,
+                byte_size,
+                scale,
+            }
+        } else {
+            Self::LoadIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset,
+                byte_size,
+                scale,
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PhysicalAddressOperation as Address;
+    use selected_instructions::SelectedInstructionKind as Kind;
+
+    #[test]
+    fn indexed_load_preserves_access_width_independently_of_scale() {
+        let load = |byte_offset, byte_size, scale, signed| {
+            Address::indexed_memory(Kind::LoadIndexed {
+                byte_offset,
+                byte_size,
+                scale,
+                signed,
+            })
+        };
+        for (kind, size) in [
+            (Kind::Load8Indexed, 1),
+            (Kind::Load16Indexed, 2),
+            (Kind::Load32Indexed, 4),
+            (Kind::Load64Indexed, 8),
+        ] {
+            let expected = Some(Address::LoadIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset: 0,
+                byte_size: size,
+                scale: size,
+            });
+            assert_eq!(Address::indexed_memory(kind), expected);
+            assert_eq!(load(0, size, size, false), expected);
+        }
+        assert_eq!(
+            load(-7, 2, 8, true),
+            Some(Address::LoadIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset: -7,
+                byte_size: 2,
+                scale: 8
+            })
+        );
+        assert_eq!(load(0, 8, 1, true), None);
+        assert_eq!(load(0, 3, 4, false), None);
+        assert_eq!(load(0, 4, 3, false), None);
+    }
 }

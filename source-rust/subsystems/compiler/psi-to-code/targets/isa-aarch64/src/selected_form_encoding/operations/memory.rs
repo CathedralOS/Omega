@@ -652,81 +652,21 @@ pub fn encode_aarch64_selected_memory_form(
         | Kind::PackedStore128FramePair { .. } => {
             encode_aarch64_selected_frame_form(physical, kind, alternative, operands, disp, 1)
         }
-        Kind::Load8Indexed | Kind::Load16Indexed | Kind::Load32Indexed | Kind::Load64Indexed => {
-            if disp != 0 {
+        Kind::Load8Indexed
+        | Kind::Load16Indexed
+        | Kind::Load32Indexed
+        | Kind::Load64Indexed
+        | Kind::LoadIndexed { .. }
+        | Kind::StoreIndexed { .. } => {
+            let access = kind.indexed_memory().ok_or(Error::EncodedFormMismatch)?;
+            let byte_size = access.byte_size;
+            let scale = access.scale;
+            if access.byte_offset != 0 || disp != 0 || (scale != 1 && scale != byte_size) {
                 return Err(Error::EncodedFormMismatch);
             }
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (family, opcode, byte_count) = match kind {
-                Kind::Load8Indexed => (Fam::Load8Indexed, 0x3860_6800_u32, 1_u16),
-                Kind::Load16Indexed => (Fam::Load16Indexed, 0x7860_7800_u32, 2_u16),
-                Kind::Load32Indexed => (Fam::Load32Indexed, 0xb860_7800_u32, 4_u16),
-                Kind::Load64Indexed => (Fam::Load64Indexed, 0xf860_7800_u32, 8_u16),
-                _ => unreachable!(),
-            };
-            let [base, index_register, dst] =
-                request_registers::<3>(physical, alternative, family, operands, 3)?;
-            let mem = if byte_count == 1 {
-                MemEff::ReadIndexedPointerV1 {
-                    pointer_operand: 0,
-                    index_operand: 1,
-                    byte_count: 1,
-                }
-            } else {
-                MemEff::ReadScaledIndexV1 {
-                    pointer_operand: 0,
-                    index_operand: 1,
-                    element_bytes: byte_count,
-                }
-            };
-            Ok(Encoded {
-                bytes: enc::rrr(opcode, dst, base, index_register)
-                    .to_le_bytes()
-                    .to_vec(),
-                footprint: mem_footprint(
-                    operands,
-                    vec![0, 1],
-                    vec![2],
-                    vec![],
-                    mem,
-                    Trap::MayArchitecturalFaultV1,
-                ),
-            })
-        }
-        Kind::LoadIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-            ..
-        }
-        | Kind::StoreIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-        } => {
-            if byte_offset != 0
-                || disp != 0
-                || !matches!(byte_size, 1 | 2 | 4 | 8)
-                || (scale != 1 && scale != byte_size)
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let is_store = matches!(kind, Kind::StoreIndexed { .. });
-            let sign_extend = matches!(kind, Kind::LoadIndexed { signed: true, .. });
-            if sign_extend && byte_size == 8 {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let family = if is_store {
-                Fam::StoreIndexed
-            } else {
-                match byte_size {
-                    1 => Fam::LoadIndexed8,
-                    2 => Fam::LoadIndexed16,
-                    4 => Fam::LoadIndexed32,
-                    _ => Fam::LoadIndexed64,
-                }
-            };
+            let is_store = access.is_store();
+            let sign_extend = access.signed;
+            let family = access.family;
             let [base, index_register, value_register] =
                 request_registers::<3>(physical, alternative, family, operands, 3)?;
             let size_bits = match byte_size {

@@ -931,54 +931,22 @@ fn encoded_effects(
         S::LoadPacked5 => load(5, vec![1, 2]),
         S::LoadPacked6 => load(6, vec![1, 2]),
         S::LoadPacked7 => load(7, vec![1, 2]),
-        S::Load16Indexed | S::Load32Indexed | S::Load64Indexed => {
-            #[allow(clippy::wildcard_enum_match_arm)]
-            // Subset dispatch over 600+ variant ISA catalog enum.
-            let element_bytes = match semantic {
-                S::Load16Indexed => 2,
-                S::Load32Indexed => 4,
-                S::Load64Indexed => 8,
-                _ => unreachable!(),
-            };
-            memory(
-                vec![0, 1],
-                vec![2],
-                MachineEncodedMemoryEffect::ReadScaledIndexV1 {
-                    pointer_operand: 0,
-                    index_operand: 1,
-                    element_bytes,
-                },
-            )
-        }
-        S::Load8Indexed => memory(
+        S::Load8Indexed
+        | S::Load16Indexed
+        | S::Load32Indexed
+        | S::Load64Indexed
+        | S::LoadIndexed8
+        | S::LoadIndexed16
+        | S::LoadIndexed32
+        | S::LoadIndexed64 => memory(
             vec![0, 1],
             vec![2],
             MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
                 pointer_operand: 0,
                 index_operand: 1,
-                byte_count: 1,
+                byte_count: semantic.indexed_load_bytes().expect("indexed load width"),
             },
         ),
-        S::LoadIndexed8 | S::LoadIndexed16 | S::LoadIndexed32 | S::LoadIndexed64 => {
-            #[allow(clippy::wildcard_enum_match_arm)]
-            // Subset dispatch over 600+ variant ISA catalog enum.
-            let byte_count = match semantic {
-                S::LoadIndexed8 => 1,
-                S::LoadIndexed16 => 2,
-                S::LoadIndexed32 => 4,
-                S::LoadIndexed64 => 8,
-                _ => unreachable!(),
-            };
-            memory(
-                vec![0, 1],
-                vec![2],
-                MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
-                    pointer_operand: 0,
-                    index_operand: 1,
-                    byte_count,
-                },
-            )
-        }
         S::StoreIndexed => memory(
             vec![0, 1, 2],
             vec![],

@@ -413,8 +413,6 @@ fn hosted_window_displacement(
         | Address::StorePacked { .. }
         | Address::Store { .. }
         | Address::AddressOffset { .. }
-        | Address::LoadScaledIndex { .. }
-        | Address::Load8Indexed { .. }
         | Address::LoadIndexed { .. }
         | Address::StoreIndexed { .. }
         | Address::CompareMemI64 { .. }
@@ -560,7 +558,6 @@ pub fn resolve_with_geometry(
         | Address::HostedWriteByteI32 { .. } => {
             hosted_window_displacement(function, geometry, symbolic)?
         }
-        Address::Load8Indexed { .. } | Address::LoadScaledIndex { .. } => 0,
         Address::LoadIndexed { byte_offset, .. }
         | Address::StoreIndexed { byte_offset, .. }
         | Address::CompareMemI64 { byte_offset, .. }
@@ -611,8 +608,6 @@ pub fn resolve_with_geometry(
                 | Address::HostedWriteByteI32 { .. }
                 | Address::Store { .. }
                 | Address::AddressOffset { .. }
-                | Address::LoadScaledIndex { .. }
-                | Address::Load8Indexed { .. }
                 | Address::LoadIndexed { .. }
                 | Address::StoreIndexed { .. }
                 | Address::CompareMemI64 { .. }
@@ -776,15 +771,6 @@ pub fn validate_address_with_geometry(
             base_operand: 0,
             byte_offset,
         } if candidate.displacement == i64::from(byte_offset) => Ok(()),
-        Address::LoadScaledIndex {
-            base_operand: 0,
-            index_operand: 1,
-            element_bytes: 2 | 4 | 8,
-        } if candidate.displacement == 0 => Ok(()),
-        Address::Load8Indexed {
-            base_operand: 0,
-            index_operand: 1,
-        } if candidate.displacement == 0 => Ok(()),
         Address::LoadIndexed {
             base_operand: 0,
             index_operand: 1,
@@ -866,8 +852,6 @@ pub fn validate_address_with_geometry(
                 | Address::HostedWriteByteI32 { .. }
                 | Address::Store { .. }
                 | Address::AddressOffset { .. }
-                | Address::LoadScaledIndex { .. }
-                | Address::Load8Indexed { .. }
                 | Address::LoadIndexed { .. }
                 | Address::StoreIndexed { .. }
                 | Address::CompareMemI64 { .. }
@@ -908,8 +892,6 @@ pub fn validate_address_with_geometry(
         | Address::StorePacked { .. }
         | Address::Store { .. }
         | Address::AddressOffset { .. }
-        | Address::LoadScaledIndex { .. }
-        | Address::Load8Indexed { .. }
         | Address::LoadIndexed { .. }
         | Address::StoreIndexed { .. }
         | Address::CompareMemI64 { .. }

@@ -1102,8 +1102,6 @@ public const ADDR_STORE64: u8 = 9u8;
 public const ADDR_LOAD_FRAME: u8 = 10u8;
 public const ADDR_STORE_FRAME: u8 = 11u8;
 public const ADDR_FRAME_ADDRESS: u8 = 12u8;
-public const ADDR_LOAD_SCALED_INDEX: u8 = 13u8;
-public const ADDR_LOAD8_INDEXED: u8 = 14u8;
 public const ADDR_LOAD_INDEXED: u8 = 15u8;
 public const ADDR_STORE_INDEXED: u8 = 16u8;
 public const ADDR_COMPARE_MEM_I64: u8 = 17u8;
@@ -1183,10 +1181,10 @@ public machine physical_address_operation(
         21u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 16u8, 0u8, false),
         22u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 32u8, 0u8, false),
         23u8 -> addr_op(ADDR_FRAME_ADDRESS, 0u16, 0u16, inp.slot, inp.byte_offset, 0u8, 0u8, false),
-        24u8 -> addr_op(ADDR_LOAD8_INDEXED, 0u16, 1u16, 0u32, 0i64, 1u8, 1u8, false),
-        25u8 -> addr_op(ADDR_LOAD_SCALED_INDEX, 0u16, 1u16, 0u32, 0i64, 2u8, 2u8, false),
-        26u8 -> addr_op(ADDR_LOAD_SCALED_INDEX, 0u16, 1u16, 0u32, 0i64, 4u8, 4u8, false),
-        27u8 -> addr_op(ADDR_LOAD_SCALED_INDEX, 0u16, 1u16, 0u32, 0i64, 8u8, 8u8, false),
+        24u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 1u8, 1u8, false),
+        25u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 2u8, 2u8, false),
+        26u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 4u8, 4u8, false),
+        27u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 8u8, 8u8, false),
         28u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, false),
         29u8 -> addr_op(ADDR_STORE_INDEXED, 0u16, 1u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, false),
         30u8 -> addr_op(ADDR_COMPARE_MEM_I64, 1u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, inp.flag),

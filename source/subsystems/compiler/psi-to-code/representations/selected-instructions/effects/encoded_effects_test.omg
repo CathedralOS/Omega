@@ -165,7 +165,6 @@ machine expected_memory_effect_len(
         5u8 -> 7u64,
         9u8 -> 7u64,
         19u8 -> 7u64,
-        29u8 -> 7u64,
         30u8 -> 7u64,
         14u8 -> 9u64,
         25u8 -> 9u64,
@@ -201,7 +200,7 @@ machine verify_all_tags(
             };
             |eff|::encode_memory_effect(out, m);
             let want: u64 = expected_memory_effect_len(tag);
-            match tag == 8u8 {
+            match want == 0u64 {
                 true -> {
                     require_true(out.failed && out.len == 0u64);
                 },
@@ -216,7 +215,7 @@ machine verify_all_tags(
     }
 }
 
-public machine test_all_39_memory_effect_tags_and_lengths(
+public machine test_memory_effect_tags_and_lengths(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run

@@ -27,7 +27,7 @@ public const KIND_COMPARE_MEM_I64_IMM: u64 = 9u64;
 public const KIND_ADD_MEM_I64: u64 = 10u64;
 public const KIND_ACCESSOR_SCALAR: u64 = 11u64;
 
-public const ADDR_LOAD_SCALED_INDEX: u64 = 1u64;
+public const KIND_LOAD8_INDEXED: u64 = 12u64;
 public const ADDR_LOAD_FRAME: u64 = 2u64;
 public const ADDR_STORE_FRAME: u64 = 3u64;
 public const ADDR_LOAD_INDEXED: u64 = 4u64;
@@ -132,6 +132,16 @@ public machine validate_size(
     }
 }
 
+machine indexed_load_matches(
+    addr: AddressOperationSpec,
+    offset: i64,
+    width: u64,
+    scale: u64
+) -> bool8 {
+    addr.op_kind == ADDR_LOAD_INDEXED && addr.base_operand == 0 && addr.index_operand == 1 && addr.byte_offset == offset && addr.byte_size == width
+        && addr.scale == scale && (width == 1 || width == 2 || width == 4 || width == 8) && (scale == 1 || scale == 2 || scale == 4 || scale == 8)
+}
+
 public machine admits_address_operation(
     inst: InstructionAddressSpec,
     addr: AddressOperationSpec
@@ -140,14 +150,13 @@ public machine admits_address_operation(
         11u64 ->
             addr.op_kind == ADDR_ACCESSOR_SCALAR && addr.base_operand == 0u64 && inst.form_id == addr.form_id && inst.contract_id == addr.contract_id
                 && inst.byte_offset == addr.byte_offset && addr.is_ordinary_semantic,
-        1u64 -> addr.op_kind == ADDR_LOAD_SCALED_INDEX && addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 2u64,
-        2u64 -> addr.op_kind == ADDR_LOAD_SCALED_INDEX && addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 4u64,
-        3u64 -> addr.op_kind == ADDR_LOAD_SCALED_INDEX && addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 8u64,
+        12u64 -> indexed_load_matches(addr, 0, 1, 1),
+        1u64 -> indexed_load_matches(addr, 0, 2, 2),
+        2u64 -> indexed_load_matches(addr, 0, 4, 4),
+        3u64 -> indexed_load_matches(addr, 0, 8, 8),
         4u64 -> addr.op_kind == ADDR_LOAD_FRAME && inst.byte_size == addr.byte_size,
         5u64 -> addr.op_kind == ADDR_STORE_FRAME && inst.byte_size == addr.byte_size,
-        6u64 ->
-            addr.op_kind == ADDR_LOAD_INDEXED && addr.base_operand == 0u64 && addr.index_operand == 1u64 && inst.byte_offset == addr.byte_offset
-                && inst.byte_size == addr.byte_size && inst.scale == addr.scale,
+        6u64 -> indexed_load_matches(addr, inst.byte_offset, inst.byte_size, inst.scale),
         7u64 ->
             addr.op_kind == ADDR_STORE_INDEXED && addr.base_operand == 0u64 && addr.index_operand == 1u64 && inst.byte_offset == addr.byte_offset
                 && inst.byte_size == addr.byte_size && inst.scale == addr.scale,

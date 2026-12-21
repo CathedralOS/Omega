@@ -431,8 +431,9 @@ public machine test_build_instruction_plan_and_address_classification()
         scale: 0u8,
         flag: false
     });
-    require_ok(scaled.kind == |pl|::ADDR_LOAD_SCALED_INDEX && scaled.base_operand == 0u16 && scaled.index_operand == 1u16 && scaled.byte_size == 8u8
-        && pair_store.kind == |pl|::ADDR_STORE_FRAME && pair_store.slot == 3u32 && pair_store.byte_offset == -64i64 && pair_store.byte_size == 32u8);
+    require_ok(scaled.kind == |pl|::ADDR_LOAD_INDEXED && scaled.base_operand == 0u16 && scaled.index_operand == 1u16 && scaled.byte_size == 8u8
+        && scaled.scale == 8u8 && scaled.byte_offset == 0i64 && pair_store.kind == |pl|::ADDR_STORE_FRAME && pair_store.slot == 3u32 && pair_store.byte_offset == -64i64
+        && pair_store.byte_size == 32u8);
 }
 
 machine make_opt_baseline_form(

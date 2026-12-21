@@ -28,11 +28,10 @@ fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool 
     matches!(site, b'p' | b'c' | b'd' | b'r')
         || calls
             && (kind.call_target().is_some()
-                || kind.indexed_load_bytes().is_some()
+                || kind.is_indexed_load()
                 || matches!(
                     kind,
                     SelectedInstructionKind::NormalizedForeignCall { .. }
-                        | SelectedInstructionKind::LoadIndexed { .. }
                         | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
                         | SelectedInstructionKind::Load8 { .. }
                         | SelectedInstructionKind::Load16 { .. }
