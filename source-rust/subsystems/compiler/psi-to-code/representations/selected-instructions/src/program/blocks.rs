@@ -462,7 +462,7 @@ impl BlockEntry {
                             has_malformed_copy = true;
                         }
                     }
-                    crate::SelectedInstructionKind::PackedFmaF32x16
+                    crate::SelectedInstructionKind::Vpternlogd128 { .. } |                     crate::SelectedInstructionKind::Vpternlogd256 { .. } |                     crate::SelectedInstructionKind::Vpternlogd512 { .. } |                     crate::SelectedInstructionKind::PackedFmaF32x16
                     | crate::SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
                     | crate::SelectedInstructionKind::PackedFmaF32x4Reg
                     | crate::SelectedInstructionKind::PackedFmaF64x2Reg

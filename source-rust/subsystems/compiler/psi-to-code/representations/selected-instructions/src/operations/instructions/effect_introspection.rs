@@ -484,7 +484,7 @@ impl SelectedInstructionKind {
             | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16
-            | Self::PackedFmaF32x16
+            | Self::Vpternlogd128 { .. } | Self::Vpternlogd256 { .. } | Self::Vpternlogd512 { .. } | Self::PackedFmaF32x16
             | Self::PackedUsdotAddU8I8x64ToI32x16
             | Self::PackedCopy512Reg
             | Self::PackedCopy256Reg
@@ -1115,7 +1115,7 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
             },
-            Self::BitwiseAndI64
+            Self::Bmi1AndnI64 | Self::Bmi2BzhiU64 | Self::BitwiseAndI64
             | Self::BitwiseOrI64
             | Self::BitwiseXorI64
             | Self::Bmi1TrailingZerosU64
@@ -1626,7 +1626,7 @@ impl SelectedInstructionKind {
             | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16
-            | Self::PackedFmaF32x16
+            | Self::Vpternlogd128 { .. } | Self::Vpternlogd256 { .. } | Self::Vpternlogd512 { .. } | Self::PackedFmaF32x16
             | Self::PackedUsdotAddU8I8x64ToI32x16
             | Self::PackedCopy512Reg
             | Self::PackedCopy256Reg
@@ -1841,7 +1841,7 @@ impl SelectedInstructionKind {
             | Self::WrappingSubtractI64
             | Self::WrappingMultiplyI64
             | Self::CopyI64
-            | Self::BitwiseAndI64
+            | Self::Bmi1AndnI64 | Self::Bmi2BzhiU64 | Self::BitwiseAndI64
             | Self::BitwiseOrI64
             | Self::BitwiseXorI64
             | Self::BitwiseNotI64

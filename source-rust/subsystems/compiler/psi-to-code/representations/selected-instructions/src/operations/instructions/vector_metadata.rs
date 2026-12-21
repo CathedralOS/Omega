@@ -39,6 +39,11 @@ impl SelectedInstructionKind {
         use VectorMemoryRole as Role;
         use VectorWidthBits::*;
         let (width_bits, memory_role, requires_avx512) = match self {
+            Self::Vpternlogd128 { .. } => (Bits128, Role::None, true),
+            Self::Vpternlogd256 { .. } => (Bits256, Role::None, true),
+            Self::Vpternlogd512 { .. } => (Bits512, Role::None, true),
+            Self::Bmi1AndnI64 => return None,
+            Self::Bmi2BzhiU64 => return None,
             Self::PackedBroadcastGpr {
                 half_width: true, ..
             } => (Bits64, Role::None, false),

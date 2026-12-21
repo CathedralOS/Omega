@@ -106,6 +106,9 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedBroadcastGpr512 { .. }
             | Kind::PackedAddF32x16
             | Kind::PackedMulF32x16
+            | Kind::Vpternlogd128 { .. }
+            | Kind::Vpternlogd256 { .. }
+            | Kind::Vpternlogd512 { .. }
             | Kind::PackedFmaF32x16
             | Kind::PackedUsdotAddU8I8x64ToI32x16
             | Kind::PackedLoad256 { .. }
@@ -577,6 +580,41 @@ fn spec(
                 vec![0, 1],
                 vec![2],
             ))
+        }
+        Kind::Vpternlogd128 { imm8 } | Kind::Vpternlogd256 { imm8 } | Kind::Vpternlogd512 { imm8 } => {
+            let &[left, right, accumulator, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (family, length_code, bank) = if matches!(kind, Kind::Vpternlogd128 { .. }) {
+                (Family::Vpternlogd128, 0, target_x86_64::X86VectorBank::Xmm)
+            } else if matches!(kind, Kind::Vpternlogd256 { .. }) {
+                (Family::Vpternlogd256, 1, target_x86_64::X86VectorBank::Ymm)
+            } else {
+                (Family::Vpternlogd512, 2, target_x86_64::X86VectorBank::Zmm)
+            };
+            check_alt(physical, alternative, family)?;
+            if length_code != 0 && destination != accumulator { return Err(Error::EncodedFormMismatch); }
+            let resolve = |view| bank.encoding(physical, view).ok_or(Error::EncodedFormMismatch);
+            let mut sources = [resolve(accumulator)?, resolve(left)?, resolve(right)?];
+            let output = resolve(destination)?;
+            let mut instructions = Vec::new();
+            let mut table = imm8;
+            if let Some(index) = sources.iter().position(|&source| source == output) {
+                sources.swap(0, index);
+                if index != 0 {
+                    table = 0;
+                    for row in 0..8 {
+                        let mut bits = [row >> 2, (row >> 1) & 1, row & 1];
+                        bits.swap(0, index);
+                        let original = bits[0] * 4 + bits[1] * 2 + bits[2];
+                        table |= ((imm8 >> original) & 1) << row;
+                    }
+                }
+            } else {
+                instructions.push(Insn::CopyPacked { destination_xmm: output, source_xmm: sources[0] });
+            }
+            instructions.push(Insn::Vpternlogd { length_code, destination: output, left: sources[1], right: sources[2], imm8: table });
+            Ok(pure(instructions, vec![left, right, accumulator], vec![destination], vec![0,1,2], vec![3]))
         }
         Kind::PackedFmaF32x16 | Kind::PackedUsdotAddU8I8x64ToI32x16 => {
             let &[left, right, accumulator, destination] = operands else {

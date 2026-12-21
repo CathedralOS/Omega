@@ -132,7 +132,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMulF32x16
         | SelectedInstructionKind::PackedFmaF32x4
         | SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
-        | SelectedInstructionKind::PackedFmaF32x16
+        | SelectedInstructionKind::Vpternlogd128 { .. } | SelectedInstructionKind::Vpternlogd256 { .. } | SelectedInstructionKind::Vpternlogd512 { .. } | SelectedInstructionKind::PackedFmaF32x16
         | SelectedInstructionKind::PackedSha256Rounds2
         | SelectedInstructionKind::PackedFmaF64x2
         | SelectedInstructionKind::PackedTableLookup2U8x16
@@ -609,7 +609,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::WrappingSubtractI64
         | SelectedInstructionKind::WrappingMultiplyI64
         | SelectedInstructionKind::CopyI64
-        | SelectedInstructionKind::BitwiseAndI64
+        | SelectedInstructionKind::Bmi1AndnI64 | SelectedInstructionKind::Bmi2BzhiU64 | SelectedInstructionKind::BitwiseAndI64
         | SelectedInstructionKind::BitwiseOrI64
         | SelectedInstructionKind::BitwiseXorI64
         | SelectedInstructionKind::BitwiseNotI64

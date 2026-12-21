@@ -426,6 +426,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16 => {
                 return self.rows.packed_usdot_add_u8_i8x64_to_i32x16;
             }
+            MachineSemanticKind::Vpternlogd128 => return if self.rows.packed_copy_256_reg.is_some() { self.rows.packed_fma_f32x4_reg } else { None },
+            MachineSemanticKind::Vpternlogd256 => return if self.rows.packed_copy_256_reg.is_some() { self.rows.packed_avx_vnni_dot_add_u8_i8x32_reg } else { None },
+            MachineSemanticKind::Vpternlogd512 => return if self.rows.packed_copy_256_reg.is_some() { self.rows.packed_fma_f32x16 } else { None },
             MachineSemanticKind::PackedFmaF32x16 => return self.rows.packed_fma_f32x16,
             MachineSemanticKind::PackedFmaF64x2 => return self.rows.packed_fma_f64x2,
             MachineSemanticKind::PackedTableLookup2U8x16 => {
@@ -814,6 +817,7 @@ impl SelectedConstraintKeys {
                     None => None,
                 };
             }
+            MachineSemanticKind::Bmi1AndnI64 | MachineSemanticKind::Bmi2BzhiU64 => return if self.rows.packed_copy_256_reg.is_some() { Some(self.rows.subtract_i64) } else { None },
             MachineSemanticKind::Bmi2WrappingShiftI64 | MachineSemanticKind::Bmi2ExactShiftI64 => {
                 return match self.rows.packed_copy_256_reg {
                     Some(_) => Some(self.rows.add_i64),

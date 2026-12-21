@@ -312,6 +312,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMulF32x16
             | SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
+            | SelectedInstructionKind::Vpternlogd128 { .. }
+            | SelectedInstructionKind::Vpternlogd256 { .. }
+            | SelectedInstructionKind::Vpternlogd512 { .. }
             | SelectedInstructionKind::PackedFmaF32x16
             | SelectedInstructionKind::PackedSha256Rounds2
             | SelectedInstructionKind::PackedFmaF64x2

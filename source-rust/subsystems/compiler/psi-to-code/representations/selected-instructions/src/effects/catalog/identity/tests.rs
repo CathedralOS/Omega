@@ -1159,7 +1159,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 695] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 700] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1296,6 +1296,9 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 695] = [
         MachineAlternativeFamily::PackedUsdotAddU8I8x64ToI32x16,
         1944,
     ),
+    (MachineAlternativeFamily::Vpternlogd128, 2019),
+    (MachineAlternativeFamily::Vpternlogd256, 2020),
+    (MachineAlternativeFamily::Vpternlogd512, 2021),
     (MachineAlternativeFamily::PackedFmaF32x16, 1943),
     (MachineAlternativeFamily::PackedAddF32x4Reg, 324),
     (MachineAlternativeFamily::PackedSubF32x4Reg, 325),
@@ -1841,6 +1844,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 695] = [
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::VectorCopyBytes, 1949),
     (MachineAlternativeFamily::StreamingCopy, 1904),
+    (MachineAlternativeFamily::Bmi1AndnI64, 2022),
+    (MachineAlternativeFamily::Bmi2BzhiU64, 2023),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),
     (MachineAlternativeFamily::CallAggregate, 35),
