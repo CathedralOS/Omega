@@ -1,12 +1,5 @@
-// 1:1 Omega port of core call-type matching judgments from `invocations/calls.rs`:
-// - `folded_nominal_types_match` (reachability over validated folded nominal tail-call edges)
-// - `element_view_access_admits` (ElementView access widening under formal_access)
-// - `dependent_argument_matches` (coinductive structural-type pair worklist with
-//   FixedArray parameter/literal extent matching, Reference/ElementView widening,
-//   and Record/Sum/Mixed field-and-case lockstep matching)
-
-public const MAX_TYPES: u64 = 16u64;
-public const MAX_STACK: u64 = 64u64;
+// Call-type matching over validated nominal edges and structural type descriptions.
+// Both traversals share an ordered-pair worklist.
 
 public const ACCESS_NONE: u32 = 0u32;
 public const ACCESS_OWNED: u32 = 1u32;
@@ -88,163 +81,141 @@ public data ParamBinding [copy] {
     folded_match_param_id: u64;
 }
 
-public machine bit_u64(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        _ -> 0u64
-    }
+// Each reached pair occupies one slot until the query ends. Pending slots
+// link to the previous head, with pairs.length as the empty stack. Keeping
+// popped pairs in the table breaks cycles even when the table is full.
+public data PairSlot [copy] {
+    actual: u64;
+    expected: u64;
+    next: u64;
+    occupied: bool;
 }
 
-data FoldedScanResult [copy] {
-    found: bool;
-    overflow: bool;
-    sp: u64;
-}
-
-machine clear_bools(
-    buf: @mutable [bool],
-    idx: u64
+machine clear(
+    pairs: @mutable [PairSlot],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
-        false -> {},
+    requires index <= pairs.length
+    terminates by pairs.length - index {
+    transition index < pairs.length {
         true -> {
-            buf[idx] = false;
-            clear_bools(buf, idx + 1u64)
-        }
+            pairs[index].occupied = false;
+            clear(pairs, index + 1u64)
+        },
+        false -> {}
     }
 }
 
-machine clear_u64s(
-    buf: @mutable [u64],
-    count: u64,
-    idx: u64
-)
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        false -> {},
-        true -> {
-            buf[idx] = 0u64;
-            clear_u64s(buf, count, idx + 1u64)
-        }
-    }
-}
-
-/// Unbounded slice-backed `calls::folded_nominal_types_match` over validated
-/// folded nominal edges using caller-owned `visited` and `stack` buffers.
-/// Fails closed (`false`) if `from != to` and either endpoint falls outside
-/// `visited.length` or `stack` overflows.
-public machine folded_nominal_types_match_with_scratch(
-    machine_id: u64,
-    edges: @[FoldedNominalEdge],
-    from: u64,
-    to: u64,
-    visited: @mutable [bool],
-    stack: @mutable [u64]
+machine push(
+    pairs: @mutable [PairSlot],
+    head: @mutable u64,
+    actual: u64,
+    expected: u64
 ) -> bool {
-    match from == to {
-        true -> true,
-        _ ->
-            match edges.length == 0u64 || visited.length == 0u64 || from >= visited.length || to >= visited.length || stack.length == 0u64 {
-                true -> false,
-                _ -> {
-                    clear_bools(visited, 0u64);
-                    visited[from] = true;
-                    stack[0] = from;
-                    dfs(machine_id, edges, to, visited, stack, 1u64, visited.length)
-                }
-            }
+    let hash: u64 = actual ^ (expected <<% 17u64) ^ (expected >> 47u64);
+    transition {
+        pairs.length == 0u64 -> false,
+        _ -> probe(pairs, head, actual, expected, hash % pairs.length, pairs.length)
     }
 
-    machine scan_edges(
-        machine_id: u64,
-        edges: @[FoldedNominalEdge],
-        current: u64,
-        to: u64,
-        visited: @mutable [bool],
-        stack: @mutable [u64],
-        sp: u64,
-        idx: u64
-    ) -> FoldedScanResult
-        requires sp <= stack.length && idx <= edges.length
-        ensures result.sp <= stack.length
-        terminates by edges.length - idx {
-        transition idx < edges.length {
-            false -> FoldedScanResult { found: false, overflow: false, sp: sp },
-            true -> {
-                let e: FoldedNominalEdge = edges[idx];
-                match e.caller == machine_id && e.actual == current && e.validated {
-                    false -> scan_edges(machine_id, edges, current, to, visited, stack, sp, idx + 1u64),
-                    _ ->
-                        match e.expected == to {
-                            true -> FoldedScanResult { found: true, overflow: false, sp: sp },
-                            _ ->
-                                match e.expected < visited.length && !visited[e.expected] {
-                                    false -> scan_edges(machine_id, edges, current, to, visited, stack, sp, idx + 1u64),
-                                    _ ->
-                                        match sp < stack.length {
-                                            false -> FoldedScanResult { found: false, overflow: true, sp: sp },
-                                            _ -> {
-                                                visited[e.expected] = true;
-                                                stack[sp] = e.expected;
-                                                scan_edges(machine_id, edges, current, to, visited, stack, sp + 1u64, idx + 1u64)
-                                            }
-                                        }
-                                }
-                        }
-                }
-            }
-        }
-    }
-
-    machine dfs(
-        machine_id: u64,
-        edges: @[FoldedNominalEdge],
-        to: u64,
-        visited: @mutable [bool],
-        stack: @mutable [u64],
-        sp: u64,
-        rem_pops: u64
+    machine probe(
+        pairs: @mutable [PairSlot],
+        head: @mutable u64,
+        actual: u64,
+        expected: u64,
+        index: u64,
+        remaining: u64
     ) -> bool
-        requires sp <= stack.length
-        terminates by rem_pops {
-        transition sp > 0u64 {
-            false -> false,
-            true ->
-                match rem_pops == 0u64 {
-                    true -> false,
-                    _ -> {
-                        let top: u64 = sp - 1u64;
-                        let current: u64 = stack[top];
-                        let step: FoldedScanResult = scan_edges(machine_id, edges, current, to, visited, stack, top, 0u64);
-                        match step.found {
-                            true -> true,
-                            _ ->
-                                match step.overflow {
-                                    true -> false,
-                                    _ -> dfs(machine_id, edges, to, visited, stack, step.sp, rem_pops - 1u64)
-                                }
-                        }
-                    }
-                }
+        terminates by remaining {
+        transition {
+            remaining == 0u64 || index >= pairs.length -> false,
+            !pairs[index].occupied -> {
+                pairs[index] = PairSlot {
+                    actual: actual,
+                    expected: expected,
+                    next: $head,
+                    occupied: true
+                };
+                $head = index;
+                true
+            },
+            pairs[index].actual == actual && pairs[index].expected == expected -> true,
+            _ -> {
+                let next: u64 = match index + 1u64 == pairs.length {
+                    true -> 0u64,
+                    _ -> index + 1u64
+                };
+                probe(pairs, head, actual, expected, next, remaining - 1u64)
+            }
         }
     }
 }
 
-/// 1:1 port of `calls::folded_nominal_types_match` over validated folded edges.
+// Nominal IDs are opaque. Size the worklist by reachable nodes even for
+// sparse IDs. Only validated edges for this caller participate.
 public machine folded_nominal_types_match(
     machine_id: u64,
     edges: @[FoldedNominalEdge],
     from: u64,
-    to: u64
+    to: u64,
+    pairs: @mutable [PairSlot]
 ) -> bool {
-    mutable visited: [bool; 64];
-    mutable stack: [u64; 64];
-    folded_nominal_types_match_with_scratch(machine_id, edges, from, to, @mutable visited[..], @mutable stack[..])
+    transition {
+        from == to -> true,
+        edges.length == 0u64 -> false,
+        _ -> {
+            mutable head: u64 = pairs.length;
+            clear(pairs, 0u64);
+            transition push(pairs, @mutable head, from, to) {
+                true -> visit(machine_id, edges, pairs, head, pairs.length),
+                _ -> false
+            }
+        }
+    }
+
+    machine visit(
+        machine_id: u64,
+        edges: @[FoldedNominalEdge],
+        pairs: @mutable [PairSlot],
+        head: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            head >= pairs.length || remaining == 0u64 -> false,
+            _ -> {
+                let pair: PairSlot = pairs[head];
+                mutable next: u64 = pair.next;
+                transition {
+                    pair.actual == pair.expected -> true,
+                    !expand(machine_id, edges, pair, pairs, @mutable next, 0u64) -> false,
+                    _ -> visit(machine_id, edges, pairs, next, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine expand(
+        machine_id: u64,
+        edges: @[FoldedNominalEdge],
+        pair: PairSlot,
+        pairs: @mutable [PairSlot],
+        head: @mutable u64,
+        index: u64
+    ) -> bool
+        requires index <= edges.length
+        terminates by edges.length - index {
+        transition index < edges.length {
+            false -> true,
+            _ -> {
+                let edge: FoldedNominalEdge = edges[index];
+                transition {
+                    edge.caller == machine_id && edge.validated && edge.actual == pair.actual && !push(pairs, head, edge.expected, pair.expected) -> false,
+                    _ -> expand(machine_id, edges, pair, pairs, head, index + 1u64)
+                }
+            }
+        }
+    }
 }
 
 /// 1:1 port of the `ElementView` access-widening rule in `calls::dependent_argument_matches`.
@@ -321,705 +292,193 @@ machine find_binding(
     }
 }
 
-data PushPairResult [copy] {
-    ok: bool;
-    sp: u64;
+public data CallContext [copy] {
+    caller_id: u64;
+    callee_id: u64;
+    has_const_args: bool;
+    formal_access: u32;
+    same_family_transport: bool;
 }
 
-/// Number of `u64` bitset words required for `vis_words` in
-/// `dependent_argument_matches_with_scratch` for `num_types` type descriptors.
-public machine pair_visited_words_required(
-    num_types: u64
-) -> u64 {
-    match num_types == 0u64 || num_types > 4294967295u64 {
-        true -> 0u64,
-        _ -> {
-            let words_per_row: u64 = ((num_types - 1u64) / 64u64) + 1u64;
-            num_types * words_per_row
-        }
-    }
-}
-
-/// Unbounded slice-backed `calls::dependent_argument_matches` using caller-owned
-/// `vis_words` (`>= pair_visited_words_required(types.length)`), `stack_a`, and
-/// `stack_e` scratch buffers. Marks pairs visited eagerly at push time so each
-/// unique reachable `(actual, expected)` pair is pushed and popped at most once.
-/// Fails closed (`false`) if `types` is empty or scratch buffers are undersized.
-public machine dependent_argument_matches_with_scratch(
-    types: @[CallTypeDesc],
-    fields: @[CallFieldDesc],
-    cases: @[CallCaseDesc],
-    caller_id: u64,
-    callee_id: u64,
-    bindings: @[ParamBinding],
-    actual_root: u64,
-    expected_root: u64,
-    has_const_args: bool,
-    formal_access: u32,
-    same_family_transport: bool,
-    vis_words: @mutable [u64],
-    stack_a: @mutable [u64],
-    stack_e: @mutable [u64]
-) -> bool {
-    match types.length == 0u64 || types.length > 4294967295u64 || stack_a.length == 0u64 || stack_e.length == 0u64 {
-        true -> false,
-        _ -> {
-            let n: u64 = types.length;
-            let words_per_row: u64 = ((n - 1u64) / 64u64) + 1u64;
-            let needed_words: u64 = n * words_per_row;
-            match vis_words.length < needed_words {
-                true -> false,
-                _ -> {
-                    clear_u64s(vis_words, needed_words, 0u64);
-                    let init: PushPairResult = push_pair(types, words_per_row, vis_words, stack_a, stack_e, 0u64, actual_root, expected_root);
-                    match init.ok {
-                        false -> false,
-                        _ ->
-                            worklist(
-                                types,
-                                fields,
-                                cases,
-                                caller_id,
-                                callee_id,
-                                bindings,
-                                has_const_args,
-                                formal_access,
-                                same_family_transport,
-                                words_per_row,
-                                vis_words,
-                                stack_a,
-                                stack_e,
-                                init.sp,
-                                n * n
-                            )
-                    }
-                }
-            }
-        }
-    }
-
-    machine push_pair(
-        types: @[CallTypeDesc],
-        words_per_row: u64,
-        vis_words: @mutable [u64],
-        stack_a: @mutable [u64],
-        stack_e: @mutable [u64],
-        sp: u64,
-        a: u64,
-        e: u64
-    ) -> PushPairResult
-        requires types.length > 0u64
-            && types.length <= 4294967295u64
-            && words_per_row > 0u64
-            && words_per_row <= 67108864u64
-            && sp <= stack_a.length
-            && sp <= stack_e.length
-        ensures result.sp <= stack_a.length && result.sp <= stack_e.length {
-        let apos: u64 = find_type(types, a);
-        let epos: u64 = find_type(types, e);
-        match apos < types.length && epos < types.length {
-            false -> PushPairResult { ok: false, sp: sp },
-            _ -> {
-                let row_start: u64 = apos * words_per_row;
-                let word_col: u64 = epos / 64u64;
-                let widx: u64 = row_start + word_col;
-                match widx < vis_words.length {
-                    false -> PushPairResult { ok: false, sp: sp },
-                    _ -> {
-                        let bit: u64 = bit_u64(epos % 64u64);
-                        match (vis_words[widx] & bit) != 0u64 {
-                            true -> PushPairResult { ok: true, sp: sp },
-                            _ ->
-                                match sp < stack_a.length && sp < stack_e.length {
-                                    false -> PushPairResult { ok: false, sp: sp },
-                                    _ -> {
-                                        vis_words[widx] = vis_words[widx] | bit;
-                                        stack_a[sp] = apos;
-                                        stack_e[sp] = epos;
-                                        PushPairResult { ok: true, sp: sp + 1u64 }
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine push_identical_fields(
-        types: @[CallTypeDesc],
-        fields: @[CallFieldDesc],
-        start: u64,
-        len: u64,
-        words_per_row: u64,
-        vis_words: @mutable [u64],
-        stack_a: @mutable [u64],
-        stack_e: @mutable [u64],
-        sp: u64,
-        offset: u64
-    ) -> PushPairResult
-        requires types.length > 0u64
-            && types.length <= 4294967295u64
-            && words_per_row > 0u64
-            && words_per_row <= 67108864u64
-            && sp <= stack_a.length
-            && sp <= stack_e.length
-            && offset <= len
-        ensures result.sp <= stack_a.length && result.sp <= stack_e.length
-        terminates by len - offset {
-        transition offset < len {
-            false -> PushPairResult { ok: true, sp: sp },
-            true ->
-                match start <= fields.length && offset < fields.length - start {
-                    false -> PushPairResult { ok: false, sp: sp },
-                    _ -> {
-                        let f: CallFieldDesc = fields[start + offset];
-                        let step1: PushPairResult = match f.has_inline_carrier {
-                            true -> push_pair(types, words_per_row, vis_words, stack_a, stack_e, sp, f.inline_carrier, f.inline_carrier),
-                            _ -> PushPairResult { ok: true, sp: sp }
-                        };
-                        match step1.ok {
-                            false -> PushPairResult { ok: false, sp: step1.sp },
-                            _ -> {
-                                let step2: PushPairResult = match f.is_structural {
-                                    true -> push_pair(types, words_per_row, vis_words, stack_a, stack_e, step1.sp, f.structural_target, f.structural_target),
-                                    _ -> step1
-                                };
-                                match step2.ok {
-                                    false -> PushPairResult { ok: false, sp: step2.sp },
-                                    _ -> push_identical_fields(types, fields, start, len, words_per_row, vis_words, stack_a, stack_e, step2.sp, offset + 1u64)
-                                }
-                            }
-                        }
-                    }
-                }
-        }
-    }
-
-    machine cases_match(
-        cases: @[CallCaseDesc],
-        a_start: u64,
-        e_start: u64,
-        len: u64,
-        offset: u64
-    ) -> bool
-        requires offset <= len
-        terminates by len - offset {
-        transition offset < len {
-            false -> true,
-            true ->
-                match a_start <= cases.length && offset < cases.length - a_start && e_start <= cases.length && offset < cases.length - e_start {
-                    false -> false,
-                    _ -> {
-                        let lc: CallCaseDesc = cases[a_start + offset];
-                        let rc: CallCaseDesc = cases[e_start + offset];
-                        match lc.identity == rc.identity && lc.decl_identity == rc.decl_identity && lc.fields_len == rc.fields_len {
-                            true -> cases_match(cases, a_start, e_start, len, offset + 1u64),
-                            _ -> false
-                        }
-                    }
-                }
-        }
-    }
-
-    machine push_paired_fields(
-        types: @[CallTypeDesc],
-        fields: @[CallFieldDesc],
-        a_start: u64,
-        e_start: u64,
-        len: u64,
-        words_per_row: u64,
-        vis_words: @mutable [u64],
-        stack_a: @mutable [u64],
-        stack_e: @mutable [u64],
-        sp: u64,
-        offset: u64
-    ) -> PushPairResult
-        requires types.length > 0u64
-            && types.length <= 4294967295u64
-            && words_per_row > 0u64
-            && words_per_row <= 67108864u64
-            && sp <= stack_a.length
-            && sp <= stack_e.length
-            && offset <= len
-        ensures result.sp <= stack_a.length && result.sp <= stack_e.length
-        terminates by len - offset {
-        transition offset < len {
-            false -> PushPairResult { ok: true, sp: sp },
-            true ->
-                match a_start <= fields.length && offset < fields.length - a_start && e_start <= fields.length && offset < fields.length - e_start {
-                    false -> PushPairResult { ok: false, sp: sp },
-                    _ -> {
-                        let lf: CallFieldDesc = fields[a_start + offset];
-                        let rf: CallFieldDesc = fields[e_start + offset];
-                        match lf.identity != rf.identity || lf.decl_identity != rf.decl_identity || lf.relevance != rf.relevance || lf.storage != rf.storage {
-                            true -> PushPairResult { ok: false, sp: sp },
-                            _ ->
-                                match lf.is_structural != rf.is_structural {
-                                    true -> PushPairResult { ok: false, sp: sp },
-                                    _ -> {
-                                        let step1: PushPairResult = match lf.is_structural {
-                                            true -> push_pair(types, words_per_row, vis_words, stack_a, stack_e, sp, lf.structural_target, rf.structural_target),
-                                            _ ->
-                                                match lf.leaf_tag == rf.leaf_tag {
-                                                    true -> PushPairResult { ok: true, sp: sp },
-                                                    _ -> PushPairResult { ok: false, sp: sp }
-                                                }
-                                        };
-                                        match step1.ok {
-                                            false -> PushPairResult { ok: false, sp: step1.sp },
-                                            _ ->
-                                                match lf.has_inline_carrier != rf.has_inline_carrier {
-                                                    true -> PushPairResult { ok: false, sp: step1.sp },
-                                                    _ -> {
-                                                        let step2: PushPairResult = match lf.has_inline_carrier {
-                                                            true ->
-                                                                push_pair(
-                                                                    types,
-                                                                    words_per_row,
-                                                                    vis_words,
-                                                                    stack_a,
-                                                                    stack_e,
-                                                                    step1.sp,
-                                                                    lf.inline_carrier,
-                                                                    rf.inline_carrier
-                                                                ),
-                                                            _ -> step1
-                                                        };
-                                                        match step2.ok {
-                                                            false -> PushPairResult { ok: false, sp: step2.sp },
-                                                            _ ->
-                                                                push_paired_fields(
-                                                                    types,
-                                                                    fields,
-                                                                    a_start,
-                                                                    e_start,
-                                                                    len,
-                                                                    words_per_row,
-                                                                    vis_words,
-                                                                    stack_a,
-                                                                    stack_e,
-                                                                    step2.sp,
-                                                                    offset + 1u64
-                                                                )
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-        }
-    }
-
-    machine worklist(
-        types: @[CallTypeDesc],
-        fields: @[CallFieldDesc],
-        cases: @[CallCaseDesc],
-        caller_id: u64,
-        callee_id: u64,
-        bindings: @[ParamBinding],
-        has_const_args: bool,
-        formal_access: u32,
-        same_family_transport: bool,
-        words_per_row: u64,
-        vis_words: @mutable [u64],
-        stack_a: @mutable [u64],
-        stack_e: @mutable [u64],
-        sp: u64,
-        rem_pops: u64
-    ) -> bool
-        requires types.length > 0u64
-            && types.length <= 4294967295u64
-            && words_per_row > 0u64
-            && words_per_row <= 67108864u64
-            && sp <= stack_a.length
-            && sp <= stack_e.length
-        terminates by rem_pops {
-        transition sp > 0u64 {
-            false -> true,
-            true ->
-                match rem_pops == 0u64 {
-                    true -> false,
-                    _ -> {
-                        let top: u64 = sp - 1u64;
-                        let apos: u64 = stack_a[top];
-                        let epos: u64 = stack_e[top];
-                        match apos < types.length && epos < types.length {
-                            false -> false,
-                            _ -> {
-                                let next_rem: u64 = rem_pops - 1u64;
-                                let aty: CallTypeDesc = types[apos];
-                                let ety: CallTypeDesc = types[epos];
-                                let identical: bool = aty.id == ety.id;
-                                match identical && ety.abstract_opaque {
-                                    true ->
-                                        worklist(
-                                            types,
-                                            fields,
-                                            cases,
-                                            caller_id,
-                                            callee_id,
-                                            bindings,
-                                            has_const_args,
-                                            formal_access,
-                                            same_family_transport,
-                                            words_per_row,
-                                            vis_words,
-                                            stack_a,
-                                            stack_e,
-                                            top,
-                                            next_rem
-                                        ),
-                                    _ -> {
-                                        let step_q: PushPairResult = match identical && ety.has_quotient {
-                                            true ->
-                                                push_pair(types, words_per_row, vis_words, stack_a, stack_e, top, ety.quotient_carrier, ety.quotient_carrier),
-                                            _ -> PushPairResult { ok: true, sp: top }
-                                        };
-                                        match step_q.ok {
-                                            false -> false,
-                                            _ -> {
-                                                let step_r: PushPairResult = match identical && ety.has_restriction {
-                                                    true ->
-                                                        push_pair(
-                                                            types,
-                                                            words_per_row,
-                                                            vis_words,
-                                                            stack_a,
-                                                            stack_e,
-                                                            step_q.sp,
-                                                            ety.restriction_carrier,
-                                                            ety.restriction_carrier
-                                                        ),
-                                                    _ -> step_q
-                                                };
-                                                match step_r.ok {
-                                                    false -> false,
-                                                    _ ->
-                                                        match identical && ety.shape != SHAPE_FIXED_ARRAY {
-                                                            true -> {
-                                                                let step_c: PushPairResult = match ety.shape == SHAPE_REFERENCE || ety.shape == SHAPE_ELEMENT_VIEW {
-                                                                    true ->
-                                                                        push_pair(
-                                                                            types,
-                                                                            words_per_row,
-                                                                            vis_words,
-                                                                            stack_a,
-                                                                            stack_e,
-                                                                            step_r.sp,
-                                                                            ety.child_type,
-                                                                            ety.child_type
-                                                                        ),
-                                                                    _ ->
-                                                                        push_identical_fields(
-                                                                            types,
-                                                                            fields,
-                                                                            ety.fields_start,
-                                                                            ety.fields_len,
-                                                                            words_per_row,
-                                                                            vis_words,
-                                                                            stack_a,
-                                                                            stack_e,
-                                                                            step_r.sp,
-                                                                            0u64
-                                                                        )
-                                                                };
-                                                                match step_c.ok {
-                                                                    false -> false,
-                                                                    _ ->
-                                                                        worklist(
-                                                                            types,
-                                                                            fields,
-                                                                            cases,
-                                                                            caller_id,
-                                                                            callee_id,
-                                                                            bindings,
-                                                                            has_const_args,
-                                                                            formal_access,
-                                                                            same_family_transport,
-                                                                            words_per_row,
-                                                                            vis_words,
-                                                                            stack_a,
-                                                                            stack_e,
-                                                                            step_c.sp,
-                                                                            next_rem
-                                                                        )
-                                                                }
-                                                            },
-                                                            _ -> {
-                                                                let meta_bad: bool = !identical && (aty.decl_identity != ety.decl_identity || aty.owns_linear_claim != ety.owns_linear_claim
-                                                                    || aty.multiplicity != ety.multiplicity || aty.no_code_affine_cleanup != ety.no_code_affine_cleanup
-                                                                    || aty.descriptor_cleanup != ety.descriptor_cleanup || aty.has_nominal_cleanup
-                                                                    || ety.has_nominal_cleanup || aty.has_quotient || ety.has_quotient || aty.has_restriction
-                                                                    || ety.has_restriction || aty.requires_len != ety.requires_len || (!same_family_transport
-                                                                    && aty.requires_hash != ety.requires_hash));
-                                                                match meta_bad {
-                                                                    true -> false,
-                                                                    _ ->
-                                                                        match has_const_args && aty.shape == SHAPE_REFERENCE && ety.shape == SHAPE_REFERENCE
-                                                                                && aty.access == ety.access {
-                                                                            true -> {
-                                                                                let step_n: PushPairResult = push_pair(
-                                                                                    types,
-                                                                                    words_per_row,
-                                                                                    vis_words,
-                                                                                    stack_a,
-                                                                                    stack_e,
-                                                                                    step_r.sp,
-                                                                                    aty.child_type,
-                                                                                    ety.child_type
-                                                                                );
-                                                                                match step_n.ok {
-                                                                                    false -> false,
-                                                                                    _ ->
-                                                                                        worklist(
-                                                                                            types,
-                                                                                            fields,
-                                                                                            cases,
-                                                                                            caller_id,
-                                                                                            callee_id,
-                                                                                            bindings,
-                                                                                            has_const_args,
-                                                                                            formal_access,
-                                                                                            same_family_transport,
-                                                                                            words_per_row,
-                                                                                            vis_words,
-                                                                                            stack_a,
-                                                                                            stack_e,
-                                                                                            step_n.sp,
-                                                                                            next_rem
-                                                                                        )
-                                                                                }
-                                                                            },
-                                                                            _ ->
-                                                                                match has_const_args && aty.shape == SHAPE_ELEMENT_VIEW && ety.shape == SHAPE_ELEMENT_VIEW
-                                                                                        && element_view_access_admits(aty.access, ety.access, formal_access) {
-                                                                                    true -> {
-                                                                                        let step_n: PushPairResult = push_pair(
-                                                                                            types,
-                                                                                            words_per_row,
-                                                                                            vis_words,
-                                                                                            stack_a,
-                                                                                            stack_e,
-                                                                                            step_r.sp,
-                                                                                            aty.child_type,
-                                                                                            ety.child_type
-                                                                                        );
-                                                                                        match step_n.ok {
-                                                                                            false -> false,
-                                                                                            _ ->
-                                                                                                worklist(
-                                                                                                    types,
-                                                                                                    fields,
-                                                                                                    cases,
-                                                                                                    caller_id,
-                                                                                                    callee_id,
-                                                                                                    bindings,
-                                                                                                    has_const_args,
-                                                                                                    formal_access,
-                                                                                                    same_family_transport,
-                                                                                                    words_per_row,
-                                                                                                    vis_words,
-                                                                                                    stack_a,
-                                                                                                    stack_e,
-                                                                                                    step_n.sp,
-                                                                                                    next_rem
-                                                                                                )
-                                                                                        }
-                                                                                    },
-                                                                                    _ -> {
-                                                                                        let same_agg: bool = has_const_args && ((aty.shape == SHAPE_RECORD
-                                                                                            && ety.shape == SHAPE_RECORD && aty.record_storage == ety.record_storage)
-                                                                                            || (aty.shape == SHAPE_TARGET_SUM && ety.shape == SHAPE_TARGET_SUM
-                                                                                            && aty.record_storage == ety.record_storage) || (aty.shape == SHAPE_SUM
-                                                                                            && ety.shape == SHAPE_SUM) || (aty.shape == SHAPE_MIXED
-                                                                                            && ety.shape == SHAPE_MIXED));
-                                                                                        match same_agg {
-                                                                                            true ->
-                                                                                                match aty.decl_identity == 0u32 || aty.cases_len != ety.cases_len
-                                                                                                        || aty.fields_len != ety.fields_len || !cases_match(
-                                                                                                        cases,
-                                                                                                        aty.cases_start,
-                                                                                                        ety.cases_start,
-                                                                                                        aty.cases_len,
-                                                                                                        0u64
-                                                                                                    ) {
-                                                                                                    true -> false,
-                                                                                                    _ -> {
-                                                                                                        let step_f: PushPairResult = push_paired_fields(
-                                                                                                            types,
-                                                                                                            fields,
-                                                                                                            aty.fields_start,
-                                                                                                            ety.fields_start,
-                                                                                                            aty.fields_len,
-                                                                                                            words_per_row,
-                                                                                                            vis_words,
-                                                                                                            stack_a,
-                                                                                                            stack_e,
-                                                                                                            step_r.sp,
-                                                                                                            0u64
-                                                                                                        );
-                                                                                                        match step_f.ok {
-                                                                                                            false -> false,
-                                                                                                            _ ->
-                                                                                                                worklist(
-                                                                                                                    types,
-                                                                                                                    fields,
-                                                                                                                    cases,
-                                                                                                                    caller_id,
-                                                                                                                    callee_id,
-                                                                                                                    bindings,
-                                                                                                                    has_const_args,
-                                                                                                                    formal_access,
-                                                                                                                    same_family_transport,
-                                                                                                                    words_per_row,
-                                                                                                                    vis_words,
-                                                                                                                    stack_a,
-                                                                                                                    stack_e,
-                                                                                                                    step_f.sp,
-                                                                                                                    next_rem
-                                                                                                                )
-                                                                                                        }
-                                                                                                    }
-                                                                                                },
-                                                                                            _ ->
-                                                                                                match aty.shape == SHAPE_FIXED_ARRAY && ety.shape == SHAPE_FIXED_ARRAY {
-                                                                                                    false -> false,
-                                                                                                    _ -> {
-                                                                                                        let len_ok: bool = match ety.extent_kind == EXTENT_PARAMETER {
-                                                                                                            true ->
-                                                                                                                match ety.extent_owner == callee_id {
-                                                                                                                    false -> false,
-                                                                                                                    _ -> {
-                                                                                                                        let bidx: u64 = find_binding(
-                                                                                                                            bindings,
-                                                                                                                            ety.extent_value_or_len
-                                                                                                                        );
-                                                                                                                        match bidx < bindings.length {
-                                                                                                                            false -> false,
-                                                                                                                            _ -> {
-                                                                                                                                let b: ParamBinding = bindings[bidx];
-                                                                                                                                match aty.extent_kind == EXTENT_PARAMETER {
-                                                                                                                                    true ->
-                                                                                                                                        (aty.extent_owner == caller_id
-                                                                                                                                            && aty.extent_value_or_len == b.actual_value_id)
-                                                                                                                                            || (has_const_args
-                                                                                                                                            && aty.extent_owner == b.folded_match_owner
-                                                                                                                                            && aty.extent_value_or_len == b.folded_match_param_id),
-                                                                                                                                    _ ->
-                                                                                                                                        match aty.extent_kind == EXTENT_LITERAL {
-                                                                                                                                            true ->
-                                                                                                                                                b.has_literal_const
-                                                                                                                                                    && b.literal_const == aty.extent_value_or_len,
-                                                                                                                                            _ -> false
-                                                                                                                                        }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                },
-                                                                                                            _ ->
-                                                                                                                aty.extent_kind == ety.extent_kind
-                                                                                                                    && aty.extent_owner == ety.extent_owner
-                                                                                                                    && aty.extent_value_or_len == ety.extent_value_or_len
-                                                                                                        };
-                                                                                                        match len_ok {
-                                                                                                            false -> false,
-                                                                                                            _ -> {
-                                                                                                                let step_n: PushPairResult = push_pair(
-                                                                                                                    types,
-                                                                                                                    words_per_row,
-                                                                                                                    vis_words,
-                                                                                                                    stack_a,
-                                                                                                                    stack_e,
-                                                                                                                    step_r.sp,
-                                                                                                                    aty.child_type,
-                                                                                                                    ety.child_type
-                                                                                                                );
-                                                                                                                match step_n.ok {
-                                                                                                                    false -> false,
-                                                                                                                    _ ->
-                                                                                                                        worklist(
-                                                                                                                            types,
-                                                                                                                            fields,
-                                                                                                                            cases,
-                                                                                                                            caller_id,
-                                                                                                                            callee_id,
-                                                                                                                            bindings,
-                                                                                                                            has_const_args,
-                                                                                                                            formal_access,
-                                                                                                                            same_family_transport,
-                                                                                                                            words_per_row,
-                                                                                                                            vis_words,
-                                                                                                                            stack_a,
-                                                                                                                            stack_e,
-                                                                                                                            step_n.sp,
-                                                                                                                            next_rem
-                                                                                                                        )
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-        }
-    }
-}
-
-/// 1:1 port of `calls::dependent_argument_matches` over up to `MAX_TYPES` structural types.
+// One slot per distinct ordered pair. Each push marks a new pair before
+// exposing it to the worklist, so at most pairs.length visits are needed.
 public machine dependent_argument_matches(
     types: @[CallTypeDesc],
     fields: @[CallFieldDesc],
     cases: @[CallCaseDesc],
-    caller_id: u64,
-    callee_id: u64,
+    context: CallContext,
     bindings: @[ParamBinding],
     actual_root: u64,
     expected_root: u64,
-    has_const_args: bool,
-    formal_access: u32,
-    same_family_transport: bool
+    pairs: @mutable [PairSlot]
 ) -> bool {
-    match types.length > MAX_TYPES {
-        true -> false,
+    mutable head: u64 = pairs.length;
+    clear(pairs, 0u64);
+    transition push(pairs, @mutable head, actual_root, expected_root) {
+        true -> visit(types, fields, cases, context, bindings, pairs, head, pairs.length),
+        _ -> false
+    }
+
+    machine visit(
+        types: @[CallTypeDesc],
+        fields: @[CallFieldDesc],
+        cases: @[CallCaseDesc],
+        context: CallContext,
+        bindings: @[ParamBinding],
+        pairs: @mutable [PairSlot],
+        head: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            head == pairs.length -> true,
+            head > pairs.length || remaining == 0u64 -> false,
+            _ -> {
+                let pair: PairSlot = pairs[head];
+                mutable next: u64 = pair.next;
+                let left: u64 = find_type(types, pair.actual);
+                let right: u64 = find_type(types, pair.expected);
+                transition {
+                    left >= types.length || right >= types.length -> false,
+                    !compare(types[left], types[right], fields, cases, context, bindings, pairs, @mutable next) -> false,
+                    _ -> visit(types, fields, cases, context, bindings, pairs, next, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine compare(
+    a: CallTypeDesc,
+    e: CallTypeDesc,
+    fields: @[CallFieldDesc],
+    cases: @[CallCaseDesc],
+    context: CallContext,
+    bindings: @[ParamBinding],
+    pairs: @mutable [PairSlot],
+    head: @mutable u64
+) -> bool {
+    // Identity still requires substituting array extents nested anywhere
+    // inside the type, including restriction, quotient and inline carriers.
+    let identical: bool = a.id == e.id;
+    transition {
+        identical && e.abstract_opaque -> true,
+        identical && e.has_quotient && !push(pairs, head, e.quotient_carrier, e.quotient_carrier) -> false,
+        identical && e.has_restriction && !push(pairs, head, e.restriction_carrier, e.restriction_carrier) -> false,
+        !identical && !metadata_matches(a, e, context) -> false,
+        e.shape == SHAPE_FIXED_ARRAY -> extent_matches(a, e, context, bindings) && push(pairs, head, a.child_type, e.child_type),
+        !identical && !context.has_const_args -> false,
+        e.shape == SHAPE_REFERENCE -> a.access == e.access && push(pairs, head, a.child_type, e.child_type),
+        e.shape == SHAPE_ELEMENT_VIEW -> element_view_access_admits(a.access, e.access, context.formal_access) && push(pairs, head, a.child_type, e.child_type),
+        !identical && !aggregate_matches(a, e, cases) -> false,
+        _ -> push_fields(fields, a.fields_start, e.fields_start, e.fields_len, pairs, head, 0u64)
+    }
+}
+
+machine metadata_matches(
+    a: CallTypeDesc,
+    e: CallTypeDesc,
+    context: CallContext
+) -> bool {
+    a.shape == e.shape && a.decl_identity == e.decl_identity && a.owns_linear_claim == e.owns_linear_claim && a.multiplicity == e.multiplicity
+        && a.no_code_affine_cleanup == e.no_code_affine_cleanup && a.descriptor_cleanup == e.descriptor_cleanup && !a.has_nominal_cleanup && !e.has_nominal_cleanup
+        && !a.has_quotient && !e.has_quotient && !a.has_restriction && !e.has_restriction && a.requires_len == e.requires_len && (context.same_family_transport
+        || a.requires_hash == e.requires_hash)
+}
+
+machine extent_matches(
+    a: CallTypeDesc,
+    e: CallTypeDesc,
+    context: CallContext,
+    bindings: @[ParamBinding]
+) -> bool {
+    transition {
+        e.extent_kind != EXTENT_PARAMETER ->
+            a.extent_kind == e.extent_kind && a.extent_owner == e.extent_owner && a.extent_value_or_len == e.extent_value_or_len,
+        e.extent_owner != context.callee_id -> false,
         _ -> {
-            mutable vis_words: [u64; 16];
-            mutable stack_a: [u64; 64];
-            mutable stack_e: [u64; 64];
-            dependent_argument_matches_with_scratch(
-                types,
-                fields,
-                cases,
-                caller_id,
-                callee_id,
-                bindings,
-                actual_root,
-                expected_root,
-                has_const_args,
-                formal_access,
-                same_family_transport,
-                @mutable vis_words[..],
-                @mutable stack_a[..],
-                @mutable stack_e[..]
-            )
+            let index: u64 = find_binding(bindings, e.extent_value_or_len);
+            transition index < bindings.length {
+                false -> false,
+                _ -> {
+                    let b: ParamBinding = bindings[index];
+                    transition {
+                        a.extent_kind == EXTENT_LITERAL -> b.has_literal_const && b.literal_const == a.extent_value_or_len,
+                        a.extent_kind == EXTENT_PARAMETER ->
+                            (a.extent_owner == context.caller_id && a.extent_value_or_len == b.actual_value_id) || (context.has_const_args && a.extent_owner == b.folded_match_owner
+                                && a.extent_value_or_len == b.folded_match_param_id),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine aggregate_matches(
+    a: CallTypeDesc,
+    e: CallTypeDesc,
+    cases: @[CallCaseDesc]
+) -> bool {
+    let stored: bool = e.shape == SHAPE_RECORD || e.shape == SHAPE_TARGET_SUM;
+    transition {
+        a.decl_identity == 0u32 || a.cases_len != e.cases_len || a.fields_len != e.fields_len -> false,
+        stored && a.record_storage != e.record_storage -> false,
+        !stored && e.shape != SHAPE_SUM && e.shape != SHAPE_MIXED -> false,
+        _ -> cases_match(cases, a.cases_start, e.cases_start, e.cases_len, 0u64)
+    }
+}
+
+machine cases_match(
+    cases: @[CallCaseDesc],
+    left: u64,
+    right: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires offset <= len
+    terminates by len - offset {
+    transition {
+        left > cases.length || right > cases.length -> false,
+        len > cases.length - left || len > cases.length - right -> false,
+        offset == len -> true,
+        _ -> {
+            let a: CallCaseDesc = cases[left + offset];
+            let e: CallCaseDesc = cases[right + offset];
+            transition {
+                a.identity != e.identity || a.decl_identity != e.decl_identity || a.fields_len != e.fields_len -> false,
+                _ -> cases_match(cases, left, right, len, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine push_fields(
+    fields: @[CallFieldDesc],
+    left: u64,
+    right: u64,
+    len: u64,
+    pairs: @mutable [PairSlot],
+    head: @mutable u64,
+    offset: u64
+) -> bool
+    requires offset <= len
+    terminates by len - offset {
+    transition {
+        left > fields.length || right > fields.length -> false,
+        len > fields.length - left || len > fields.length - right -> false,
+        offset == len -> true,
+        _ -> {
+            let a: CallFieldDesc = fields[left + offset];
+            let e: CallFieldDesc = fields[right + offset];
+            transition {
+                a.identity != e.identity || a.decl_identity != e.decl_identity || a.relevance != e.relevance || a.storage != e.storage -> false,
+                a.is_structural != e.is_structural || a.has_inline_carrier != e.has_inline_carrier -> false,
+                !a.is_structural && a.leaf_tag != e.leaf_tag -> false,
+                a.is_structural && !push(pairs, head, a.structural_target, e.structural_target) -> false,
+                a.has_inline_carrier && !push(pairs, head, a.inline_carrier, e.inline_carrier) -> false,
+                _ -> push_fields(fields, left, right, len, pairs, head, offset + 1u64)
+            }
         }
     }
 }

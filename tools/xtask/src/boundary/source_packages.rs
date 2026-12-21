@@ -410,7 +410,7 @@ fn semantics_composes_immediate_children_without_granting_sibling_access() {
         paths: vec![],
     });
     let packages = Packages::collect(&manifests);
-    let entry = format!("{root}/calls_entrypoints.omg");
+    let entry = format!("{root}/calls_test.omg");
     assert!(packages.permits_dependency(&entry, &solver, Some("callable_solver.omg")));
     assert!(packages.permits_dependency(&format!("{root}/build.omg"), &reachable, None));
     assert!(!packages.permits_dependency(&format!("{solver}/build.omg"), &reachable, None));

@@ -1,5 +1,10 @@
+use {call_composition_and_layout_target}/call_composition_and_layout_target.omg as cclt;
+use {call_composition_views}/call_composition_views.omg as ccv;
+use {callable_reachable}/callable_reachable.omg as creach;
+use {callable_refinement}/callable_refinement.omg as cref;
+use {callable_solver}/callable_solver.omg as csolve;
+use {caller_matching}/caller_matching.omg as cmatch;
 use calls.omg as c;
-use calls_entrypoints.omg as ce;
 
 public trait CallsTests {
     machine run()
@@ -27,6 +32,7 @@ machine require_true(
 public machine test_folded_nominal_types_match()
     satisfies CallsTests::run
     crashes? Trap {
+    mutable pairs: [|c|::PairSlot; 3];
     let edges: [|c|::FoldedNominalEdge; 5] = [
         |c|::FoldedNominalEdge { caller: 1u64, actual: 1u64, expected: 2u64, validated: true },
         |c|::FoldedNominalEdge { caller: 1u64, actual: 2u64, expected: 1u64, validated: true },
@@ -36,20 +42,35 @@ public machine test_folded_nominal_types_match()
     ];
 
     // Reflexive identity always matches.
-    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], 9u64, 9u64));
+    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], 9u64, 9u64, @mutable pairs[..]));
     // Multi-hop validated chain 1 -> 2 -> 3 with cycle 2 -> 1 succeeds.
-    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 3u64));
+    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 3u64, @mutable pairs[..]));
     // Unvalidated edge 3 -> 4 is refused.
-    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 4u64));
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 4u64, @mutable pairs[..]));
     // Edge belonging to another caller (2) is ignored for caller 1.
-    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 5u64));
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 5u64, @mutable pairs[..]));
     // Reversed unreachable target is refused cleanly even in presence of cycle.
-    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 3u64, 1u64));
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 3u64, 1u64, @mutable pairs[..]));
 }
 
 public machine test_dependent_argument_and_view_access()
     satisfies CallsTests::run
     crashes? Trap {
+    let shared_call: |c|::CallContext = |c|::CallContext {
+        caller_id: 10u64,
+        callee_id: 20u64,
+        has_const_args: true,
+        formal_access: |c|::ACCESS_SHARED,
+        same_family_transport: false
+    };
+    let owned_call: |c|::CallContext = |c|::CallContext {
+        caller_id: 10u64,
+        callee_id: 20u64,
+        has_const_args: true,
+        formal_access: |c|::ACCESS_OWNED,
+        same_family_transport: false
+    };
+    mutable pairs: [|c|::PairSlot; 3];
     // ElementView access widening rules.
     require_true(|c|::element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
     require_true(!|c|::element_view_access_admits(|c|::ACCESS_SHARED, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
@@ -68,136 +89,41 @@ public machine test_dependent_argument_and_view_access()
             id: 1u64,
             shape: |c|::SHAPE_PRIMITIVE,
             decl_identity: 1u32,
-            owns_linear_claim: false,
-            multiplicity: 0u32,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient: false,
-            quotient_carrier: 0u64,
-            has_restriction: false,
-            restriction_carrier: 0u64,
-            requires_len: 0u64,
-            requires_hash: 0u64,
-            access: |c|::ACCESS_NONE,
-            child_type: 0u64,
-            extent_kind: |c|::EXTENT_LITERAL,
-            extent_owner: 0u64,
-            extent_value_or_len: 0u64,
-            record_storage: 0u32,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            abstract_opaque: false
+            ..
         },
         |c|::CallTypeDesc {
             id: 2u64,
             shape: |c|::SHAPE_FIXED_ARRAY,
             decl_identity: 2u32,
-            owns_linear_claim: false,
-            multiplicity: 0u32,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient: false,
-            quotient_carrier: 0u64,
-            has_restriction: false,
-            restriction_carrier: 0u64,
-            requires_len: 0u64,
-            requires_hash: 0u64,
-            access: |c|::ACCESS_NONE,
             child_type: 1u64,
-            extent_kind: |c|::EXTENT_LITERAL,
-            extent_owner: 0u64,
             extent_value_or_len: 8u64,
-            record_storage: 0u32,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            abstract_opaque: false
+            ..
         },
         |c|::CallTypeDesc {
             id: 3u64,
             shape: |c|::SHAPE_FIXED_ARRAY,
             decl_identity: 2u32,
-            owns_linear_claim: false,
-            multiplicity: 0u32,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient: false,
-            quotient_carrier: 0u64,
-            has_restriction: false,
-            restriction_carrier: 0u64,
-            requires_len: 0u64,
-            requires_hash: 0u64,
-            access: |c|::ACCESS_NONE,
             child_type: 1u64,
             extent_kind: |c|::EXTENT_PARAMETER,
             extent_owner: 20u64,
             extent_value_or_len: 100u64,
-            record_storage: 0u32,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            abstract_opaque: false
+            ..
         },
         |c|::CallTypeDesc {
             id: 4u64,
             shape: |c|::SHAPE_ELEMENT_VIEW,
             decl_identity: 3u32,
-            owns_linear_claim: false,
-            multiplicity: 0u32,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient: false,
-            quotient_carrier: 0u64,
-            has_restriction: false,
-            restriction_carrier: 0u64,
-            requires_len: 0u64,
-            requires_hash: 0u64,
             access: |c|::ACCESS_MUTABLE,
             child_type: 2u64,
-            extent_kind: |c|::EXTENT_LITERAL,
-            extent_owner: 0u64,
-            extent_value_or_len: 0u64,
-            record_storage: 0u32,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            abstract_opaque: false
+            ..
         },
         |c|::CallTypeDesc {
             id: 5u64,
             shape: |c|::SHAPE_ELEMENT_VIEW,
             decl_identity: 3u32,
-            owns_linear_claim: false,
-            multiplicity: 0u32,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient: false,
-            quotient_carrier: 0u64,
-            has_restriction: false,
-            restriction_carrier: 0u64,
-            requires_len: 0u64,
-            requires_hash: 0u64,
             access: |c|::ACCESS_SHARED,
             child_type: 3u64,
-            extent_kind: |c|::EXTENT_LITERAL,
-            extent_owner: 0u64,
-            extent_value_or_len: 0u64,
-            record_storage: 0u32,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            abstract_opaque: false
+            ..
         }
     ];
     let fields: [|c|::CallFieldDesc; 0] = [];
@@ -206,84 +132,69 @@ public machine test_dependent_argument_and_view_access()
     let bindings_wrong: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 4u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
 
     // Mutable view of [u32; 8] matches shared view of [u32; N] under SharedBorrow formal when N == 8.
-    require_true(|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        4u64,
-        5u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false
-    ));
+    require_true(|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], shared_call, @bindings_ok[..], 4u64, 5u64, @mutable pairs[..]));
     // Wrong literal constant (4 != 8) is refused.
-    require_true(!|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_wrong[..],
-        4u64,
-        5u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false
-    ));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], shared_call, @bindings_wrong[..], 4u64, 5u64, @mutable pairs[..]));
     // Owned formal access refuses Mutable -> Shared view widening.
-    require_true(!|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        4u64,
-        5u64,
-        true,
-        |c|::ACCESS_OWNED,
-        false
-    ));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], owned_call, @bindings_ok[..], 4u64, 5u64, @mutable pairs[..]));
 }
 
-public machine test_wired_invocations_calls_subpackages()
+public machine test_call_dependencies()
     satisfies CallsTests::run
     crashes? Trap {
     // 1. call-composition-and-layout-target
-    require_true(|ce|::calls_allows_stored_view_field_presentation(0u64, 0u64, false, false, true, 2u64));
-    require_true(!|ce|::calls_allows_stored_view_field_presentation(0u64, 0u64, false, true, true, 2u64));
+    require_true(|cclt|::allows_stored_view_field_presentation(0u64, 0u64, false, false, true, 2u64));
+    require_true(!|cclt|::allows_stored_view_field_presentation(0u64, 0u64, false, true, true, 2u64));
 
     // 2. call-composition-views
-    require_true(|ce|::calls_fixed_byte_extent_or_zero(4u8, 16u64, true, true) == 16u64);
-    require_true(|ce|::calls_fixed_byte_extent_or_zero(4u8, 16u64, true, false) == 0u64);
+
+    mutable shape: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 1u32,
+        shape_kind: 4u8,
+        capacity_or_len: 16u64,
+        has_literal_len: true,
+        element_type_id: 2u32,
+        element_is_u8: true
+    };
+    let bytes: |ccv|::ExtentResult = |ccv|::fixed_byte_extent(shape);
+    require_true(bytes.found && bytes.extent == 16u64);
+    shape.element_is_u8 = false;
+    let other: |ccv|::ExtentResult = |ccv|::fixed_byte_extent(shape);
+    require_true(!other.found);
 
     // 3. callable-reachable
     mutable queue: [u32; 4];
     mutable in_q: [bool; 4];
-    let len1: u64 = |ce|::calls_enqueue_dirty_slot(2u32, 0u64, @mutable queue[..], @mutable in_q[..]);
+    let len1: u64 = |creach|::enqueue_dirty_slot(2u32, 0u64, @mutable queue[..], @mutable in_q[..]);
     require_true(len1 == 1u64 && queue[0u64] == 2u32 && in_q[2u64]);
     // Duplicate and OOB slots are ignored without growing the queue.
-    require_true(|ce|::calls_enqueue_dirty_slot(2u32, len1, @mutable queue[..], @mutable in_q[..]) == 1u64);
-    require_true(|ce|::calls_enqueue_dirty_slot(9u32, len1, @mutable queue[..], @mutable in_q[..]) == 1u64);
+    require_true(|creach|::enqueue_dirty_slot(2u32, len1, @mutable queue[..], @mutable in_q[..]) == 1u64);
+    require_true(|creach|::enqueue_dirty_slot(9u32, len1, @mutable queue[..], @mutable in_q[..]) == 1u64);
 
     // 4. callable-refinement
-    require_true(|ce|::calls_lookup_refinement_id(10u64, 42u64, 10u64) == 42u64);
-    require_true(|ce|::calls_lookup_refinement_id(10u64, 42u64, 99u64) == 99u64);
 
-    // 5. callable-solver
-    require_true(|ce|::calls_solver_mix_def_idx(1u64) != |ce|::calls_solver_mix_def_idx(2u64));
-    require_true(|ce|::calls_solver_mix_def_idx(0u64) == 0u64);
+    let ids: [|cref|::IdPair; 2] = [
+        |cref|::IdPair { source: 7u64, target: 23u64 },
+        |cref|::IdPair { source: 10u64, target: 42u64 }
+    ];
+    require_true(|cref|::lookup_mapped_id(@ids[..], 2u64, 10u64) == 42u64);
+    require_true(|cref|::lookup_mapped_id(@ids[..], 2u64, 99u64) == 99u64);
+
+    let empty: |csolve|::Possibilities = |csolve|::empty_possibilities();
+    require_true(empty.descriptors_mask == 0u64);
+    require_true(|csolve|::mix_def_idx(1u64) != |csolve|::mix_def_idx(2u64));
+    require_true(|csolve|::mix_def_idx(0u64) == 0u64);
 
     // 6. caller-matching
-    require_true(|ce|::calls_caller_nominal_matches(2u64, true, 777u64, 5u64, 1u64, false, 0u64, 5u64, 777u64));
-    require_true(!|ce|::calls_caller_nominal_matches(2u64, true, 777u64, 5u64, 1u64, false, 0u64, 5u64, 888u64));
+
+    let actual: |cmatch|::CallerNominal = |cmatch|::CallerNominal { owner: 2u64, has_digest: true, digest: 777u64, path_id: 5u64 };
+    let declared: |cmatch|::CallerNominal = |cmatch|::CallerNominal { owner: 1u64, has_digest: false, digest: 0u64, path_id: 5u64 };
+    require_true(|cmatch|::caller_nominal_matches(actual, declared, 777u64));
+    require_true(!|cmatch|::caller_nominal_matches(actual, declared, 888u64));
 
     // 7. direct module `calls`: element view access admission positive + fail-closed.
-    require_true(|ce|::calls_element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
-    require_true(!|ce|::calls_element_view_access_admits(|c|::ACCESS_SHARED, |c|::ACCESS_MUTABLE, |c|::ACCESS_MUTABLE));
+    require_true(|c|::element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
+    require_true(!|c|::element_view_access_admits(|c|::ACCESS_SHARED, |c|::ACCESS_MUTABLE, |c|::ACCESS_MUTABLE));
 }
 
 machine zero_call_type(
@@ -296,28 +207,8 @@ machine zero_call_type(
         id: id,
         shape: shape,
         decl_identity: decl_identity,
-        owns_linear_claim: false,
-        multiplicity: 0u32,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_nominal_cleanup: false,
-        has_quotient: false,
-        quotient_carrier: 0u64,
-        has_restriction: false,
-        restriction_carrier: 0u64,
-        requires_len: 0u64,
-        requires_hash: 0u64,
-        access: |c|::ACCESS_NONE,
         child_type: child_type,
-        extent_kind: |c|::EXTENT_LITERAL,
-        extent_owner: 0u64,
-        extent_value_or_len: 0u64,
-        record_storage: 0u32,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64,
-        abstract_opaque: false
+        ..
     }
 }
 
@@ -367,31 +258,28 @@ machine fill_ref_chain(
     }
 }
 
-public machine test_unbounded_calls_past_legacy_caps()
+public machine test_reused_worklist_counts_only_reached_pairs()
     satisfies CallsTests::run
     crashes? Trap {
-    // 1. Folded nominal reachability past the legacy 64-node cap (80 nodes, with backedge 70 -> 5).
+    let shared_call: |c|::CallContext = |c|::CallContext {
+        caller_id: 10u64,
+        callee_id: 20u64,
+        has_const_args: true,
+        formal_access: |c|::ACCESS_SHARED,
+        same_family_transport: false
+    };
+    mutable pairs: [|c|::PairSlot; 80];
+    // Chain with a backedge and two paths to node 2.
     mutable edges: [|c|::FoldedNominalEdge; 81];
     fill_folded_chain(@mutable edges[0u64..79u64], 0u64);
     edges[79] = |c|::FoldedNominalEdge { caller: 7u64, actual: 70u64, expected: 5u64, validated: true };
     edges[80] = |c|::FoldedNominalEdge { caller: 7u64, actual: 0u64, expected: 2u64, validated: true };
 
-    // Legacy 64-slot wrapper fails closed for node 79 >= 64.
-    require_true(!|c|::folded_nominal_types_match(7u64, @edges[..], 0u64, 79u64));
-
-    mutable visited80: [bool; 80];
-    mutable stack80: [u64; 80];
-    require_true(|ce|::calls_folded_nominal_types_match_with_scratch(7u64, @edges[..], 0u64, 79u64, @mutable visited80[..], @mutable stack80[..]));
-    // Reusing dirty scratch buffers must still refuse unreachable target cleanly despite backedge.
-    require_true(!|ce|::calls_folded_nominal_types_match_with_scratch(7u64, @edges[..], 79u64, 0u64, @mutable visited80[..], @mutable stack80[..]));
-    // Fail-closed negative twins: undersized visited or stack (node 0 pushes 1 and 2, overflowing 1-slot stack).
-    mutable small_vis: [bool; 40];
-    mutable tiny_stack: [u64; 1];
-    require_true(!|ce|::calls_folded_nominal_types_match_with_scratch(7u64, @edges[..], 0u64, 79u64, @mutable small_vis[..], @mutable stack80[..]));
-    require_true(!|ce|::calls_folded_nominal_types_match_with_scratch(7u64, @edges[..], 0u64, 79u64, @mutable visited80[..], @mutable tiny_stack[..]));
-
-    // 2. Dependent argument matching over 70 types (past MAX_TYPES = 16 AND crossing 64-bit word boundary).
-    require_true(|ce|::calls_pair_visited_words_required(70u64) == 140u64);
+    require_true(|c|::folded_nominal_types_match(7u64, @edges[..], 0u64, 79u64, @mutable pairs[..]));
+    // Reusing the worklist must still refuse unreachable target cleanly despite backedge.
+    require_true(!|c|::folded_nominal_types_match(7u64, @edges[..], 79u64, 0u64, @mutable pairs[..]));
+    require_true(!|c|::folded_nominal_types_match(7u64, @edges[..], 0u64, 79u64, @mutable pairs[..40u64]));
+    require_true(!|c|::folded_nominal_types_match(7u64, @edges[..], 0u64, 79u64, @mutable pairs[..1u64]));
 
     mutable types70: [|c|::CallTypeDesc; 70];
     types70[0] = zero_call_type(100u64, |c|::SHAPE_PRIMITIVE, 1u32, 0u64);
@@ -408,7 +296,7 @@ public machine test_unbounded_calls_past_legacy_caps()
     fill_ref_chain(@mutable types70[..], 3u64, 33u64, 200u64, 101u64, 0u64);
     // 33 nested expected references: indices 36..69, ids 300..332, root 332.
     fill_ref_chain(@mutable types70[..], 36u64, 33u64, 300u64, 102u64, 0u64);
-    // Index 69 (> 63) exercises word column 1 in the multi-word visited bitset.
+    // A view above the actual chain adds one more reachable pair.
     mutable view_tail: |c|::CallTypeDesc = zero_call_type(400u64, |c|::SHAPE_ELEMENT_VIEW, 99u32, 232u64);
     view_tail.access = |c|::ACCESS_SHARED;
     types70[69] = view_tail;
@@ -418,115 +306,36 @@ public machine test_unbounded_calls_past_legacy_caps()
     let bindings_ok: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 8u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
     let bindings_wrong: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 4u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
 
-    // Legacy 16-type wrapper fails closed on 70 types.
+    // Positive match across 33 nested reference layers + literal/param FixedArray match.
+    require_true(|c|::dependent_argument_matches(@types70[..], @fields[..], @cases[..], shared_call, @bindings_ok[..], 232u64, 332u64, @mutable pairs[..35u64]));
+    // Identical root at index 69 matches cleanly on reused scratch.
+    require_true(|c|::dependent_argument_matches(@types70[..], @fields[..], @cases[..], shared_call, @bindings_ok[..], 400u64, 400u64, @mutable pairs[..36u64]));
+    // Mismatched literal constant at depth 34 is refused.
     require_true(!|c|::dependent_argument_matches(
         @types70[..],
         @fields[..],
         @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        232u64,
-        332u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false
-    ));
-
-    mutable vis140: [u64; 140];
-    mutable stack_a80: [u64; 80];
-    mutable stack_e80: [u64; 80];
-    // Positive match across 33 nested reference layers + literal/param FixedArray match.
-    require_true(|ce|::calls_dependent_argument_matches_with_scratch(
-        @types70[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        232u64,
-        332u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false,
-        @mutable vis140[..],
-        @mutable stack_a80[..],
-        @mutable stack_e80[..]
-    ));
-    // Identical root at index 69 (second 64-bit word column) matches cleanly on reused scratch.
-    require_true(|ce|::calls_dependent_argument_matches_with_scratch(
-        @types70[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        400u64,
-        400u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false,
-        @mutable vis140[..],
-        @mutable stack_a80[..],
-        @mutable stack_e80[..]
-    ));
-    // Mismatched literal constant at depth 34 is refused.
-    require_true(!|ce|::calls_dependent_argument_matches_with_scratch(
-        @types70[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
+        shared_call,
         @bindings_wrong[..],
         232u64,
         332u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false,
-        @mutable vis140[..],
-        @mutable stack_a80[..],
-        @mutable stack_e80[..]
+        @mutable pairs[..35u64]
     ));
-    // Fail-closed negative twins: undersized vis_words (139 < 140) and empty stack.
-    mutable vis139: [u64; 139];
-    require_true(!|ce|::calls_dependent_argument_matches_with_scratch(
-        @types70[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        232u64,
-        332u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false,
-        @mutable vis139[..],
-        @mutable stack_a80[..],
-        @mutable stack_e80[..]
-    ));
-    mutable empty_stack: [u64; 0];
-    require_true(!|ce|::calls_dependent_argument_matches_with_scratch(
-        @types70[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        232u64,
-        332u64,
-        true,
-        |c|::ACCESS_SHARED,
-        false,
-        @mutable vis140[..],
-        @mutable empty_stack[..],
-        @mutable stack_e80[..]
-    ));
+    require_true(!|c|::dependent_argument_matches(@types70[..], @fields[..], @cases[..], shared_call, @bindings_ok[..], 232u64, 332u64, @mutable pairs[..34u64]));
+    require_true(!|c|::dependent_argument_matches(@types70[..], @fields[..], @cases[..], shared_call, @bindings_ok[..], 232u64, 332u64, @mutable pairs[..0u64]));
 }
 
 public machine test_target_sum_dependent_argument_matches()
     satisfies CallsTests::run
     crashes? Trap {
+    let owned_call: |c|::CallContext = |c|::CallContext {
+        caller_id: 10u64,
+        callee_id: 20u64,
+        has_const_args: true,
+        formal_access: |c|::ACCESS_OWNED,
+        same_family_transport: false
+    };
+    mutable pairs: [|c|::PairSlot; 8];
     let elem: |c|::CallTypeDesc = zero_call_type(1u64, |c|::SHAPE_PRIMITIVE, 1u32, 0u64);
     mutable arr_lit: |c|::CallTypeDesc = zero_call_type(2u64, |c|::SHAPE_FIXED_ARRAY, 2u32, 1u64);
     arr_lit.extent_kind = |c|::EXTENT_LITERAL;
@@ -604,69 +413,101 @@ public machine test_target_sum_dependent_argument_matches()
     let bindings_ok: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 8u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
     let bindings_wrong: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 4u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
 
-    require_true(|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        4u64,
-        5u64,
-        true,
-        |c|::ACCESS_OWNED,
-        false
-    ));
-    require_true(!|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        4u64,
-        6u64,
-        true,
-        |c|::ACCESS_OWNED,
-        false
-    ));
-    require_true(!|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        4u64,
-        7u64,
-        true,
-        |c|::ACCESS_OWNED,
-        false
-    ));
-    require_true(!|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_ok[..],
-        4u64,
-        8u64,
-        true,
-        |c|::ACCESS_OWNED,
-        false
-    ));
-    require_true(!|c|::dependent_argument_matches(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        10u64,
-        20u64,
-        @bindings_wrong[..],
-        4u64,
-        5u64,
-        true,
-        |c|::ACCESS_OWNED,
-        false
-    ));
+    require_true(|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], owned_call, @bindings_ok[..], 4u64, 5u64, @mutable pairs[..]));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], owned_call, @bindings_ok[..], 4u64, 6u64, @mutable pairs[..]));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], owned_call, @bindings_ok[..], 4u64, 7u64, @mutable pairs[..]));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], owned_call, @bindings_ok[..], 4u64, 8u64, @mutable pairs[..]));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], owned_call, @bindings_wrong[..], 4u64, 5u64, @mutable pairs[..]));
+}
+
+public machine test_sparse_nominal_cycle()
+    satisfies CallsTests::run
+    crashes? Trap {
+    let high: u64 = 18446744073709551615u64;
+    let edges: [|c|::FoldedNominalEdge; 3] = [
+        |c|::FoldedNominalEdge {
+            caller: 1u64,
+            actual: high,
+            expected: 4294967297u64,
+            validated: true
+        },
+        |c|::FoldedNominalEdge {
+            caller: 1u64,
+            actual: 4294967297u64,
+            expected: high,
+            validated: true
+        },
+        |c|::FoldedNominalEdge {
+            caller: 1u64,
+            actual: 4294967297u64,
+            expected: 0u64,
+            validated: true
+        }
+    ];
+    mutable pairs: [|c|::PairSlot; 3];
+    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], high, 0u64, @mutable pairs[..]));
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], high, 0u64, @mutable pairs[..2u64]));
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], high, 2u64, @mutable pairs[..]));
+    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], high, high, @mutable pairs[..0u64]));
+}
+
+public machine test_full_worklist_recognizes_recursive_pairs()
+    satisfies CallsTests::run
+    crashes? Trap {
+    let types: [|c|::CallTypeDesc; 3] = [
+        zero_call_type(0u64, |c|::SHAPE_REFERENCE, 1u32, 2u64),
+        zero_call_type(2u64, |c|::SHAPE_REFERENCE, 1u32, 0u64),
+        zero_call_type(4u64, |c|::SHAPE_REFERENCE, 1u32, 99u64)
+    ];
+    let fields: [|c|::CallFieldDesc; 0] = [];
+    let cases: [|c|::CallCaseDesc; 0] = [];
+    let bindings: [|c|::ParamBinding; 0] = [];
+    mutable pairs: [|c|::PairSlot; 2];
+    let context: |c|::CallContext = |c|::CallContext { has_const_args: true, .. };
+    // (0, 2) and (2, 0) collide and are distinct. Revisiting (0, 2) needs no additional slot.
+    require_true(|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], context, @bindings[..], 0u64, 2u64, @mutable pairs[..]));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], context, @bindings[..], 0u64, 2u64, @mutable pairs[..1u64]));
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], context, @bindings[..], 4u64, 4u64, @mutable pairs[..]));
+}
+
+public machine test_identical_root_still_checks_nested_bindings()
+    satisfies CallsTests::run
+    crashes? Trap {
+    let context: |c|::CallContext = |c|::CallContext { caller_id: 10u64, callee_id: 10u64, .. };
+    mutable types: [|c|::CallTypeDesc; 4] = [
+        |c|::CallTypeDesc { id: 1u64, shape: |c|::SHAPE_RECORD, fields_len: 1u64, .. },
+        |c|::CallTypeDesc {
+            id: 2u64,
+            shape: |c|::SHAPE_PRIMITIVE,
+            has_restriction: true,
+            restriction_carrier: 3u64,
+            ..
+        },
+        |c|::CallTypeDesc {
+            id: 3u64,
+            shape: |c|::SHAPE_PRIMITIVE,
+            has_quotient: true,
+            quotient_carrier: 4u64,
+            ..
+        },
+        |c|::CallTypeDesc {
+            id: 4u64,
+            shape: |c|::SHAPE_FIXED_ARRAY,
+            extent_kind: |c|::EXTENT_PARAMETER,
+            extent_owner: 10u64,
+            extent_value_or_len: 7u64,
+            child_type: 1u64,
+            ..
+        }
+    ];
+    let fields: [|c|::CallFieldDesc; 1] = [|c|::CallFieldDesc { has_inline_carrier: true, inline_carrier: 2u64,.. }];
+    let cases: [|c|::CallCaseDesc; 0] = [];
+    mutable bindings: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 7u64, actual_value_id: 7u64,.. }];
+    mutable pairs: [|c|::PairSlot; 4];
+    require_true(|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], context, @bindings[..], 1u64, 1u64, @mutable pairs[..]));
+    bindings[0].actual_value_id = 9u64;
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], context, @bindings[..], 1u64, 1u64, @mutable pairs[..]));
+    bindings[0].actual_value_id = 7u64;
+    types[0].fields_start = 18446744073709551615u64;
+    require_true(!|c|::dependent_argument_matches(@types[..], @fields[..], @cases[..], context, @bindings[..], 1u64, 1u64, @mutable pairs[..]));
 }
