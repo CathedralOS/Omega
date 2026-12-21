@@ -9,7 +9,6 @@
 
 use boundary_completion.omg as cc_bc;
 use call_dispatch.omg as cc_cd;
-use component_arguments.omg as cc_carg;
 use component_contents_and_scalars.omg as cc_ccs;
 use component_dispatch.omg as cc_comp;
 
@@ -33,101 +32,6 @@ public machine cc_partition_provider_parameters_into(
     out_opaque_positions: @mutable [u64]
 ) -> |cc_cd|::ProviderPartitionSliceResult {
     |cc_cd|::partition_provider_parameters_into(specs, out_owned_array_positions, out_opaque_positions)
-}
-
-public machine cc_component_preparation_request_new(
-) -> |cc_carg|::ComponentPreparationRequest {
-    |cc_carg|::component_preparation_request_new()
-}
-
-public machine cc_prepare_component_arguments_slices(
-    receiver_parameters: @[|cc_carg|::ComponentParameterSpec],
-    receiver_parameter_count: u64,
-    supplied_parameters: @[|cc_carg|::ComponentParameterSpec],
-    supplied_parameter_count: u64,
-    entry_parameters: @[|cc_carg|::ComponentParameterSpec],
-    entry_parameter_count: u64,
-    arguments: @[|cc_carg|::ComponentArgumentSliceInput],
-    argument_count: u64,
-    source_qualifications: @[u64],
-    content_entry_claim_count: u64,
-    entry_claims: @[|cc_carg|::EntryClaimRecord],
-    entry_claim_count: u64,
-    completion_receipts: @[|cc_carg|::CompletionReceiptRecord],
-    completion_receipt_count: u64,
-    live_claims: @[|cc_carg|::LiveClaimRecord],
-    live_claim_count: u64,
-    membership_maps: @[|cc_carg|::QualificationMembershipMap],
-    membership_map_count: u64,
-    live_affine_places: @[u64],
-    live_affine_count: u64,
-    out_prepared: @mutable [|cc_carg|::PreparedComponentArgumentSlice],
-    out_qualifications: @mutable [u64],
-    out_byte_inputs: @mutable [|cc_carg|::ComponentByteInputRecord],
-    out_opaque_indices: @mutable [u64],
-    out_scalar_indices: @mutable [u64],
-    out_empty_indices: @mutable [u64],
-    out_content_indices: @mutable [u64],
-    out_borrowed_mutation_places: @mutable [u64],
-    out_remaining_affine_places: @mutable [u64]
-) -> |cc_carg|::PreparedComponentArgumentsSummary {
-    |cc_carg|::prepare_component_arguments_slices(
-        receiver_parameters,
-        receiver_parameter_count,
-        supplied_parameters,
-        supplied_parameter_count,
-        entry_parameters,
-        entry_parameter_count,
-        arguments,
-        argument_count,
-        source_qualifications,
-        content_entry_claim_count,
-        entry_claims,
-        entry_claim_count,
-        completion_receipts,
-        completion_receipt_count,
-        live_claims,
-        live_claim_count,
-        membership_maps,
-        membership_map_count,
-        live_affine_places,
-        live_affine_count,
-        out_prepared,
-        out_qualifications,
-        out_byte_inputs,
-        out_opaque_indices,
-        out_scalar_indices,
-        out_empty_indices,
-        out_content_indices,
-        out_borrowed_mutation_places,
-        out_remaining_affine_places
-    )
-}
-
-public machine cc_establish_lent_inputs_slices(
-    prepared_summary: @|cc_carg|::PreparedComponentArgumentsSummary,
-    prepared_arguments: @[|cc_carg|::PreparedComponentArgumentSlice],
-    byte_inputs: @[|cc_carg|::ComponentByteInputRecord],
-    opaque_argument_indices: @[u64],
-    entry_parameters: @[|cc_carg|::ComponentParameterSpec],
-    entry_parameter_count: u64,
-    out_bound_byte_places: @mutable [u64],
-    out_bound_byte_mutable: @mutable [bool8],
-    out_lent_host_atom_places: @mutable [u64],
-    out_lent_host_atom_identities: @mutable [u64]
-) -> |cc_carg|::ChildComponentBindingsSummary {
-    |cc_carg|::establish_lent_inputs_slices(
-        prepared_summary,
-        prepared_arguments,
-        byte_inputs,
-        opaque_argument_indices,
-        entry_parameters,
-        entry_parameter_count,
-        out_bound_byte_places,
-        out_bound_byte_mutable,
-        out_lent_host_atom_places,
-        out_lent_host_atom_identities
-    )
 }
 
 public machine cc_component_contents_leaves_capturable(

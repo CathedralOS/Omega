@@ -301,6 +301,64 @@ public machine test_boundary_completion_and_component_invoke_flow()
     assert_true(!|bc|::pure_scalar_callee_admitted(pure_with_claims));
 }
 
+// Shared inputs for the mixed, linear and byte-view custody cases.
+data ArgumentFixture [copy] {
+    receiver_parameters: [|carg|::ComponentParameterSpec; 4];
+    supplied_parameters: [|carg|::ComponentParameterSpec; 4];
+    entry_parameters: [|carg|::ComponentParameterSpec; 4];
+    arguments: [|carg|::ComponentArgumentInput; 4];
+    qualifications: [u64; 2];
+    entry_claims: [|carg|::EntryClaimRecord; 2];
+    completion_receipts: [|carg|::CompletionReceiptRecord; 2];
+    live_claims: [|carg|::LiveClaimRecord; 1];
+    membership_maps: [|carg|::QualificationMembershipMap; 2];
+}
+
+data StagedRows [copy] {
+    arguments: [|carg|::PreparedComponentArgument; 4];
+    qualifications: [u64; 2];
+    bytes: [|carg|::ComponentByteInputRecord; 2];
+    opaque: [u64; 2];
+    mutations: [u64; 4];
+}
+
+machine stage_fixture(
+    input: @ArgumentFixture,
+    arity: u64,
+    claims: u64,
+    rows: @mutable StagedRows
+) -> |carg|::PreparedComponentArguments
+    requires arity <= 4u64
+    requires claims <= 2u64 {
+    mutable scalar: [u64; 4];
+    mutable empty: [u64; 4];
+    mutable contents: [u64; 4];
+    mutable frontier: [u64; 1];
+    mutable remaining: [u64; 1];
+    |carg|::prepare_component_arguments(
+        @input.receiver_parameters[..arity],
+        @input.supplied_parameters[..arity],
+        @input.entry_parameters[..arity],
+        @input.arguments[..arity],
+        @input.qualifications[..],
+        0u64,
+        @input.entry_claims[..claims],
+        @input.completion_receipts[..claims],
+        @input.live_claims[..],
+        @input.membership_maps[..],
+        @frontier[..0u64],
+        @mutable rows.arguments[..],
+        @mutable rows.qualifications[..],
+        @mutable rows.bytes[..],
+        @mutable rows.opaque[..],
+        @mutable scalar[..],
+        @mutable empty[..],
+        @mutable contents[..],
+        @mutable rows.mutations[..],
+        @mutable remaining[..]
+    )
+}
+
 public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     satisfies CallsAndComponentsTests::run
     crashes? Trap {
@@ -309,11 +367,8 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     //    arg 1: MutableBorrow byte view [8..16) (disjoint window)
     //    arg 2: Owned Linear structural record with whole claim, qualifications remapped & sorted
     //    arg 3: SharedBorrow opaque host atom
-    mutable request: |carg|::ComponentPreparationRequest = |carg|::component_preparation_request_new();
-    request.receiver_parameter_count = 4u64;
-    request.supplied_parameter_count = 4u64;
-    request.entry_parameter_count = 4u64;
-    request.argument_count = 4u64;
+    mutable request: ArgumentFixture;
+    mutable rows: StagedRows;
 
     let shared_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 10u64,
@@ -407,8 +462,8 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     arg_linear.place_id = 102u64;
     arg_linear.access = |carg|::ACCESS_OWNED;
     arg_linear.qualification_count = 2u64;
-    arg_linear.qualifications[0u64] = 90u64;
-    arg_linear.qualifications[1u64] = 10u64;
+    request.qualifications[0u64] = 90u64;
+    request.qualifications[1u64] = 10u64;
 
     mutable arg_opaque: |carg|::ComponentArgumentInput;
     arg_opaque.place_id = 103u64;
@@ -422,14 +477,12 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     request.arguments[3u64] = arg_opaque;
 
     request.entry_claims[0u64] = |carg|::EntryClaimRecord { input_place: 12u64, path_is_empty: true, active: true };
-    request.entry_claim_count = 1u64;
     request.completion_receipts[0u64] = |carg|::CompletionReceiptRecord {
         argument_index: 2u64,
         claim_id: 99u64,
         path_is_empty: true,
         active: true
     };
-    request.completion_receipt_count = 1u64;
     request.live_claims[0u64] = |carg|::LiveClaimRecord {
         claim_id: 99u64,
         place_id: 102u64,
@@ -437,7 +490,6 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         multiplicity: |carg|::MULTIPLICITY_LINEAR,
         active: true
     };
-    request.live_claim_count = 1u64;
     request.membership_maps[0u64] = |carg|::QualificationMembershipMap {
         argument_index: 2u64,
         source_domain: 90u64,
@@ -450,86 +502,124 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         destination_domain: 200u64,
         active: true
     };
-    request.membership_map_count = 2u64;
 
-    let prepared: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@request);
+    let prepared: |carg|::PreparedComponentArguments = stage_fixture(@request, 4u64, 1u64, @mutable rows);
     assert_true(prepared.status == |carg|::ARG_PREP_OK && prepared.lending && prepared.needs_scalar_scope);
     assert_true(prepared.byte_input_count == 2u64 && prepared.content_argument_count == 1u64 && prepared.opaque_argument_count == 1u64);
-    assert_true(prepared.borrowed_mutation_count == 1u64 && prepared.borrowed_mutation_places[0u64] == 101u64);
+    assert_true(prepared.borrowed_mutation_count == 1u64 && rows.mutations[0u64] == 101u64);
     assert_true(prepared.remaining_live_claim_count == 0u64);
     // Remapped qualifications sorted ascending: [200, 300].
-    assert_true(prepared.prepared_arguments[2u64].qualifications[0u64] == 200u64 && prepared.prepared_arguments[2u64].qualifications[1u64] == 300u64);
+    assert_true(rows.qualifications[0u64] == 200u64 && rows.qualifications[1u64] == 300u64);
 
     // Install lent inputs into child bindings.
-    mutable child_bindings: |carg|::ChildComponentBindings = |carg|::child_component_bindings_new();
-    assert_true(|carg|::establish_lent_inputs(@prepared, @request.entry_parameters[..], 4u64, @mutable child_bindings) == |carg|::ARG_PREP_OK);
-    assert_true(child_bindings.bound_byte_count == 2u64 && child_bindings.bound_byte_places[0u64] == 10u64 && !child_bindings.bound_byte_mutable[0u64]);
-    assert_true(child_bindings.bound_byte_places[1u64] == 11u64 && child_bindings.bound_byte_mutable[1u64]);
-    assert_true(child_bindings.lent_host_atom_count == 1u64 && child_bindings.lent_host_atom_identities[0u64] == 555u64);
+    mutable places: [u64; 2];
+    mutable writable: [bool8; 2];
+    mutable atom_places: [u64; 1];
+    mutable atom_ids: [u64; 1];
+    let child_bindings: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
+        @prepared,
+        @rows.arguments[..],
+        @rows.bytes[..],
+        @rows.opaque[..],
+        @request.entry_parameters[..],
+        @mutable places[..],
+        @mutable writable[..],
+        @mutable atom_places[..],
+        @mutable atom_ids[..]
+    );
+    assert_true(child_bindings.status == |carg|::ARG_PREP_OK);
+    assert_true(child_bindings.bound_byte_count == 2u64 && places[0u64] == 10u64 && !writable[0u64]);
+    assert_true(places[1u64] == 11u64 && writable[1u64]);
+    assert_true(child_bindings.lent_host_atom_count == 1u64 && atom_ids[0u64] == 555u64);
+
+    mutable duplicate: |carg|::PreparedComponentArguments = prepared;
+    rows.opaque[1u64] = 3u64;
+    duplicate.opaque_argument_count = 2u64;
+    assert_true(|carg|::establish_lent_inputs(
+        @duplicate,
+        @rows.arguments[..],
+        @rows.bytes[..],
+        @rows.opaque[..],
+        @request.entry_parameters[..],
+        @mutable places[..],
+        @mutable writable[..],
+        @mutable atom_places[..],
+        @mutable atom_ids[..]
+    ).status == |carg|::ARG_PREP_MALFORMED);
+    duplicate.opaque_argument_count = 3u64;
+    assert_true(|carg|::establish_lent_inputs(
+        @duplicate,
+        @rows.arguments[..],
+        @rows.bytes[..],
+        @rows.opaque[..],
+        @request.entry_parameters[..],
+        @mutable places[..],
+        @mutable writable[..],
+        @mutable atom_places[..],
+        @mutable atom_ids[..]
+    ).status == |carg|::ARG_PREP_MALFORMED);
 
     // 2. Overlapping exclusive byte window rejected ([0..8) overlaps [4..12)).
-    mutable overlap_req: |carg|::ComponentPreparationRequest = request;
+    mutable overlap_req: ArgumentFixture = request;
     overlap_req.arguments[1u64].byte_view_offset = 4u64;
-    assert_true(|carg|::prepare_component_arguments(@overlap_req).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+    let failed: |carg|::PreparedComponentArguments = stage_fixture(@overlap_req, 4u64, 1u64, @mutable rows);
+    assert_true(failed.status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+    assert_true(|carg|::establish_lent_inputs(
+        @failed,
+        @rows.arguments[..],
+        @rows.bytes[..],
+        @rows.opaque[..],
+        @request.entry_parameters[..],
+        @mutable places[..],
+        @mutable writable[..],
+        @mutable atom_places[..],
+        @mutable atom_ids[..]
+    ).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
 
     // 3. Owned input with live loan rejected.
-    mutable loan_req: |carg|::ComponentPreparationRequest = request;
+    mutable loan_req: ArgumentFixture = request;
     loan_req.arguments[2u64].has_live_loan = true;
-    assert_true(|carg|::prepare_component_arguments(@loan_req).status == |carg|::ARG_PREP_OWNED_LIVE_LOAN);
+    assert_true(stage_fixture(@loan_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_OWNED_LIVE_LOAN);
 
     // 4. Closed identity mismatch rejected.
-    mutable id_req: |carg|::ComponentPreparationRequest = request;
+    mutable id_req: ArgumentFixture = request;
     id_req.supplied_parameters[3u64].identity_hash = 999u64;
-    assert_true(|carg|::prepare_component_arguments(@id_req).status == |carg|::ARG_PREP_CLOSED_IDENTITY_MISMATCH);
+    assert_true(stage_fixture(@id_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_CLOSED_IDENTITY_MISMATCH);
 
     // 5. Borrowed materialized carrier and unsupported loan carrier rejected.
-    mutable mat_req: |carg|::ComponentPreparationRequest = request;
+    mutable mat_req: ArgumentFixture = request;
     mat_req.arguments[3u64].has_materialized_carrier = true;
-    assert_true(|carg|::prepare_component_arguments(@mat_req).status == |carg|::ARG_PREP_BORROWED_MATERIALIZED_CARRIER);
+    assert_true(stage_fixture(@mat_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_BORROWED_MATERIALIZED_CARRIER);
 
-    mutable carrier_req: |carg|::ComponentPreparationRequest = request;
+    mutable carrier_req: ArgumentFixture = request;
     carrier_req.arguments[2u64].has_unsupported_loan_carrier = true;
-    assert_true(|carg|::prepare_component_arguments(@carrier_req).status == |carg|::ARG_PREP_UNSUPPORTED_LOAN_CARRIER);
+    assert_true(stage_fixture(@carrier_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_UNSUPPORTED_LOAN_CARRIER);
 
     // 6. Byte-view offset + length overflow fails closed instead of bypassing overlap rejection.
-    mutable ovf_byte_req: |carg|::ComponentPreparationRequest = request;
+    mutable ovf_byte_req: ArgumentFixture = request;
     ovf_byte_req.arguments[1u64].byte_view_offset = 18446744073709551610u64;
     ovf_byte_req.arguments[1u64].byte_view_length = 16u64;
-    assert_true(|carg|::prepare_component_arguments(@ovf_byte_req).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+    assert_true(stage_fixture(@ovf_byte_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
 
-    // 7. Oversized table counts, unknown multiplicity, and oversized qualification_count fail closed.
-    mutable oob_live_req: |carg|::ComponentPreparationRequest = request;
-    oob_live_req.live_claim_count = |carg|::MAX_LIVE_CLAIMS + 1u64;
-    assert_true(|carg|::prepare_component_arguments(@oob_live_req).status == |carg|::ARG_PREP_MALFORMED);
+    // 7. Missing entry claim, truncated qualification slice, and unknown multiplicity.
+    assert_true(stage_fixture(@request, 4u64, 0u64, @mutable rows).status == |carg|::ARG_PREP_MALFORMED);
+    mutable oob_qual_req: ArgumentFixture = request;
+    oob_qual_req.arguments[2u64].qualification_count = 3u64;
+    assert_true(stage_fixture(@oob_qual_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_UNADMITTED_QUALIFICATION);
 
-    mutable oob_qual_req: |carg|::ComponentPreparationRequest = request;
-    oob_qual_req.arguments[2u64].qualification_count = |carg|::MAX_QUALIFICATIONS_PER_ARG + 1u64;
-    assert_true(|carg|::prepare_component_arguments(@oob_qual_req).status == |carg|::ARG_PREP_UNADMITTED_QUALIFICATION);
-
-    mutable bad_mult_req: |carg|::ComponentPreparationRequest = request;
+    mutable bad_mult_req: ArgumentFixture = request;
     bad_mult_req.receiver_parameters[3u64].multiplicity = 99u8;
     bad_mult_req.supplied_parameters[3u64].multiplicity = 99u8;
     bad_mult_req.entry_parameters[3u64].multiplicity = 99u8;
-    assert_true(|carg|::prepare_component_arguments(@bad_mult_req).status == |carg|::ARG_PREP_MULTIPLICITY_MISMATCH);
+    assert_true(stage_fixture(@bad_mult_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_MULTIPLICITY_MISMATCH);
 
     // 8. Duplicate remapped destination qualifications are deduplicated.
-    mutable dup_qual_req: |carg|::ComponentPreparationRequest = request;
+    mutable dup_qual_req: ArgumentFixture = request;
     dup_qual_req.membership_maps[1u64].destination_domain = 300u64;
-    let dup_qual_prep: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@dup_qual_req);
-    assert_true(dup_qual_prep.status == |carg|::ARG_PREP_OK && dup_qual_prep.prepared_arguments[2u64].qualification_count == 1u64 && dup_qual_prep.prepared_arguments[2u64].qualifications[0u64] == 300u64);
+    let dup_qual_prep: |carg|::PreparedComponentArguments = stage_fixture(@dup_qual_req, 4u64, 1u64, @mutable rows);
+    assert_true(dup_qual_prep.status == |carg|::ARG_PREP_OK && rows.arguments[2u64].qualification_count == 1u64 && rows.qualifications[0u64] == 300u64);
 
-    // 9. establish_lent_inputs rejects failed preparation, oversized counts, and duplicate opaque parameter places.
-    let failed_prep: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@overlap_req);
-    mutable child_fail: |carg|::ChildComponentBindings = |carg|::child_component_bindings_new();
-    assert_true(|carg|::establish_lent_inputs(@failed_prep, @request.entry_parameters[..], 4u64, @mutable child_fail) == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
-
-    mutable dup_opaque_prep: |carg|::PreparedComponentArguments = prepared;
-    dup_opaque_prep.opaque_argument_indices[1u64] = 3u64;
-    dup_opaque_prep.opaque_argument_count = 2u64;
-    mutable child_dup: |carg|::ChildComponentBindings = |carg|::child_component_bindings_new();
-    assert_true(|carg|::establish_lent_inputs(@dup_opaque_prep, @request.entry_parameters[..], 4u64, @mutable child_dup) == |carg|::ARG_PREP_MALFORMED);
-
-    // 10. Unknown tags in direct_call_role_matches, classify_boundary_effect_completion, and validate_component_scalar_establish_cell fail closed.
+    // 9. Unknown tags in direct_call_role_matches, classify_boundary_effect_completion, and validate_component_scalar_establish_cell fail closed.
     assert_true(|cd|::direct_call_role_matches(99u64, 99u64) == |cd|::ROLE_MALFORMED);
     let bad_ret: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
         returned_kind: 99u8,
@@ -570,22 +660,18 @@ public machine test_wired_all_calls_and_components_entrypoints()
     assert_true(|cc_ep|::cc_direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK);
     assert_true(|cc_ep|::cc_direct_call_role_matches(|cd|::ROLE_STRUCTURAL, |cd|::ROLE_UNIT) != |cd|::ROLE_OK);
 
-    // 3. component_arguments
-    let req: |carg|::ComponentPreparationRequest = |cc_ep|::cc_component_preparation_request_new();
-    assert_true(req.argument_count == 0u64 && req.receiver_parameter_count == 0u64);
-
-    // 4. component_contents_and_scalars
+    // 3. component_contents_and_scalars
     assert_true(|cc_ep|::cc_component_contents_leaves_capturable(false, false, false, false));
     assert_true(!|cc_ep|::cc_component_contents_leaves_capturable(false, true, false, false));
 
-    // 5. component_dispatch
+    // 4. component_dispatch
     assert_true(|cc_ep|::cc_shared_empty_argument_prepare(true, true, false) == |comp|::EMPTY_ARG_OK);
     assert_true(|cc_ep|::cc_shared_empty_argument_prepare(false, false, false) == |comp|::EMPTY_ARG_SKIP);
 }
 
 machine fill_twelve_byte_view_args(
     params: @mutable [|carg|::ComponentParameterSpec],
-    args: @mutable [|carg|::ComponentArgumentSliceInput],
+    args: @mutable [|carg|::ComponentArgumentInput],
     arg_index: u64,
     total_args: u64
 )
@@ -615,7 +701,7 @@ machine fill_twelve_byte_view_args(
                 byte_view_has_access: true,
                 byte_view_access: access_mode
             };
-            mutable arg: |carg|::ComponentArgumentSliceInput;
+            mutable arg: |carg|::ComponentArgumentInput;
             arg.place_id = 500u64 + arg_index;
             arg.access = access_mode;
             arg.has_byte_view = true;
@@ -677,15 +763,15 @@ machine fill_twenty_quals_and_maps(
     }
 }
 
-public machine test_component_arguments_unbounded_slices()
+public machine test_component_arguments_large_call()
     satisfies CallsAndComponentsTests::run
     crashes? Trap {
-    // 1. 12 component arguments (> legacy MAX_COMPONENT_ARGUMENTS = 8):
+    // 1. 12 component arguments:
     //    args 0..10: disjoint alternating Shared/Mutable byte views
-    //    arg 10: Owned Affine argument with 20 qualifications (> legacy 4) and 20 membership maps (> legacy 16), retiring place 1019 from a 20-entry affine frontier (> legacy 16)
+    //    arg 10: Owned Affine argument with 20 qualifications and 20 membership maps, retiring place 1019 from a 20-entry affine frontier
     //    arg 11: SharedBorrow opaque host atom
     mutable params_12: [|carg|::ComponentParameterSpec; 12];
-    mutable args_12: [|carg|::ComponentArgumentSliceInput; 12];
+    mutable args_12: [|carg|::ComponentArgumentInput; 12];
     fill_twelve_byte_view_args(@mutable params_12[..], @mutable args_12[..], 0u64, 12u64);
 
     // Override arg 10 -> Owned Affine with 20 qualifications (reverse-mapped to verify sorting).
@@ -702,7 +788,7 @@ public machine test_component_arguments_unbounded_slices()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    mutable owned_arg: |carg|::ComponentArgumentSliceInput;
+    mutable owned_arg: |carg|::ComponentArgumentInput;
     owned_arg.place_id = 1019u64;
     owned_arg.access = |carg|::ACCESS_OWNED;
     owned_arg.qualification_start = 0u64;
@@ -723,7 +809,7 @@ public machine test_component_arguments_unbounded_slices()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    mutable opaque_arg: |carg|::ComponentArgumentSliceInput;
+    mutable opaque_arg: |carg|::ComponentArgumentInput;
     opaque_arg.place_id = 611u64;
     opaque_arg.opaque_identity = 4242u64;
     opaque_arg.access = |carg|::ACCESS_SHARED_BORROW;
@@ -741,7 +827,7 @@ public machine test_component_arguments_unbounded_slices()
     mutable empty_receipts: [|carg|::CompletionReceiptRecord; 1];
     mutable empty_live_claims: [|carg|::LiveClaimRecord; 1];
 
-    mutable out_prepared_12: [|carg|::PreparedComponentArgumentSlice; 12];
+    mutable out_prepared_12: [|carg|::PreparedComponentArgument; 12];
     mutable out_quals_20: [u64; 20];
     mutable out_byte_inputs_12: [|carg|::ComponentByteInputRecord; 12];
     mutable out_opaque_12: [u64; 12];
@@ -751,27 +837,18 @@ public machine test_component_arguments_unbounded_slices()
     mutable out_mutations_12: [u64; 12];
     mutable out_affine_20: [u64; 20];
 
-    let summary: |carg|::PreparedComponentArgumentsSummary = |cc_ep|::cc_prepare_component_arguments_slices(
+    let summary: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
         @params_12[..],
-        12u64,
         @params_12[..],
-        12u64,
         @params_12[..],
-        12u64,
         @args_12[..],
-        12u64,
         @source_quals_20[..],
         0u64,
-        @empty_entry_claims[..],
-        0u64,
-        @empty_receipts[..],
-        0u64,
-        @empty_live_claims[..],
-        0u64,
+        @empty_entry_claims[..0u64],
+        @empty_receipts[..0u64],
+        @empty_live_claims[..0u64],
         @maps_20[..],
-        20u64,
         @affine_places_20[..],
-        20u64,
         @mutable out_prepared_12[..],
         @mutable out_quals_20[..],
         @mutable out_byte_inputs_12[..],
@@ -788,18 +865,17 @@ public machine test_component_arguments_unbounded_slices()
     assert_true(summary.qualification_used_count == 20u64 && out_prepared_12[10u64].qualification_count == 20u64);
     assert_true(out_quals_20[0u64] == 2000u64 && out_quals_20[19u64] == 2190u64);
 
-    // 2. Establish 10 byte bindings + 1 opaque host atom into unbounded child slices (> legacy 8).
+    // 2. Establish 10 byte bindings + 1 opaque host atom into unbounded child slices.
     mutable bound_byte_places_12: [u64; 12];
     mutable bound_byte_mutable_12: [bool8; 12];
     mutable lent_atom_places_12: [u64; 12];
     mutable lent_atom_ids_12: [u64; 12];
-    let child_summary: |carg|::ChildComponentBindingsSummary = |cc_ep|::cc_establish_lent_inputs_slices(
+    let child_summary: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @summary,
         @out_prepared_12[..],
         @out_byte_inputs_12[..],
         @out_opaque_12[..],
         @params_12[..],
-        12u64,
         @mutable bound_byte_places_12[..],
         @mutable bound_byte_mutable_12[..],
         @mutable lent_atom_places_12[..],
@@ -809,30 +885,21 @@ public machine test_component_arguments_unbounded_slices()
     assert_true(bound_byte_places_12[9u64] == 109u64 && bound_byte_mutable_12[9u64]);
     assert_true(lent_atom_places_12[0u64] == 111u64 && lent_atom_ids_12[0u64] == 4242u64);
 
-    // 3. Negative twin: overlapping exclusive byte window at arg 9 (above legacy cap 8) fails closed.
-    mutable overlap_args: [|carg|::ComponentArgumentSliceInput; 12] = args_12;
+    // 3. Negative twin: overlapping exclusive byte window at arg 9 fails closed.
+    mutable overlap_args: [|carg|::ComponentArgumentInput; 12] = args_12;
     overlap_args[9u64].byte_view_offset = 128u64;
-    let overlap_summary: |carg|::PreparedComponentArgumentsSummary = |cc_ep|::cc_prepare_component_arguments_slices(
+    let overlap_summary: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
         @params_12[..],
-        12u64,
         @params_12[..],
-        12u64,
         @params_12[..],
-        12u64,
         @overlap_args[..],
-        12u64,
         @source_quals_20[..],
         0u64,
-        @empty_entry_claims[..],
-        0u64,
-        @empty_receipts[..],
-        0u64,
-        @empty_live_claims[..],
-        0u64,
+        @empty_entry_claims[..0u64],
+        @empty_receipts[..0u64],
+        @empty_live_claims[..0u64],
         @maps_20[..],
-        20u64,
         @affine_places_20[..],
-        20u64,
         @mutable out_prepared_12[..],
         @mutable out_quals_20[..],
         @mutable out_byte_inputs_12[..],
@@ -845,28 +912,45 @@ public machine test_component_arguments_unbounded_slices()
     );
     assert_true(overlap_summary.status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
 
-    // 4. Negative twin: undersized output qualification slice (8 < 20) fails closed with ARG_PREP_CAPACITY_EXCEEDED.
-    let cap_summary: |carg|::PreparedComponentArgumentsSummary = |cc_ep|::cc_prepare_component_arguments_slices(
+    // An exhausted route must not count the partial row.
+    let short: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
         @params_12[..],
-        12u64,
         @params_12[..],
-        12u64,
         @params_12[..],
-        12u64,
         @args_12[..],
-        12u64,
         @source_quals_20[..],
         0u64,
-        @empty_entry_claims[..],
-        0u64,
-        @empty_receipts[..],
-        0u64,
-        @empty_live_claims[..],
-        0u64,
+        @empty_entry_claims[..0u64],
+        @empty_receipts[..0u64],
+        @empty_live_claims[..0u64],
         @maps_20[..],
-        20u64,
         @affine_places_20[..],
-        20u64,
+        @mutable out_prepared_12[..],
+        @mutable out_quals_20[..],
+        @mutable out_byte_inputs_12[..],
+        @mutable out_opaque_12[..0u64],
+        @mutable out_scalar_12[..],
+        @mutable out_empty_12[..],
+        @mutable out_content_12[..],
+        @mutable out_mutations_12[..],
+        @mutable out_affine_20[..]
+    );
+    assert_true(short.status == |carg|::ARG_PREP_CAPACITY_EXCEEDED && short.failing_argument_index == 11u64);
+    assert_true(short.prepared_count == 11u64 && short.opaque_argument_count == 0u64);
+
+    // A short qualification buffer fails on the owned argument.
+    let cap_summary: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
+        @params_12[..],
+        @params_12[..],
+        @params_12[..],
+        @args_12[..],
+        @source_quals_20[..],
+        0u64,
+        @empty_entry_claims[..0u64],
+        @empty_receipts[..0u64],
+        @empty_live_claims[..0u64],
+        @maps_20[..],
+        @affine_places_20[..],
         @mutable out_prepared_12[..],
         @mutable out_quals_20[0u64..8u64],
         @mutable out_byte_inputs_12[..],
@@ -901,7 +985,7 @@ machine fill_provider_param_specs_24_loop(
 public machine test_partition_provider_parameters_unbounded_slice_24()
     satisfies CallsAndComponentsTests::run
     crashes? Trap {
-    // 24 provider parameter specs (> legacy 8-cap): indices 0, 6, 12, 18 are owned scalar arrays (4), rest opaque (20)
+    // 24 provider parameter specs: indices 0, 6, 12, 18 are owned scalar arrays (4), rest opaque (20)
     mutable specs: [|cd|::ProviderParamSpec; 24];
     fill_provider_param_specs_24_loop(@mutable specs[..], 0u64);
     mutable owned_out: [u64; 24];
@@ -938,11 +1022,8 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     assert_true(!|ccs|::component_scalar_argument_may_mutate(99u8, @plain_cells[0u64..0u64]));
 
     // 3. Owned argument with has_byte_view == true fails closed with ARG_PREP_BYTE_LOAN_INCOMPATIBLE.
-    mutable owned_byte_req: |carg|::ComponentPreparationRequest = |carg|::component_preparation_request_new();
-    owned_byte_req.receiver_parameter_count = 1u64;
-    owned_byte_req.supplied_parameter_count = 1u64;
-    owned_byte_req.entry_parameter_count = 1u64;
-    owned_byte_req.argument_count = 1u64;
+    mutable owned_byte_req: ArgumentFixture;
+    mutable rows: StagedRows;
     let owned_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 20u64,
         structural_type_id: 5u64,
@@ -965,14 +1046,10 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     owned_byte_arg.has_byte_view = true;
     owned_byte_arg.byte_view_access = |carg|::ACCESS_OWNED;
     owned_byte_req.arguments[0u64] = owned_byte_arg;
-    assert_true(|carg|::prepare_component_arguments(@owned_byte_req).status == |carg|::ARG_PREP_BYTE_LOAN_INCOMPATIBLE);
+    assert_true(stage_fixture(@owned_byte_req, 1u64, 0u64, @mutable rows).status == |carg|::ARG_PREP_BYTE_LOAN_INCOMPATIBLE);
 
     // 4. Duplicate linear claim consumption across two linear arguments fails closed with ARG_PREP_LINEAR_CLAIM_INVALID.
-    mutable dup_claim_req: |carg|::ComponentPreparationRequest = |carg|::component_preparation_request_new();
-    dup_claim_req.receiver_parameter_count = 2u64;
-    dup_claim_req.supplied_parameter_count = 2u64;
-    dup_claim_req.entry_parameter_count = 2u64;
-    dup_claim_req.argument_count = 2u64;
+    mutable dup_claim_req: ArgumentFixture;
     let lin_param_0: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 30u64,
         structural_type_id: 6u64,
@@ -1012,7 +1089,6 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     dup_claim_req.arguments[1u64] = lin_arg;
     dup_claim_req.entry_claims[0u64] = |carg|::EntryClaimRecord { input_place: 30u64, path_is_empty: true, active: true };
     dup_claim_req.entry_claims[1u64] = |carg|::EntryClaimRecord { input_place: 31u64, path_is_empty: true, active: true };
-    dup_claim_req.entry_claim_count = 2u64;
     dup_claim_req.completion_receipts[0u64] = |carg|::CompletionReceiptRecord {
         argument_index: 0u64,
         claim_id: 77u64,
@@ -1025,7 +1101,6 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         path_is_empty: true,
         active: true
     };
-    dup_claim_req.completion_receipt_count = 2u64;
     dup_claim_req.live_claims[0u64] = |carg|::LiveClaimRecord {
         claim_id: 77u64,
         place_id: 300u64,
@@ -1033,23 +1108,22 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         multiplicity: |carg|::MULTIPLICITY_LINEAR,
         active: true
     };
-    dup_claim_req.live_claim_count = 1u64;
-    let dup_claim_prep: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@dup_claim_req);
+    let dup_claim_prep: |carg|::PreparedComponentArguments = stage_fixture(@dup_claim_req, 2u64, 2u64, @mutable rows);
     assert_true(dup_claim_prep.status == |carg|::ARG_PREP_LINEAR_CLAIM_INVALID && dup_claim_prep.failing_argument_index == 1u64);
 
     // 5. Inactive entry claim fails closed with ARG_PREP_MALFORMED.
-    mutable inactive_ec_req: |carg|::ComponentPreparationRequest = dup_claim_req;
+    mutable inactive_ec_req: ArgumentFixture = dup_claim_req;
     inactive_ec_req.entry_claims[1u64].active = false;
-    assert_true(|carg|::prepare_component_arguments(@inactive_ec_req).status == |carg|::ARG_PREP_MALFORMED);
+    assert_true(stage_fixture(@inactive_ec_req, 2u64, 2u64, @mutable rows).status == |carg|::ARG_PREP_MALFORMED);
 
-    // 6. establish_lent_inputs_slices rejects forged non-lending summary with non-zero opaque count,
+    // 6. establish_lent_inputs rejects forged non-lending summary with non-zero opaque count,
     //    unknown byte input_kind, non-borrowed byte entry param, and stays atomic on late opaque error.
-    mutable forged_summary: |carg|::PreparedComponentArgumentsSummary;
+    mutable forged_summary: |carg|::PreparedComponentArguments;
     forged_summary.status = |carg|::ARG_PREP_OK;
     forged_summary.lending = false;
     forged_summary.prepared_count = 1u64;
     forged_summary.opaque_argument_count = 1u64;
-    mutable dummy_prep: [|carg|::PreparedComponentArgumentSlice; 2];
+    mutable dummy_prep: [|carg|::PreparedComponentArgument; 2];
     mutable dummy_bytes: [|carg|::ComponentByteInputRecord; 2];
     mutable dummy_opaque: [u64; 2] = [0u64, 1u64];
     mutable dummy_params: [|carg|::ComponentParameterSpec; 2];
@@ -1083,13 +1157,12 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     mutable out_bm: [bool8; 2] = [true, true];
     mutable out_lp: [u64; 2] = [888u64, 889u64];
     mutable out_li: [u64; 2] = [999u64, 1000u64];
-    let forged_res: |carg|::ChildComponentBindingsSummary = |carg|::establish_lent_inputs_slices(
+    let forged_res: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @forged_summary,
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
-        @dummy_params[..],
-        1u64,
+        @dummy_params[..1u64],
         @mutable out_bp[..],
         @mutable out_bm[..],
         @mutable out_lp[..],
@@ -1098,7 +1171,7 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     assert_true(forged_res.status == |carg|::ARG_PREP_MALFORMED && out_bp[0u64] == 777u64 && out_lp[0u64] == 888u64);
 
     // Unknown byte input_kind rejected atomically.
-    mutable bad_kind_summary: |carg|::PreparedComponentArgumentsSummary;
+    mutable bad_kind_summary: |carg|::PreparedComponentArguments;
     bad_kind_summary.status = |carg|::ARG_PREP_OK;
     bad_kind_summary.lending = true;
     bad_kind_summary.prepared_count = 2u64;
@@ -1112,13 +1185,12 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         offset: 0u64,
         byte_length: 0u64
     };
-    let bad_kind_res: |carg|::ChildComponentBindingsSummary = |carg|::establish_lent_inputs_slices(
+    let bad_kind_res: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @bad_kind_summary,
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
         @dummy_params[..],
-        2u64,
         @mutable out_bp[..],
         @mutable out_bm[..],
         @mutable out_lp[..],
@@ -1128,20 +1200,21 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
 
     // Valid byte input #0 + invalid opaque input #1 (entry param 1 is ACCESS_OWNED) fails atomically without mutating byte outputs.
     dummy_bytes[0u64].input_kind = |carg|::BYTE_INPUT_SHARED;
-    mutable atomic_summary: |carg|::PreparedComponentArgumentsSummary;
+    mutable atomic_summary: |carg|::PreparedComponentArguments;
     atomic_summary.status = |carg|::ARG_PREP_OK;
     atomic_summary.lending = true;
     atomic_summary.prepared_count = 2u64;
     atomic_summary.byte_input_count = 1u64;
     atomic_summary.opaque_argument_count = 1u64;
     dummy_opaque[0u64] = 1u64;
-    let atomic_res: |carg|::ChildComponentBindingsSummary = |carg|::establish_lent_inputs_slices(
+    dummy_prep[1u64].argument_index = 1u64;
+    dummy_prep[1u64].routed_kind = |carg|::ARG_KIND_OPAQUE_LENT;
+    let atomic_res: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @atomic_summary,
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
         @dummy_params[..],
-        2u64,
         @mutable out_bp[..],
         @mutable out_bm[..],
         @mutable out_lp[..],
@@ -1149,4 +1222,33 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     );
     assert_true(atomic_res.status == |carg|::ARG_PREP_MALFORMED && atomic_res.bound_byte_count == 0u64 && atomic_res.lent_host_atom_count == 0u64);
     assert_true(out_bp[0u64] == 777u64 && out_bm[0u64] && out_lp[0u64] == 888u64 && out_li[0u64] == 999u64);
+
+    // Even two individually well-formed projections must not bind the same place.
+    dummy_params[1u64].access = |carg|::ACCESS_SHARED_BORROW;
+    dummy_params[1u64].place_id = dummy_params[0u64].place_id;
+    let collision: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
+        @atomic_summary,
+        @dummy_prep[..],
+        @dummy_bytes[..],
+        @dummy_opaque[..],
+        @dummy_params[..],
+        @mutable out_bp[..],
+        @mutable out_bm[..],
+        @mutable out_lp[..],
+        @mutable out_li[..]
+    );
+    assert_true(collision.status == |carg|::ARG_PREP_MALFORMED && out_bp[0u64] == 777u64 && out_lp[0u64] == 888u64);
+    dummy_params[1u64].place_id = 41u64;
+    let distinct: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
+        @atomic_summary,
+        @dummy_prep[..],
+        @dummy_bytes[..],
+        @dummy_opaque[..],
+        @dummy_params[..],
+        @mutable out_bp[..],
+        @mutable out_bm[..],
+        @mutable out_lp[..],
+        @mutable out_li[..]
+    );
+    assert_true(distinct.status == |carg|::ARG_PREP_OK && out_bp[0u64] == 40u64 && out_lp[0u64] == 41u64);
 }

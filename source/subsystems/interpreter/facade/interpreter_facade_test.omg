@@ -561,6 +561,80 @@ machine valid_structural_storage_request(
     }
 }
 
+machine fill_component_arguments(
+    parameters: @mutable [|comp_args|::ComponentParameterSpec],
+    arguments: @mutable [|comp_args|::ComponentArgumentInput],
+    index: u64
+)
+    requires index <= arguments.length
+    requires parameters.length == arguments.length
+    requires arguments.length == 9u64
+    terminates by arguments.length - index {
+    transition index < arguments.length {
+        false -> {},
+        true -> {
+            mutable parameter: |comp_args|::ComponentParameterSpec;
+            parameter.place_id = index + 1u64;
+            parameter.structural_type_id = 1u64;
+            parameter.identity_hash = 7u64;
+            parameter.no_code_affine_cleanup = true;
+            parameter.access = |comp_args|::ACCESS_SHARED_BORROW;
+            parameters[index] = parameter;
+            mutable argument: |comp_args|::ComponentArgumentInput;
+            argument.place_id = index + 11u64;
+            argument.access = parameter.access;
+            argument.is_empty_record = true;
+            arguments[index] = argument;
+            fill_component_arguments(parameters, arguments, index + 1u64)
+        }
+    }
+}
+
+machine stage_component_arguments(
+    invalid_last: bool8
+) -> |comp_args|::PreparedComponentArguments {
+    mutable parameters: [|comp_args|::ComponentParameterSpec; 9];
+    mutable arguments: [|comp_args|::ComponentArgumentInput; 9];
+    fill_component_arguments(@mutable parameters[..], @mutable arguments[..], 0u64);
+    arguments[8u64].has_materialized_carrier = invalid_last;
+    mutable claims: [|comp_args|::EntryClaimRecord; 1];
+    mutable receipts: [|comp_args|::CompletionReceiptRecord; 1];
+    mutable live: [|comp_args|::LiveClaimRecord; 1];
+    mutable maps: [|comp_args|::QualificationMembershipMap; 1];
+    mutable none: [u64; 1];
+    mutable prepared: [|comp_args|::PreparedComponentArgument; 9];
+    mutable qualifications: [u64; 1];
+    mutable bytes: [|comp_args|::ComponentByteInputRecord; 1];
+    mutable opaque: [u64; 1];
+    mutable scalar: [u64; 1];
+    mutable empty: [u64; 9];
+    mutable contents: [u64; 1];
+    mutable mutations: [u64; 1];
+    mutable remaining: [u64; 1];
+    |comp_args|::prepare_component_arguments(
+        @parameters[..],
+        @parameters[..],
+        @parameters[..],
+        @arguments[..],
+        @none[..0u64],
+        0u64,
+        @claims[..0u64],
+        @receipts[..0u64],
+        @live[..0u64],
+        @maps[..0u64],
+        @none[..0u64],
+        @mutable prepared[..],
+        @mutable qualifications[..0u64],
+        @mutable bytes[..0u64],
+        @mutable opaque[..0u64],
+        @mutable scalar[..0u64],
+        @mutable empty[..],
+        @mutable contents[..0u64],
+        @mutable mutations[..0u64],
+        @mutable remaining[..0u64]
+    )
+}
+
 machine valid_call_and_component_request(
 ) -> |disp|::CallAndComponentDispatchRequest {
     |disp|::CallAndComponentDispatchRequest {
@@ -594,7 +668,7 @@ machine valid_call_and_component_request(
             op_result_claim_count: 0u64,
             op_result_claim_is_whole: false
         },
-        component_prep: |comp_args|::component_preparation_request_new()
+        prepared_arguments: stage_component_arguments(false)
     }
 }
 
@@ -1181,6 +1255,13 @@ public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_tw
     let ret_check: |decl_inst|::ComponentReturnCheckInput = valid_component_return_check();
     let comp_ok: |comp|::ComponentCallDispatchOutcome = |comp|::prepare_and_dispatch_component_call(@provisions, 30u64, true, @call_comp_req, ret_check);
     assert_true(comp_ok.error_code == |hb|::RUNTIME_ERR_OK && comp_ok.dispatch_status == |disp|::DISPATCH_OK && comp_ok.return_contract_status == |decl_inst|::COMPONENT_RETURN_OK);
+
+    assert_true(comp_ok.prepared_argument_count == 9u64);
+    mutable failed_stage: |disp|::CallAndComponentDispatchRequest = call_comp_req;
+    failed_stage.prepared_arguments = stage_component_arguments(true);
+    assert_true(failed_stage.prepared_arguments.failing_argument_index == 8u64);
+    let refused: |disp|::CallAndComponentDispatchOutcome = |disp|::dispatch_call_and_component_boundary(@failed_stage);
+    assert_true(refused.status == |disp|::DISPATCH_ERR_COMPONENT_ARGS_REJECTED && refused.prepared_argument_count == 8u64);
 
     // Negative twin 3: call role mismatch fails closed in component dispatch.
     mutable bad_role_req: |disp|::CallAndComponentDispatchRequest = call_comp_req;
