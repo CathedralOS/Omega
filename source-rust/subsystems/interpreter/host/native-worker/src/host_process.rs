@@ -75,6 +75,17 @@ fn unsupported() -> io::Error {
     )
 }
 
+#[cfg(any(windows, test))]
+const MAXIMUM_WINDOWS_TOPOLOGY_BYTES: usize = 16 << 20;
+
+#[cfg(any(windows, test))]
+fn validate_windows_topology_capacity(capacity: usize) -> Option<u32> {
+    if capacity == 0 || capacity > MAXIMUM_WINDOWS_TOPOLOGY_BYTES {
+        return None;
+    }
+    u32::try_from(capacity).ok()
+}
+
 /// Query raw `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` records from `kernel32.dll`
 /// on Windows, returning `None` on non-Windows hosts or when the caller's
 /// buffer is too small.
@@ -85,9 +96,11 @@ pub fn windows_logical_processor_information(capacity: usize) -> Option<Vec<u8>>
         unsafe extern "system" {
             fn GetLogicalProcessorInformation(buffer: *mut u8, returned_length: *mut u32) -> i32;
         }
-        let mut length = u32::try_from(capacity).ok()?;
+        let mut length = validate_windows_topology_capacity(capacity)?;
         let words = capacity.div_ceil(size_of::<u64>());
-        let mut aligned = vec![0u64; words];
+        let mut aligned = Vec::new();
+        aligned.try_reserve_exact(words).ok()?;
+        aligned.resize(words, 0u64);
         // SAFETY: `aligned` is an 8-byte-aligned writable allocation of at least
         // `capacity` bytes and `length` is a valid aligned `u32` in-out parameter.
         let ok = unsafe {
@@ -130,5 +143,19 @@ mod tests {
         assert!(translate_linux_process_status(-1, Some(0), "overflow").is_err());
         assert!(translate_linux_process_status(-1, Some(4096), "overflow").is_err());
         assert!(translate_linux_process_status(i64::from(i32::MAX) + 1, None, "overflow").is_err());
+    }
+
+    #[test]
+    fn windows_topology_capacity_rejects_zero_and_oversized_requests() {
+        assert_eq!(validate_windows_topology_capacity(0), None);
+        assert_eq!(validate_windows_topology_capacity(4096), Some(4096));
+        assert_eq!(
+            validate_windows_topology_capacity(MAXIMUM_WINDOWS_TOPOLOGY_BYTES),
+            Some(MAXIMUM_WINDOWS_TOPOLOGY_BYTES as u32)
+        );
+        assert_eq!(
+            validate_windows_topology_capacity(MAXIMUM_WINDOWS_TOPOLOGY_BYTES + 1),
+            None
+        );
     }
 }

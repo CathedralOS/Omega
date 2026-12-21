@@ -28,15 +28,31 @@ where
         .ok_or_else(|| std::io::Error::other("host clock exceeds u64 nanoseconds"))
 }
 
+#[cfg(unix)]
+fn read_unix_clock_nanoseconds(clock_id: libc::clockid_t) -> std::io::Result<u64> {
+    let mut reading = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    if unsafe { libc::clock_gettime(clock_id, reading.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let reading = unsafe { reading.assume_init() };
+    timespec_to_nanoseconds(reading.tv_sec, reading.tv_nsec)
+}
+
+pub fn read_host_monotonic_nanoseconds() -> std::io::Result<u64> {
+    #[cfg(unix)]
+    {
+        read_unix_clock_nanoseconds(libc::CLOCK_MONOTONIC)
+    }
+    #[cfg(not(unix))]
+    {
+        read_host_clock_nanoseconds(WINDOWS_CLOCK_MONOTONIC)
+    }
+}
+
 pub fn read_host_clock_nanoseconds(selector: u32) -> std::io::Result<u64> {
     #[cfg(unix)]
     {
-        let mut reading = std::mem::MaybeUninit::<libc::timespec>::uninit();
-        if unsafe { libc::clock_gettime(selector as libc::clockid_t, reading.as_mut_ptr()) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let reading = unsafe { reading.assume_init() };
-        timespec_to_nanoseconds(reading.tv_sec, reading.tv_nsec)
+        read_unix_clock_nanoseconds(selector as libc::clockid_t)
     }
     #[cfg(not(unix))]
     {
@@ -77,5 +93,12 @@ mod tests {
         assert!(timespec_to_nanoseconds(i64::MAX, 0).is_err());
         assert_eq!(WINDOWS_CLOCK_REALTIME, 0);
         assert_eq!(WINDOWS_CLOCK_MONOTONIC, 1);
+    }
+
+    #[test]
+    fn host_monotonic_clock_succeeds_and_never_moves_backwards() {
+        let first = read_host_monotonic_nanoseconds().unwrap();
+        let second = read_host_monotonic_nanoseconds().unwrap();
+        assert!(second >= first);
     }
 }

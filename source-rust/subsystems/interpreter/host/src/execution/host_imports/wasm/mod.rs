@@ -825,13 +825,15 @@ pub(super) fn wasi_clock_now(
         }
     }
     let _ = clock_id;
-    let mono =
-        native_provider_runtime::read_host_clock_nanoseconds(if clock_id == 0 { 0 } else { 1 })
-            .unwrap_or(0);
+    let mono = native_provider_runtime::read_host_monotonic_nanoseconds().map_err(|error| {
+        TerminalEffectRejection::new(format!("WASI monotonic clock observation failed: {error}"))
+    })?;
     let wall = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
-        .unwrap_or(0);
+        .map_err(|_| TerminalEffectRejection::new("WASI wall clock precedes the Unix epoch"))?
+        .as_nanos();
+    let wall = u64::try_from(wall)
+        .map_err(|_| TerminalEffectRejection::new("WASI wall clock exceeds u64 nanoseconds"))?;
     Ok((mono, wall))
 }
 
@@ -876,6 +878,16 @@ mod tests {
         let _held = clock.lock().unwrap();
         assert!(wasi_clock_now(Some(&clock), 0).is_err());
         assert!(wasi_sleep_ns(Some(&clock), 0).is_err());
+    }
+
+    #[test]
+    fn live_wasi_clock_returns_nonzero_monotonic_and_wall_readings() {
+        let (mono1, wall1) = wasi_clock_now(None, 1).unwrap();
+        let (mono2, wall2) = wasi_clock_now(None, 0).unwrap();
+        assert!(mono1 > 0);
+        assert!(mono2 >= mono1);
+        assert!(wall1 > 0);
+        assert!(wall2 > 0);
     }
 
     #[test]

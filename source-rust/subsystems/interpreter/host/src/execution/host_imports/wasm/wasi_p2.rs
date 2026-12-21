@@ -168,19 +168,32 @@ impl WasiP2Op {
                 let retptr = scalar_u32(args, 0)?;
                 let guest_arguments = std::mem::take(&mut state.guest_arguments);
                 let result: Result<(), TerminalEffectRejection> = (|| {
-                    let argument_count = 1 + guest_arguments.len();
-                    let mut pairs = Vec::with_capacity(argument_count * 8);
+                    let argument_count = guest_arguments.len().checked_add(1).ok_or_else(|| {
+                        TerminalEffectRejection::new("WASI Preview 2 argument count overflow")
+                    })?;
+                    let argument_count_u32 = u32::try_from(argument_count).map_err(|_| {
+                        TerminalEffectRejection::new("WASI Preview 2 argument count exceeds u32")
+                    })?;
+                    let pairs_bytes = argument_count.checked_mul(8).ok_or_else(|| {
+                        TerminalEffectRejection::new("WASI Preview 2 argument list size overflow")
+                    })?;
+                    let mut pairs = Vec::with_capacity(pairs_bytes);
                     for argument in std::iter::once("omega-program")
                         .chain(guest_arguments.iter().map(String::as_str))
                     {
+                        let arg_len = u32::try_from(argument.len()).map_err(|_| {
+                            TerminalEffectRejection::new(
+                                "WASI Preview 2 argument length exceeds u32",
+                            )
+                        })?;
                         let sptr = state.cabi_alloc(argument.as_bytes().to_vec(), 1)?;
                         pairs.extend_from_slice(&sptr.to_le_bytes());
-                        pairs.extend_from_slice(&(argument.len() as u32).to_le_bytes());
+                        pairs.extend_from_slice(&arg_len.to_le_bytes());
                     }
                     let list_ptr = state.cabi_alloc(pairs, 4)?;
                     let mut return_bytes = [0u8; 8];
                     return_bytes[0..4].copy_from_slice(&list_ptr.to_le_bytes());
-                    return_bytes[4..8].copy_from_slice(&(argument_count as u32).to_le_bytes());
+                    return_bytes[4..8].copy_from_slice(&argument_count_u32.to_le_bytes());
                     state.write_guest(guest_memory, u64::from(retptr), &return_bytes)
                 })();
                 state.guest_arguments = guest_arguments;
@@ -619,7 +632,11 @@ impl WasiP2Op {
                             WASI_FILETYPE_REGULAR_FILE => 6u32,
                             _ => 0u32,
                         };
-                        let name_len = name.len() as u32;
+                        let name_len = u32::try_from(name.len()).map_err(|_| {
+                            TerminalEffectRejection::new(
+                                "WASI Preview 2 directory entry name exceeds u32",
+                            )
+                        })?;
                         let name_ptr = state.cabi_alloc(name.into_bytes(), 1)?;
                         let mut return_bytes = [0u8; 20];
                         return_bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
