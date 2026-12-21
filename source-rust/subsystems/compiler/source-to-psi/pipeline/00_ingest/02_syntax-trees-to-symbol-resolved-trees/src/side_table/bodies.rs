@@ -3460,8 +3460,12 @@ fn resolve_expression(
         ast.expressions.expression(handle),
         ExpressionNode::Binary(_) | ExpressionNode::Unary(_)
     ) {
-        let mut worklist: Vec<(ExpressionHandle, u16)> = vec![(handle, 0)];
-        while let Some((current, depth)) = worklist.pop() {
+        // A leaf can recurse through a call argument into another chain. Leave
+        // the enclosing chain's pending right operands below this frame.
+        let base = sink.pending_expressions.len();
+        sink.pending_expressions.push((handle, 0));
+        while sink.pending_expressions.len() > base {
+            let (current, depth) = sink.pending_expressions.pop().expect("nonempty frame");
             if !current.is_valid() {
                 continue;
             }
@@ -3470,10 +3474,10 @@ fn resolve_expression(
                 continue;
             }
             if let ExpressionNode::Binary(binary) = ast.expressions.expression(current) {
-                worklist.push((binary.right, depth + 1));
-                worklist.push((binary.left, depth + 1));
+                sink.pending_expressions.push((binary.right, depth + 1));
+                sink.pending_expressions.push((binary.left, depth + 1));
             } else if let ExpressionNode::Unary(unary) = ast.expressions.expression(current) {
-                worklist.push((unary.operand, depth + 1));
+                sink.pending_expressions.push((unary.operand, depth + 1));
             } else if sink.enter_depth(ast.expressions.source_span(current)) {
                 resolve_expression_inner(ast, sink, symbols, scope, source_id, current, false);
                 sink.leave_depth();

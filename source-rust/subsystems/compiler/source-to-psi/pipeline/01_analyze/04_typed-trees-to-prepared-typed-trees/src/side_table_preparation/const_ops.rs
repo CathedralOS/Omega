@@ -1280,7 +1280,7 @@ pub(super) fn prepare_domain_predicates(
     typed: &TypedSideTable,
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
-    non_const_exprs: &mut [u64],
+    folds: &mut FoldIndex,
 ) {
     for &item_handle in &syntax.roots.items {
         let Item::Domain(domain) = syntax.items.item(item_handle) else {
@@ -1332,7 +1332,7 @@ pub(super) fn prepare_domain_predicates(
                         owner_symbol_id: domain_symbol_id,
                         spec_const_env: &[],
                     },
-                    Some(non_const_exprs),
+                    Some(folds),
                 );
             });
             prepared.metrics.domain_checks_count =

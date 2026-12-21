@@ -2,6 +2,24 @@
 
 use super::*;
 
+// Keep empty buffers in the typer for the next state. Only a live outer
+// scope needs to move its bindings aside while a state is checked.
+fn save_bindings<Entry>(bindings: &mut Vec<Entry>) -> Vec<Entry> {
+    if bindings.is_empty() {
+        Vec::new()
+    } else {
+        std::mem::take(bindings)
+    }
+}
+
+fn restore_bindings<Entry>(bindings: &mut Vec<Entry>, saved: Vec<Entry>) {
+    if saved.is_empty() {
+        bindings.clear();
+    } else {
+        *bindings = saved;
+    }
+}
+
 impl<'input> SideTableTyper<'input> {
     // A boundary implementation owes formation of its static operands for
     // every permitted caller, including the endpoints of an unbounded u64.
@@ -1015,13 +1033,13 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn type_state_body(&mut self, state: &State) {
         let saved_scope_depth = self.local_bindings.len();
-        let saved_param_lifetimes = std::mem::take(&mut self.state_parameter_lifetimes);
-        let saved_binding_type_refs = std::mem::take(&mut self.state_binding_type_refs);
-        let saved_opened_packages = std::mem::take(&mut self.state_opened_packages);
+        let saved_param_lifetimes = save_bindings(&mut self.state_parameter_lifetimes);
+        let saved_binding_type_refs = save_bindings(&mut self.state_binding_type_refs);
+        let saved_opened_packages = save_bindings(&mut self.state_opened_packages);
         let saved_return_lifetime = self.state_return_lifetime.take();
         let saved_return_type_ref = self.state_return_type_ref;
         let saved_return_has_declared_lifetime = self.state_return_has_declared_lifetime;
-        let saved_domain_constraints = std::mem::take(&mut self.state_domain_constraints);
+        let saved_domain_constraints = save_bindings(&mut self.state_domain_constraints);
         self.state_return_lifetime = self.reference_lifetime(state.return_type);
         self.state_return_type_ref = state.return_type;
         self.state_return_has_declared_lifetime =
@@ -1120,12 +1138,12 @@ impl<'input> SideTableTyper<'input> {
             .truncate(saved_state_const_equations);
         self.active_type_equations.truncate(saved_state_equations);
         self.local_bindings.truncate(saved_scope_depth);
-        self.state_parameter_lifetimes = saved_param_lifetimes;
-        self.state_binding_type_refs = saved_binding_type_refs;
-        self.state_opened_packages = saved_opened_packages;
+        restore_bindings(&mut self.state_parameter_lifetimes, saved_param_lifetimes);
+        restore_bindings(&mut self.state_binding_type_refs, saved_binding_type_refs);
+        restore_bindings(&mut self.state_opened_packages, saved_opened_packages);
         self.state_return_lifetime = saved_return_lifetime;
         self.state_return_type_ref = saved_return_type_ref;
         self.state_return_has_declared_lifetime = saved_return_has_declared_lifetime;
-        self.state_domain_constraints = saved_domain_constraints;
+        restore_bindings(&mut self.state_domain_constraints, saved_domain_constraints);
     }
 }

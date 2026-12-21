@@ -13,7 +13,7 @@
 //    constant caches a layout query on an unsettled record, then fold constants with explicit
 //    `ConstEvalState` cycle detection and checked arithmetic.
 // 4. Pass 2.5 (`prepare_domain_predicates`): prepare domain schemas and fold constant
-//    subexpressions inside domain predicates, recording non-constant slots in `non_const_exprs`.
+//    subexpressions inside domain predicates, tracking fold outcomes by expression slot.
 // 5. Pass 3 (seeding + `close_specializations`): seed the LIFO `SpecializationWorklist` with
 //    finite-callable conformance rows, monomorphic and value-parameter-only machines,
 //    `FixedLayout::plan` conformances referenced by closed `LayoutStorage<Value, Policy>` types,
@@ -287,9 +287,7 @@ pub fn prepare_syntax_side_table_with_adapters(
     }
 
     // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
-    // 1-bit-per-expression-slot bitset so Pass 2.5 and Pass 3 skip re-attempting constant
-    // folding on expressions already known to be non-constant.
-    let mut non_const_exprs = vec![0u64; dense_index.table_counts().expression_count.div_ceil(64)];
+    let mut folds = FoldIndex::new(dense_index.table_counts().expression_count);
     prepare_domain_predicates(
         syntax,
         dense_index,
@@ -297,7 +295,7 @@ pub fn prepare_syntax_side_table_with_adapters(
         typed,
         &index,
         &mut prepared,
-        &mut non_const_exprs,
+        &mut folds,
     );
 
     // Pass 3: Seed monomorphic machines and explicit specialization requests, then close
@@ -711,7 +709,7 @@ pub fn prepare_syntax_side_table_with_adapters(
         &mut index,
         &mut prepared,
         &mut worklist,
-        &mut non_const_exprs,
+        &mut folds,
     );
 
     view_policies::settle(
