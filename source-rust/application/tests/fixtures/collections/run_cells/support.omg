@@ -1,0 +1,155 @@
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/measure.omg as measure;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/run.omg as run;
+
+public data Vacant = |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+domain<T> T::Placement;
+
+data RwMemory {}
+data RoMemory {}
+
+RwMemorySupply satisfies |layout|::ResourceProfileSupply<RwMemory> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
+    reaches none
+    {
+        let services: [u64; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
+        match storage.length == 0 {
+            true -> |layout|::ResourceProfile { regions: regions, region_count: 0 },
+            false -> {
+                regions[0] = |layout|::ResourceRegion {
+                    range: |layout|::RelativeRange { offset: 0, length: storage.length },
+                    peer: |layout|::PeerWritability::Exclusive,
+                    stable: |layout|::StableCapability::ReadWrite,
+                    external: |layout|::ExternalCapability::None,
+                    atomic: |layout|::AtomicCapability::None,
+                    reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+                };
+                |layout|::ResourceProfile { regions: regions, region_count: 1 }
+            },
+        }
+    }
+}
+
+RoMemorySupply satisfies |layout|::ResourceProfileSupply<RoMemory> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
+    reaches none
+    {
+        let services: [u64; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
+        match storage.length == 0 {
+            true -> |layout|::ResourceProfile { regions: regions, region_count: 0 },
+            false -> {
+                regions[0] = |layout|::ResourceRegion {
+                    range: |layout|::RelativeRange { offset: 0, length: storage.length },
+                    peer: |layout|::PeerWritability::Exclusive,
+                    stable: |layout|::StableCapability::Read,
+                    external: |layout|::ExternalCapability::None,
+                    atomic: |layout|::AtomicCapability::None,
+                    reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+                };
+                |layout|::ResourceProfile { regions: regions, region_count: 1 }
+            },
+        }
+    }
+}
+
+boundary trait NativeAllocation {
+    machine allocate(count: u64, width: u64) -> address reaches none;
+}
+
+TestRoots satisfies |extent|::ExtentRootProvider {
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    ensures |extent|::no_wrap(result.base, result.length)
+    crashes? Trap
+    {
+        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
+            true -> ok(root),
+            false -> reject_wrap(root)
+        }
+        machine ok(root: |extent|::Extent) -> |extent|::Extent
+        requires root.length <= 1048576, root.base <= 18446744073708503039
+        ensures |extent|::no_wrap(result.base, result.length)
+        { root }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
+    }
+}
+
+TestVacant satisfies |extent|::VacantContentTransfer {
+    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+    reaches none
+    ensures result in |extent|::Extent::Granted,
+        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
+            |extent|::Granted::measure(old(@storage)),
+            |extent|::Granted::measure(@result)
+        )
+    { storage as - |extent|::Extent::Granted }
+}
+
+public data Recovered<T> { first: Vacant; second: Vacant; value: T; }
+public data Token [linear] { code: u64; }
+public data Ticket [linear] {}
+public data Loan<'a> [linear] { source: @'a Token; }
+
+machine round_trip<T>(value: T, first: Vacant, second: Vacant) -> Recovered<T>
+    crashes? Trap
+{
+    match |run|::initialize_cell::<T in Placement, T, RwMemory>(first, value) {
+        |layout|::AccessOutcome::Ready { view } -> {
+            let live: |run|::Run<T in Placement, T> in |run|::Run::Live<T in Placement, T> =
+                |run|::forget_singleton::<T in Placement, T>(view);
+            match |run|::relocate::<T in Placement, T, RwMemory, RwMemory>(live, second) {
+                |layout|::AccessOutcome::Ready { view as relocated } -> {
+                    match relocated {
+                        |run|::RunRelocation { run as moved, vacated } -> match moved.count == 1 {
+                                true -> match |run|::extract_cell::<T in Placement, T, RwMemory>(moved) {
+                                    |layout|::AccessExtraction::Moved { storage, value as recovered } ->
+                                        Recovered { first: vacated, second: storage, value: recovered }
+                                },
+                                false -> { crash Trap; }
+                        }
+                    }
+                },
+                _ -> { crash Trap; }
+            }
+        },
+        _ -> { crash Trap; }
+    }
+}
+
+const MAX_BASE: address = 18446744073708503039;
+
+machine acquire_vacant(bytes: u64) -> Vacant
+requires bytes <= 1048576
+ensures result.length == bytes, result.base <= MAX_BASE
+crashes? Trap crashes? Abort
+{
+    let addr: address = NativeAllocation::allocate(1, bytes);
+    transition addr != 0 && addr <= MAX_BASE {
+        true -> make(addr, bytes),
+        false -> fail()
+    }
+    machine make(addr: address, bytes: u64) -> Vacant
+    requires addr != 0, addr <= MAX_BASE, bytes <= 1048576
+    ensures result.length == bytes, result.base <= MAX_BASE
+    crashes? Trap crashes? Abort
+    {
+        let granted: |extent|::Extent in |extent|::Extent::Granted =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: addr, length: bytes })
+                as + |extent|::Extent::Granted;
+        let vacant: Vacant =
+            |extent|::VacantContentTransfer::transfer(granted)
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+        transition vacant.length == bytes && vacant.base <= MAX_BASE {
+            true -> vacant,
+            false -> fail_vacant(vacant)
+        }
+    }
+    machine fail_vacant(v: Vacant) -> Vacant crashes Trap { crash Trap; }
+    machine fail() -> Vacant crashes Trap { crash Trap; }
+}

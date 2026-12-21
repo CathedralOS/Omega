@@ -1,0 +1,20 @@
+machine invalid<'a>(first: Vacant) -> u64 crashes? Trap {
+    mutable target: Token = Token { code: 42 };
+    match |run|::initialize_cell::<Loan<'a> in Placement, Loan<'a>, RwMemory>(first, Loan { source: @target }) {
+        |layout|::AccessOutcome::Ready { view } -> {
+            target.code = 11;
+            let held: |run|::Run<Loan<'a> in Placement, Loan<'a>> in |run|::Run::Live<Loan<'a> in Placement, Loan<'a>> =
+                |run|::forget_singleton::<Loan<'a> in Placement, Loan<'a>>(view);
+            match |run|::extract_cell::<Loan<'a> in Placement, Loan<'a>, RwMemory>(held) {
+                |layout|::AccessExtraction::Moved { storage, value } -> {
+                    let Loan { source } = move value;
+                    let observed: u64 = source.code;
+                    let Token { code as _ } = move target;
+                    |process|::ProcessExit::exit_process((observed & 255) as i32)
+                }
+            }
+        },
+        _ -> { crash Trap; }
+    }
+}
+machine main() crashes? Trap crashes? Abort { _ = invalid(acquire_vacant(8)); }

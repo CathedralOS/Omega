@@ -1,0 +1,37 @@
+machine reject_move<T>(value: T, first: Vacant, second: Vacant) -> Recovered<T>
+    crashes? Trap
+{
+    match |run|::initialize_cell::<T in Placement, T, RwMemory>(first, value) {
+        |layout|::AccessOutcome::Ready { view } -> {
+            let live: |run|::Run<T in Placement, T> in |run|::Run::Live<T in Placement, T> =
+                |run|::forget_singleton::<T in Placement, T>(view);
+            match |run|::relocate::<T in Placement, T, RwMemory, RoMemory>(live, second) {
+                |layout|::AccessOutcome::Rejected { returned, reason as _ } -> match returned {
+                    |layout|::AccessReturn { source, custody } -> match source.count == 1 {
+                        true -> match |run|::extract_cell::<T in Placement, T, RwMemory>(source) {
+                            |layout|::AccessExtraction::Moved { storage, value as recovered } ->
+                                Recovered { first: storage, second: custody, value: recovered }
+                        },
+                        false -> { crash Trap; }
+                    }
+                },
+
+                _ -> { crash Trap; }
+            }
+        },
+        _ -> { crash Trap; }
+    }
+}
+
+machine main() crashes? Trap crashes? Abort {
+    let first: Vacant = acquire_vacant(8);
+    let second: Vacant = acquire_vacant(8);
+    let result_cell: Recovered<Token> = reject_move::<Token>(Token { code: 42 }, first, second);
+    let { first as left, second as right, value } = move result_cell;
+    let Token { code } = move value;
+    transition code == 42 && left.length == 8 && right.length == 8 {
+        true -> done(left, right),
+        false -> { crash Trap; }
+    }
+    machine done(left: Vacant, right: Vacant) { |process|::ProcessExit::exit_process(0); }
+}

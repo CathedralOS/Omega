@@ -5,14 +5,14 @@
 //!    early exits, nested `transition`/`match` branches, state-machine loop iterations,
 //!    overwrites, sum payload transitions, and helper transfers (verifying cleanup runs
 //!    EXACTLY once per handle — 0 leaks, 0 double-releases).
-//! 2. Dynamic `OsPageMemory` / `VirtualMemoryHost` / `Run` and `allocation` (`Bump` + `Vec`)
+//! 2. Dynamic `OsPageMemory` / `VirtualMemoryHost` / `Run` and `allocation` (`Bump`)
 //!    grow/shrink/reuse churn plus OOM / capacity-limit / bump-exhaustion refusal paths with
 //!    Native == Psi agreement.
 //! 3. Fail-closed negative twins: leaked linear handles on one branch or loop exit,
 //!    double-consume of affine/linear handles, use-after-move, broken restoration windows
 //!    (missing restore on one branch, early exit, ancestor observation, double move, wrong
 //!    home, loop break), partial move of nominal-cleanup record, leaked/double-freed/unauthorized
-//!    `OsPageMemory` extents, `Vec` misuse, and self-recursive cleanup — asserting 0 exit-0
+//!    `OsPageMemory` extents, nonempty run release, and self-recursive cleanup — asserting 0 exit-0
 //!    escapes and 0 ICEs.
 #![cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
@@ -865,21 +865,13 @@ machine main()
 }
 
 #[test]
-fn os_page_arena_split_merge_reuse_and_vec_capacity_parity() {
+fn os_page_arena_split_merge_reuse() {
     let main_source = r#"
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/vec/vec.omg as sys_vec;
 
 domain<T> T::ArenaSlot;
-
-data Message [linear] {
-    code: u8;
-    sequence: u64;
-}
-
-data ZeroTicket [linear] {}
 
 machine fill_pattern_and_sum(bytes: @mutable [u8], seed: u8, count: u64) -> u64
 requires count <= 256u64
@@ -1000,21 +992,11 @@ terminates by remaining_rounds
     }
 }
 
-machine inspect_vec_length(items: @|sys_vec|::Vec<Message>) -> u64
-ensures result == items.live.count
-{
-    |sys_vec|::length::<Message>(items)
-}
-
 machine main()
 reaches |vm|::OsPageMemory
 crashes? Trap
 crashes? Abort
 {
-    let cap_bytes: u64 = |sys_vec|::capacity_for::<u8>(31u64);
-    let cap_msgs: u64 = |sys_vec|::capacity_for::<Message>(31u64);
-    let cap_zst: u64 = |sys_vec|::capacity_for::<ZeroTicket>(0u64);
-
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Failed { .. } -> wrong(),
         |vm|::VirtualMemoryResult::Ok { extent as page } -> {
@@ -1025,11 +1007,7 @@ crashes? Abort
                 },
                 true -> {
                     let total: u64 = run_arena_rounds(move page, 8u64, 0u64);
-                    transition cap_bytes == 31u64
-                        && cap_msgs == 1u64
-                        && cap_zst == 18446744073709551615u64
-                        && total > 0u64
-                    {
+                    transition total > 0u64 {
                         true -> done(),
                         false -> wrong()
                     }
@@ -1042,7 +1020,7 @@ crashes? Abort
 }
 "#;
     assert_project_native_psi_parity(
-        "os-page-arena-reuse-and-vec",
+        "os-page-arena-reuse",
         &[("build.omg", OS_PAGE_BUILD), ("main.omg", main_source)],
     );
 }
@@ -1379,20 +1357,22 @@ machine main() {
         "main.omg",
     );
 
-    // N16: Closing a non-empty `Vec<T>` via `close_empty` must fail closed.
+    // N16: Backing cannot be released while a live cell still owns a parcel.
     assert_fails_closed(
-        "neg-vec-close-nonempty",
+        "neg-run-release-nonempty",
         &[
             ("build.omg", OS_PAGE_BUILD),
             (
                 "main.omg",
                 r#"
-use {system}/vec/vec.omg as sys_vec;
+use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/memory/extent.omg as extent;
 data Parcel [linear] { id: u64; }
-machine bad_close(v: |sys_vec|::Vec<Parcel>) -> |sys_vec|::Vacant
-requires v.live.count == 1u64
+domain<T> T::Cell;
+machine bad_close(live: |run|::Run<Parcel in Cell, Parcel> in |run|::Run::Live<Parcel in Cell, Parcel>) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+requires live.count == 1u64
 {
-    |sys_vec|::close_empty::<Parcel>(move v)
+    |run|::release_empty::<Parcel in Cell, Parcel>(move live)
 }
 machine main() {}
 "#,

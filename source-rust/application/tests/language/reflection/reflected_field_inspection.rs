@@ -147,7 +147,7 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         ),
     ] {
         let main = format!(
-            "use {{omega}}/language/core/collections/vec.omg;\nuse {{omega}}/language/core/memory/extent.omg;\n{}",
+            "use {{omega}}/language/core/memory/extent.omg;\n{}",
             fixture.replace(original, replacement),
         );
         let project = project::stage(

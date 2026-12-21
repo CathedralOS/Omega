@@ -1,0 +1,12 @@
+machine main() crashes? Trap crashes? Abort {
+    let first: Vacant = acquire_vacant(8);
+    let second: Vacant = acquire_vacant(8);
+    let result_cell: Recovered<Token> = round_trip::<Token>(Token { code: 42 }, first, second);
+    let { first as left, second as right, value } = move result_cell;
+    let Token { code } = move value;
+    transition code == 42 && left.length == 8 && right.length == 8 {
+        true -> done(left, right),
+        false -> { crash Trap; }
+    }
+    machine done(left: Vacant, right: Vacant) { |process|::ProcessExit::exit_process(0); }
+}

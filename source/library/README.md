@@ -230,35 +230,16 @@ provides operations. Selecting a provider does not construct or capture a mutabl
 runtime allocator. Its state, backing, access and lifecycle must still be
 established. Explicit arena/pool instances remain ordinary library choices.
 
-A generic `Vec<Element>` owns a live typed run and adjacent vacant spare backing.
-Within-capacity operations need not acquire fresh backing or borrow an allocator
-instance. Growth accounts for its selected service, failure outcome, live elements
-and old/replacement backing. Automatic reclamation must satisfy the ordinary
-infallible, terminating, nonblocking and nonsuspending cleanup contract;
-otherwise release is explicit.
+Use arrays or [fixed-capacity buffers](core/collections/fixed_vec.omg) for
+bounded storage. For dynamically supplied backing, a [typed run](core/memory/run.omg)
+owns its established elements. Transfer or retire each obligation before
+returning the backing. Keep any unused tail so the original allocation can be
+reassembled exactly.
 
-Use `capacity_for::<Element>(bytes)` from `{system}/vec/vec.omg` to plan backing for
-ordinary native elements. It counts whole array elements, including native
-padding. Zero-byte elements have a logical limit of 2⁶⁴ − 1. Given a borrowed
-`Vec<Element>`, `length` reads its live element count and `capacity` counts whole cells
-across its live and spare backing.
-
-Select the bundled `allocation` package for both strategies. Import
-`{allocation}/bump/bump.omg` to call `|bump|::open(backing)`.
-Import `{allocation}/vec/vec.omg` to call `|vec|::open(backing, capacity)`
-for the concrete `u32` vector. Both require an extent carrying the core
-`Granted` and `Vacant` domains. The vector takes four bytes per cell and
-returns its backing through `|vec|::close(vector)`.
-Reconcile the core placeholder and library implementation rather than creating
-two meanings of `Vec`. The selected `Allocator` service and qualified
-`Allocation` carrier live in `{omega}/language/core/memory/allocator.omg` (replacing
-the removed provisional `Arena` file); `EXTENT-LIBRARY-TRANSFORMS` in
-[TASKS.md](../../TASKS.md) owns container growth and generic `Vec` reconciliation.
-
-[Collection design](../../wiki/development/collections.md#dense-and-sparse-collections-over-allocated-backing) requires linear elements,
-zero-sized elements with cleanup, contained loans, failed growth and rejected
-initialization. Complete borrowing, restoration and backing return as one
-lifecycle. A scalar push demonstration is not generic acceptance.
+The selected `Allocator` service and qualified `Allocation` carrier live in
+[core](core/memory/allocator.omg). For a caller-owned bump allocator, import
+`{allocation}/bump/bump.omg` and call `|bump|::open(backing)` on an extent
+carrying the `Granted` and `Vacant` domains. See [collection design](../../wiki/development/collections.md#dense-and-sparse-collections-over-allocated-backing).
 
 ## Core indexing
 

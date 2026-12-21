@@ -12,7 +12,7 @@ not merely invalid byte geometry or wrong resident policy identity.
 
 All three scalar fields are checked; the cleanup hook must print exactly once
 after the explicit `M` marker, giving `MD` plus a newline. Both engines must
-exit 0. This rung does not complete the runtime-count fact or generic Vec.
+exit 0. This rung does not complete the runtime-count fact.
 
 It also splits an authorized zero-byte prefix, constructs an empty live run, and forwards that
 run alongside the occupied singleton. The following machines require its zero count, zero byte
@@ -40,8 +40,7 @@ open; this singleton does not establish their acceptance.
 
 Remaining acceptance: all nine transport places and fact-sensitive reject twins;
 ordered split/merge, relocation, failure accounting, zero-sized obligations,
-contained loans/carry anchors, native slices and domain-preserving mutable views;
-and the generic library Vec consumer. Retained Terminal evidence must carry the
+contained loans/carry anchors, native slices and domain-preserving mutable views. Retained Terminal evidence must carry the
 checked cell transformation into both engines without per-element runtime tags,
 custody tables or hidden occupancy updates. No part of that acceptance is closed
 by the presence of this first witness.
@@ -51,7 +50,7 @@ The ratified
 uses total compiler-realized `|run|::split` and `|run|::merge`. Implement their exact
 catalog entries and retained custody through both engines under
 **extent and library transforms** in [TASKS.md](../../../../../TASKS.md).
-The integrated Vec witness must also cover spare-tail restoration when
+The typed-run witness must also cover spare-tail restoration when
 initialization rejects, alongside linear elements, zero-sized cleanup, contained
 loans and failed growth. Each split/merge must perform constant runtime descriptor
 work. Existing singleton witnesses do not establish that acceptance; geometry and
@@ -61,14 +60,14 @@ Remaining implementation includes `RunParts<P, T>`, both public primitive
 declarations and `Live` establishment routes, exact sealed-catalog admission,
 and ordered custody through checking, lowering, validation, interpretation and
 native realization. Register the trusted implementations in the trusted-surface
-inventory. Split/merge have no provider or `Role` parameter. Vec owns the ordinary
-live-run/spare-tail composition and recovery code. Pin exact order and disposition
+inventory. Split/merge have no provider or `Role` parameter. Callers account for unused backing
+and recover both inputs on failure. Pin exact order and disposition
 with controls rejecting invalid cuts, incompatible merges, forged or duplicate
 custody and invalidated loans; repeated split during disposal must add no scan
 of the remaining elements.
 
 The parent task also retains `core/content_*`, `bump_allocator_canary`,
 `uefi_os_handoff_invocation`, and `secondary_processor`/`address_translation`/
-`interrupt_table` acceptance. The integrated Vec witness supplements those
+`interrupt_table` acceptance. The typed-run witness supplements those
 existing extent, allocation and platform canaries.
 

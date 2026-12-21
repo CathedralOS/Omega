@@ -1,9 +1,0 @@
-// Keep this test package outside installed core so its default Build stays available.
-use vector_tests.omg;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "core_tests" };
-    _ = builder.tests.group::<|vector_tests|::Checks::capacity>();
-}

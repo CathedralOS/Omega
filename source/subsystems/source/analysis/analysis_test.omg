@@ -2006,18 +2006,18 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     mutable pool: [u8; 512];
     mutable pool_used: u32 = 0u32;
     let p_cont_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::try_grow_with_bump");
-    let p_vec_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "vec/vec.omg::try_grow_with_bump");
+    let p_cont_grow: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::grow_with_bump");
     let p_bump_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "bump/bump.omg::try_allocate");
     let p_vm_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "virtual_memory.omg::VirtualMemoryHost::allocate");
     let p_bump_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "bump/bump.omg::allocate");
     let p_user_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "user.omg::allocate");
-    let p_vec_grow: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "vec/vec.omg::grow");
-    let p_vec_push: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "vec/vec.omg::push");
+    let p_wrong_shape: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::try_grow_with_bump");
+    let p_push_slot: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::push_slot_bump");
 
     let m1: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_cont_try, 1u64, 2u64);
     require_true(m1.matched && m1.allocation_kind == |model|::ALLOCATION_COLLECTION_GROWTH && m1.element_width == 4u64);
-    let m2: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_vec_try, 1u64, 2u64);
-    require_true(m2.matched && m2.allocation_kind == |model|::ALLOCATION_COLLECTION_GROWTH && m2.element_width == 1u64);
+    let m2: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_cont_grow, 2u64, 2u64);
+    require_true(m2.matched && m2.allocation_kind == |model|::ALLOCATION_COLLECTION_GROWTH && m2.element_width == 4u64);
     let m3: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_bump_try, 1u64, 1u64);
     require_true(m3.matched && m3.allocation_kind == |model|::ALLOCATION_BUMP && m3.element_width == 1u64);
     let m4: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_vm_alloc, 1u64, 0u64);
@@ -2026,8 +2026,8 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     require_true(|allocation|::classify_library_kind(@pool[..], p_bump_alloc, 2, 1).matched);
     require_true(!|allocation|::classify_library_kind(@pool[..], p_bump_alloc, 1u64, 1u64).matched);
     require_true(!|allocation|::classify_library_kind(@pool[..], p_user_alloc, 2u64, 1u64).matched);
-    require_true(!|allocation|::classify_library_kind(@pool[..], p_vec_grow, 0u64, 2u64).matched);
-    require_true(!|allocation|::classify_library_kind(@pool[..], p_vec_push, 0u64, 2u64).matched);
+    require_true(!|allocation|::classify_library_kind(@pool[..], p_wrong_shape, 0u64, 2u64).matched);
+    require_true(!|allocation|::classify_library_kind(@pool[..], p_push_slot, 0u64, 2u64).matched);
 
     // 3. Activation lifetime: Iteration when success arm releases claim immediately, Activation when intervening split occurs.
     let op_est: |lifetime|::LifetimeOp = |lifetime|::LifetimeOp {

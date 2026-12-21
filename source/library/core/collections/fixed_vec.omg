@@ -1,7 +1,6 @@
 // Fixed-capacity vector backed by an inline `[T; N]` array and a `u64` length.
 // Moves by value and requires no allocator. Capacity `N` is part of the type,
-// so callers must prove spare room before calling `push` (growable vectors use
-// a separate allocator-backed type).
+// so callers must prove spare room before calling `push`.
 //
 // Contract notes:
 //   * `push` requires spare room (`items.length < items.items.length`, where

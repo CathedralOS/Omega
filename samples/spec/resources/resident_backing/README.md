@@ -115,15 +115,15 @@ it does not assume counts and addresses have the same width in general.
 Both engines return 0. Host-adapter tests separately check that retirement invalidates every
 retained handle and that unknown or out-of-bounds ranges supply no storage.
 
-Generic Vec element ownership and cleanup remain the parent outcome's acceptance.
+Typed runs retain element ownership and cleanup obligations across a transfer.
 
 The [generic-move production](https://github.com/CathedralOS/Omega/blob/1b22a248cfdb5a6c54b95613e5f82a8cc97a99bb/samples/cli/facts/resident_backing/generic_move/README.md) extracts and reinstalls a
 complete element through generic helpers and returns both storage claims in one
 record. Its affine composition observes exactly-once cleanup; its controls reject
 a different placement identity and reuse of the consumed element.
 
-The [library-growth production](https://github.com/CathedralOS/Omega/blob/1b22a248cfdb5a6c54b95613e5f82a8cc97a99bb/samples/cli/facts/resident_backing/library_growth/README.md) runs that lifecycle
-through the allocation package's runtime-sized u32 vector. The application provides
+The [library-growth production](https://github.com/CathedralOS/Omega/blob/1b22a248cfdb5a6c54b95613e5f82a8cc97a99bb/samples/cli/facts/resident_backing/library_growth/README.md) ran that lifecycle
+through the historical allocation package. The application provides
 backing and its selected profile; the library preserves the initialized prefix
 and returns old storage for explicit release. Its twin omits vacancy issuance.
 
@@ -142,8 +142,7 @@ The [nested helper-loop production](https://github.com/CathedralOS/Omega/blob/1b
 backings through helper-call results on a backedge. It checks their distinct
 contents after zero and repeated iterations; its twin repeats a consumed input
 and must reject the duplicate transfer. The reconstruction production below
-also checks recursive descriptor guarantees; the Vec copy/reallocation lifecycle
-remains the parent outcome's acceptance.
+also checks recursive descriptor guarantees.
 
 The [reconstruction-loop production](https://github.com/CathedralOS/Omega/blob/1b22a248cfdb5a6c54b95613e5f82a8cc97a99bb/samples/cli/facts/resident_backing/runtime_reconstruction_loop/README.md)
 rebuilds both descriptors through checked content-conserving helpers on the
@@ -153,7 +152,7 @@ the reconstructed length and must reject the unchanged conservation contract.
 
 The [runtime-growth customer](https://github.com/CathedralOS/Omega/blob/1b22a248cfdb5a6c54b95613e5f82a8cc97a99bb/samples/cli/facts/resident_backing/runtime_growth/README.md) uses the Bump package
 to copy live elements into larger backing and append another element. The
-recursive descriptor guarantees directly establish the grown vector's invariant;
+recursive descriptor guarantees directly establish the replacement storage invariant;
 its twin swaps the recursive backing arguments and must reject. It then releases
 both allocations, resets from their recomposed backing, and reuses the whole
 48-byte allocation with readback before releasing and resetting again.
@@ -166,5 +165,5 @@ owned projection; neither a reference descriptor nor an equal constructor can
 supply missing Granted or Vacant membership. The
 [unrestored control](https://github.com/CathedralOS/Omega/blob/1b22a248cfdb5a6c54b95613e5f82a8cc97a99bb/samples/cli/facts/resident_backing/field/invalid_restoration/main.omg) replaces the saved count
 with zero and must reject at invariant-window closure. Together these exercise
-the owned-record transfer and borrowed restoration needed by the allocator and
-Vec, using the same real backing and neighbor-canary oracle as the field place.
+the owned-record transfer and borrowed restoration needed by allocation and
+relocation, using the same real backing and neighbor-canary oracle as the field place.
