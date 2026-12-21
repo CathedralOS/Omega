@@ -156,11 +156,7 @@ machine integer_carrier(
         true -> {
             let ty: u32 = typed.expr_types[id - 1];
             let kind: u8 = |side|::type_kind(@typed.pool, ty);
-            let carrier: u32 = |side|::type_data_a(@typed.pool, ty);
-            let policy_int: bool = kind == |side|::TY_KIND_POLICY_INTEGER && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT && |side|::type_data_b(
-                @typed.pool,
-                carrier
-            ) != 0;
+            let policy_int: bool = |side|::runtime_type(@typed.pool, ty).domain != 0;
             ty == |side|::TYPE_ADDRESS || kind == |side|::TY_KIND_INT || policy_int || |declared|::policy_integer_parameter(resolved, typed, ty)
         }
     }

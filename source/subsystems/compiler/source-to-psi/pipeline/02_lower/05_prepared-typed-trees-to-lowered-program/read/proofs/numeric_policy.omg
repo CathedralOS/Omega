@@ -1,9 +1,7 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/types.omg as references;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
-use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
@@ -66,99 +64,6 @@ public machine numeric_policy_from_constraint(
     }
 }
 
-public machine numeric_policy_from_type_ref(
-    source: @|spelling_pool|::StringPool,
-    tables: @|trees|::SyntaxTreeTables,
-    handle: |rel|::PageHandle
-) -> u8 {
-    unwrap_ref(source, tables, handle, 4u64)
-
-    machine unwrap_ref(
-        source: @|spelling_pool|::StringPool,
-        tables: @|trees|::SyntaxTreeTables,
-        handle: |rel|::PageHandle,
-        fuel: u64
-    ) -> u8
-        terminates by fuel {
-        let index: u64 = handle.arena_index as u64;
-        transition fuel == 0u64 || index == 0u64 || index > tables.type_references.count || index > tables.type_references.nodes.length {
-            true -> 0u8,
-            false -> {
-                let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1u64];
-                transition node {
-                    |references|::TypeReferenceNode::Constrained { constraints,.. } -> {
-                        let first: u64 = constraints.start.arena_index as u64;
-                        let count: u64 = constraints.count as u64;
-                        transition first > 0u64 && count > 0u64 && first - 1u64 <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - (first - 1u64) {
-                            true -> scan_constraints(source, @tables.type_references, first - 1u64, count),
-                            false -> 0u8
-                        }
-                    },
-                    |references|::TypeReferenceNode::FixedArray { element_type,.. } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
-                    |references|::TypeReferenceNode::Slice { element_type } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
-                    |references|::TypeReferenceNode::Reference { referee,.. } -> unwrap_ref(source, tables, referee, fuel - 1u64),
-                    _ -> 0u8
-                }
-            }
-        }
-    }
-
-    machine scan_constraints(
-        source: @|spelling_pool|::StringPool,
-        page: @|references|::TypeReferenceTable,
-        slot: u64,
-        remaining: u64
-    ) -> u8
-        terminates by remaining {
-        transition {
-            remaining == 0u64 || slot >= page.constraints.length -> 0u8,
-            _ -> {
-                let policy: u8 = numeric_policy_from_constraint(source, page, page.constraints[slot]);
-                transition policy != 0u8 {
-                    true -> policy,
-                    false -> scan_constraints(source, page, slot + 1u64, remaining - 1u64)
-                }
-            }
-        }
-    }
-}
-
-public machine field_policy_from_symbol(
-    source: @|spelling_pool|::StringPool,
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    field_sym: u32
-) -> u8 {
-    let fslot: u64 = field_sym as u64;
-    transition fslot == 0u64 || fslot > resolved.symbol_decl_index.length || fslot > resolved.symbol_parent.length || fslot > resolved.symbol_kind.length {
-        true -> 0u8,
-        false -> {
-            let parent: u64 = resolved.symbol_parent[fslot - 1u64] as u64;
-            let is_variant: bool = match parent > 0u64 {
-                false -> false,
-                true -> {
-                    let pslot: u64 = parent - 1u64;
-                    match pslot < resolved.symbol_kind.length {
-                        true -> resolved.symbol_kind[pslot] == |rside|::KIND_VARIANT,
-                        false -> false
-                    }
-                }
-            };
-            let decl_idx: u64 = resolved.symbol_decl_index[fslot - 1u64] as u64;
-            let field: |decl|::DataField = match {
-                is_variant && decl_idx < tables.payload_field_count && decl_idx < tables.payload_fields.length -> tables.payload_fields[decl_idx],
-                !is_variant && decl_idx < tables.data_member_count && decl_idx < tables.data_members.length ->
-                    match tables.data_members[decl_idx] {
-                        |decl|::DataMember::Field { value } -> value,
-                        _ -> |decl|::DataField { .. }
-                    },
-                _ -> |decl|::DataField { .. }
-            };
-            numeric_policy_from_type_ref(source, tables, field.type_reference)
-        }
-    }
-}
-
 // At a call site the selected type carries its domain. Inside the generic
 // operator the binder specializes to a bare integer. The installed policy
 // domains require only a fixed width, so check that on the specialization.
@@ -175,7 +80,7 @@ public machine establishes_entry(
         domain == 0 || domain > resolved.symbol_count -> false,
         slot >= |rside|::MAX_SYMBOLS -> false,
         resolved.symbol_kind[slot] != |rside|::KIND_DOMAIN -> false,
-        kind == |tside|::TY_KIND_POLICY_INTEGER -> |tside|::type_data_b(@typed.pool, instance) == domain,
+        kind == |tside|::TY_KIND_POLICY_INTEGER -> |tside|::runtime_type(@typed.pool, instance).domain == domain,
         kind != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, instance) == 0 -> false,
         _ -> {
             let owner: u32 = resolved.symbol_parent[slot];
@@ -189,43 +94,25 @@ public machine establishes_entry(
     }
 }
 
-public machine numeric_policy_from_type_id(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+public data RuntimeValueType [copy] {
+    carrier: u32;
+    policy: u8;
+}
+
+public machine lower_type(
     typed: @|tside|::TypedSyntaxSideTable,
-    ty: u32
-) -> u8 {
-    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_POLICY_INTEGER {
-        false -> 0u8,
-        true -> {
-            let domain_sym: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
-            transition domain_sym > 0u64 && domain_sym <= resolved.symbol_name.length {
-                false -> 0u8,
-                true -> {
-                    let name_id: u64 = resolved.symbol_name[domain_sym - 1u64] as u64;
-                    transition name_id > 0u64 {
-                        false -> 0u8,
-                        true -> {
-                            let name_slot: u64 = name_id - 1u64;
-                            transition name_slot < resolved.names.starts.length && name_slot < resolved.names.lengths.length {
-                                false -> 0u8,
-                                true -> {
-                                    let start: u64 = resolved.names.starts[name_slot] as u64;
-                                    let len: u64 = resolved.names.lengths[name_slot] as u64;
-                                    transition start <= resolved.names.bytes.length && len > 0u64 && len <= resolved.names.bytes.length - start {
-                                        false -> 0u8,
-                                        true -> {
-                                            let stop: u64 = start + len;
-                                            transition start <= stop && stop <= resolved.names.bytes.length {
-                                                true -> numeric_policy_from_bytes(@resolved.names.bytes[start..stop]),
-                                                false -> 0u8
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    instance: u32
+) -> RuntimeValueType {
+    let runtime: |tside|::RuntimeType = |tside|::runtime_type(@typed.pool, instance);
+    let domain: u64 = runtime.domain as u64;
+    transition {
+        domain == 0 -> RuntimeValueType { carrier: runtime.carrier, policy: 0 },
+        domain > typed.domain_predicates.length -> RuntimeValueType { .. },
+        _ -> {
+            let policy: u8 = typed.domain_predicates[domain - 1].arithmetic_policy;
+            match policy > 0 && policy <= 3 {
+                true -> RuntimeValueType { carrier: runtime.carrier, policy: policy },
+                false -> RuntimeValueType { .. }
             }
         }
     }

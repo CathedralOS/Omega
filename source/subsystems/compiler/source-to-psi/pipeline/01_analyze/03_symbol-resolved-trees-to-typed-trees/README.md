@@ -43,3 +43,7 @@ for the corresponding declaration and body checks.
 
 Run the [typing tests](type_syntax_test.omg) with `omega run --tests build.omg`
 from this directory.
+
+## Integer policy identity
+
+The typed result retains its domain symbol. The authenticated numeric policy declaration supplies the arithmetic tag in `DomainPredicate`. Operator selection checks each operand before specialization. A shift count has its own carrier and domain.

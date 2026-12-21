@@ -18,11 +18,9 @@ public machine account(
 ) -> u32 {
     let entry: |semantics|::CastEntry = cast.form.entry;
     let target: u64 = cast.target_type.arena_index as u64;
-    let qualified: bool = |types|::type_kind(@typed.pool, operand) == |types|::TY_KIND_POLICY_INTEGER;
-    let carrier: u32 = match qualified {
-        true -> |types|::type_data_a(@typed.pool, operand),
-        false -> operand
-    };
+    let input: |types|::RuntimeType = |types|::runtime_type(@typed.pool, operand);
+    let qualified: bool = input.domain != 0;
+    let carrier: u32 = input.carrier;
     let is_unit_target: bool = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && (tables.type_references.nodes[target -1] in |references|::TypeReferenceNode::Unit);
     let combined_carrier_add: bool = entry.after_carrier && entry.kind == |semantics|::CAST_ENTRY_ADD && !qualified && is_unit_target;
     transition {
@@ -45,7 +43,7 @@ public machine account(
                 @mutable result[..]
             );
             transition {
-                plan.status != 0 || (qualified && |types|::type_data_b(@typed.pool, operand) != domain) ->
+                plan.status != 0 || (qualified && input.domain != domain) ->
                     refuse(typed, |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, start, end, operand),
                 _ -> {
                     let produced: u32 = match result[0] {

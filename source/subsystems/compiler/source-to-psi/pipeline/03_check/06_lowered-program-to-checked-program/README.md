@@ -104,3 +104,7 @@ supply equality evidence.
 ## Guarded subtraction
 
 The [dominance pass](ssa.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
+
+## Integer policy checks
+
+Use `runtime_types_compatible` when a declared type meets an SSA value. A qualified integer accepts its exact carrier or the identical qualification. Call arguments also retain the shared reference lending rule.

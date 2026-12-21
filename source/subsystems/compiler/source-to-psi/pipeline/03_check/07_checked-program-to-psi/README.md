@@ -72,3 +72,7 @@ The application gate and canonical publication both use the checked verdict. A d
 A returned mutable scalar loan can pass through consecutive bindings and reloads before a single non-crashing consumer. Each reload consumes its binding. The call releases the carrier, and the possible source homes still lose their old bounds.
 
 For a returned write-only scalar destination, publication retains the returned place through the binding and the store, then releases that reference before reading the original cell. A read, another destination or an intervening call cannot stand in for the consuming store.
+
+## Integer policy publication
+
+Scalar storage uses the same validated carrier as lowering. Call publication checks the declared argument against the SSA type before checking the wire lane. Malformed policy types have no publishable scalar.

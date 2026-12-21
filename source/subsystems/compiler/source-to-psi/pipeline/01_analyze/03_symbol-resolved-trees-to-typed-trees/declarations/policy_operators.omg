@@ -206,30 +206,20 @@ public machine select(
     slot: u64,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    let lhs: bool = |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_POLICY_INTEGER;
-    let rhs: bool = |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_POLICY_INTEGER;
+    let left_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, left);
+    let right_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, right);
+    let lhs: bool = left_type.domain != 0;
+    let rhs: bool = right_type.domain != 0;
     let op: u8 = |exprs|::binary_spelling(expression.operator);
     let shift: bool = is_shift(op);
     transition {
         (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || op == 255 || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length ->
             0,
         shift -> {
-            let left_carrier: u32 = match lhs {
-                true -> |side|::type_data_a(@typed.pool, left),
-                false -> left
-            };
-            let right_carrier: u32 = match rhs {
-                true -> |side|::type_data_a(@typed.pool, right),
-                false -> right
-            };
-            let left_owner: u32 = match lhs {
-                true -> |side|::type_data_b(@typed.pool, left),
-                false -> 0
-            };
-            let right_owner: u32 = match rhs {
-                true -> |side|::type_data_b(@typed.pool, right),
-                false -> 0
-            };
+            let left_carrier: u32 = left_type.carrier;
+            let right_carrier: u32 = right_type.carrier;
+            let left_owner: u32 = left_type.domain;
+            let right_owner: u32 = right_type.domain;
             let owner: u32 = match lhs {
                 true -> left_owner,
                 false -> right_owner
@@ -278,8 +268,8 @@ public machine select(
                 true -> left,
                 false -> right
             };
-            let carrier: u32 = |side|::type_data_a(@typed.pool, qualified);
-            let owner: u32 = |side|::type_data_b(@typed.pool, qualified);
+            let carrier: u32 = match lhs { true -> left_type.carrier, false -> right_type.carrier };
+            let owner: u32 = match lhs { true -> left_type.domain, false -> right_type.domain };
             let other: u32 = match lhs {
                 true -> right,
                 false -> left

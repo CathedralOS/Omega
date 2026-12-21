@@ -693,11 +693,9 @@ machine direct_field(
                     |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                         let index: u64 = constraints.start.arena_index as u64;
                         let generation: u32 = tables.text.sources[0].generation;
-                        let tagged: bool = |types|::type_kind(@typed.pool, field_type) == |types|::TY_KIND_POLICY_INTEGER;
-                        let carrier: u32 = match tagged {
-                            true -> |types|::type_data_a(@typed.pool, field_type),
-                            false -> field_type
-                        };
+                        let runtime: |types|::RuntimeType = |types|::runtime_type(@typed.pool, field_type);
+                        let tagged: bool = runtime.domain != 0;
+                        let carrier: u32 = runtime.carrier;
                         transition {
                             generation == 0 || base_type.generation != generation || constraints.start.generation != generation || constraints.count != 1 ->
                                 false,
@@ -712,7 +710,7 @@ machine direct_field(
                                         reference <= resolved.type_syms.length && resolved.type_syms[reference - 1] == |types|::type_data_b(
                                             @typed.pool,
                                             field_type
-                                        ) && |policies|::numeric_policy_from_type_id(resolved, typed, field_type) != 0,
+                                        ) && |policies|::lower_type(typed, field_type).policy != 0,
                                     false ->
                                         policy_enabled && context in FieldUse::Default && !resolved.has_file_selection && |policies|::numeric_policy_from_constraint(
                                             @tables.spellings,

@@ -103,10 +103,7 @@ public machine unwrap_policy_integer(
     typed: @|typed_table|::TypedSyntaxSideTable,
     type_id: u32
 ) -> u32 {
-    match |typed_table|::type_kind(@typed.pool, type_id) == |typed_table|::TY_KIND_POLICY_INTEGER {
-        true -> |typed_table|::type_data_a(@typed.pool, type_id),
-        false -> type_id
-    }
+    |typed_table|::runtime_carrier(typed, type_id)
 }
 
 public machine scalar_type_for_type_id(
@@ -115,6 +112,7 @@ public machine scalar_type_for_type_id(
 ) -> |scalar_body|::ScalarType {
     let effective: u32 = unwrap_policy_integer(typed, type_id);
     match {
+        effective == |typed_table|::TYPE_NONE && type_id != |typed_table|::TYPE_NONE -> |scalar_body|::unknown_type(),
         effective == |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
         effective == |typed_table|::TYPE_UNIT || effective == |typed_table|::TYPE_NEVER || effective == |typed_table|::TYPE_NONE ->
             |scalar_body|::unit_result_type(),

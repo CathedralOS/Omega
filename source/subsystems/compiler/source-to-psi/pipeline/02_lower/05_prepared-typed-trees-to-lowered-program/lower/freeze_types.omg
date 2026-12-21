@@ -98,7 +98,10 @@ machine types_into(
         false -> {},
         true -> {
             output.pool.kind[index] = input.pool.kind[index];
-            output.pool.data_a[index] = input.pool.data_a[index];
+            output.pool.data_a[index] = match input.pool.kind[index] == |tside|::TY_KIND_POLICY_INTEGER {
+                true -> |tside|::runtime_carrier(input, (index + 1) as u32),
+                false -> input.pool.data_a[index]
+            };
             output.pool.data_b[index] = input.pool.data_b[index];
             output.pool.data_c[index] = input.pool.data_c[index];
             let subject: u32 = (index + 1) as u32;

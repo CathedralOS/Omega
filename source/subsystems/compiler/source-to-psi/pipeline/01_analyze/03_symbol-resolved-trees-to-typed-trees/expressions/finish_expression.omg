@@ -219,7 +219,7 @@ machine finish_expression_type(
                                         }
                                     },
                                 |exprs|::UnaryOperator::BitwiseNot ->
-                                    match |ops|::integer_operand(resolved, typed, operand_ty) {
+                                    match |ops|::integer_operand(resolved, typed, |tside|::runtime_carrier(typed, operand_ty)) {
                                         true -> operand_ty,
                                         false -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, 0u32, operand_ty);

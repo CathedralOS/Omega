@@ -85,3 +85,7 @@ The [checker](../../03_check/06_lowered-program-to-checked-program/README.md) st
 ## Unsigned result promises
 
 [Contract lowering](read/proofs/parameter_bounds.omg) intersects comparisons against prepared unsigned constants. A parameter's entry interval comes from `requires`. An `ensures` clause instead constrains the machine's result on normal exits. Only the resolved return subject can narrow this interval. A parameter named `result` keeps its own identity. Unsupported or contradictory guarantees leave an outstanding obligation for [return checking](../../03_check/06_lowered-program-to-checked-program/README.md#unsigned-result-promises).
+
+## Integer policy lowering
+
+After substitution, `lower_type` reads the carrier and arithmetic tag from the typed result and its domain declaration. Selected operators lower as calls. A written suffix applies only to its primitive instruction.
