@@ -405,8 +405,11 @@ fn initialize_record(
             format!("private entry RAM stored scalar is not closed: {reason:?}")
         })?;
         match logical {
-            ClosedScalarType::Boolean => {
-                if bytes != [0] && bytes != [1] {
+            ClosedScalarType::BooleanBits(carrier) => {
+                if bytes.len() != usize::from(carrier.bytes())
+                    || bytes[0] > 1
+                    || bytes[1..].iter().any(|byte| *byte != 0)
+                {
                     return Err("private entry RAM boolean initialization is not canonical".into());
                 }
             }
@@ -420,7 +423,7 @@ fn initialize_record(
             ClosedScalarType::IeeeFloat(_) | ClosedScalarType::Callable(_) => {}
         }
         let value = match stored {
-            ClosedScalarType::Boolean => ScalarTerm::Boolean(bytes == [1]),
+            ClosedScalarType::BooleanBits(_) => ScalarTerm::Boolean(bytes.first() == Some(&1)),
             ClosedScalarType::Integer(stored)
                 if width <= 16 && !stored.is_address() && stored.bits() % 8 == 0 =>
             {

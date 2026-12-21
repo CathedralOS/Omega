@@ -1908,7 +1908,7 @@ pub(super) fn scalar_field_term(
             path,
             scalar_type: integer,
         },
-        ScalarType::Boolean => ScalarTerm::BooleanField {
+        ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
             version,
             root,
             path,

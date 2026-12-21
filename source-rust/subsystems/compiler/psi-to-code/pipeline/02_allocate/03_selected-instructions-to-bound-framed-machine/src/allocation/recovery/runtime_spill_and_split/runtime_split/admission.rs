@@ -49,7 +49,7 @@ pub(crate) fn admit(
         return Err(RuntimeSplitError::UnsupportedValue);
     };
     let scalar_payload = match victim.scalar_type {
-        ScalarType::Callable(_) | ScalarType::Boolean => true,
+        ScalarType::Callable(_) | ScalarType::BooleanBits(_) => true,
         ScalarType::IeeeFloat(_) => supports_float64_copy(environment, victim.class),
         ScalarType::Integer(integer) => {
             !integer.is_address() && matches!(integer.bits(), Some(1..=64))

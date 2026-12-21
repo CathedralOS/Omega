@@ -307,7 +307,7 @@ pub(super) fn lower(
             let result = operation
                 .result
                 .scalar()
-                .filter(|result| result.scalar_type == ScalarType::Boolean)
+                .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
                 .ok_or(LoweringError::InvalidStructuralCaseMembership(operation.id))?;
             Ok(AbstractOperation::StructuralCaseMembership {
                 psi_operation: operation.id,
@@ -367,7 +367,7 @@ pub(super) fn lower(
             let result = operation
                 .result
                 .scalar()
-                .filter(|result| result.scalar_type == ScalarType::Boolean)
+                .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
                 .ok_or(LoweringError::InvalidByteSequencePredicate(operation.id))?;
             Ok(AbstractOperation::ByteSequencePredicate {
                 psi_operation: operation.id,
@@ -380,7 +380,7 @@ pub(super) fn lower(
             let result = operation
                 .result
                 .scalar()
-                .filter(|result| result.scalar_type == ScalarType::Boolean)
+                .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
                 .ok_or(LoweringError::InvalidByteSequenceEqual(operation.id))?;
             Ok(AbstractOperation::ByteSequenceEqual {
                 psi_operation: operation.id,

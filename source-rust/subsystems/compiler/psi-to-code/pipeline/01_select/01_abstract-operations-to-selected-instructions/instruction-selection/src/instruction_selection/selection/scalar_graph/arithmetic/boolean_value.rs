@@ -38,7 +38,10 @@ pub(crate) fn emit(
     let result = operation
         .result
         .ok_or(SelectedInstructionError::custody())?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+    if !matches!(
+        result.scalar_type,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+    ) {
         return Err(SelectedInstructionError::custody());
     }
     #[allow(
@@ -77,11 +80,8 @@ pub(crate) fn emit(
                             return Err(SelectedInstructionError::custody());
                         }
                     }
-                    let output = state.register(
-                        result.value,
-                        result.definition_site,
-                        semantic_vocabulary::ClosedScalarType::Boolean,
-                    )?;
+                    let output =
+                        state.register(result.value, result.definition_site, result.scalar_type)?;
                     state.emit_materialize_i64(
                         IntegerValue::Unsigned(u128::from(folded.result)),
                         output,
@@ -191,7 +191,10 @@ pub(crate) fn emit(
                 let (_, input, _, carrier) = state
                     .resolve(operand)
                     .ok_or(SelectedInstructionError::custody())?;
-                if carrier != semantic_vocabulary::ClosedScalarType::Boolean {
+                if !matches!(
+                    carrier,
+                    semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+                ) {
                     return Err(SelectedInstructionError::custody());
                 }
                 (
@@ -211,11 +214,7 @@ pub(crate) fn emit(
         &operands[..operand_len],
         provenance,
     )?;
-    let output = state.register(
-        result.value,
-        result.definition_site,
-        semantic_vocabulary::ClosedScalarType::Boolean,
-    )?;
+    let output = state.register(result.value, result.definition_site, result.scalar_type)?;
     state.emit(
         materialize,
         state.constraints.keys.materialize_boolean,
@@ -266,7 +265,10 @@ pub(crate) fn emit_branch_comparison(
                 return Err(invalid());
             }
         }
-        if scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+        if !matches!(
+            scalar_type,
+            semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+        ) {
             return Err(invalid());
         }
         builder.branch_compare_inverted = false;
@@ -293,7 +295,10 @@ pub(crate) fn emit_branch_comparison(
             }
         }
         if actual_type != *operand_type
-            || scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+            || !matches!(
+                scalar_type,
+                semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+            )
         {
             return Err(invalid());
         }
@@ -328,7 +333,10 @@ pub(crate) fn emit_branch_comparison(
     let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
     if left_type != *operand_type
         || right_type != left_type
-        || scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+        || !matches!(
+            scalar_type,
+            semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+        )
     {
         return Err(invalid());
     }
@@ -386,7 +394,7 @@ pub(super) fn comparison_signedness(
     predicate: LegalizedScalarComparison,
 ) -> Option<bool> {
     match operand {
-        semantic_vocabulary::ClosedScalarType::Boolean
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
             if predicate == LegalizedScalarComparison::Equal =>
         {
             Some(false)
@@ -396,7 +404,7 @@ pub(super) fn comparison_signedness(
         {
             Some(integer.sign() == IntegerSign::Signed)
         }
-        semantic_vocabulary::ClosedScalarType::Boolean
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
         | semantic_vocabulary::ClosedScalarType::Integer(_)
         | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
         | semantic_vocabulary::ClosedScalarType::Callable(_) => None,

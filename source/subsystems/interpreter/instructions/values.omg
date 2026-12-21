@@ -49,16 +49,21 @@ public machine zero_val(
 public machine bool_val(
     b: bool
 ) -> ScalarVal {
-    let bits: u64 = match b {
+    bool_val_from_type(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN,.. }, b)
+}
+
+public machine bool_val_from_type(
+    carrier: |places|::ScalarTypeWire,
+    truth: bool
+) -> ScalarVal {
+    let width: u16 = |places|::boolean_width(carrier);
+    let bits: u64 = match truth {
         true -> 1u64,
         false -> 0u64
     };
-    ScalarVal {
-        tag: VAL_BOOL,
-        sign: 0u8,
-        width_bits: 1u16,
-        lo: bits,
-        hi: 0u64
+    match width == 0 {
+        true -> zero_val(),
+        false -> ScalarVal { tag: VAL_BOOL, width_bits: width, lo: bits, .. }
     }
 }
 

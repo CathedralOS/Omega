@@ -164,6 +164,7 @@ mod tests {
         let value = id(11);
         let block_id = id(1);
         let mut scalar = node(AbstractOperation::BooleanConstant {
+            result_type: ScalarType::Boolean,
             psi_operation: following,
             result: value,
             value: true,
@@ -198,6 +199,7 @@ mod tests {
                 subject,
             },
             TargetUnitOperation::BooleanConstant {
+                result_type: ScalarType::Boolean,
                 psi_operation: following,
                 result: value,
                 value: true,

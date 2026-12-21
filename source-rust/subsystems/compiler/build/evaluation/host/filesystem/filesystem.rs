@@ -503,7 +503,7 @@ impl FilesystemAdapter {
                     resolve_directory_prefix(markers, self.host.facets.as_ref(), prefix)?;
                 let guest =
                     std::str::from_utf8(bytes(2)?).map_err(|_| "guest directory is not UTF-8")?;
-                let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
+                let Some(TerminalScalarValue::BooleanBits(writable, _)) = arguments.first() else {
                     return Err("directory mapping requires a Boolean access choice".into());
                 };
                 let access = if *writable {
@@ -672,7 +672,7 @@ impl FilesystemAdapter {
                 if structural(0)? != &self.host.original {
                     return Err("into_view requires the original BuildPlan".into());
                 }
-                let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
+                let Some(TerminalScalarValue::BooleanBits(writable, _)) = arguments.first() else {
                     return Err("into_view requires a Boolean access choice".into());
                 };
                 let tree = match &marker(markers, structural(1)?)?.kind {
@@ -695,7 +695,7 @@ impl FilesystemAdapter {
                     true
                 } else {
                     match arguments.first() {
-                        Some(TerminalScalarValue::Boolean(w)) => *w,
+                        Some(TerminalScalarValue::BooleanBits(w, _)) => *w,
                         _ => return Err("borrow_view requires a Boolean access choice".into()),
                     }
                 };
@@ -718,7 +718,7 @@ impl FilesystemAdapter {
                 if structural(0)? != &self.host.original {
                     return Err("directory_view requires the original BuildPlan".into());
                 }
-                let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
+                let Some(TerminalScalarValue::BooleanBits(writable, _)) = arguments.first() else {
                     return Err("directory_view requires a Boolean access choice".into());
                 };
                 let access = if *writable {

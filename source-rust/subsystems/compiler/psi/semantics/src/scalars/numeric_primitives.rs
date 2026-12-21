@@ -685,7 +685,7 @@ pub fn validate_boundary(
     let expected_result = result_scalar_type(meaning)?;
     let result_name: Cow<'static, str> = match expected_result {
         ScalarType::Callable(_) => return Err("numeric primitive has a callable result"),
-        ScalarType::Boolean => Cow::Borrowed("bool"),
+        ScalarType::BooleanBits(width) => Cow::Owned(format!("bool{}", width.bits())),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
             Cow::Borrowed("f32")
         }
@@ -865,7 +865,7 @@ pub fn populate_canonical_boundary(
     let expected_result = result_scalar_type(meaning)?;
     let result_name: Cow<'static, str> = match expected_result {
         ScalarType::Callable(_) => return Err("numeric primitive has a callable result"),
-        ScalarType::Boolean => Cow::Borrowed("bool"),
+        ScalarType::BooleanBits(width) => Cow::Owned(format!("bool{}", width.bits())),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
             Cow::Borrowed("f32")
         }

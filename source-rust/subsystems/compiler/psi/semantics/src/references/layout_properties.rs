@@ -585,10 +585,9 @@ fn closed_standalone_scalar_geometry(scalar: ScalarType) -> Option<StorageGeomet
             let closed = ClosedIntegerType::try_from(integer).ok()?;
             layout_planning::standalone_integer_geometry(closed.bits())
         }
-        ScalarType::Boolean => Some(StorageGeometry {
-            byte_size: 1,
-            byte_alignment: 1,
-        }),
+        ScalarType::BooleanBits(width) => {
+            layout_planning::standalone_integer_geometry(width.bits())
+        }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(StorageGeometry {
             byte_size: 4,
             byte_alignment: 4,
@@ -608,10 +607,7 @@ fn closed_field_scalar_geometry(scalar: ScalarType) -> Option<StorageGeometry> {
             let closed = ClosedIntegerType::try_from(integer).ok()?;
             layout_planning::field_integer_geometry(closed.bits())
         }
-        ScalarType::Boolean => Some(StorageGeometry {
-            byte_size: 1,
-            byte_alignment: 1,
-        }),
+        ScalarType::BooleanBits(width) => layout_planning::field_integer_geometry(width.bits()),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(StorageGeometry {
             byte_size: 4,
             byte_alignment: 4,

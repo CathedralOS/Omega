@@ -103,7 +103,7 @@ public machine valid_leaf(
                 },
                 |scalar|::ScalarLeafOperands::BooleanLiteral -> (|scalar|::is_boolean(result) && operation.constant <= 1),
                 |scalar|::ScalarLeafOperands::UnaryBoolean -> (|scalar|::is_boolean(left) && |scalar|::is_boolean(result)),
-                |scalar|::ScalarLeafOperands::BinaryBoolean -> (|scalar|::is_boolean(left) && |scalar|::is_boolean(right) && |scalar|::is_boolean(result)),
+                |scalar|::ScalarLeafOperands::BinaryBoolean -> (|scalar|::is_boolean(left) && |scalar|::same_type(left, right) && |scalar|::is_boolean(result)),
                 |scalar|::ScalarLeafOperands::UnaryInteger -> (|scalar|::fixed_integer(left) && |scalar|::same_type(left, result)),
                 |scalar|::ScalarLeafOperands::BinaryInteger ->
                     (|scalar|::fixed_integer(left) && |scalar|::same_type(left, right) && |scalar|::same_type(left, result)),

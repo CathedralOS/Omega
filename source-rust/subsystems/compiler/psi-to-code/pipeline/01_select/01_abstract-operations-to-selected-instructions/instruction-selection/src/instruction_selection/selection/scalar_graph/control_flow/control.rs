@@ -581,7 +581,10 @@ pub(crate) fn build(
                 builder.branch_compare_inverted = false;
                 builder.static_branch_result = None;
                 let (_, input, _, scalar_type) = builder.resolve(base).ok_or_else(invalid)?;
-                if scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+                if !matches!(
+                    scalar_type,
+                    semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+                ) {
                     return Err(invalid());
                 }
                 // `MaterializeBoolean*` reads CPU flags without modifying them on
@@ -913,13 +916,13 @@ fn successor_with_known_condition(
                         SelectedValueTransport::Unused
                     } else if let Some((cond_val, bool_val)) = known_condition
                         && semantic.argument == cond_val
-                        && semantic.scalar_type == semantic_vocabulary::ScalarType::Boolean
+                        && matches!(semantic.scalar_type,semantic_vocabulary::ScalarType::BooleanBits(_))
                         && builder.resolve(semantic.argument).is_none()
                     {
                         let (_, parameter, _, parameter_type) = builder
                             .resolve(semantic.parameter)
                             .ok_or(SelectedInstructionError::custody())?;
-                        if parameter_type != semantic_vocabulary::ClosedScalarType::Boolean {
+                        if parameter_type.as_checking() != semantic.scalar_type {
                             return Err(SelectedInstructionError::custody());
                         }
                         let argument = VirtualRegisterId(
@@ -938,7 +941,7 @@ fn successor_with_known_condition(
                         );
                         builder.registers.push(selected_instructions::VirtualRegister {
                             id: argument,
-                            scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                            scalar_type: semantic.scalar_type,
                             class: builder.class,
                             origin: selected_instructions::VirtualRegisterOrigin::InstructionScratch {
                                 instruction,
@@ -1510,7 +1513,10 @@ pub(crate) fn plan_branch_with_uses<'a>(
         edge.bindings.iter().any(|binding| {
             is_required(binding.parameter)
                 && binding.argument == *condition
-                && binding.scalar_type != semantic_vocabulary::ScalarType::Boolean
+                && !matches!(
+                    binding.scalar_type,
+                    semantic_vocabulary::ScalarType::BooleanBits(_)
+                )
         }) || edge.structural_bindings.iter().any(|binding| {
             binding
                 .indices
@@ -1583,7 +1589,10 @@ pub(crate) fn plan_branch_with_uses<'a>(
                     (None, None, false)
                 }
                 LegalizedScalarInstructionKind::BooleanNot { operand }
-                    if result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean =>
+                    if matches!(
+                        result.scalar_type,
+                        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+                    ) =>
                 {
                     (Some(*operand), None, true)
                 }

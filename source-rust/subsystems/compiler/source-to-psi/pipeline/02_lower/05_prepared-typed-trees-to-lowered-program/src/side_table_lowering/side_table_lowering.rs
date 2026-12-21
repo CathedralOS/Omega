@@ -4233,7 +4233,7 @@ fn resolve_side_table_numeric_intrinsic(
                 .map(NumericType::Integer),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(NumericType::F32),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(NumericType::F64),
-            ScalarType::Boolean | ScalarType::Callable(_) => None,
+            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => None,
         }
     };
 
@@ -4246,7 +4246,7 @@ fn resolve_side_table_numeric_intrinsic(
         let signature = meaning.signature()?;
         let result = match &boundary.result {
             terminal_psi::BoundaryMachineResult::Scalar(qualified) => match qualified.scalar_type {
-                ScalarType::Boolean => Some(NumericResult::Boolean),
+                ScalarType::BooleanBits(_) => Some(NumericResult::Boolean),
                 other => scalar_to_numeric(other).map(NumericResult::Primitive),
             },
             terminal_psi::BoundaryMachineResult::Structural(_) => Some(NumericResult::FloatClass),

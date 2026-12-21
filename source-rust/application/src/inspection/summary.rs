@@ -147,7 +147,7 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
 fn scalar_name(scalar: semantic_vocabulary::ScalarType) -> impl fmt::Display {
     use semantic_vocabulary::{IntegerSign, IntegerWidth, ScalarType};
     fmt::from_fn(move |output| match scalar {
-        ScalarType::Boolean => output.write_str("bool"),
+        ScalarType::BooleanBits(width) => write!(output, "bool{}", width.bits()),
         ScalarType::IeeeFloat(format) => write!(output, "f{}", format.byte_size() * 8),
         ScalarType::Callable(contract) => write!(output, "callable:{}", contract.get()),
         ScalarType::Integer(integer) => {

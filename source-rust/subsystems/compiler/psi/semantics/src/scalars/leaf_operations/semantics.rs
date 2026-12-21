@@ -143,7 +143,7 @@ pub(crate) fn value_term(
 pub(crate) fn integer_type(term: &ScalarTerm) -> Option<semantic_vocabulary::IntegerType> {
     match term.scalar_type() {
         ScalarType::Integer(integer_type) => Some(integer_type),
-        ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
     }
 }
 
@@ -155,7 +155,7 @@ fn validate_result_shape(
     let valid = match shape {
         ScalarLeafResultShape::DeclaredInteger => matches!(actual, ScalarType::Integer(_)),
         ScalarLeafResultShape::DeclaredFloat => matches!(actual, ScalarType::IeeeFloat(_)),
-        ScalarLeafResultShape::Boolean => actual == ScalarType::Boolean,
+        ScalarLeafResultShape::Boolean => matches!(actual, ScalarType::BooleanBits(_)),
     };
     valid
         .then_some(())
@@ -198,17 +198,17 @@ fn validate_operand_shape(
         }
         (ScalarLeafOperandShape::UnaryBoolean, ScalarLeafInputs::Unary(operand)) => {
             let operand_type = type_of(operand)?;
-            (operand_type == ScalarType::Boolean)
+            matches!(operand_type, ScalarType::BooleanBits(_))
                 .then_some(ValidatedLeafOperands::Unary(operand, operand_type))
                 .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::BinaryBoolean, ScalarLeafInputs::Binary(left, right)) => {
             let left_type = type_of(left)?;
-            if left_type != ScalarType::Boolean {
+            if !matches!(left_type, ScalarType::BooleanBits(_)) {
                 return Err(mismatch());
             }
             let right_type = type_of(right)?;
-            (right_type == ScalarType::Boolean)
+            (right_type == left_type)
                 .then_some(ValidatedLeafOperands::Binary(
                     (left, left_type),
                     (right, right_type),
@@ -227,7 +227,7 @@ fn validate_operand_shape(
         (ScalarLeafOperandShape::BinaryInteger, ScalarLeafInputs::Binary(left, right)) => {
             let left_type = type_of(left)?;
             let right_type = type_of(right)?;
-            let valid = if result_type == ScalarType::Boolean {
+            let valid = if matches!(result_type, ScalarType::BooleanBits(_)) {
                 // Integer comparisons admit mixed fixed widths, but address-typed integers
                 // may only be compared against an identical address type.
                 matches!((left_type, right_type),

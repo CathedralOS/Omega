@@ -142,7 +142,7 @@ pub(crate) struct LiveDefinitions {
     pub(super) structural_homes:
         ScopedDenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>, // Live owned/view structural homes.
     pub(super) integers: ScopedDenseIdMap<ValueId, KnownUnitInteger>, // Known integer constants, params, and homes.
-    booleans: ScopedDenseIdMap<ValueId, (OperationId, bool)>,         // Known boolean immediates.
+    booleans: ScopedDenseIdMap<ValueId, (OperationId, bool, semantic_vocabulary::ScalarType)>, // Known boolean immediates.
     pub(super) scalar_homes: ScalarHomes, // Materialized non-immediate scalar homes.
     ieee_float_constants:
         ScopedDenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>, // Known IEEE float immediates.
@@ -182,7 +182,10 @@ struct LiveBlockDelta {
         Option<target_operations::TargetStructuralHomeRequirement>,
     )>,
     integers: Vec<(ValueId, Option<KnownUnitInteger>)>,
-    booleans: Vec<(ValueId, Option<(OperationId, bool)>)>,
+    booleans: Vec<(
+        ValueId,
+        Option<(OperationId, bool, semantic_vocabulary::ScalarType)>,
+    )>,
     scalar_homes: Vec<(ValueId, Option<TargetUnitScalarHomeRequirement>)>,
     ieee_float_constants: Vec<(
         ValueId,

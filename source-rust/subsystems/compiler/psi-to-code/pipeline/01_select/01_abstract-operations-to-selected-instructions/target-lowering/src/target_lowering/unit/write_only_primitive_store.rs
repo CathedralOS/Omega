@@ -23,7 +23,7 @@ pub(crate) fn lower_write_only_primitive_store(
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     structural_homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
     scalar_values: &DenseIdMap<ValueId, KnownUnitInteger>,
-    boolean_constants: &DenseIdMap<ValueId, (OperationId, bool)>,
+    boolean_constants: &DenseIdMap<ValueId, (OperationId, bool, semantic_vocabulary::ScalarType)>,
     ieee_float_constants: &DenseIdMap<ValueId, (OperationId, IeeeFloatValue)>,
     scalar_homes: &DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>,
     block_value: Option<target_operations::TargetScalarBlockValue>,
@@ -217,7 +217,7 @@ pub(crate) fn lower_write_only_primitive_store(
                     }
                 }
             }
-            scalar_type @ ScalarType::Boolean
+            scalar_type @ ScalarType::BooleanBits(_)
             | scalar_type @ ScalarType::IeeeFloat(_)
             | scalar_type @ ScalarType::Callable(_) => {
                 if let Some((parameter_index, _)) =
@@ -245,12 +245,16 @@ pub(crate) fn lower_write_only_primitive_store(
                     TargetUnitWriteOnlyPrimitiveStoreSource::Home(*home)
                 } else {
                     match scalar_type {
-                        ScalarType::Boolean => {
-                            let (defining_operation, immediate) = boolean_constants
+                        ScalarType::BooleanBits(_) => {
+                            let (defining_operation, immediate, declared) = boolean_constants
                                 .get(&value.value)
                                 .copied()
                                 .ok_or_else(invalid)?;
+                            if declared != scalar_type {
+                                return Err(invalid());
+                            }
                             TargetUnitWriteOnlyPrimitiveStoreSource::BooleanImmediate {
+                                scalar_type,
                                 defining_operation,
                                 source_value: value.value,
                                 value: immediate,

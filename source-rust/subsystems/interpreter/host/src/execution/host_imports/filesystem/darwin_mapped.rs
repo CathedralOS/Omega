@@ -188,7 +188,7 @@ fn scalar_i64(
         } if ScalarType::Integer(*scalar_type) == expected && scalar_type.admits(*int_value) => {
             i64::try_from(*v).map_err(|_| invalid())
         }
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
@@ -947,7 +947,7 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                         } if scalar_type == i64_carrier && scalar_type.admits(int_value) => {
                             i64::try_from(v).map_err(|_| invalid())?
                         }
-                        TerminalScalarValue::Boolean(_)
+                        TerminalScalarValue::BooleanBits(_, _)
                         | TerminalScalarValue::Integer { .. }
                         | TerminalScalarValue::WideInteger { .. }
                         | TerminalScalarValue::IeeeFloat(_)

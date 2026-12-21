@@ -355,7 +355,7 @@ impl Lowering<'_> {
         }
         self.name_contents(exact, ValueType::plain(scalar))?;
         match scalar {
-            ScalarType::Boolean => Ok(ScalarTerm::boolean_field_path(root, path)),
+            ScalarType::BooleanBits(_) => Ok(ScalarTerm::boolean_field_path(root, path)),
             ScalarType::Integer(integer) => Ok(ScalarTerm::integer_field_path(root, path, integer)),
             ScalarType::IeeeFloat(format) => {
                 Ok(ScalarTerm::ieee_float_field_path(root, path, format))

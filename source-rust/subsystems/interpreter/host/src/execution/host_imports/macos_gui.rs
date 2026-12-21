@@ -567,7 +567,7 @@ fn scalar_bool(
     index: usize,
 ) -> Result<bool, TerminalEffectRejection> {
     match arguments.get(index) {
-        Some(TerminalScalarValue::Boolean(value)) => Ok(*value),
+        Some(TerminalScalarValue::BooleanBits(value, _)) => Ok(*value),
         _ => Err(TerminalEffectRejection::new(
             "macOS GUI expected bool scalar argument",
         )),

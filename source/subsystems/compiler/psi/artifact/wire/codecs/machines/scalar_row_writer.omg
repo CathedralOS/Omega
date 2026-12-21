@@ -19,9 +19,9 @@ public machine scalar_type_to_wire(
                 ..
             },
         |scalar|::is_boolean(scalar_type) -> |places|::ScalarTypeWire {
-                tag: |places|::SCALAR_BOOLEAN,
+                tag: scalar_type.tag,
                 sub_tag: 0u8,
-                width_bits: 0u16,
+                width_bits: scalar_type.width,
                 contract_id: 0u64
             },
         _ -> {

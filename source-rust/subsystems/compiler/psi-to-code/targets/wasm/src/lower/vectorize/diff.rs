@@ -739,6 +739,7 @@ mod tests {
                     observed: None,
                 },
                 Operation::IntegerLessThan {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(2),
                     result: val(11),
                     left: val(1),

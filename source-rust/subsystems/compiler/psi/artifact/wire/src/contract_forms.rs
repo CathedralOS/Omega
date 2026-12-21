@@ -524,7 +524,7 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
                 path,
                 scalar_type,
             },
-            semantic_vocabulary::ScalarType::Boolean => ScalarTerm::BooleanField {
+            semantic_vocabulary::ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,

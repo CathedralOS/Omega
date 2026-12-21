@@ -18,7 +18,7 @@ pub(super) fn numeric_storage_indexed(
 ) -> bool {
     fn plain(scalar: ScalarType) -> bool {
         match scalar {
-            ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
+            ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => true,
             ScalarType::Integer(integer) => !integer.is_address(),
             ScalarType::Callable(_) => false,
         }

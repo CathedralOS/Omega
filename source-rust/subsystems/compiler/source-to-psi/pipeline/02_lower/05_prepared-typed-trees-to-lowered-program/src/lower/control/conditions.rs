@@ -95,7 +95,8 @@ impl Lowering<'_> {
     ) -> Evaluation<RemainingCondition> {
         let mut tests = logical_operands(guard, required);
         let mut test = tests.next().expect("a guard has at least one operand");
-        let mut condition = continuing!(self.scalar(test));
+        let first = continuing!(self.scalar(test));
+        let mut condition = self.logical_result(first, ScalarType::Boolean, test.source)?;
         let decided_in = self.current()?;
         let mut next = tests.next();
         let destination_source = |more| {
@@ -161,7 +162,7 @@ impl Lowering<'_> {
             let Reached::Value(value) = self.scalar(test)? else {
                 break;
             };
-            condition = value;
+            condition = self.logical_result(value, ScalarType::Boolean, test.source)?;
             next = tests.next();
             destination = self.block(destination_source(next.is_some()));
         }

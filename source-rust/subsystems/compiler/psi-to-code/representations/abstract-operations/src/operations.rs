@@ -585,6 +585,7 @@ define_abstract_operations! {
     IeeeFloatCompare {
         psi_operation: OperationId,
         result: ValueId,
+        result_type: semantic_vocabulary::ScalarType,
         comparison: semantic_vocabulary::IeeeFloatComparisonOperation,
         format: IeeeFloatFormat,
         left: ValueId,
@@ -593,6 +594,7 @@ define_abstract_operations! {
     BooleanConstant {
         psi_operation: OperationId,
         result: ValueId,
+        result_type: semantic_vocabulary::ScalarType,
         value: bool,
     },
     StructuralScalarFieldRead {
@@ -605,29 +607,34 @@ define_abstract_operations! {
     BooleanNot {
         psi_operation: OperationId,
         result: ValueId,
+        result_type: semantic_vocabulary::ScalarType,
         operand: ValueId,
     },
     BooleanEqual {
         psi_operation: OperationId,
         result: ValueId,
+        result_type: semantic_vocabulary::ScalarType,
         left: ValueId,
         right: ValueId,
     },
     IntegerEqual {
         psi_operation: OperationId,
         result: ValueId,
+        result_type: semantic_vocabulary::ScalarType,
         left: ValueId,
         right: ValueId,
     },
     IntegerLessThan {
         psi_operation: OperationId,
         result: ValueId,
+        result_type: semantic_vocabulary::ScalarType,
         left: ValueId,
         right: ValueId,
     },
     IntegerLessOrEqual {
         psi_operation: OperationId,
         result: ValueId,
+        result_type: semantic_vocabulary::ScalarType,
         left: ValueId,
         right: ValueId,
     },

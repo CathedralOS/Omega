@@ -167,7 +167,7 @@ pub(crate) fn enter(block: &AbstractBlock, live: &mut LiveDefinitions) {
                     },
                 );
             }
-            ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => {
+            ScalarType::Callable(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
                 live.scalar_block_parameters.insert(
                     parameter.value,
                     TargetScalarBlockValue {
@@ -487,8 +487,8 @@ pub(crate) fn validate_successors(
                     })
                     .or_else(|| {
                         live.booleans
-                            .contains_key(&binding.argument)
-                            .then_some(ScalarType::Boolean)
+                            .get(&binding.argument)
+                            .map(|(_, _, scalar_type)| *scalar_type)
                     })
                     .or_else(|| {
                         live.scalar_block_parameters

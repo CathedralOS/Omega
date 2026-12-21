@@ -83,7 +83,7 @@ impl ClosedTypeCatalog {
 
     pub fn scalar(&self, scalar: ScalarType) -> Result<ClosedScalarType, CodecError> {
         Ok(match scalar {
-            ScalarType::Boolean => ClosedScalarType::Boolean,
+            ScalarType::BooleanBits(width) => ClosedScalarType::BooleanBits(width),
             ScalarType::Integer(integer) => ClosedScalarType::Integer(self.integer(integer)?),
             ScalarType::IeeeFloat(format) => ClosedScalarType::IeeeFloat(format),
             ScalarType::Callable(contract) => {

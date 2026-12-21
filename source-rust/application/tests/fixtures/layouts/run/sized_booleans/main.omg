@@ -1,0 +1,36 @@
+machine below<const Width: u64>(
+    value: u32,
+    limit: u32
+) -> bool < Width >
+    requires Width > 0 {
+    value < limit
+}
+
+machine identity<const Width: u64>(
+    value: bool < Width >
+) -> bool < Width >
+    requires Width > 0 {
+    value
+}
+
+public machine main()
+    crashes? Trap {
+    let bit: bool1 = below::<1>(3u32, 4u32);
+    let high: bool9 = identity::<9>(true);
+    mutable flags: [bool16; 3] = [false, true, false];
+    flags[0] = below::<16>(5u32, 6u32);
+    flags[1] = false;
+    flags[2] = !flags[1];
+    transition bit && high && flags[0] && !flags[1] && flags[2] && size_of::<bool9>() == 2u64 && size_of::<[bool16; 3]>() == 6u64 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
+}

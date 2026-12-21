@@ -56,7 +56,7 @@ impl<'a> ValueRef<'a> {
             (
                 TerminalBuildValueShape::Scalar(ScalarType::Boolean),
                 TerminalStorageContents::Scalar {
-                    value: TerminalScalarValue::Boolean(value),
+                    value: TerminalScalarValue::BooleanBits(value, _),
                     stored_scalar: ScalarType::Boolean,
                 },
             ) => Ok(*value),

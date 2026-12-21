@@ -661,7 +661,7 @@ impl Scope<'_, '_> {
             ScalarType::Integer(integer) => {
                 Ok(ScalarType::Integer(self.remap_integer_type(integer)?))
             }
-            other @ ScalarType::Boolean
+            other @ ScalarType::BooleanBits(_)
             | other @ ScalarType::IeeeFloat(_)
             | other @ ScalarType::Callable(_) => Ok(other),
         }

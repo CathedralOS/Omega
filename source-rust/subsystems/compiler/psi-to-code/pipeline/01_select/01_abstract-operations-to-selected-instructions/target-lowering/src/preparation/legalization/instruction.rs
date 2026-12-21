@@ -1382,6 +1382,7 @@ mod tests {
                 event,
                 operands: vec![
                     target_operations::TargetUnitScalarArgumentSource::BooleanImmediate {
+                        scalar_type: semantic_vocabulary::ScalarType::Boolean,
                         defining_operation: OperationId::new(3).unwrap(),
                         source_value: ValueId::new(1).unwrap(),
                         value: true,

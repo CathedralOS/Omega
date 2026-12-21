@@ -844,16 +844,18 @@ fn verify_target_source_correspondence(
                             && source_value == value
                     ),
                     TargetUnitOperation::BooleanConstant {
+                        result_type,
                         psi_operation,
                         result,
                         value,
                     } => matches!(
                         &node.operation,
                         AbstractOperation::BooleanConstant {
+                            result_type: source_type,
                             psi_operation: source_op,
                             result: source_result,
                             value: source_value,
-                        } if source_op == psi_operation
+                        } if source_type == result_type && source_op == psi_operation
                             && source_result == result
                             && source_value == value
                     ),

@@ -191,9 +191,9 @@ fn infer<'a>(
                 .enumerate()
                 .filter_map(|(pos, parameter)| match parameter.scalar_type {
                     ScalarType::Integer(integer) => Some((pos, parameter.id, integer)),
-                    ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
-                        None
-                    }
+                    ScalarType::BooleanBits(_)
+                    | ScalarType::IeeeFloat(_)
+                    | ScalarType::Callable(_) => None,
                 })
                 .collect();
             if !int_params.is_empty() {

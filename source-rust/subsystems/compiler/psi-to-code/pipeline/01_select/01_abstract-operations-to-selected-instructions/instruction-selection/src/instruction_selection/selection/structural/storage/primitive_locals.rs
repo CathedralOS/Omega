@@ -528,7 +528,10 @@ fn read_from_fragments(
 
 fn needs_storage_load_normalization(scalar: semantic_vocabulary::ClosedScalarType) -> bool {
     // A Boolean load must not alias the raw byte, even for register fragments.
-    if scalar == semantic_vocabulary::ClosedScalarType::Boolean {
+    if matches!(
+        scalar,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+    ) {
         return true;
     }
     // Signed sub-64-bit integers need sign-extension after an unsigned load, and
@@ -546,7 +549,10 @@ pub(crate) fn normalize_storage_load(
     if !needs_storage_load_normalization(scalar) {
         return Ok(output);
     }
-    if scalar == semantic_vocabulary::ClosedScalarType::Boolean {
+    if matches!(
+        scalar,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+    ) {
         return builder.emit_nonzero_boolean(
             output,
             definition,

@@ -39,7 +39,7 @@ pub enum ScalarStorageCodec {
         byte_size: u8,
         sign: IntegerSign,
     },
-    Boolean,
+    BooleanBits(semantic_vocabulary::BooleanWidth),
     Address {
         byte_size: u8,
     }, // Canonical 32-bit or 64-bit address storage; grants no integer arithmetic authority.
@@ -50,6 +50,8 @@ pub enum ScalarStorageCodec {
 }
 
 impl ScalarStorageCodec {
+    #[allow(non_upper_case_globals)]
+    pub const Boolean: Self = Self::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     pub fn from_scalar(scalar: ScalarType) -> Option<Self> {
         Self::from_closed_scalar(scalar.try_into().ok()?)
     }
@@ -59,7 +61,9 @@ impl ScalarStorageCodec {
     pub fn from_closed_scalar(scalar: ClosedScalarType) -> Option<Self> {
         match scalar {
             ClosedScalarType::Callable(contract) => Some(Self::Callable { contract }),
-            ClosedScalarType::Boolean => Some(Self::Boolean),
+            ClosedScalarType::BooleanBits(width) => {
+                (width.bits() <= 64).then_some(Self::BooleanBits(width))
+            }
             ClosedScalarType::Integer(integer) => {
                 if integer.is_address() && matches!(integer.bits(), 32 | 64) {
                     Some(Self::Address {
@@ -81,7 +85,7 @@ impl ScalarStorageCodec {
     pub const fn byte_size(self) -> u8 {
         match self {
             Self::Integer { byte_size, .. } | Self::Address { byte_size } => byte_size,
-            Self::Boolean => 1,
+            Self::BooleanBits(width) => width.bytes() as u8,
             Self::IeeeFloat(IeeeFloatFormat::Binary64) | Self::Callable { .. } => 8,
             Self::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
         }
@@ -90,7 +94,7 @@ impl ScalarStorageCodec {
     // Bit-packed codec word: low byte carries `byte_size` (1..=8), bits 8..11
     // tag the kind (0 = unsigned int, 256 = signed int, 512 = IEEE float,
     // 1024 = bool, 2048 = address, 3072 = callable), and bits 12..64 hold the
-    // nonzero `CallableContractId` for callables.
+    // nonzero `CallableContractId` for callables or non-byte Boolean bit width.
     pub const fn encode(self) -> Option<u64> {
         match self {
             Self::Integer {
@@ -103,6 +107,10 @@ impl ScalarStorageCodec {
             } => Some(self.byte_size() as u64 | 256),
             Self::Integer { .. } => None,
             Self::Boolean => Some(1025),
+            Self::BooleanBits(width) if width.bits() <= 64 => {
+                Some((width.bits() as u64) << 12 | 1024 | self.byte_size() as u64)
+            }
+            Self::BooleanBits(_) => None,
             Self::Address { byte_size: 8 } => Some(2056),
             Self::Address { byte_size: 4 } => Some(2052),
             Self::Address { .. } => None,
@@ -126,6 +134,10 @@ impl ScalarStorageCodec {
                 sign: IntegerSign::Signed,
             }),
             1025 => Some(Self::Boolean),
+            word if word & 0xf00 == 1024 => {
+                let codec = Self::BooleanBits(semantic_vocabulary::BooleanWidth::new(word >> 12)?);
+                (codec.encode() == Some(word)).then_some(codec)
+            }
             2056 => Some(Self::Address { byte_size: 8 }),
             2052 => Some(Self::Address { byte_size: 4 }),
             516 => Some(Self::IeeeFloat(IeeeFloatFormat::Binary32)),
@@ -144,6 +156,27 @@ mod tests {
         ClosedIntegerType, ClosedScalarType, IeeeFloatFormat, IntegerSign, IntegerType, MachineId,
         ScalarType, ValueId, WidthParameter,
     };
+
+    #[test]
+    fn boolean_storage_descriptors_preserve_value_bits_and_extent() {
+        for bits in 1..=64 {
+            let scalar = ScalarType::boolean_storage_type(bits).unwrap();
+            let codec = ScalarStorageCodec::from_scalar(scalar).unwrap();
+            assert_eq!(u64::from(codec.byte_size()), bits.div_ceil(8));
+            let encoded = codec.encode().unwrap();
+            assert_eq!(ScalarStorageCodec::decode(encoded), Some(codec));
+            assert_eq!(encoded == 1025, bits == 8);
+        }
+        for invalid in [
+            1024,
+            1026,
+            (8 << 12) | 1025,
+            (9 << 12) | 1025,
+            (65 << 12) | 1033,
+        ] {
+            assert_eq!(ScalarStorageCodec::decode(invalid), None);
+        }
+    }
 
     #[test]
     fn backing_codecs_retain_the_byte_extent_of_each_register_sized_integer() {

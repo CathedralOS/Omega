@@ -789,10 +789,10 @@ impl TerminalBuildBindingAdapter {
                             ([], Some(ProviderSelectionOption::Mode(mode)), None) => mode,
                             ([], None, Some(_)) => CompositionMode::Fused,
                             // @Cleanup: earlier Build publications passed the checked enum as a boolean.
-                            ([TerminalScalarValue::Boolean(true)], None, None) => {
+                            ([TerminalScalarValue::BooleanBits(true, _)], None, None) => {
                                 CompositionMode::Independent
                             }
-                            ([TerminalScalarValue::Boolean(false)], None, None) => {
+                            ([TerminalScalarValue::BooleanBits(false, _)], None, None) => {
                                 CompositionMode::Fused
                             }
                             _ => {

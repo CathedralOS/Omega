@@ -1709,7 +1709,7 @@ impl Lowering<'_> {
         let Some(row) = self.tables.values.get(condition) else {
             return Err(self.internal("final dispatch test has no value"));
         };
-        if row.rigid.is_some() || row.scalar_type != ScalarType::Boolean {
+        if row.rigid.is_some() || !matches!(row.scalar_type, ScalarType::BooleanBits(_)) {
             return Err(self.internal("a final dispatch guard without a Boolean result"));
         }
         let qualification = self.declared_qualification(condition)?;
@@ -2074,6 +2074,46 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// A short-circuit result has its own contextual width. Preserve stored
+    /// operands and materialize their truth at the join only when widths differ.
+    fn logical_result(
+        &mut self,
+        operand: ValueId,
+        carrier: ScalarType,
+        source: SourceOrigin,
+    ) -> Checked<ValueId> {
+        let Some(row) = self.tables.values.get(operand) else {
+            return Err(self.internal("missing logical operand"));
+        };
+        if !matches!(row.scalar_type, ScalarType::BooleanBits(_))
+            || !matches!(carrier, ScalarType::BooleanBits(_))
+        {
+            return Err(self.internal("logical operation requires Boolean carriers"));
+        }
+        if row.scalar_type == carrier {
+            return Ok(operand);
+        }
+        let operation = self.operation_identity(source);
+        let Value::Scalar(negated) = self.emit(
+            operation,
+            Some(carrier),
+            terminal_psi::OperationKind::BooleanNot { operand },
+        )?
+        else {
+            return Err(self.internal("logical negation produced no value"));
+        };
+        let operation = self.operation_identity(source);
+        let Value::Scalar(result) = self.emit(
+            operation,
+            Some(carrier),
+            terminal_psi::OperationKind::BooleanNot { operand: negated },
+        )?
+        else {
+            return Err(self.internal("logical result produced no value"));
+        };
+        Ok(result)
+    }
+
     /// Lowers a chain of `and` or `or` into one join block. Short-circuit
     /// edges pass the deciding value while continuing paths keep its branch
     /// fact for the next operand.
@@ -2082,6 +2122,7 @@ impl Lowering<'_> {
         conjunction: bool,
         left: &Expression,
         right: &Expression,
+        carrier: ScalarType,
     ) -> Evaluation<Value> {
         let mut operands =
             logical_operands(left, conjunction).chain(logical_operands(right, conjunction));
@@ -2097,16 +2138,19 @@ impl Lowering<'_> {
             self.block(SourceOrigin::Unpositioned(Unpositioned::ShortCircuitRight));
         let join = self.block(SourceOrigin::Unpositioned(Unpositioned::ShortCircuitJoin));
         let result = self.value(
-            ScalarType::Boolean,
+            carrier,
             ValueOrigin::BlockParameter {
                 block: join,
                 position: 0,
             },
         );
-        self.parameter(join, result, ScalarType::Boolean)?;
+        self.parameter(join, result, carrier)?;
         loop {
             let continuing = (evaluate_right, Vec::new());
-            let short = (join, vec![decided]);
+            let short = (
+                join,
+                vec![self.logical_result(decided, carrier, decision_source)?],
+            );
             let (when_true, when_false) = if conjunction {
                 (continuing, short)
             } else {
@@ -2119,6 +2163,7 @@ impl Lowering<'_> {
                 break;
             };
             let Some(next) = operands.next() else {
+                let value = self.logical_result(value, carrier, operand.source)?;
                 self.jump(
                     join,
                     vec![value],

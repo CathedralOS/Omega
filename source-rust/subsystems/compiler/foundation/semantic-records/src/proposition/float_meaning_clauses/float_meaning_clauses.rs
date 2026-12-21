@@ -71,7 +71,7 @@ impl Table {
         let operation = match source.scalar_type() {
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => FloatProjectionOperation::Meaning32,
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => FloatProjectionOperation::Meaning64,
-            ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+            ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::Callable(_) => {
                 return Err("float meaning equation has a non-float source");
             }
         };
@@ -203,7 +203,9 @@ impl Table {
                         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => {
                             FloatProjectionOperation::Meaning64
                         }
-                        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+                        ScalarType::BooleanBits(_)
+                        | ScalarType::Integer(_)
+                        | ScalarType::Callable(_) => {
                             return Err("float meaning projection source is not an IEEE float");
                         }
                     };

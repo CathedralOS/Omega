@@ -990,7 +990,7 @@ impl BlockState {
 fn scalar_bit_width(ty: ScalarType) -> Option<u16> {
     match ty {
         ScalarType::Integer(i) => (!i.is_address()).then(|| i.bits()).flatten(),
-        ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
     }
 }
 

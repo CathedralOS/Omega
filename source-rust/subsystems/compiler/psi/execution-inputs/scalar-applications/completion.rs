@@ -204,7 +204,10 @@ fn native_value_identity_bytes(
     for (application, value) in observations {
         bytes.extend_from_slice(&application.get().to_le_bytes());
         match value {
-            Value::Boolean(bit) => bytes.extend_from_slice(&[0, u8::from(bit)]),
+            Value::BooleanBits(bit, width) => {
+                bytes.extend_from_slice(&[0, u8::from(bit)]);
+                bytes.extend_from_slice(&width.bits().to_le_bytes());
+            }
             Value::Integer { scalar_type, value } => {
                 bytes.push(1);
                 semantic_vocabulary::identity_encoding::encode_integer_type(

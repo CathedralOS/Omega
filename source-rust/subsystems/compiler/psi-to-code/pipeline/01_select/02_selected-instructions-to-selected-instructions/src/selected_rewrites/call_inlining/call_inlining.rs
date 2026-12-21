@@ -594,7 +594,9 @@ fn float_copy_rows<'a>(
     let format = match scalar_type {
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => IeeeFloatFormat::Binary32,
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => IeeeFloatFormat::Binary64,
-        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => return None,
+        ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+            return None;
+        }
     };
     let (to_bits, from_bits) = match format {
         IeeeFloatFormat::Binary32 => (env.float32_to_bits_row?, env.bits_to_float32_row?),

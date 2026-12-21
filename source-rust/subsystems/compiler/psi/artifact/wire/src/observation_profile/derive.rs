@@ -399,7 +399,7 @@ pub(super) fn require_fixed_integer(ty: IntegerType) -> Result<(), ObservationPr
 pub(super) fn validate_scalar_type(ty: ScalarType) -> Result<(), ObservationProfileError> {
     match ty {
         ScalarType::Integer(integer) => require_fixed_integer(integer),
-        ScalarType::Boolean | ScalarType::IeeeFloat(_) => Ok(()),
+        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => Ok(()),
         ScalarType::Callable(_) => Err(ObservationProfileError::InvalidScalarSchema(
             "callable values have no scalar observation schema",
         )),

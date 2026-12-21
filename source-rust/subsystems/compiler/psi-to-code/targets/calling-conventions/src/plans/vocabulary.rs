@@ -129,10 +129,15 @@ impl ValueShape {
         Self::for_closed_scalar(scalar_type.try_into().ok()?)
     }
 
+    pub fn boolean(width: semantic_vocabulary::BooleanWidth) -> Self {
+        let bytes = width.bytes();
+        Self::integer(u32::from(bytes), bytes.next_power_of_two().min(8))
+    }
+
     pub fn for_closed_scalar(scalar_type: ClosedScalarType) -> Option<Self> {
         match scalar_type {
             ClosedScalarType::Callable(_) => Some(Self::integer(8, 8)),
-            ClosedScalarType::Boolean => Some(Self::integer(1, 1)),
+            ClosedScalarType::BooleanBits(width) => Some(Self::boolean(width)),
             ClosedScalarType::IeeeFloat(format) => Some(Self::float(format.byte_size())),
             ClosedScalarType::Integer(integer) => Self::for_closed_integer(integer),
         }

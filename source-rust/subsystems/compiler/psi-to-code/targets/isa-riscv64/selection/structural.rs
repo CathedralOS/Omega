@@ -518,8 +518,22 @@ impl Selector<'_> {
         ty: ClosedScalarType,
     ) {
         match ty {
-            ClosedScalarType::Boolean => {
-                self.unary(Operation::Load(Access::Byte, offset), destination, base);
+            ClosedScalarType::BooleanBits(width) => {
+                self.unary(
+                    Operation::Load(scalar_load_access(width.bits(), false), offset),
+                    destination,
+                    base,
+                );
+                if width.bits() < 64 {
+                    self.unary(
+                        Operation::ShiftLeft(64 - width.bits() as u8),
+                        destination,
+                        destination,
+                    );
+                }
+                self.emit(Operation::Binary(Alu::Sub), TEMP, NONE, destination);
+                self.emit(Operation::Binary(Alu::Or), destination, TEMP, destination);
+                self.unary(Operation::ShiftRight(63, false), destination, destination);
             }
             ClosedScalarType::Integer(integer) => {
                 let bits = integer.bits();
@@ -553,8 +567,13 @@ impl Selector<'_> {
         ty: ClosedScalarType,
     ) {
         match ty {
-            ClosedScalarType::Boolean => {
-                self.emit(Operation::Store(Access::Byte, offset), NONE, base, source);
+            ClosedScalarType::BooleanBits(width) => {
+                self.emit(
+                    Operation::Store(scalar_store_access(width.bits()), offset),
+                    NONE,
+                    base,
+                    source,
+                );
             }
             ClosedScalarType::Integer(integer) => {
                 let access = scalar_store_access(integer.bits());

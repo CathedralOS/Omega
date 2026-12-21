@@ -301,7 +301,9 @@ fn admit_inner<'source>(
     let row_key = match remat_class {
         RematerializationClass::MaterializeI64 => {
             let scalar_payload = match victim.scalar_type {
-                ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
+                ScalarType::Callable(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
+                    true
+                }
                 ScalarType::Integer(integer) => {
                     !integer.is_address() && matches!(integer.bits(), Some(1..=64))
                 }

@@ -832,10 +832,8 @@ pub(super) fn encoded_bit_width(stored: ScalarType) -> Option<u16> {
         ScalarType::Integer(integer) if !integer.is_address() => {
             integer.bits().filter(|bits| *bits <= 128)
         }
-        ScalarType::Boolean
-        | ScalarType::Integer(_)
-        | ScalarType::IeeeFloat(_)
-        | ScalarType::Callable(_) => {
+        ScalarType::BooleanBits(width) => (width.bits() <= 128).then_some(width.bits()),
+        ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
             reference_storage_byte_width(stored).map(|bytes| u16::from(bytes) * 8)
         }
     }
@@ -856,7 +854,7 @@ pub(crate) fn encode(
         TerminalScalarValue::UndeterminedNaN(_) => {
             return Err(crate::boundary::errors::undetermined_nan_bits());
         }
-        TerminalScalarValue::Boolean(value) => u128::from(value),
+        TerminalScalarValue::BooleanBits(value, _) => u128::from(value),
         TerminalScalarValue::Integer {
             value: IntegerValue::Unsigned(value),
             ..
@@ -900,7 +898,7 @@ pub(super) fn decode_replacement(
     logical: ScalarType,
     bits: u128,
 ) -> Result<TerminalScalarValue, TerminalInterpretError> {
-    if stored == ScalarType::Boolean && bits > 1 {
+    if matches!(stored, ScalarType::BooleanBits(_)) && bits > 1 {
         return Err(malformed());
     }
     convert_scalar(decode(stored, bits)?, logical)
@@ -919,8 +917,13 @@ pub(crate) fn decode(
             )
             .ok_or_else(malformed)?,
         },
-        ScalarType::Boolean => {
-            TerminalScalarValue::Boolean(u8::try_from(bits).map_err(|_| malformed())? != 0)
+        ScalarType::BooleanBits(width) => {
+            let storage_bits = usize::from(width.bytes()) * 8;
+            if storage_bits < 128 && bits >> storage_bits != 0 {
+                return Err(malformed());
+            }
+            let mask = u128::MAX >> (128 - bit_count);
+            TerminalScalarValue::BooleanBits(bits & mask != 0, width)
         }
         ScalarType::Integer(integer) => {
             let value = match integer.sign() {
@@ -1042,6 +1045,22 @@ mod tests {
             .expect("signed 128-bit encode"),
             1_u128 << 127
         );
+    }
+
+    #[test]
+    fn boolean_storage_ignores_padding_and_keeps_the_carrier() {
+        for width in 1..=128 {
+            let carrier = ScalarType::boolean_storage_type(width).unwrap();
+            let high_bit = 1_u128 << (width - 1);
+            let value = decode(carrier, high_bit).unwrap();
+            assert_eq!(value.scalar_type(), carrier);
+            assert_eq!(encode(carrier, value).unwrap(), 1);
+            if width % 8 != 0 {
+                let padding = decode(carrier, high_bit << 1).unwrap();
+                assert_eq!(padding.scalar_type(), carrier);
+                assert_eq!(encode(carrier, padding).unwrap(), 0);
+            }
+        }
     }
 
     #[test]

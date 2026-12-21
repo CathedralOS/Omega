@@ -460,7 +460,7 @@ fn scalar_result_with_catalog(
     value: TerminalScalarValue,
 ) -> Result<BuildTimeValue, String> {
     match value {
-        TerminalScalarValue::Boolean(value) => Ok(BuildTimeValue::Bool(value)),
+        TerminalScalarValue::BooleanBits(value, _) => Ok(BuildTimeValue::Bool(value)),
         TerminalScalarValue::IeeeFloat(value) => Ok(BuildTimeValue::Float(value)),
         TerminalScalarValue::UndeterminedNaN(format) => Ok(BuildTimeValue::UndeterminedNaN(format)),
         TerminalScalarValue::Integer { value, scalar_type } => {

@@ -137,7 +137,7 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
                 || operation
                     .result
                     .scalar()
-                    .is_none_or(|result| result.scalar_type != ScalarType::Boolean)
+                    .is_none_or(|result| !matches!(result.scalar_type, ScalarType::BooleanBits(_)))
             {
                 return Err("Terminal IEEE comparison changed operation or result type");
             }
@@ -307,7 +307,7 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             let Some(result) = operation.result.scalar() else {
                 return Err("Terminal integer comparison has no scalar result");
             };
-            if result.scalar_type != ScalarType::Boolean {
+            if !matches!(result.scalar_type, ScalarType::BooleanBits(_)) {
                 return Err("Terminal integer comparison changed its result type");
             }
             // Terminal Psi lowers integer `!=` as `IntegerEqual` followed by a

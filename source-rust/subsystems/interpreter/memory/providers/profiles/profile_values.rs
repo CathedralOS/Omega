@@ -160,7 +160,7 @@ fn unsigned(value: TerminalScalarValue) -> Result<u64, TerminalInterpretError> {
             value: IntegerValue::Unsigned(value),
             ..
         } => u64::try_from(value).map_err(|_| malformed()),
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
@@ -228,7 +228,7 @@ impl<'execution, 'program> ProfileValue<'execution, 'program> {
 
     fn boolean(&self, position: usize) -> Result<bool, TerminalInterpretError> {
         match self.scalar(position)? {
-            TerminalScalarValue::Boolean(value) => Ok(value),
+            TerminalScalarValue::BooleanBits(value, _) => Ok(value),
             TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)

@@ -8,7 +8,7 @@ use terminal_psi::{StructuralPathSegment, TerminalAccessViewInput};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalScalarValue {
-    Boolean(bool),
+    BooleanBits(bool, semantic_vocabulary::BooleanWidth),
     Integer {
         scalar_type: IntegerType,
         value: IntegerValue,
@@ -39,6 +39,10 @@ pub enum TerminalScalarValue {
 }
 
 impl TerminalScalarValue {
+    #[allow(non_snake_case)]
+    pub const fn Boolean(value: bool) -> Self {
+        Self::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE)
+    }
     /// Construct the canonical runtime representation for an exact `BigInt`
     /// belonging to `scalar_type`: compact `Integer` when representable in
     /// `i128`/`u128`, otherwise `WideInteger`.
@@ -91,7 +95,7 @@ impl TerminalScalarValue {
     pub fn zero(scalar_type: ScalarType) -> Option<Self> {
         match scalar_type {
             ScalarType::Callable(_) => None,
-            ScalarType::Boolean => Some(Self::Boolean(false)),
+            ScalarType::BooleanBits(width) => Some(Self::BooleanBits(false, width)),
             ScalarType::Integer(integer_type) => Some(Self::Integer {
                 scalar_type: integer_type,
                 value: integer_type.zero(),
@@ -122,7 +126,7 @@ impl TerminalScalarValue {
     /// A literal is available only for scalars with an established representation.
     pub fn literal(&self) -> Option<semantic_vocabulary::ScalarTerm> {
         Some(match self {
-            Self::Boolean(value) => semantic_vocabulary::ScalarTerm::Boolean(*value),
+            Self::BooleanBits(value, _) => semantic_vocabulary::ScalarTerm::Boolean(*value),
             Self::Integer { scalar_type, value } => semantic_vocabulary::ScalarTerm::Integer {
                 scalar_type: *scalar_type,
                 value: *value,
@@ -142,7 +146,7 @@ impl TerminalScalarValue {
 
     pub const fn scalar_type(&self) -> ScalarType {
         match *self {
-            Self::Boolean(_) => ScalarType::Boolean,
+            Self::BooleanBits(_, width) => ScalarType::BooleanBits(width),
             Self::Integer { scalar_type, .. } | Self::WideInteger { scalar_type, .. } => {
                 ScalarType::Integer(scalar_type)
             }

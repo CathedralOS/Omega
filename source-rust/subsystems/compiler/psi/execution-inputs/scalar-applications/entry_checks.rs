@@ -481,7 +481,7 @@ impl EntryCheck {
                         value: IntegerValue::Unsigned(value),
                         ..
                     } => BigInt::from_u128(value),
-                    TerminalScalarValue::Boolean(_)
+                    TerminalScalarValue::BooleanBits(_, _)
                     | TerminalScalarValue::WideInteger { .. }
                     | TerminalScalarValue::IeeeFloat(_)
                     | TerminalScalarValue::UndeterminedNaN(_)

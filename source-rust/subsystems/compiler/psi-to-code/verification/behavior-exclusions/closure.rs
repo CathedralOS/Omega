@@ -665,7 +665,9 @@ pub fn establish_behavior_exclusions_with_components(
             .iter()
             .filter_map(|parameter| match parameter.scalar_type {
                 ScalarType::Callable(contract) => Some(contract),
-                ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::IeeeFloat(_) => None,
+                ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::IeeeFloat(_) => {
+                    None
+                }
             })
             .collect();
         if open_callable_contracts.is_empty() && visited_plain.contains(entry) {

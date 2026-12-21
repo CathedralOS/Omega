@@ -103,9 +103,14 @@ pub(super) fn lower_operation(
             }
             out.push(Instruction::LocalSet(dst));
         }
-        AbstractOperation::BooleanConstant { result, value, .. } => {
+        AbstractOperation::BooleanConstant {
+            result,
+            result_type,
+            value,
+            ..
+        } => {
             let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, ScalarType::Boolean);
+            ctx.value_scalars.insert(*result, *result_type);
             out.push(Instruction::I32Const(i32::from(*value)));
             out.push(Instruction::LocalSet(dst));
         }
@@ -324,18 +329,21 @@ pub(super) fn lower_operation(
         }
         AbstractOperation::IntegerEqual {
             result,
+            result_type,
             left,
             right,
             ..
         }
         | AbstractOperation::IntegerLessThan {
             result,
+            result_type,
             left,
             right,
             ..
         }
         | AbstractOperation::IntegerLessOrEqual {
             result,
+            result_type,
             left,
             right,
             ..
@@ -398,21 +406,25 @@ pub(super) fn lower_operation(
                 }
             }
             let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, ScalarType::Boolean);
+            ctx.value_scalars.insert(*result, *result_type);
             out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::BooleanNot {
-            result, operand, ..
+            result,
+            result_type,
+            operand,
+            ..
         } => {
             let op_loc = ctx.get_value_local(*operand, ValType::I32);
             let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, ScalarType::Boolean);
+            ctx.value_scalars.insert(*result, *result_type);
             out.push(Instruction::LocalGet(op_loc));
             out.push(Instruction::I32Eqz);
             out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::BooleanEqual {
             result,
+            result_type,
             left,
             right,
             ..
@@ -420,7 +432,7 @@ pub(super) fn lower_operation(
             let l = ctx.get_value_local(*left, ValType::I32);
             let r = ctx.get_value_local(*right, ValType::I32);
             let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, ScalarType::Boolean);
+            ctx.value_scalars.insert(*result, *result_type);
             out.push(Instruction::LocalGet(l));
             out.push(Instruction::LocalGet(r));
             out.push(Instruction::I32Eq);
@@ -428,6 +440,7 @@ pub(super) fn lower_operation(
         }
         AbstractOperation::IeeeFloatCompare {
             result,
+            result_type,
             comparison,
             format,
             left,
@@ -438,7 +451,7 @@ pub(super) fn lower_operation(
             let l = ctx.get_value_local(*left, vt);
             let r = ctx.get_value_local(*right, vt);
             let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, ScalarType::Boolean);
+            ctx.value_scalars.insert(*result, *result_type);
             out.push(Instruction::LocalGet(l));
             out.push(Instruction::LocalGet(r));
             let insn = match (vt, comparison) {
@@ -773,7 +786,7 @@ pub(super) fn lower_operation(
             ..
         } => {
             let dst = ctx.bind_value(result.value, ValType::I32);
-            ctx.value_scalars.insert(result.value, ScalarType::Boolean);
+            ctx.value_scalars.insert(result.value, result.scalar_type);
             let (off, cur_ty, _) = ctx.resolve_projection_addr(*source, path, out);
             if off > 0 {
                 emit_addr_const(off, ctx.is_memory64, out);

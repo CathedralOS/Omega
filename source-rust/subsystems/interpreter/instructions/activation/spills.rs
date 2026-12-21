@@ -200,7 +200,10 @@ fn encode(
     value: &TerminalScalarValue,
 ) -> Result<Option<([u8; 16], u8)>, TerminalInterpretError> {
     let (bits, width) = match *value {
-        TerminalScalarValue::Boolean(value) => (u128::from(value), 1),
+        TerminalScalarValue::BooleanBits(value, width) if width.bits() <= 128 => {
+            (u128::from(value), width.bytes() as u8)
+        }
+        TerminalScalarValue::BooleanBits(_, _) => return Ok(None),
         TerminalScalarValue::Integer {
             scalar_type: ty,
             value,
@@ -235,7 +238,9 @@ fn decode(ty: ScalarType, encoded: &[u8]) -> Result<TerminalScalarValue, Termina
     }
     let bits = u128::from_le_bytes(bytes);
     Ok(match ty {
-        ScalarType::Boolean if bits <= 1 => TerminalScalarValue::Boolean(bits != 0),
+        ScalarType::BooleanBits(width) if bits <= 1 => {
+            TerminalScalarValue::BooleanBits(bits != 0, width)
+        }
         ScalarType::Integer(scalar_type) if !scalar_type.is_address() => {
             TerminalScalarValue::Integer {
                 scalar_type,
@@ -251,7 +256,7 @@ fn decode(ty: ScalarType, encoded: &[u8]) -> Result<TerminalScalarValue, Termina
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => TerminalScalarValue::IeeeFloat(
             IeeeFloatValue::Binary64(u64::try_from(bits).map_err(|_| malformed())?),
         ),
-        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+        ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::Callable(_) => {
             return Err(malformed());
         }
     })

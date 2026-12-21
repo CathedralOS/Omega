@@ -342,7 +342,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
                 path: path.to_vec(),
                 scalar_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path: path.to_vec(),

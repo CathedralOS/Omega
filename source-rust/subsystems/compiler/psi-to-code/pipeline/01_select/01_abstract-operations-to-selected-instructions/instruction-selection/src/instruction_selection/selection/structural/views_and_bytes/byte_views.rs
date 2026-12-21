@@ -66,7 +66,7 @@ pub(crate) fn write(
                 _ => return Err(invalid()),
             }
         }
-        semantic_vocabulary::ClosedScalarType::Boolean
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
         | semantic_vocabulary::ClosedScalarType::Integer(_)
         | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
         | semantic_vocabulary::ClosedScalarType::Callable(_) => return Err(invalid()),
@@ -274,7 +274,7 @@ fn byte_sequence_read(
                 _ => return Err(invalid()),
             }
         }
-        semantic_vocabulary::ClosedScalarType::Boolean
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
         | semantic_vocabulary::ClosedScalarType::Integer(_)
         | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
         | semantic_vocabulary::ClosedScalarType::Callable(_) => return Err(invalid()),

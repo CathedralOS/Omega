@@ -752,16 +752,17 @@ order. `string` is a `count` plus UTF-8 content bounded by the content-identity
 byte limit. Any tag value absent from a closed-sum table rejects.
 
 Scalar type tag 1 denotes truth in proofs. For storage and calls it implies
-exactly eight Boolean value bits, with no separate width field. Other widths
-cannot use this tag, even if their storage rounds up to one byte. A read
-tests the whole byte for nonzero. A Boolean assignment stores 0 or 1.
+exactly eight Boolean value bits, with no separate width field. Tag 5
+stores any other positive width through 4096 as a little-endian u16. Readers reject
+zero and duplicate encodings of width eight. Reads test only the value
+bits for nonzero. A Boolean assignment stores 0 or 1 in those bits.
 The restriction on wire `bool` fields above applies to serialized flags
 and literals, independently of the bytes in program storage.
 
 | Field form | Encoding |
 | --- | --- |
 | optional identity | `u8`: 0 absent; 1 + `id` |
-| scalar type | `u8`: 1 Boolean; 2 + integer type; 3 + IEEE float format; 4 + callable contract id |
+| scalar type | `u8`: 1 byte Boolean; 2 + integer type; 3 + IEEE float format; 4 + callable contract id; 5 + Boolean width |
 | integer type | `u8` kind (1 signed, 2 unsigned, 3 address-unsigned) + `u16` bit width; 4 unbounded signed or 5 unbounded unsigned carry no width |
 | integer value | `u8`: 1 + `i128`; 2 + `u128` |
 | IEEE float value | `u8`: 1 + `u32` bits; 2 + `u64` bits |
@@ -815,6 +816,7 @@ The closed `u8` spaces behind the scalar field forms:
 | 2 | Integer | integer type |
 | 3 | IeeeFloat | IEEE float format |
 | 4 | Callable | nonzero callable contract id |
+| 5 | BooleanBits | positive u16 width other than eight |
 
 <!-- integer-type-tags -->
 | Tag | Integer type | Fields after the tag |

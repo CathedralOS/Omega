@@ -118,7 +118,7 @@ impl Selector<'_> {
                     ClosedScalarType::IeeeFloat(format) => {
                         self.float_constant(destination, format, bits);
                     }
-                    ClosedScalarType::Boolean
+                    ClosedScalarType::BooleanBits(_)
                     | ClosedScalarType::Integer(_)
                     | ClosedScalarType::Callable(_) => self.constant(destination, bits),
                 }

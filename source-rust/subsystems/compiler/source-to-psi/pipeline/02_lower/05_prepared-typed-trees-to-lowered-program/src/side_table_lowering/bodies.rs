@@ -1893,11 +1893,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let concrete_type_id =
             substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
-        // A bit field's descriptor owns its storage width. The operand of a
-        // store and the result of a projection carry only its truth value.
-        if self.context.is_bit_boolean(concrete_type_id) {
-            return Ok(Some(ValueType::plain(ScalarType::Boolean)));
-        }
         if let ExpressionNode::StructLiteral(literal) =
             self.context.syntax.expressions.expression(handle)
             && literal.application_type.is_valid()

@@ -854,6 +854,9 @@ fn validate_access_schema(
 fn primitive_access_carrier(scalar: ClosedScalarType) -> Result<(String, u64), String> {
     let (name, bits) = match scalar {
         ClosedScalarType::Boolean => ("bool".to_owned(), 8),
+        ClosedScalarType::BooleanBits(width) => {
+            (format!("bool{}", width.bits()), width.bits().into())
+        }
         ClosedScalarType::Integer(integer) if integer.is_address() => {
             ("address".to_owned(), u64::from(integer.bits()))
         }

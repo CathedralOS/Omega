@@ -10,7 +10,7 @@ use crate::wasm::codec::{BlockType, Instruction, ValType};
 
 pub fn scalar_to_val_type(scalar: ScalarType, is_memory64: bool) -> ValType {
     match scalar {
-        ScalarType::Boolean => ValType::I32,
+        ScalarType::BooleanBits(_) => ValType::I32,
         ScalarType::Integer(int) => integer_to_val_type(int, is_memory64),
         ScalarType::IeeeFloat(fmt) => float_to_val_type(fmt),
         ScalarType::Callable(_) => ValType::I32,

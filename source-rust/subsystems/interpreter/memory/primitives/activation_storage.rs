@@ -240,7 +240,7 @@ impl TerminalExecution<'_> {
                 value: semantic_vocabulary::IntegerValue::Unsigned(value),
                 ..
             } => u64::try_from(value).map_err(|_| malformed()),
-            crate::boundary::values::TerminalScalarValue::Boolean(_)
+            crate::boundary::values::TerminalScalarValue::BooleanBits(_, _)
             | crate::boundary::values::TerminalScalarValue::Integer { .. }
             | crate::boundary::values::TerminalScalarValue::WideInteger { .. }
             | crate::boundary::values::TerminalScalarValue::IeeeFloat(_)

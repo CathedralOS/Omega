@@ -238,7 +238,7 @@ pub(super) fn collect_victim_uses<'source>(
     // further requires to inhabit the general-purpose carrier class so a
     // vector register typed as a word can never spill half its width).
     let width = match victim.scalar_type {
-        ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => {
+        ScalarType::Callable(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
             Some(SpillWidth::Word)
         }
         ScalarType::Integer(integer) => match integer.bits() {
@@ -1861,7 +1861,7 @@ fn case_payload_load_width(
 ) -> Option<(u32, u32)> {
     use semantic_vocabulary::{ClosedScalarType, IeeeFloatFormat};
     let expected_bytes = match scalar_type {
-        ClosedScalarType::Boolean => 1,
+        ClosedScalarType::BooleanBits(width) => u32::from(width.bytes()),
         ClosedScalarType::Callable(_) => 8,
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => 8,

@@ -194,6 +194,11 @@ where
                 self.byte(0);
                 true
             }
+            ScalarType::BooleanBits(width) => {
+                self.byte(4);
+                self.hash_leaf(&width);
+                true
+            }
             ScalarType::Integer(integer) => {
                 self.byte(1);
                 self.hash_leaf(&integer);

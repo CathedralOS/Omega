@@ -377,7 +377,7 @@ pub(crate) fn lower(
                         {
                             Some(calling_conventions::ValueShape::field_integer(integer))
                         }
-                        semantic_vocabulary::ClosedScalarType::Boolean
+                        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
                         | semantic_vocabulary::ClosedScalarType::Integer(_)
                         | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
                         | semantic_vocabulary::ClosedScalarType::Callable(_) => None,

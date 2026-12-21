@@ -690,7 +690,7 @@ impl<'a> Lowering<'a> {
         source: SourceOrigin,
     ) -> Checked<ValueId> {
         let kind = match scalar_type {
-            ScalarType::Boolean => OperationKind::BooleanConstant { value: false },
+            ScalarType::BooleanBits(_) => OperationKind::BooleanConstant { value: false },
             ScalarType::Integer(integer) => OperationKind::IntegerConstant {
                 value: IntegerValue::for_sign(integer.sign(), 0)
                     .map_err(|_| self.internal("zero is not an integer value"))?,

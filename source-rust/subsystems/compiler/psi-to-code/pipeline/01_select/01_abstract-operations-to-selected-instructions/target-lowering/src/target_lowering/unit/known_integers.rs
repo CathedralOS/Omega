@@ -30,7 +30,7 @@ impl KnownUnitInteger {
             Self::Immediate { scalar_type, .. } => scalar_type,
             Self::Home(home) => match home.scalar_type {
                 ScalarType::Integer(integer) => integer,
-                ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
                     unreachable!("known Unit integer home retains an integer type")
                 }
             },
@@ -100,7 +100,7 @@ pub(crate) fn insert_scalar_home(
         ScalarType::Integer(_) => {
             insert_known_unit_integer(integers, home.source_value, KnownUnitInteger::Home(home))
         }
-        ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => {
+        ScalarType::Callable(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
             if scalar_homes.get(&home.source_value).is_some() {
                 return Err(LoweringError::DuplicateValue(home.source_value));
             }

@@ -395,6 +395,7 @@ pub(crate) fn lower_operation(
             Ok(())
         }
         AbstractOperation::IeeeFloatCompare {
+            result_type,
             psi_operation,
             result,
             comparison,
@@ -412,8 +413,8 @@ pub(crate) fn lower_operation(
             let result_home = TargetUnitScalarHomeRequirement {
                 defining_operation: *psi_operation,
                 source_value: *result,
-                scalar_type: ScalarType::Boolean,
-                shape: ValueShape::integer(1, 1),
+                scalar_type: *result_type,
+                shape: ValueShape::for_internal_scalar(*result_type).ok_or(LoweringError::ValueTypeMismatch(*result))?,
             };
             site.live.scalar_homes.insert(*result, result_home);
             site.provenance.operations.push(*psi_operation);
@@ -1323,6 +1324,7 @@ pub(crate) fn lower_operation(
             site.provenance,
         ),
         AbstractOperation::BooleanConstant {
+            result_type,
             psi_operation,
             result,
             value,
@@ -1330,6 +1332,7 @@ pub(crate) fn lower_operation(
             function.machine,
             *psi_operation,
             *result,
+            *result_type,
             *value,
             false,
             &mut site.live.booleans,
@@ -1363,7 +1366,7 @@ pub(crate) fn lower_operation(
         }
         abstract_operations::AbstractOperation::IntegerConstant {
             scalar_type:
-                semantic_vocabulary::ScalarType::Boolean
+                semantic_vocabulary::ScalarType::BooleanBits(_)
                 | semantic_vocabulary::ScalarType::IeeeFloat(_)
                 | semantic_vocabulary::ScalarType::Callable(_),
             ..

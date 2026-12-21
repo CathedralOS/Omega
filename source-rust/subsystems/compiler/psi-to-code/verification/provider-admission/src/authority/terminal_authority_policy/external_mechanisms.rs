@@ -218,6 +218,10 @@ fn encode_scalar(digest: &mut DomainDigestEncoder, scalar: ClosedScalarType) -> 
             );
         }
         ClosedScalarType::Boolean => digest.byte(0),
+        ClosedScalarType::BooleanBits(width) => {
+            digest.byte(3);
+            digest.raw(&width.bits().to_be_bytes());
+        }
         ClosedScalarType::Integer(integer) => {
             digest.byte(1);
             digest.byte(match integer.carrier() {

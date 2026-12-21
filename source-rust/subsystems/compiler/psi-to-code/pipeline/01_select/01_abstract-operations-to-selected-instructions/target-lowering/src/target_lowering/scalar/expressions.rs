@@ -38,7 +38,7 @@ pub(crate) fn scalar_shape(
     }
     let bytes = match scalar_type {
         semantic_vocabulary::ClosedScalarType::Callable(_) => 8,
-        semantic_vocabulary::ClosedScalarType::Boolean => 1,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(width) => width.bytes(),
         semantic_vocabulary::ClosedScalarType::Integer(integer_type) => {
             integer_type.bits().div_ceil(8)
         }

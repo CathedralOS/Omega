@@ -309,7 +309,7 @@ impl ScalarTerm {
             }
             Self::BooleanNot { operand } => {
                 let operand_ty = operand.validate_leaf_or_bounded(ctx, next)?;
-                if operand_ty != ScalarType::Boolean {
+                if !matches!(operand_ty, ScalarType::BooleanBits(_)) {
                     return Err(PropositionError::BooleanNotTypeMismatch(operand_ty));
                 }
                 Ok(ScalarType::Boolean)
@@ -333,7 +333,9 @@ impl ScalarTerm {
             Self::BooleanEqual { left, right } => {
                 let left_ty = left.validate_leaf_or_bounded(ctx, next)?;
                 let right_ty = right.validate_leaf_or_bounded(ctx, next)?;
-                if left_ty != ScalarType::Boolean || right_ty != ScalarType::Boolean {
+                if !matches!(left_ty, ScalarType::BooleanBits(_))
+                    || !matches!(right_ty, ScalarType::BooleanBits(_))
+                {
                     return Err(PropositionError::BooleanEqualTypeMismatch {
                         left: left_ty,
                         right: right_ty,
@@ -632,7 +634,7 @@ impl ScalarTerm {
             | Self::Boolean(_)
             | Self::IeeeFloatLiteral(_) => Ok(()),
             Self::BooleanNot { operand } => {
-                if operand.scalar_type() != ScalarType::Boolean {
+                if !matches!(operand.scalar_type(), ScalarType::BooleanBits(_)) {
                     return Err(PropositionError::BooleanNotTypeMismatch(
                         operand.scalar_type(),
                     ));
@@ -656,8 +658,8 @@ impl ScalarTerm {
                 Ok(())
             }
             Self::BooleanEqual { left, right } => {
-                if left.scalar_type() != ScalarType::Boolean
-                    || right.scalar_type() != ScalarType::Boolean
+                if !matches!(left.scalar_type(), ScalarType::BooleanBits(_))
+                    || !matches!(right.scalar_type(), ScalarType::BooleanBits(_))
                 {
                     return Err(PropositionError::BooleanEqualTypeMismatch {
                         left: left.scalar_type(),

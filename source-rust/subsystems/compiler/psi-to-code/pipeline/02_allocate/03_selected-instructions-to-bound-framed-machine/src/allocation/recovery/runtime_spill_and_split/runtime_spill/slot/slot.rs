@@ -1984,7 +1984,7 @@ pub(crate) fn bits_transport<'source>(
             SelectedInstructionKind::Float64ToBits,
             SelectedInstructionKind::BitsToFloat64,
         ),
-        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+        ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::Callable(_) => {
             return Err(RuntimeSpillError::UnsupportedValue);
         }
     };

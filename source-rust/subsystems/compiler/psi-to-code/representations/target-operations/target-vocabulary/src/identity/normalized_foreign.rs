@@ -355,6 +355,7 @@ pub fn encode_scalar_source(bytes: &mut Vec<u8>, source: TargetUnitScalarArgumen
             encode_integer(bytes, value);
         }
         TargetUnitScalarArgumentSource::BooleanImmediate {
+            scalar_type,
             defining_operation,
             source_value,
             value,
@@ -362,6 +363,7 @@ pub fn encode_scalar_source(bytes: &mut Vec<u8>, source: TargetUnitScalarArgumen
             bytes.push(5);
             crate::codec_bytes::push_encoded(bytes, defining_operation.get().to_le_bytes());
             crate::codec_bytes::push_encoded(bytes, source_value.get().to_le_bytes());
+            encode_scalar_type(bytes, scalar_type);
             bytes.push(u8::from(value));
         }
         TargetUnitScalarArgumentSource::Home(home) => {

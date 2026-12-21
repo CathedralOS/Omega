@@ -292,7 +292,7 @@ pub fn lift_scalar_predicate_to_primitive_place(
     proposition: &Proposition,
 ) -> Result<Proposition, &'static str> {
     let field = match carrier {
-        ScalarType::Boolean => ScalarTerm::BooleanField {
+        ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
             version: semantic_vocabulary::ContentPlaceVersion::Current,
             root: place_subject,
             path: Vec::new(),

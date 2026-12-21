@@ -14,6 +14,12 @@ pub fn encode_scalar_type<B>(
 ) {
     match scalar_type {
         ScalarType::Boolean => push_u8(bytes, 1),
+        ScalarType::BooleanBits(width) => {
+            push_u8(bytes, 5);
+            for byte in width.bits().to_le_bytes() {
+                push_u8(bytes, byte);
+            }
+        }
         ScalarType::Integer(integer) => {
             push_u8(bytes, 2);
             encode_integer(bytes, integer);

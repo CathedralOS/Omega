@@ -631,7 +631,7 @@ fn required_integer_theory_tier(
                 | ScalarTerm::Application { scalar_type, .. } => match scalar_type {
                     ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
                     ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
-                    ScalarType::Boolean | ScalarType::Callable(_) => {}
+                    ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
                 },
                 ScalarTerm::StructuralRead {
                     path, scalar_type, ..
@@ -639,7 +639,7 @@ fn required_integer_theory_tier(
                     match scalar_type {
                         ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
                         ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
-                        ScalarType::Boolean | ScalarType::Callable(_) => {}
+                        ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
                     }
                     for step in path {
                         if let semantic_vocabulary::ScalarReadProjection::Index(index) = step {
@@ -655,7 +655,7 @@ fn required_integer_theory_tier(
                     match scalar_type {
                         ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
                         ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
-                        ScalarType::Boolean | ScalarType::Callable(_) => {}
+                        ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
                     }
                     work.extend(arguments.iter());
                 }

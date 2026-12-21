@@ -187,7 +187,7 @@ fn signed(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
         } => {
             i64::try_from(value).map_err(|_| rejection("Windows handle exceeds its signed carrier"))
         }
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
@@ -207,7 +207,7 @@ fn handle_bits(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejecti
         } => u64::try_from(value)
             .map(|value| value as i64)
             .map_err(|_| rejection("Windows output HANDLE exceeds its 64-bit carrier")),
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
@@ -227,7 +227,7 @@ fn scalar(value: &TerminalScalarValue, expected: i128) -> bool {
             value: IntegerValue::Unsigned(value),
             ..
         } => u128::try_from(expected).ok() == Some(value),
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::Callable { .. }

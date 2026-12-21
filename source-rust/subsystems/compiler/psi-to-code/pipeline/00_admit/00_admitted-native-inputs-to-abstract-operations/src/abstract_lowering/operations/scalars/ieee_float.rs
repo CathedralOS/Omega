@@ -39,12 +39,13 @@ pub(crate) fn lower(
             let Some(ScalarType::IeeeFloat(format)) = value_types.get(left).copied() else {
                 return Err(invalid());
             };
-            if result.scalar_type != ScalarType::Boolean
+            if !matches!(result.scalar_type, ScalarType::BooleanBits(_))
                 || value_types.get(right) != Some(&ScalarType::IeeeFloat(format))
             {
                 return Err(invalid());
             }
             AbstractOperation::IeeeFloatCompare {
+                result_type: operation.result.expect_scalar().scalar_type,
                 psi_operation: operation.id,
                 result: result.id,
                 comparison: *comparison,

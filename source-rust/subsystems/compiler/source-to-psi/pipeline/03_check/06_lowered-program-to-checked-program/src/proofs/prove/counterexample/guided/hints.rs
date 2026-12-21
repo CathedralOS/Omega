@@ -1407,7 +1407,7 @@ impl Prover<'_> {
                 8,
             ),
             Proposition::Equal(left, right) => match left.scalar_type() {
-                ScalarType::Boolean => {
+                ScalarType::BooleanBits(_) => {
                     if let Some(ScalarTerm::Boolean(lit)) =
                         self.resolve_const_scalar(right, &hints.forced, 8)
                     {

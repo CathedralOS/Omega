@@ -138,7 +138,7 @@ machine write_field(
                         path,
                         |values|::u64_val(value)
                     ),
-                Value::Boolean { value } -> kind.tag == |places|::SCALAR_BOOLEAN && |storage|::cell_set(vm, root, path, |values|::bool_val(value)),
+                Value::Boolean { value } -> |places|::boolean_width(kind) != 0 && |storage|::cell_set(vm, root, path, |values|::bool_val_from_type(kind, value)),
                 _ -> false
             }
         },

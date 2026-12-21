@@ -13,7 +13,7 @@ pub(super) struct BoundaryAccess {
 /// Ordinary scalars carry no address, storage loan, or callable handle.
 pub(super) fn non_address_scalar(scalar: semantic_vocabulary::ScalarType) -> bool {
     match scalar {
-        semantic_vocabulary::ScalarType::Boolean
+        semantic_vocabulary::ScalarType::BooleanBits(_)
         | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
         semantic_vocabulary::ScalarType::Integer(integer) => !integer.is_address(),
         semantic_vocabulary::ScalarType::Callable(_) => false,

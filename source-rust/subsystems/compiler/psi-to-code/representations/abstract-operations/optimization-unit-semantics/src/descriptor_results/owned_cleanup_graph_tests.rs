@@ -158,6 +158,7 @@ fn native_cleanup_calls_keep_edge_action_owners_and_normal_return_calls() {
                 1,
                 vec![
                     O::BooleanConstant {
+                        result_type: semantic_vocabulary::ScalarType::Boolean,
                         psi_operation: op(10),
                         result: ValueId::new(1).unwrap(),
                         value: true,

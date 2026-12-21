@@ -340,6 +340,7 @@ fn forwarded_case_membership_preserves_both_edge_polarities() {
 fn forwarded_negated_case_membership_reverses_edge_polarities() {
     let graph = forwarded_graph(
         vec![Operation::BooleanNot {
+            result_type: semantic_vocabulary::ScalarType::Boolean,
             psi_operation: OperationId::new(2).unwrap(),
             result: ValueId::new(3).unwrap(),
             operand: ValueId::new(1).unwrap(),

@@ -15,7 +15,7 @@ use target_operations::{
 pub(crate) struct ScalarSources<'a> {
     pub integers: &'a DenseIdMap<ValueId, KnownUnitInteger>, // Known integer constants, params, and homes.
     pub scalar_homes: &'a DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>, // Materialized scalar homes.
-    pub booleans: &'a DenseIdMap<ValueId, (OperationId, bool)>, // Known boolean immediates.
+    pub booleans: &'a DenseIdMap<ValueId, (OperationId, bool, semantic_vocabulary::ScalarType)>, // Known boolean immediates.
     pub ieee_float_constants:
         &'a DenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>, // Known IEEE float immediates.
     pub scalar_block_parameters: &'a DenseIdMap<ValueId, target_operations::TargetScalarBlockValue>, // Dominating block params.
@@ -52,8 +52,9 @@ pub(crate) fn resolved_source(
     if let Some(home) = sources.scalar_homes.get(&value) {
         return Ok(TargetUnitScalarArgumentSource::Home(*home));
     }
-    if let Some((defining_operation, immediate)) = sources.booleans.get(&value) {
+    if let Some((defining_operation, immediate, scalar_type)) = sources.booleans.get(&value) {
         return Ok(TargetUnitScalarArgumentSource::BooleanImmediate {
+            scalar_type: *scalar_type,
             defining_operation: *defining_operation,
             source_value: value,
             value: *immediate,

@@ -118,7 +118,7 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanNot { operand });
         self.require_boolean_result(operation)?;
-        let &TerminalScalarValue::Boolean(value) = self
+        let &TerminalScalarValue::BooleanBits(value, _) = self
             .values
             .get(&operand)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(operand))?
@@ -134,14 +134,14 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanEqual { left, right });
         self.require_boolean_result(operation)?;
-        let &TerminalScalarValue::Boolean(left) = self
+        let &TerminalScalarValue::BooleanBits(left, _) = self
             .values
             .get(&left)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(left))?
         else {
             return Err(malformed());
         };
-        let &TerminalScalarValue::Boolean(right) = self
+        let &TerminalScalarValue::BooleanBits(right, _) = self
             .values
             .get(&right)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(right))?

@@ -14,6 +14,7 @@ impl AtomicCellType {
     pub fn from_scalar(scalar: ScalarType) -> Option<Self> {
         match scalar {
             ScalarType::Boolean => Some(Self::Boolean),
+            ScalarType::BooleanBits(_) => None,
             ScalarType::Integer(integer) => Self::Integer(integer)
                 .is_supported()
                 .then_some(Self::Integer(integer)),
@@ -48,6 +49,7 @@ impl AtomicCellType {
     pub fn is_supported(self) -> bool {
         match self.scalar_type() {
             ScalarType::Boolean => true,
+            ScalarType::BooleanBits(_) => false,
             ScalarType::Integer(integer) => {
                 self.is_compare_exchange_only()
                     || !integer.is_address() && matches!(integer.bits(), Some(8 | 16 | 32 | 64))

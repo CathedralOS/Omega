@@ -979,9 +979,16 @@ fn encode_scalar_constant(
             }
             Some((width, encoded))
         }
-        (Operation::BooleanConstant { value, .. }, ClosedScalarType::Boolean) => {
+        (
+            Operation::BooleanConstant {
+                value, result_type, ..
+            },
+            ClosedScalarType::BooleanBits(width),
+        ) if *result_type == semantic_vocabulary::ScalarType::BooleanBits(width)
+            && width.bits() <= 128 =>
+        {
             encoded[0] = u8::from(*value);
-            Some((1, encoded))
+            Some((usize::from(width.bytes()), encoded))
         }
         (
             Operation::IeeeFloatConstant {
@@ -2510,6 +2517,7 @@ mod tests {
                     structural_parameters: Vec::new(),
                     operations: vec![
                         Operation::BooleanConstant {
+                            result_type: semantic_vocabulary::ScalarType::Boolean,
                             psi_operation: OperationId::new(1).unwrap(),
                             result: ValueId::new(1).unwrap(),
                             value: true,

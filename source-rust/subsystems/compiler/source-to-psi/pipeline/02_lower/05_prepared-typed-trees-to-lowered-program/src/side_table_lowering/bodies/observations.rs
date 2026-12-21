@@ -327,6 +327,14 @@ impl BodyLowerer<'_, '_> {
             } else {
                 None
             }
+        } else if let Some(carrier) = self
+            .context
+            .dense_index
+            .expression_slot(handle)
+            .and_then(|slot| self.context.typed.applied_call_argument(slot, 0))
+            .and_then(|ty| self.context.boolean_scalar(ty))
+        {
+            Some(ValueType::plain(carrier))
         } else if !operand.path.is_empty() && operand.application.is_none() {
             let last_ident = operand.path.last().expect("non-empty path");
             // A transparent alias is a declaration, not a data symbol. Use

@@ -13,7 +13,7 @@ pub(super) fn primitive_size(scalar: ScalarType) -> Option<u8> {
             Some(bits @ (8 | 16 | 32 | 64)) => Some((bits / 8) as u8),
             _ => None,
         },
-        ScalarType::Boolean => Some(1),
+        ScalarType::BooleanBits(width) => u8::try_from(width.bytes()).ok(),
         ScalarType::Callable(_) => Some(8),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some(4),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Some(8),

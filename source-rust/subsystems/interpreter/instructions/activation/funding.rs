@@ -315,7 +315,9 @@ fn measure_frames<'a>(
                 }
                 Err(_) => return None,
             },
-            TerminalTaskValueType::Scalar(ScalarType::Boolean) => 1,
+            TerminalTaskValueType::Scalar(ScalarType::BooleanBits(width)) => {
+                u64::from(width.bytes())
+            }
             TerminalTaskValueType::Scalar(ScalarType::Integer(ty)) => {
                 u64::from(execution.closed_integer(ty).ok()?.bits()).div_ceil(8)
             }
@@ -345,7 +347,7 @@ fn entry_prepare_bytes(
     let mut total = CONTROL_BYTES;
     for parameter in &machine.parameters {
         let width: u64 = match parameter.scalar_type {
-            ScalarType::Boolean => 1,
+            ScalarType::BooleanBits(width) => u64::from(width.bytes()),
             ScalarType::Integer(ty) => {
                 u64::from(execution.closed_integer(ty).ok()?.bits()).div_ceil(8)
             }

@@ -834,7 +834,8 @@ pub(crate) fn lower_terminator(
                 .iter()
                 .enumerate()
                 .find(|(_, parameter)| {
-                    parameter.value == *condition && parameter.scalar_type == ScalarType::Boolean
+                    parameter.value == *condition
+                        && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
                 }) {
                 TargetBooleanExpression::Parameter {
                     source_value: *condition,
@@ -842,23 +843,23 @@ pub(crate) fn lower_terminator(
                     location: crate::target_lowering::scalar::scalar_parameter_location(
                         &AbstractParameter {
                             value: *condition,
-                            scalar_type: ScalarType::Boolean,
+                            scalar_type: parameter.scalar_type,
                         },
                         &parameter.placement,
                         structural_types,
                     )?,
                 }
-            } else if let Some((_, value)) = live.booleans.get(condition) {
+            } else if let Some((_, value, _)) = live.booleans.get(condition) {
                 TargetBooleanExpression::Immediate {
                     source_value: *condition,
                     value: *value,
                 }
             } else if let Some(home) = live.scalar_homes.get(condition)
-                && home.scalar_type == ScalarType::Boolean
+                && matches!(home.scalar_type, ScalarType::BooleanBits(_))
             {
                 TargetBooleanExpression::ScalarHome(*home)
             } else if let Some(parameter) = live.scalar_block_parameters.get(condition)
-                && parameter.scalar_type == ScalarType::Boolean
+                && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
             {
                 TargetBooleanExpression::BlockParameter(*parameter)
             } else {

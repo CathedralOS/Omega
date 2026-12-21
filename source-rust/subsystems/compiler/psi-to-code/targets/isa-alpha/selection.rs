@@ -309,7 +309,7 @@ pub(crate) fn select_with_descriptors(
     function.visit_closed_types(|kind| {
         if valid.is_ok() {
             valid = match kind {
-                ClosedScalarType::Boolean
+                ClosedScalarType::BooleanBits(_)
                 | ClosedScalarType::Callable(_)
                 | ClosedScalarType::IeeeFloat(_) => Ok(()),
                 ClosedScalarType::Integer(integer) => {
