@@ -12,6 +12,21 @@ use index_bounds.omg;
 use field_bounds.omg;
 use parameter_indices.omg;
 
+machine successor_base(
+    program: @|lpir|::LoweredProgram,
+    addition: |lpir|::LoweredInst
+) -> u32 {
+    let left_slot: u64 = (addition.arg_a as u64) -| 1u64;
+    let right_slot: u64 = (addition.arg_b as u64) -| 1u64;
+    match {
+        addition.arg_b != 0u32 && right_slot < program.insts.length && (program.insts[right_slot].op == |lpir|::OP_CONST_UINT || program.insts[right_slot].op == |lpir|::OP_CONST_INT) && program.insts[right_slot].imm_u64 == 1u64 ->
+            addition.arg_a,
+        addition.arg_a != 0u32 && left_slot < program.insts.length && (program.insts[left_slot].op == |lpir|::OP_CONST_UINT || program.insts[left_slot].op == |lpir|::OP_CONST_INT) && program.insts[left_slot].imm_u64 == 1u64 ->
+            addition.arg_b,
+        _ -> 0u32
+    }
+}
+
 // Check the same normalized entry range that seeds the callee. SSA uses
 // must already have passed the ordinary argument list and dominance checks.
 machine check_preconditions(
@@ -506,7 +521,24 @@ machine check_preconditions(
                 let add_a: u32 = program.insts[a_init - 1].arg_a;
                 let add_b: u32 = program.insts[a_init - 1].arg_b;
                 let want_strict: bool = relation in |lpir|::ParameterRelation::Less;
-                let by_guard: bool = !want_strict && !eff_right_length && |guards|::sum_bounded_by(
+                // A strict entry bound leaves room for one exact step, including equality at the endpoint.
+                let successor: bool = match !want_strict && right_local != |lpir|::LOCAL_NONE {
+                    false -> false,
+                    true -> {
+                        let predecessor: u32 = successor_base(program, program.insts[a_init - 1]);
+                        predecessor != 0 && inherited_comparison(
+                            program,
+                            caller_machine_idx,
+                            carrier,
+                            |lpir|::ParameterRelation::Less,
+                            |branch_bounds|::stable_local(program, predecessor),
+                            false,
+                            right_local,
+                            eff_right_length
+                        )
+                    }
+                };
+                let by_guard: bool = successor || !want_strict && !eff_right_length && |guards|::sum_bounded_by(
                     program,
                     verdict,
                     caller_machine_idx,
@@ -851,15 +883,7 @@ machine check_preconditions(
                     false -> false,
                     true -> {
                         let add_inst: |lpir|::LoweredInst = program.insts[u_slot];
-                        let a_slot: u64 = (add_inst.arg_a as u64) -| 1u64;
-                        let b_slot: u64 = (add_inst.arg_b as u64) -| 1u64;
-                        let base_val: u32 = match {
-                            add_inst.arg_b != 0u32 && b_slot < program.insts.length && (program.insts[b_slot].op == |lpir|::OP_CONST_UINT || program.insts[b_slot].op == |lpir|::OP_CONST_INT) && program.insts[b_slot].imm_u64 == 1u64 ->
-                                add_inst.arg_a,
-                            add_inst.arg_a != 0u32 && a_slot < program.insts.length && (program.insts[a_slot].op == |lpir|::OP_CONST_UINT || program.insts[a_slot].op == |lpir|::OP_CONST_INT) && program.insts[a_slot].imm_u64 == 1u64 ->
-                                add_inst.arg_b,
-                            _ -> 0u32
-                        };
+                        let base_val: u32 = successor_base(program, add_inst);
                         let base_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, base_val);
                         match base_val != 0u32 && base_op.local != 0u32 {
                             false -> false,
