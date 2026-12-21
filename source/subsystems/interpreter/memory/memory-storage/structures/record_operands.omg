@@ -1,0 +1,573 @@
+// Constructor operand custody and claim binding, matching
+// memory/records_and_arrays/record/operands.rs. Paths use ranges in the
+// caller's segment table. Transported paths already include their destination
+// prefix. Membership comes from the selected case at each result prefix.
+use structures/record_construction.omg as record;
+
+public data ClaimStep [copy] {
+    case Field(identity: u64);
+    case Case(identity: u64);
+    case FixedIndex(index: u64);
+}
+
+public data ClaimPath [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Claim [copy] {
+    id: u64;
+    path: ClaimPath;
+}
+
+public data CaseMembership [copy] {
+    case Active;
+    case Inactive;
+    case Unresolved;
+}
+
+public data RequestedClaim [copy] {
+    claim: Claim;
+    membership: CaseMembership;
+    already_live: bool8;
+}
+
+// Only construction of a linear declaration with an admitted intrinsic
+// claim can supply a fresh root. A transfer has no such input.
+public data ClaimOrigin [copy] {
+    case Transfer;
+    case Construction;
+    case NominalConstruction(root_id: u64);
+}
+
+public data BoundClaim [copy] {
+    claim: Claim;
+    result_slot: u64;
+}
+
+public data BindingResult [copy] {
+    status: u32;
+    bound_count: u64;
+}
+
+machine mismatch(
+) -> BindingResult {
+    BindingResult {
+        status: |record|::RC_ERR_CLAIM_TRANSFER_MISMATCH,
+        bound_count: 0u64
+    }
+}
+
+machine valid_path(
+    steps: @[ClaimStep],
+    path: ClaimPath
+) -> bool8 {
+    path.start <= path.end && path.end <= steps.length
+}
+
+machine same_step(
+    left: ClaimStep,
+    right: ClaimStep
+) -> bool8 {
+    match left {
+        ClaimStep::Field { identity } -> {
+            match right {
+                ClaimStep::Field { identity as other } -> identity == other,
+                _ -> false
+            }
+        },
+        ClaimStep::Case { identity } -> {
+            match right {
+                ClaimStep::Case { identity as other } -> identity == other,
+                _ -> false
+            }
+        },
+        ClaimStep::FixedIndex { index } -> {
+            match right {
+                ClaimStep::FixedIndex { index as other } -> index == other,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine starts_with(
+    path: @[ClaimStep],
+    prefix: @[ClaimStep]
+) -> bool8
+    terminates by prefix.length {
+    transition {
+        prefix.length == 0u64 -> true,
+        path.length < prefix.length || path.length == 0u64 -> false,
+        !same_step(path[0u64], prefix[0u64]) -> false,
+        _ -> starts_with(@path[1u64..], @prefix[1u64..])
+    }
+}
+
+machine same_path(
+    steps: @[ClaimStep],
+    a: ClaimPath,
+    b: ClaimPath
+) -> bool8 {
+    transition (a.start <= a.end && a.end <= steps.length && b.start <= b.end && b.end <= steps.length) {
+        false -> false,
+        true -> a.end - a.start == b.end - b.start && starts_with(@steps[a.start..a.end], @steps[b.start..b.end])
+    }
+}
+
+// Sort the two scratch runs by identity. Valid already-ordered catalogs
+// take a single pass. Unordered inputs use an in-place heap.
+machine ordered(
+    rows: @[Claim],
+    i: u64
+) -> bool8
+    requires i <= rows.length
+    terminates by rows.length - i {
+    transition {
+        i == rows.length -> true,
+        i > 0u64 && rows[i - 1u64].id >= rows[i].id -> false,
+        _ -> ordered(rows, i + 1u64)
+    }
+}
+
+machine sift(
+    rows: @mutable [Claim],
+    root: u64
+)
+    requires root < rows.length
+    terminates by rows.length - root {
+    transition (root < rows.length / 2u64 && root <= 9223372036854775806u64) {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            transition (left > root && left < rows.length) {
+                false -> {},
+                true -> {
+                    let child: u64 = match left + 1u64 < rows.length && rows[left + 1u64].id > rows[left].id {
+                        true -> left + 1u64,
+                        false -> left
+                    };
+                    transition (child > root && child < rows.length && rows[child].id > rows[root].id) {
+                        false -> {},
+                        true -> {
+                            let old: Claim = rows[root];
+                            rows[root] = rows[child];
+                            rows[child] = old;
+                            sift(rows, child)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify(
+    rows: @mutable [Claim],
+    next: u64
+)
+    requires next <= rows.length
+    terminates by next {
+    transition (next == 0u64) {
+        true -> {},
+        false -> {
+            sift(rows, next - 1u64);
+            heapify(rows, next - 1u64)
+        }
+    }
+}
+
+machine drain_heap(
+    rows: @mutable [Claim]
+)
+    terminates by rows.length {
+    transition (rows.length <= 1u64) {
+        true -> {},
+        false -> {
+            let end: u64 = rows.length - 1u64;
+            let root: Claim = rows[0u64];
+            rows[0u64] = rows[end];
+            rows[end] = root;
+            sift(@mutable rows[0u64..end], 0u64);
+            drain_heap(@mutable rows[0u64..end])
+        }
+    }
+}
+
+machine sort_unique(
+    rows: @mutable [Claim]
+) -> bool8 {
+    transition (ordered(@rows[..], 0u64)) {
+        true -> true,
+        false -> {
+            heapify(rows, rows.length / 2u64);
+            drain_heap(rows);
+            ordered(@rows[..], 0u64)
+        }
+    }
+}
+
+machine copy_transport(
+    steps: @[ClaimStep],
+    transported: @[Claim],
+    scratch: @mutable [Claim],
+    i: u64
+) -> bool8
+    requires i <= transported.length
+    terminates by transported.length - i {
+    transition {
+        i == transported.length -> true,
+        i >= scratch.length || transported[i].id == 0u64 || !valid_path(steps, transported[i].path) -> false,
+        _ -> {
+            scratch[i] = transported[i];
+            copy_transport(steps, transported, scratch, i + 1u64)
+        }
+    }
+}
+
+machine stage_active(
+    steps: @[ClaimStep],
+    requested: @[RequestedClaim],
+    scratch: @mutable [Claim],
+    i: u64,
+    count: u64
+) -> BindingResult
+    requires i <= requested.length
+    terminates by requested.length - i {
+    transition (i == requested.length) {
+        true -> BindingResult { status: |record|::RC_OK, bound_count: count },
+        false -> {
+            let row: RequestedClaim = requested[i];
+            transition (row.claim.id == 0u64 || !valid_path(steps, row.claim.path)) {
+                true -> mismatch(),
+                false -> {
+                    match row.membership {
+                        CaseMembership::Unresolved -> mismatch(),
+                        CaseMembership::Inactive -> {
+                            transition (row.already_live) {
+                                true -> mismatch(),
+                                false -> stage_active(steps, requested, scratch, i + 1u64, count)
+                            }
+                        },
+                        CaseMembership::Active -> {
+                            transition (count < scratch.length) {
+                                false -> mismatch(),
+                                true -> {
+                                    scratch[count] = row.claim;
+                                    stage_active(steps, requested, scratch, i + 1u64, count + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine same_claims(
+    steps: @[ClaimStep],
+    transported: @[Claim],
+    active: @[Claim],
+    i: u64
+) -> bool8
+    requires i <= active.length
+    terminates by active.length - i {
+    transition {
+        transported.length != active.length -> false,
+        i == active.length -> true,
+        i >= transported.length || transported[i].id != active[i].id || !same_path(steps, transported[i].path, active[i].path) -> false,
+        _ -> same_claims(steps, transported, active, i + 1u64)
+    }
+}
+
+machine matches_origin(
+    origin: ClaimOrigin,
+    steps: @[ClaimStep],
+    requested: @[RequestedClaim],
+    transported: @[Claim],
+    active: @[Claim]
+) -> bool8 {
+    match origin {
+        ClaimOrigin::NominalConstruction { root_id } ->
+            transported.length == 0u64 && requested.length == 1u64 && active.length == 1u64 && !requested[0u64].already_live && active[0u64].id == root_id
+                && active[0u64].path.start == active[0u64].path.end,
+        ClaimOrigin::Transfer -> same_claims(steps, transported, active, 0u64),
+        ClaimOrigin::Construction -> same_claims(steps, transported, active, 0u64)
+    }
+}
+
+machine publish(
+    active: @[Claim],
+    slot: u64,
+    out: @mutable [BoundClaim],
+    i: u64
+)
+    requires i <= active.length && active.length <= out.length
+    terminates by active.length - i {
+    transition (i == active.length) {
+        true -> {},
+        false -> {
+            out[i] = BoundClaim { claim: active[i], result_slot: slot };
+            publish(active, slot, out, i + 1u64)
+        }
+    }
+}
+
+// Scratch holds the transported run and the active result run. No visible
+// binding changes until every claim, path and output extent has been checked.
+public machine bind_constructor_claims(
+    origin: ClaimOrigin,
+    result_slot: u64,
+    steps: @[ClaimStep],
+    transported: @[Claim],
+    requested: @[RequestedClaim],
+    scratch: @mutable [Claim],
+    out: @mutable [BoundClaim]
+) -> BindingResult {
+    let split: u64 = transported.length;
+    transition (result_slot == 0u64 || split > scratch.length || !copy_transport(steps, transported, scratch, 0u64)) {
+        true -> mismatch(),
+        false -> {
+            let staged: BindingResult = stage_active(steps, requested, @mutable scratch[split..], 0u64, 0u64);
+            let count: u64 = staged.bound_count;
+            transition (staged.status != |record|::RC_OK || count > scratch.length - split || count > out.length) {
+                true -> mismatch(),
+                false -> {
+                    let end: u64 = split + count;
+                    transition (!sort_unique(@mutable scratch[0u64..split]) || !sort_unique(@mutable scratch[split..end]) || !matches_origin(
+                            origin,
+                            steps,
+                            requested,
+                            @scratch[0u64..split],
+                            @scratch[split..end]
+                        )) {
+                        true -> mismatch(),
+                        false -> {
+                            publish(@scratch[split..end], result_slot, out, 0u64);
+                            staged
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data Operand [copy] {
+    place: u64;
+    path: ClaimPath;
+}
+
+// The frontier owner performs removal or complement projection on its
+// working set. Scan the unchanged live set to decide which result is needed.
+public data FrontierChange [copy] {
+    case Unchanged;
+    case RemovedRoot(count: u64);
+    case ProjectedComplement;
+}
+
+machine accepts_change(
+    change: FrontierChange,
+    whole: bool8
+) -> bool8 {
+    match change {
+        FrontierChange::Unchanged -> false,
+        FrontierChange::RemovedRoot { count } -> whole && count != 0u64,
+        FrontierChange::ProjectedComplement -> !whole
+    }
+}
+
+machine cases_differ(
+    left: ClaimStep,
+    right: ClaimStep
+) -> bool8 {
+    match left {
+        ClaimStep::Case { identity } -> {
+            match right {
+                ClaimStep::Case { identity as other } -> identity != other,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Different cases can reuse storage. Distinct fields and fixed indexes
+// separate subtrees. A common prefix alone never proves disjointness.
+machine may_overlap(
+    left: @[ClaimStep],
+    right: @[ClaimStep]
+) -> bool8
+    terminates by left.length {
+    transition {
+        left.length == 0u64 || right.length == 0u64 -> true,
+        !same_step(left[0u64], right[0u64]) -> cases_differ(left[0u64], right[0u64]),
+        _ -> may_overlap(@left[1u64..], @right[1u64..])
+    }
+}
+
+machine first_place(
+    rows: @[Operand],
+    low_index: u64,
+    high_index: u64,
+    place: u64
+) -> u64
+    requires high_index <= rows.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index {
+    transition (low_index == high_index) {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition (rows[middle_index].place < place) {
+                true -> {
+                    let next_low: u64 = middle_index + 1u64;
+                    transition (high_index - next_low < high_index - low_index) {
+                        true -> first_place(rows, next_low, high_index, place),
+                        false -> high_index
+                    }
+                },
+                false -> {
+                    transition (middle_index - low_index < high_index - low_index) {
+                        true -> first_place(rows, low_index, middle_index, place),
+                        false -> middle_index
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Evidence [copy] {
+    case Present;
+    case Absent;
+    case Invalid;
+}
+
+machine affine_overlap(
+    steps: @[ClaimStep],
+    frontier: @[Operand],
+    place: u64,
+    path: @[ClaimStep]
+) -> Evidence
+    terminates by frontier.length {
+    transition {
+        frontier.length == 0u64 || frontier[0u64].place != place -> Evidence::Absent,
+        _ -> {
+            let prior: ClaimPath = frontier[0u64].path;
+            transition {
+                prior.start > prior.end || prior.end > steps.length -> Evidence::Invalid,
+                may_overlap(@steps[prior.start..prior.end], path) -> Evidence::Present,
+                _ -> affine_overlap(steps, @frontier[1u64..], place, path)
+            }
+        }
+    }
+}
+
+machine holds_claim(
+    steps: @[ClaimStep],
+    live: @[BoundClaim],
+    place: u64,
+    path: @[ClaimStep]
+) -> Evidence
+    terminates by live.length {
+    transition {
+        live.length == 0u64 -> Evidence::Absent,
+        live[0u64].result_slot != place -> holds_claim(steps, @live[1u64..], place, path),
+        _ -> {
+            let prior: ClaimPath = live[0u64].claim.path;
+            transition {
+                live[0u64].claim.id == 0u64 -> Evidence::Invalid,
+                prior.start > prior.end || prior.end > steps.length -> Evidence::Invalid,
+                starts_with(@steps[prior.start..prior.end], path) -> Evidence::Present,
+                _ -> holds_claim(steps, @live[1u64..], place, path)
+            }
+        }
+    }
+}
+
+machine available(
+    steps: @[ClaimStep],
+    consumed: @[Operand],
+    place: u64,
+    path: @[ClaimStep]
+) -> bool8
+    terminates by consumed.length {
+    transition {
+        consumed.length == 0u64 -> true,
+        consumed[0u64].place != place -> available(steps, @consumed[1u64..], place, path),
+        _ -> {
+            let prior: ClaimPath = consumed[0u64].path;
+            transition {
+                prior.start > prior.end || prior.end > steps.length -> false,
+                starts_with(@steps[prior.start..prior.end], path) || starts_with(path, @steps[prior.start..prior.end]) -> false,
+                _ -> available(steps, @consumed[1u64..], place, path)
+            }
+        }
+    }
+}
+
+// Frontier rows are sorted by place. Claim validity comes from the active
+// ownership roster. On success the caller appends the argument to its
+// consumed list exactly when custody transfers.
+public machine stage_constructor_operand(
+    argument: Operand,
+    steps: @[ClaimStep],
+    frontier: @[Operand],
+    live: @[BoundClaim],
+    consumed: @[Operand],
+    owned_claims_ok: bool8,
+    change: FrontierChange
+) -> |record|::StageOperandOutcome {
+    let place: u64 = argument.place;
+    let path: ClaimPath = argument.path;
+    let invalid: |record|::StageOperandOutcome = |record|::StageOperandOutcome {
+        status: |record|::RC_ERR_CLAIM_TRANSFER_MISMATCH,
+        transfers_custody: false
+    };
+    let missing: |record|::StageOperandOutcome = |record|::StageOperandOutcome {
+        status: |record|::RC_ERR_AFFINE_FRONTIER_MISMATCH,
+        transfers_custody: false
+    };
+    let transfer: |record|::StageOperandOutcome = |record|::StageOperandOutcome { status: |record|::RC_OK, transfers_custody: true };
+    transition (path.start <= path.end && path.end <= steps.length && owned_claims_ok && place != 0u64) {
+        false -> invalid,
+        true -> {
+            let start: u64 = first_place(frontier, 0u64, frontier.length, place);
+            let selected: @[ClaimStep] = @steps[path.start..path.end];
+            match affine_overlap(steps, @frontier[start..], place, selected) {
+                Evidence::Invalid -> missing,
+                Evidence::Present -> {
+                    transition (accepts_change(change, selected.length == 0u64)) {
+                        true -> transfer,
+                        false -> missing
+                    }
+                },
+                Evidence::Absent -> {
+                    match change {
+                        FrontierChange::Unchanged -> {
+                            match holds_claim(steps, live, place, selected) {
+                                Evidence::Invalid -> invalid,
+                                Evidence::Present -> {
+                                    transition (available(steps, consumed, place, selected)) {
+                                        true -> transfer,
+                                        false -> invalid
+                                    }
+                                },
+                                Evidence::Absent -> {
+                                    transition (selected.length == 0u64) {
+                                        true -> |record|::StageOperandOutcome { status: |record|::RC_OK, transfers_custody: false },
+                                        false -> missing
+                                    }
+                                }
+                            }
+                        },
+                        _ -> missing
+                    }
+                }
+            }
+        }
+    }
+}

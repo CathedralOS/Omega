@@ -164,5 +164,4 @@
 1 source/subsystems/interpreter/memory/memory-primitives/primitive_storage/primitive_storage.omg
 1 source/subsystems/interpreter/memory/memory-primitives/storage/overlay.omg
 3 source/subsystems/interpreter/memory/memory-storage/scalars/scalar_array_ops.omg
-1 source/subsystems/interpreter/memory/memory-storage/structures/record_construction.omg
 1 source/subsystems/interpreter/memory/memory-storage/views/element_views_representation.omg

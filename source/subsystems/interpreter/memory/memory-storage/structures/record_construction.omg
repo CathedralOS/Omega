@@ -1,7 +1,6 @@
 // Omega port of `source-rust/subsystems/interpreter/memory/records_and_arrays/record/`
-// (`operands.rs`, `byte_fields.rs`, `owned_value.rs`, `structural_array.rs`, `record.rs`, `storage.rs`).
-// Mirrors constructor claim transport & binding, operand affine/claim staging, byte-field
-// constructor preparation, owned-value move staging, structural array & record establishment,
+// Constructor claims and custody live in record_operands.omg. This file handles
+// byte fields, owned moves, array and record establishment,
 // packed-scalar slicing, home relocation, and resident-part custody checks.
 
 use bytes/byte_sequence_binding.omg as bsb;
@@ -15,41 +14,9 @@ public const RC_ERR_AFFINE_FRONTIER_MISMATCH: u32 = 3u32;
 public const RC_ERR_CONTENT_TRANSFORMATION_MISMATCH: u32 = 4u32;
 public const RC_ERR_UNSUPPORTED_VARIANT: u32 = 5u32;
 
-public const RC_CLAIM_ORIGIN_CONSTRUCTION: u32 = 0u32;
-public const RC_CLAIM_ORIGIN_TRANSFER: u32 = 1u32;
-
 public const RC_ARR_ROUTE_NONE: u32 = 0u32;
 public const RC_ARR_ROUTE_IMMUTABLE_ELEMENTS: u32 = 1u32;
 public const RC_ARR_ROUTE_FIXED_ARRAY: u32 = 2u32;
-
-public data TransportedClaim [copy] {
-    claim_id: u64;
-    seg: |sstor|::SegChain3;
-}
-
-public data ResultClaimSpec [copy] {
-    claim_id: u64;
-    seg: |sstor|::SegChain3;
-    active: bool8;
-    already_live: bool8;
-}
-
-public data BoundClaimRow [copy] {
-    claim_id: u64;
-    result_slot: u64;
-    seg: |sstor|::SegChain3;
-    multiplicity: u32;
-}
-
-public data ClaimLookupOutcome [copy] {
-    found: bool8;
-    index: u64;
-}
-
-public data BindClaimsOutcome [copy] {
-    status: u32;
-    bound_count: u64;
-}
 
 public data StageOperandOutcome [copy] {
     status: u32;
@@ -122,448 +89,6 @@ public data StageResidentPartSpec [copy] {
     decoded_cases_agree: bool8;
 }
 
-// =========================================================================
-// 1. Constructor Claim Transport & Operand Staging (`operands.rs`)
-// =========================================================================
-
-machine bsearch_transported_claims_step(
-    transported: @[TransportedClaim],
-    target_id: u64,
-    limit_idx: u64,
-    low_idx: u64,
-    span: u64
-) -> ClaimLookupOutcome
-    requires limit_idx <= transported.length && low_idx <= limit_idx && span <= limit_idx - low_idx
-    terminates by span {
-    match span == 0u64 {
-        true -> ClaimLookupOutcome { found: false, index: 0u64 },
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < limit_idx - low_idx {
-                false -> ClaimLookupOutcome { found: false, index: 0u64 },
-                true -> {
-                    let mid: u64 = low_idx + half;
-                    let cid: u64 = transported[mid].claim_id;
-                    transition {
-                        cid == target_id -> ClaimLookupOutcome { found: true, index: mid },
-                        cid < target_id -> bsearch_transported_claims_step(transported, target_id, limit_idx, mid + 1u64, span_m1 - half),
-                        _ -> bsearch_transported_claims_step(transported, target_id, limit_idx, low_idx, half)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `operands.rs::lookup_transported_claim`: O(1) endpoints + dense-offset probe + O(log N) bsearch.
-public machine lookup_transported_claim(
-    transported: @[TransportedClaim],
-    claim_id: u64
-) -> ClaimLookupOutcome {
-    match transported.length == 0u64 {
-        true -> ClaimLookupOutcome { found: false, index: 0u64 },
-        false -> {
-            let first_id: u64 = transported[0u64].claim_id;
-            transition {
-                claim_id < first_id -> ClaimLookupOutcome { found: false, index: 0u64 },
-                claim_id == first_id -> ClaimLookupOutcome { found: true, index: 0u64 },
-                transported.length == 1u64 -> ClaimLookupOutcome { found: false, index: 0u64 },
-                _ -> {
-                    let last_idx: u64 = transported.length - 1u64;
-                    let last_id: u64 = transported[last_idx].claim_id;
-                    transition {
-                        claim_id > last_id -> ClaimLookupOutcome { found: false, index: 0u64 },
-                        claim_id == last_id -> ClaimLookupOutcome { found: true, index: last_idx },
-                        last_idx <= 1u64 -> ClaimLookupOutcome { found: false, index: 0u64 },
-                        _ -> {
-                            let offset: u64 = claim_id - first_id;
-                            match offset < transported.length && transported[offset].claim_id == claim_id {
-                                true -> ClaimLookupOutcome { found: true, index: offset },
-                                false -> bsearch_transported_claims_step(transported, claim_id, last_idx, 1u64, last_idx - 1u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine claims_strictly_increasing_step(
-    transported: @[TransportedClaim],
-    idx: u64
-) -> bool8
-    requires idx <= transported.length
-    terminates by transported.length - idx {
-    match transported.length == 0u64 || idx >= transported.length - 1u64 {
-        true -> true,
-        false ->
-            match transported[idx].claim_id < transported[idx + 1u64].claim_id {
-                true -> claims_strictly_increasing_step(transported, idx + 1u64),
-                false -> false
-            }
-    }
-}
-
-machine bound_contains_id_step(
-    bound: @[BoundClaimRow],
-    count: u64,
-    claim_id: u64,
-    idx: u64
-) -> bool8
-    requires count <= bound.length && idx <= count
-    terminates by count - idx {
-    match idx == count {
-        true -> false,
-        false ->
-            match bound[idx].claim_id == claim_id {
-                true -> true,
-                false -> bound_contains_id_step(bound, count, claim_id, idx + 1u64)
-            }
-    }
-}
-
-machine bind_claims_loop(
-    result_slot: u64,
-    transported: @[TransportedClaim],
-    consumed: @mutable [bool8],
-    result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool8,
-    nominal_root_id: u64,
-    out_bound: @mutable [BoundClaimRow],
-    idx: u64,
-    remaining_transported: u64,
-    bound_count: u64
-) -> BindClaimsOutcome
-    requires transported.length == consumed.length
-        && idx <= result_claims.length
-        && remaining_transported <= transported.length
-        && bound_count <= out_bound.length
-    terminates by result_claims.length - idx {
-    match idx == result_claims.length {
-        true ->
-            match remaining_transported == 0u64 {
-                true -> BindClaimsOutcome { status: RC_OK, bound_count: bound_count },
-                false -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 }
-            },
-        false -> {
-            let spec: ResultClaimSpec = result_claims[idx];
-            let hit: ClaimLookupOutcome = lookup_transported_claim(transported, spec.claim_id);
-            let avail: bool8 = hit.found && hit.index < consumed.length && !consumed[hit.index];
-            match !spec.active {
-                true ->
-                    match avail || spec.already_live {
-                        true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
-                        false ->
-                            bind_claims_loop(
-                                result_slot,
-                                transported,
-                                consumed,
-                                result_claims,
-                                has_nominal_root,
-                                nominal_root_id,
-                                out_bound,
-                                idx + 1u64,
-                                remaining_transported,
-                                bound_count
-                            )
-                    },
-                false -> {
-                    let dup_bound: bool8 = bound_contains_id_step(out_bound, bound_count, spec.claim_id, 0u64);
-                    match dup_bound || bound_count >= out_bound.length {
-                        true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
-                        false ->
-                            match avail && hit.index < transported.length && |sstor|::seg_chain_eq(transported[hit.index].seg, spec.seg) && remaining_transported > 0u64 {
-                                true -> {
-                                    consumed[hit.index] = true;
-                                    out_bound[bound_count] = BoundClaimRow {
-                                        claim_id: spec.claim_id,
-                                        result_slot: result_slot,
-                                        seg: spec.seg,
-                                        multiplicity: |bsb|::BSB_MULT_LINEAR
-                                    };
-                                    bind_claims_loop(
-                                        result_slot,
-                                        transported,
-                                        consumed,
-                                        result_claims,
-                                        has_nominal_root,
-                                        nominal_root_id,
-                                        out_bound,
-                                        idx + 1u64,
-                                        remaining_transported - 1u64,
-                                        bound_count + 1u64
-                                    )
-                                },
-                                false ->
-                                    match !avail && has_nominal_root && nominal_root_id == spec.claim_id {
-                                        true -> {
-                                            out_bound[bound_count] = BoundClaimRow {
-                                                claim_id: spec.claim_id,
-                                                result_slot: result_slot,
-                                                seg: spec.seg,
-                                                multiplicity: |bsb|::BSB_MULT_LINEAR
-                                            };
-                                            bind_claims_loop(
-                                                result_slot,
-                                                transported,
-                                                consumed,
-                                                result_claims,
-                                                has_nominal_root,
-                                                nominal_root_id,
-                                                out_bound,
-                                                idx + 1u64,
-                                                remaining_transported,
-                                                bound_count + 1u64
-                                            )
-                                        },
-                                        false -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 }
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine clear_consumed_scratch(
-    consumed_scratch: @mutable [bool8],
-    claim_count: u64,
-    claim_cursor: u64
-)
-    requires claim_count <= consumed_scratch.length && claim_cursor <= claim_count
-    terminates by claim_count - claim_cursor {
-    transition claim_cursor < claim_count {
-        true -> {
-            consumed_scratch[claim_cursor] = false;
-            clear_consumed_scratch(consumed_scratch, claim_count, claim_cursor + 1u64)
-        },
-        false -> {}
-    }
-}
-
-// Mirrors `operands.rs::bind_constructor_claims` over a caller-owned `consumed_scratch`
-// slice (`consumed_scratch.length >= transported.length`), lifting the legacy 16-claim cap.
-// Assumes `transported` is sorted by claim_id and rejects duplicate IDs, Transfer + nominal
-// root, inactive-claim hiding, undersized scratch, or unconsumed claims.
-machine active_result_claim_seen_step(
-    result_claims: @[ResultClaimSpec],
-    limit: u64,
-    claim_id: u64,
-    idx: u64
-) -> bool8
-    requires limit <= result_claims.length && idx <= limit
-    terminates by limit - idx {
-    match idx == limit {
-        true -> false,
-        false ->
-            match result_claims[idx].active && result_claims[idx].claim_id == claim_id {
-                true -> true,
-                false -> active_result_claim_seen_step(result_claims, limit, claim_id, idx + 1u64)
-            }
-    }
-}
-
-machine validate_bind_claims_loop(
-    transported: @[TransportedClaim],
-    consumed: @mutable [bool8],
-    result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool8,
-    nominal_root_id: u64,
-    out_capacity: u64,
-    idx: u64,
-    remaining_transported: u64,
-    bound_count: u64
-) -> bool8
-    requires transported.length == consumed.length && idx <= result_claims.length && remaining_transported <= transported.length && bound_count <= out_capacity
-    terminates by result_claims.length - idx {
-    match idx == result_claims.length {
-        true -> remaining_transported == 0u64,
-        false -> {
-            let spec: ResultClaimSpec = result_claims[idx];
-            let hit: ClaimLookupOutcome = lookup_transported_claim(transported, spec.claim_id);
-            let avail: bool8 = hit.found && hit.index < consumed.length && !consumed[hit.index];
-            match !spec.active {
-                true ->
-                    match avail || spec.already_live {
-                        true -> false,
-                        false ->
-                            validate_bind_claims_loop(
-                                transported,
-                                consumed,
-                                result_claims,
-                                has_nominal_root,
-                                nominal_root_id,
-                                out_capacity,
-                                idx + 1u64,
-                                remaining_transported,
-                                bound_count
-                            )
-                    },
-                false -> {
-                    let dup_bound: bool8 = active_result_claim_seen_step(result_claims, idx, spec.claim_id, 0u64);
-                    match dup_bound || bound_count >= out_capacity {
-                        true -> false,
-                        false ->
-                            match avail && hit.index < transported.length && |sstor|::seg_chain_eq(transported[hit.index].seg, spec.seg) && remaining_transported > 0u64 {
-                                true -> {
-                                    consumed[hit.index] = true;
-                                    validate_bind_claims_loop(
-                                        transported,
-                                        consumed,
-                                        result_claims,
-                                        has_nominal_root,
-                                        nominal_root_id,
-                                        out_capacity,
-                                        idx + 1u64,
-                                        remaining_transported - 1u64,
-                                        bound_count + 1u64
-                                    )
-                                },
-                                false ->
-                                    match !avail && has_nominal_root && nominal_root_id == spec.claim_id {
-                                        true ->
-                                            validate_bind_claims_loop(
-                                                transported,
-                                                consumed,
-                                                result_claims,
-                                                has_nominal_root,
-                                                nominal_root_id,
-                                                out_capacity,
-                                                idx + 1u64,
-                                                remaining_transported,
-                                                bound_count + 1u64
-                                            ),
-                                        false -> false
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine bind_constructor_claims_with_scratch(
-    origin: u32,
-    result_slot: u64,
-    transported: @[TransportedClaim],
-    result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool8,
-    nominal_root_id: u64,
-    out_bound: @mutable [BoundClaimRow],
-    consumed_scratch: @mutable [bool8]
-) -> BindClaimsOutcome {
-    let fail: BindClaimsOutcome = BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 };
-    let valid_origin: bool8 = origin == RC_CLAIM_ORIGIN_CONSTRUCTION || origin == RC_CLAIM_ORIGIN_TRANSFER;
-    match !valid_origin || (origin == RC_CLAIM_ORIGIN_TRANSFER && has_nominal_root) || consumed_scratch.length < transported.length || !claims_strictly_increasing_step(
-            transported,
-            0u64
-        ) {
-        true -> fail,
-        false -> {
-            clear_consumed_scratch(consumed_scratch, transported.length, 0u64);
-            match validate_bind_claims_loop(
-                    transported,
-                    @mutable consumed_scratch[0u64..transported.length],
-                    result_claims,
-                    has_nominal_root,
-                    nominal_root_id,
-                    out_bound.length,
-                    0u64,
-                    transported.length,
-                    0u64
-                ) {
-                false -> fail,
-                true -> {
-                    clear_consumed_scratch(consumed_scratch, transported.length, 0u64);
-                    bind_claims_loop(
-                        result_slot,
-                        transported,
-                        @mutable consumed_scratch[0u64..transported.length],
-                        result_claims,
-                        has_nominal_root,
-                        nominal_root_id,
-                        out_bound,
-                        0u64,
-                        transported.length,
-                        0u64
-                    )
-                }
-            }
-        }
-    }
-}
-
-// Fixed-capacity (16-claim) compatibility wrapper over `bind_constructor_claims_with_scratch`.
-public machine bind_constructor_claims(
-    origin: u32,
-    result_slot: u64,
-    transported: @[TransportedClaim],
-    result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool8,
-    nominal_root_id: u64,
-    out_bound: @mutable [BoundClaimRow]
-) -> BindClaimsOutcome {
-    match transported.length > 16u64 {
-        true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
-        false -> {
-            mutable consumed: [bool8; 16];
-            bind_constructor_claims_with_scratch(
-                origin,
-                result_slot,
-                transported,
-                result_claims,
-                has_nominal_root,
-                nominal_root_id,
-                out_bound,
-                @mutable consumed[..]
-            )
-        }
-    }
-}
-
-// Mirrors `operands.rs::stage_constructor_operand`.
-public machine admit_stage_constructor_operand(
-    owned_claims_ok: bool8,
-    affine_hit: bool8,
-    arg_seg_empty: bool8,
-    removed_frontier_count: u64,
-    projected_affine_consumed: bool8,
-    claimed_hit: bool8,
-    prev_consumed_conflicts: bool8
-) -> StageOperandOutcome {
-    let affine_ok: bool8 = !affine_hit || match arg_seg_empty {
-        true -> removed_frontier_count > 0u64,
-        false -> projected_affine_consumed == true
-    };
-    transition {
-        !owned_claims_ok -> StageOperandOutcome {
-                status: RC_ERR_CLAIM_TRANSFER_MISMATCH,
-                transfers_custody: false
-            },
-        !affine_ok -> StageOperandOutcome {
-                status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
-                transfers_custody: false
-            },
-        claimed_hit && !affine_hit && prev_consumed_conflicts -> StageOperandOutcome {
-                status: RC_ERR_CLAIM_TRANSFER_MISMATCH,
-                transfers_custody: false
-            },
-        !claimed_hit && !affine_hit && !arg_seg_empty -> StageOperandOutcome {
-                status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
-                transfers_custody: false
-            },
-        _ -> StageOperandOutcome { status: RC_OK, transfers_custody: affine_hit || claimed_hit }
-    }
-}
-
-// =========================================================================
-// 2. Constructor Byte Fields (`byte_fields.rs`)
-// =========================================================================
-
 // Mirrors `byte_fields.rs::prepare_constructor_byte_field`.
 public machine admit_constructor_byte_field(
     spec: ConstructorByteFieldSpec
@@ -602,9 +127,7 @@ public machine admit_constructor_byte_field(
     }
 }
 
-// =========================================================================
-// 3. Owned Value Move Staging (`owned_value.rs`)
-// =========================================================================
+// Owned Value Move Staging (`owned_value.rs`)
 
 // Mirrors `owned_value.rs::stage_owned_value_for_move`.
 public machine admit_stage_owned_value_move(
@@ -622,18 +145,19 @@ public machine admit_stage_owned_value_move(
                 status: RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
                 transfers_custody: false
             },
-        spec.multiplicity != |bsb|::BSB_MULT_UNRESTRICTED && !transfers ->
-            StageOperandOutcome {
-                status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
-                transfers_custody: false
-            },
-        _ -> StageOperandOutcome { status: RC_OK, transfers_custody: transfers }
+        _ -> {
+            transition (spec.multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || transfers) {
+                true -> StageOperandOutcome { status: RC_OK, transfers_custody: transfers },
+                false -> StageOperandOutcome {
+                        status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
+                        transfers_custody: false
+                    }
+            }
+        }
     }
 }
 
-// =========================================================================
-// 4. Structural Array & Record Establishment (`structural_array.rs`, `record.rs`)
-// =========================================================================
+// Structural Array & Record Establishment (`structural_array.rs`, `record.rs`)
 
 // Mirrors `structural_array.rs::establish_immutable_elements` header checks.
 public machine admit_establish_immutable_elements(
@@ -709,9 +233,7 @@ public machine should_stage_owned_value_arg(
     param_access == |bsb|::BSB_ACCESS_OWNED && param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED && (is_composite || is_primitive_scalar || is_bounded_owned_bytes)
 }
 
-// =========================================================================
-// 5. Constructor Storage Slicing, Relocation, & Resident Custody (`storage.rs`)
-// =========================================================================
+// Constructor Storage Slicing, Relocation, & Resident Custody (`storage.rs`)
 
 machine checked_add_u64(
     a: u64,
@@ -812,7 +334,11 @@ public machine admit_stage_resident_part(
         spec.has_activation_descriptors && !spec.transfers_custody -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
         spec.has_activation_host_atoms && !spec.transfers_custody -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
         !spec.transfers_custody && !spec.all_byte_descriptors_immutable -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
-        !spec.decoded_cases_agree -> RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
-        _ -> RC_OK
+        _ -> {
+            transition (spec.decoded_cases_agree) {
+                true -> RC_OK,
+                false -> RC_ERR_CONTENT_TRANSFORMATION_MISMATCH
+            }
+        }
     }
 }

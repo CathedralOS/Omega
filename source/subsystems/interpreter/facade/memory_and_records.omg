@@ -1,5 +1,5 @@
 // Embedded interpreter Layer 3: memory custody, extents, references, storage,
-// original homes, record constructors/operands/storage-bytes, and structural
+// original homes, record constructors/storage-bytes, and structural
 // storage, copy/observe, and establish/mutate.
 // Composes canonical subpackages:
 //   - memory-custody
@@ -8,7 +8,6 @@
 //   - memory-storage
 //   - original-homes
 //   - record-constructors
-//   - record-operands
 //   - record-storage-bytes
 //   - structural-storage
 //   - structural-copy-observe
@@ -29,8 +28,6 @@ use {interpreter_original_homes}/original_homes.omg as ohomes;
 use {interpreter_record_constructors}/record_establish.omg as rcons_rec;
 use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
 use {interpreter_record_constructors}/structural_array_establish.omg as rcons_arr;
-use {interpreter_record_operands}/constructor_claims.omg as rop_claims;
-use {interpreter_record_operands}/operand_frontier.omg as rop_front;
 use {interpreter_record_storage_bytes}/byte_carrier_and_membership_presentation.omg as rbytes_carr;
 use {interpreter_record_storage_bytes}/byte_fields.omg as rbytes_field;
 use {interpreter_record_storage_bytes}/constructor_storage.omg as rbytes_stor;
@@ -55,7 +52,7 @@ public const MEMORY_ERR_ARGUMENT_BINDING: u8 = 6u8;
 public const MEMORY_ERR_SCALAR_SLOT_OR_LOAN: u8 = 7u8;
 public const MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY: u8 = 8u8;
 public const MEMORY_ERR_AFFINE_FRONTIER: u8 = 9u8;
-public const MEMORY_ERR_RECORD_STAGING_OR_CLAIMS: u8 = 10u8;
+public const MEMORY_ERR_RECORD_STAGING: u8 = 10u8;
 public const MEMORY_ERR_RECORD_ESTABLISH: u8 = 11u8;
 public const MEMORY_ERR_RECORD_BYTE_LAYOUT: u8 = 12u8;
 public const MEMORY_ERR_STRUCTURAL_ESTABLISH: u8 = 13u8;
@@ -125,7 +122,6 @@ public data RecordConstructionRequest [copy] {
     multiplicity: u64;
     has_claims: bool8;
     source_place: u64;
-    overlaps_prior_consumed: bool8;
     dest_occupied: bool8;
     expected_field_type: u64;
     actual_field_type: u64;
@@ -142,7 +138,6 @@ public data RecordConstructionOutcome [copy] {
     status: u8;
     staged_scalars: u64;
     array_elements_validated: u64;
-    bound_claim_count: u64;
     leaf_coord_0: u64;
 }
 
@@ -497,7 +492,7 @@ public machine execute_memory_custody_and_slots(
     }
 }
 
-// Constructs and validates records, structural arrays, constructor claims/operands,
+// Constructs and validates records, structural arrays,
 // byte-carrier layouts, byte fields, and packed leaf coordinates.
 public machine construct_and_verify_record(
     request: @RecordConstructionRequest
@@ -522,73 +517,11 @@ public machine construct_and_verify_record(
         owned_frontier,
         0u64
     );
-    let empty_op_row: |rop_front|::OperandFrontierRow = |rop_front|::OperandFrontierRow { place_id: 0u64, overlaps_arg: false };
-    let op_frontier: [|rop_front|::OperandFrontierRow; 8] = [
-        empty_op_row,
-        empty_op_row,
-        empty_op_row,
-        empty_op_row,
-        empty_op_row,
-        empty_op_row,
-        empty_op_row,
-        empty_op_row
-    ];
-    let stage_operand: |rop_front|::OperandStageResult = |rop_front|::stage_constructor_operand_check(
-        op_frontier,
-        0u64,
-        request.source_place,
-        true,
-        false,
-        request.overlaps_prior_consumed
-    );
-    let empty_claim_bind: |rop_claims|::ClaimBindingSpec = |rop_claims|::ClaimBindingSpec {
-        claim_id: 0u64,
-        path_tag: 0u64,
-        is_active: false,
-        already_live: false
-    };
-    let claim_bindings: [|rop_claims|::ClaimBindingSpec; 8] = [
-        |rop_claims|::ClaimBindingSpec {
-            claim_id: 10u64,
-            path_tag: 0u64,
-            is_active: true,
-            already_live: false
-        },
-        empty_claim_bind,
-        empty_claim_bind,
-        empty_claim_bind,
-        empty_claim_bind,
-        empty_claim_bind,
-        empty_claim_bind,
-        empty_claim_bind
-    ];
-    let empty_transported: |rop_claims|::TransportedClaim = |rop_claims|::TransportedClaim { claim_id: 0u64, path_tag: 0u64, consumed: false };
-    let transported_claims: [|rop_claims|::TransportedClaim; 8] = [
-        empty_transported,
-        empty_transported,
-        empty_transported,
-        empty_transported,
-        empty_transported,
-        empty_transported,
-        empty_transported,
-        empty_transported
-    ];
-    let bound_claims: |rop_claims|::BoundClaimResult = |rop_claims|::bind_constructor_claims(
-        |rop_claims|::ORIGIN_CONSTRUCTION,
-        true,
-        10u64,
-        claim_bindings,
-        1u64,
-        transported_claims,
-        0u64
-    );
-    match stage_owned.status != |rcons_stage|::STAGE_OK || stage_operand.status != |rop_front|::OP_STAGE_OK || bound_claims.status != |rop_claims|::CLAIM_OK {
-        true ->
-            RecordConstructionOutcome {
-                status: MEMORY_ERR_RECORD_STAGING_OR_CLAIMS,
+    match stage_owned.status != |rcons_stage|::STAGE_OK {
+        true -> RecordConstructionOutcome {
+                status: MEMORY_ERR_RECORD_STAGING,
                 staged_scalars: 0u64,
                 array_elements_validated: 0u64,
-                bound_claim_count: bound_claims.bound_count,
                 leaf_coord_0: 0u64
             },
         false -> {
@@ -672,7 +605,6 @@ public machine construct_and_verify_record(
                         status: MEMORY_ERR_RECORD_ESTABLISH,
                         staged_scalars: rec_res.staged_scalars,
                         array_elements_validated: arr_res.elements_validated,
-                        bound_claim_count: bound_claims.bound_count,
                         leaf_coord_0: 0u64
                     },
                 false -> {
@@ -686,7 +618,6 @@ public machine construct_and_verify_record(
                                 status: MEMORY_ERR_RECORD_BYTE_LAYOUT,
                                 staged_scalars: rec_res.staged_scalars,
                                 array_elements_validated: arr_res.elements_validated,
-                                bound_claim_count: bound_claims.bound_count,
                                 leaf_coord_0: 0u64
                             },
                         false ->
@@ -694,7 +625,6 @@ public machine construct_and_verify_record(
                                 status: MEMORY_OK,
                                 staged_scalars: rec_res.staged_scalars,
                                 array_elements_validated: arr_res.elements_validated,
-                                bound_claim_count: bound_claims.bound_count,
                                 leaf_coord_0: coords.coords[0u64]
                             }
                     }
