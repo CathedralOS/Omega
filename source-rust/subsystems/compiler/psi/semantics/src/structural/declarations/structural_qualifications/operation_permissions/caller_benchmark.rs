@@ -78,6 +78,7 @@ fn measure(module: &TerminalModule, leaves: usize) -> (std::time::Duration, usiz
         unrestricted: UnrestrictedBranches::new(),
         module,
         any_scalar_rules: false,
+        governed_scalars: GovernedScalars::new(module),
         graph: graph.view(),
         checked_boundaries: Default::default(),
         routed_providers: Vec::new(),

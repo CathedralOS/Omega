@@ -379,6 +379,7 @@ struct PermissionsContext<'a> {
     unrestricted: UnrestrictedBranches,
     module: &'a TerminalModule,
     any_scalar_rules: bool,
+    governed_scalars: GovernedScalars<'a>,
     graph: DescriptorRowView<'a>,
     // All checked alternatives, including those without a policy route.
     checked_boundaries: std::sync::OnceLock<Vec<semantic_vocabulary::BoundaryMachineId>>,
@@ -2196,7 +2197,7 @@ impl<'a> Permissions<'_, 'a> {
                             || !self.boundary_authorizes_issuance(header, id)
                     });
                 if result_governed_unauthorized
-                    || type_has_governed_scalar(self.module, result.structural_type)
+                    || self.governed_scalars.contains(result.structural_type)
                 {
                     return Ok(false);
                 }
@@ -2229,7 +2230,7 @@ impl<'a> Permissions<'_, 'a> {
                 }
             }
             if formal.access != actual.access
-                || type_has_governed_scalar(self.module, formal.structural_type)
+                || self.governed_scalars.contains(formal.structural_type)
             {
                 return Ok(false);
             }
@@ -2275,7 +2276,7 @@ impl<'a> Permissions<'_, 'a> {
                     view_access,
                     None | Some(terminal_psi::StructuralAccess::SharedBorrow)
                 )
-                && !type_has_governed_scalar(self.module, element)
+                && !self.governed_scalars.contains(element)
                 && crate::shared_mutation_indexed(types, formal.structural_type, &[])
                     == crate::SharedMutation::None
                 && crate::shared_mutation_indexed(types, element, &[])
@@ -3209,6 +3210,8 @@ mod boundary_accesses;
 mod caller_benchmark;
 mod caller_walk;
 mod isolated_requirement;
+#[cfg(test)]
+pub(super) mod qualification_benchmark;
 use caller_walk::{CallerWalk, Check, UnrestrictedBranches};
 
 fn has_operation_rules(module: &TerminalModule, id: StructuralDomainId) -> bool {
@@ -3302,57 +3305,112 @@ fn collect_governed_scalar_requirements(
     }
 }
 
-fn type_has_governed_scalar(module: &TerminalModule, root: StructuralTypeId) -> bool {
-    let mut pending = vec![root];
-    let mut visited = Vec::new();
-    while let Some(ty_id) = pending.pop() {
-        if visited.contains(&ty_id) {
-            continue;
+// Whether a type can reach a scalar access rule is independent of the
+// machine and instruction. Follow the same catalog lookup as structural_type,
+// including sparse and unfinished catalogs. Build nothing until the first
+// query, and share only this Boolean answer, never a permission verdict.
+struct GovernedScalars<'module> {
+    module: &'module TerminalModule,
+    reachable: std::sync::OnceLock<Vec<bool>>,
+}
+
+impl<'module> GovernedScalars<'module> {
+    fn new(module: &'module TerminalModule) -> Self {
+        Self {
+            module,
+            reachable: Default::default(),
         }
-        visited.push(ty_id);
-        let Some(ty) = module.structural_type(ty_id) else {
-            continue;
-        };
+    }
+
+    fn contains(&self, root: StructuralTypeId) -> bool {
+        let types = &self.module.types.structural_types;
+        terminal_psi::types::structural_type_position(types, root)
+            .is_some_and(|position| self.reachable.get_or_init(|| self.compute())[position])
+    }
+
+    // Mark direct scalar owners and propagate to their containers. Each
+    // parent enters the worklist once, even through recursive references.
+    fn compute(&self) -> Vec<bool> {
+        let module = self.module;
+        let types = &module.types.structural_types;
         let set_governed = |set| {
             crate::scalar_qualifications::qualification_domains(module, set)
                 .is_some_and(|ids| ids.iter().any(|id| scalar_has_operation_rules(module, *id)))
         };
-        match &ty.shape {
-            StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => {
-                if set_governed(crate::scalar_qualifications::primitive_qualifications(
-                    module, ty.id,
-                )) {
-                    return true;
+        #[cfg(test)]
+        qualification_benchmark::VISITS
+            .fetch_add(types.len(), std::sync::atomic::Ordering::Relaxed);
+        let mut reachable = vec![false; types.len()];
+        let mut pending = Vec::new();
+        let mut first_parent = vec![None; types.len()];
+        let mut edges = Vec::new();
+        for (position, declaration) in types.iter().enumerate() {
+            let mut link = |child| {
+                if let Some(slot) = terminal_psi::types::structural_type_position(types, child) {
+                    let next = first_parent[slot].replace(edges.len());
+                    edges.push((position, next));
                 }
-            }
-            StructuralTypeShape::Reference { referent, .. }
-            | StructuralTypeShape::FixedArray {
-                element: referent, ..
-            }
-            | StructuralTypeShape::ElementView {
-                element: referent, ..
-            } => pending.push(*referent),
-            StructuralTypeShape::Record { .. }
-            | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. }
-            | StructuralTypeShape::TargetSum { .. } => {
-                for (_, field) in ty.shape.fields_with_case() {
-                    if field.relevance.is_erased() {
-                        continue;
-                    }
-                    if let terminal_psi::StructuralFieldType::Structural(next) = field.field_type {
-                        pending.push(next);
-                    } else if set_governed(crate::scalar_qualifications::field_qualifications(
-                        module, field.id,
-                    )) {
-                        return true;
-                    }
+            };
+            let direct = match &declaration.shape {
+                StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => {
+                    set_governed(crate::scalar_qualifications::primitive_qualifications(
+                        module,
+                        declaration.id,
+                    ))
                 }
+                StructuralTypeShape::Reference { referent, .. }
+                | StructuralTypeShape::FixedArray {
+                    element: referent, ..
+                }
+                | StructuralTypeShape::ElementView {
+                    element: referent, ..
+                } => {
+                    link(*referent);
+                    false
+                }
+                StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. } => {
+                    declaration.shape.fields_with_case().any(|(_, field)| {
+                        if field.relevance.is_erased() {
+                            return false;
+                        }
+                        if let terminal_psi::StructuralFieldType::Structural(next) =
+                            field.field_type
+                        {
+                            link(next);
+                            false
+                        } else {
+                            set_governed(crate::scalar_qualifications::field_qualifications(
+                                module, field.id,
+                            ))
+                        }
+                    })
+                }
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::TypeParameter => false,
+            };
+            if direct {
+                reachable[position] = true;
+                pending.push(position);
             }
-            _ => {}
         }
+        while let Some(child) = pending.pop() {
+            let mut edge = first_parent[child];
+            while let Some(index) = edge {
+                let (parent, next) = edges[index];
+                if !reachable[parent] {
+                    reachable[parent] = true;
+                    pending.push(parent);
+                }
+                edge = next;
+            }
+        }
+        reachable
     }
-    false
 }
 
 // Inlining can leave a body with no remaining invocation. A closed product
@@ -3449,13 +3507,106 @@ fn closed_callers(
     Some(summary.reached_machines)
 }
 
+// Select permission roots while the transfer checker still has each
+// declaration inventory. Keep only the IDs, in module order. A malformed
+// inventory still fails at its original position in the permission phase.
+pub(super) struct PermissionRoots<'module> {
+    governed_scalars: GovernedScalars<'module>,
+    any_scalar_rules: bool,
+    governed_public_inputs: Vec<semantic_vocabulary::ContractId>,
+    selected: Judged<Vec<MachineId>>,
+}
+
+impl<'module> PermissionRoots<'module> {
+    pub(super) fn new(module: &'module TerminalModule) -> Self {
+        let has_rules = |id| has_operation_rules(module, id);
+        let any_scalar_rules = module
+            .types
+            .scalar_qualifications
+            .domains
+            .iter()
+            .any(|entry| {
+                entry
+                    .access_policy
+                    .as_ref()
+                    .is_some_and(|policy| policy.has_operation_rules())
+            });
+        let governed_scalars = GovernedScalars::new(module);
+        let mut governed_public_inputs: Vec<_> = module
+            .execution
+            .declaration_contracts
+            .iter()
+            .filter(|contract| {
+                contract.selected_application.is_some()
+                    && contract.structural_parameters.iter().any(|parameter| {
+                        parameter.qualifications.iter().copied().any(has_rules)
+                            || parameter
+                                .projected_qualifications
+                                .iter()
+                                .chain(&parameter.additional_input_qualifications)
+                                .any(|qualification| has_rules(qualification.domain))
+                            || (any_scalar_rules
+                                && governed_scalars.contains(parameter.structural_type))
+                    })
+            })
+            .map(|contract| contract.id)
+            .collect();
+        governed_public_inputs.sort_unstable();
+        Self {
+            governed_scalars,
+            any_scalar_rules,
+            governed_public_inputs,
+            selected: Ok(Vec::new()),
+        }
+    }
+
+    pub(super) fn select(&self, declarations: &Declared<'_>) -> Option<MachineId> {
+        let machine = declarations.machine;
+        if machine.blocks.is_empty() {
+            return None;
+        }
+        let has_rules = |id| has_operation_rules(self.governed_scalars.module, id);
+        let governed = declarations.declared.iter().any(|(_, ty, row)| {
+            row.whole.iter().any(|id| has_rules(*id))
+                || row.projected.iter().any(|row| has_rules(row.domain))
+                || (self.any_scalar_rules && self.governed_scalars.contains(*ty))
+        }) || machine.operations().any(|operation| {
+            matches!(&operation.kind, OperationKind::EstablishByteSequenceLiteral { qualifications, .. }
+                if qualifications.iter().any(|id| has_rules(*id)))
+        });
+        (governed
+            || (!self.governed_public_inputs.is_empty()
+                && machine.module_invocations().any(|call| {
+                    call.inputs.required_contract.is_some_and(|id| {
+                        sorted_index_by_u64_id(&self.governed_public_inputs, id.get(), |row| {
+                            row.get()
+                        })
+                        .is_some()
+                    })
+                })))
+        .then_some(machine.id)
+    }
+
+    pub(super) fn record(&mut self, result: Judged<Option<MachineId>>) {
+        if let Ok(roots) = &mut self.selected {
+            match result {
+                Ok(Some(machine)) => roots.push(machine),
+                Ok(None) => (),
+                Err(error) => self.selected = Err(error),
+            }
+        }
+    }
+}
+
 pub(super) fn validate(
+    permissions: PermissionRoots<'_>,
     rows: &DescriptorRowSource<'_, '_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
 ) -> Judged<()> {
     validate_all(
+        permissions,
         rows,
         static_parameters,
         source_witnesses,
@@ -3466,6 +3617,7 @@ pub(super) fn validate(
 }
 
 pub(super) fn validate_all(
+    permissions: PermissionRoots<'_>,
     rows: &DescriptorRowSource<'_, '_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
@@ -3474,6 +3626,7 @@ pub(super) fn validate_all(
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let mut errors = Vec::new();
     if let Err(error) = validate_collecting(
+        permissions,
         rows,
         static_parameters,
         source_witnesses,
@@ -3491,6 +3644,7 @@ pub(super) fn validate_all(
 }
 
 fn validate_collecting(
+    permissions: PermissionRoots<'_>,
     rows: &DescriptorRowSource<'_, '_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
@@ -3501,64 +3655,13 @@ fn validate_collecting(
     let module = rows.module();
     #[cfg(feature = "publication-profile")]
     let setup = crate::publication_profile::PERMISSION_SETUP.start(module.machines.len());
-    let has_rules = |id| has_operation_rules(module, id);
-    let any_scalar_rules = module
-        .types
-        .scalar_qualifications
-        .domains
-        .iter()
-        .any(|entry| {
-            entry
-                .access_policy
-                .as_ref()
-                .is_some_and(|policy| policy.has_operation_rules())
-        });
-    let mut governed_public_inputs: Vec<_> = module
-        .execution
-        .declaration_contracts
-        .iter()
-        .filter(|contract| {
-            contract.selected_application.is_some()
-                && contract.structural_parameters.iter().any(|parameter| {
-                    parameter.qualifications.iter().copied().any(has_rules)
-                        || parameter
-                            .projected_qualifications
-                            .iter()
-                            .chain(&parameter.additional_input_qualifications)
-                            .any(|qualification| has_rules(qualification.domain))
-                        || (any_scalar_rules
-                            && type_has_governed_scalar(module, parameter.structural_type))
-                })
-        })
-        .map(|contract| contract.id)
-        .collect();
-    governed_public_inputs.sort_unstable();
-    let mut roots = Vec::new();
-    for machine in &module.machines {
-        if machine.blocks.is_empty() {
-            continue;
-        }
-        let declarations = Declared::new(machine)?;
-        let governed = declarations.declared.iter().any(|(_, ty, row)| {
-            row.whole.iter().any(|id| has_rules(*id))
-                || row.projected.iter().any(|row| has_rules(row.domain))
-                || (any_scalar_rules && type_has_governed_scalar(module, *ty))
-        }) || machine.operations().any(|operation| {
-            matches!(&operation.kind, OperationKind::EstablishByteSequenceLiteral { qualifications, .. }
-                if qualifications.iter().any(|id| has_rules(*id)))
-        });
-        if governed
-            || (!governed_public_inputs.is_empty()
-                && machine.module_invocations().any(|call| {
-                    call.inputs.required_contract.is_some_and(|id| {
-                        sorted_index_by_u64_id(&governed_public_inputs, id.get(), |row| row.get())
-                            .is_some()
-                    })
-                }))
-        {
-            roots.push(machine.id);
-        }
-    }
+    let PermissionRoots {
+        governed_scalars,
+        any_scalar_rules,
+        selected,
+        ..
+    } = permissions;
+    let mut roots = selected?;
     if roots.is_empty() {
         return Ok(());
     }
@@ -3710,6 +3813,7 @@ fn validate_collecting(
         module,
         checked_boundaries: std::sync::OnceLock::new(),
         any_scalar_rules,
+        governed_scalars,
         routed_providers,
         review_members,
         private_helpers,
@@ -4153,9 +4257,9 @@ mod flat_map_tests {
         use terminal_psi::{
             LayoutApplicationId, ScalarDomainDeclaration, ScalarFieldQualification,
             ScalarPrimitiveQualification, ScalarQualificationSet, StructuralCaseDeclaration,
-            StructuralDomainAccessPlan, StructuralFieldDeclaration, StructuralFieldType,
-            StructuralMultiplicity, StructuralSumStorage, StructuralTypeDeclaration,
-            StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
+            StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+            StructuralSumStorage, StructuralTypeDeclaration, StructuralTypeShape,
+            TerminalIdentityIndex, TerminalModule,
         };
 
         let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
@@ -4163,42 +4267,7 @@ mod flat_map_tests {
         let ungoverned_domain = ScalarDomainId::new(2).unwrap();
         let governed_set = ScalarQualificationSetId::new(1);
         let ungoverned_set = ScalarQualificationSetId::new(2);
-        let root_node = schema_reflection::SchemaNodeHandle::from_index(1);
-        let schema = schema_reflection::SemanticSchemaGraph::from_nodes(
-            vec![
-                schema_reflection::SchemaNode::Invalid,
-                schema_reflection::SchemaNode::Declaration(
-                    schema_reflection::DeclarationDescription {
-                        owner_identity: "pkg::Flag".into(),
-                        identity_is_hermetic: true,
-                        name: "Flag".into(),
-                        shape: schema_reflection::SchemaShape::Empty,
-                        supply: "Ordinary".into(),
-                        multiplicity: "Unrestricted".into(),
-                        type_parameters: Vec::new(),
-                        lifetime_parameters: Vec::new(),
-                        parameter_references: Vec::new(),
-                        application_identity: Some("pkg::Flag".into()),
-                        members: Vec::new(),
-                        retired_identities: Vec::new(),
-                    },
-                ),
-            ],
-            root_node,
-            schema_reflection::SchemaQueryAuthority::OwningScope {
-                requester_identity: "pkg::Flag".into(),
-            },
-            Vec::new(),
-        )
-        .unwrap();
-        let policy = StructuralDomainAccessPlan {
-            schema,
-            issuance: None,
-            readers: vec![((root_node, None), Vec::new())],
-            writers: Vec::new(),
-            observations: Vec::new(),
-            reach: Default::default(),
-        };
+        let policy = super::qualification_benchmark::scalar_policy();
         module.types.scalar_qualifications.domains.extend([
             ScalarDomainDeclaration {
                 id: governed_domain,
@@ -4378,13 +4447,14 @@ mod flat_map_tests {
 
         let types =
             crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+        let governed = super::GovernedScalars::new(&module);
         for governed_type in [
             atomic_id,
             shared_field_sum_id,
             case_field_sum_id,
             nested_atomic_sum_id,
         ] {
-            assert!(super::type_has_governed_scalar(&module, governed_type));
+            assert!(governed.contains(governed_type));
             let mut requirements = Vec::new();
             super::collect_governed_scalar_requirements(
                 &module,
@@ -4395,10 +4465,7 @@ mod flat_map_tests {
             assert!(requirements == [super::PolicyRequirement::Scalar(governed_domain)]);
         }
 
-        assert!(!super::type_has_governed_scalar(
-            &module,
-            erased_and_ungoverned_sum_id
-        ));
+        assert!(!governed.contains(erased_and_ungoverned_sum_id));
         let mut requirements = Vec::new();
         super::collect_governed_scalar_requirements(
             &module,
@@ -4407,5 +4474,46 @@ mod flat_map_tests {
             &mut requirements,
         );
         assert!(requirements.is_empty());
+
+        // A cycle with a scalar exit is governed from either entry.
+        // An isolated cycle and an absent declaration supply no scalar rule.
+        let record = StructuralTypeId::new(91).unwrap();
+        let reference = StructuralTypeId::new(123).unwrap();
+        let isolated = StructuralTypeId::new(200).unwrap();
+        let borrow = |referent| StructuralTypeShape::Reference {
+            referent,
+            access: terminal_psi::StructuralAccess::SharedBorrow,
+        };
+        module.types.structural_types.extend([
+            make_type(
+                record,
+                StructuralTypeShape::Record {
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                    fields: [reference, atomic_id]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, nested)| {
+                            make_field(
+                                StructuralFieldId::new(20 + index as u64).unwrap(),
+                                BindingRelevance::Relevant,
+                                StructuralFieldType::Structural(nested),
+                            )
+                        })
+                        .collect(),
+                },
+            ),
+            make_type(reference, borrow(record)),
+            make_type(isolated, borrow(isolated)),
+        ]);
+        let governed = super::GovernedScalars::new(&module);
+        assert!(governed.contains(reference));
+        assert!(governed.contains(record));
+        assert!(!governed.contains(isolated));
+        assert!(!governed.contains(StructuralTypeId::new(99).unwrap()));
+
+        module.types.scalar_qualifications.primitives.clear();
+        let governed = super::GovernedScalars::new(&module);
+        assert!(!governed.contains(record));
+        assert!(!governed.contains(reference));
     }
 }
