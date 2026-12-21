@@ -272,9 +272,7 @@ machine populate_external_imports(
     imports: @mutable |psiart_bridge|::ExternalImports
 ) -> bool {
     let count: u64 = workspace.publication.publication.published_native_binding_count;
-    let bindings_ok: bool = register_bindings(checked, target, workspace, imports, 0u64, count);
-    let needs_exit: bool = workspace.publication.publication.input.external_exit_count != 0u64;
-    bindings_ok && (!needs_exit || |psiart_bridge|::register_process_exit(imports, target))
+    register_bindings(checked, target, workspace, imports, 0u64, count)
 
     machine register_bindings(
         checked: @|frontend|::Stage06Workspace,
@@ -298,7 +296,7 @@ machine populate_external_imports(
                         let count: u64 = classify_external_param_kinds(@checked.typed, b.requirement_member, @mutable kinds);
                         transition count <= 6u64 && |psiart_bridge|::register_linux_syscall(
                                 imports,
-                                |psiart_bridge|::ImportSource::Boundary {
+                                |psiart_bridge|::BoundaryImport {
                                     id: pub_b.boundary_id,
                                     param_count: count as u8,
                                     param_kinds: kinds
@@ -310,7 +308,7 @@ machine populate_external_imports(
                         }
                     },
                     b.binding_kind == |lowered_ir|::NATIVE_BINDING_INTRINSIC -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
-                    b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT || (target != |targets|::PROFILE_WINDOWS_X64 && target != |targets|::PROFILE_MACOS_X64 && target != |targets|::PROFILE_MACOS_ARM64) ->
+                    b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT || (!|targets|::profile_imports_through_pe(target) && |targets|::profile_platform_family(target) != |targets|::FAMILY_MACOS) ->
                         false,
                     _ -> {
                         let lib_start: u64 = b.object_start as u64;
@@ -326,7 +324,7 @@ machine populate_external_imports(
                             false -> {
                                 let ok: bool = |psiart_bridge|::register_import(
                                     imports,
-                                    |psiart_bridge|::ImportSource::Boundary {
+                                    |psiart_bridge|::BoundaryImport {
                                         id: pub_b.boundary_id,
                                         param_count: pcount as u8,
                                         param_kinds: kinds

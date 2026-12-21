@@ -1434,18 +1434,6 @@ machine profile_has_register_abi(
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
-) -> BlockTranslationStatus {
-    mutable empty_imports: |publication|::ExternalImportTable;
-    lower_input_with_externals(selected_profile, program, @empty_imports, parameters, operations, arguments, input_program)
-}
-
-public machine lower_input_with_externals(
-    selected_profile: u8,
-    program: @mutable |scalar_inspection|::ScalarProgram,
     external_imports: @|publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -1521,22 +1509,22 @@ public machine lower_input_with_externals(
     }
 }
 
+// Only ordinary boundaries have caller-supplied import indices. A process
+// exit is a terminal completion and is resolved after inspection.
 machine fill_external_boundary_ids(
     external_imports: @|publication|::ExternalImportTable,
     out: @mutable [u64],
     index: u64
-)
+) -> bool
     requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
     terminates by out.length - index {
-    transition index < out.length {
-        true -> {
-            out[index] = match external_imports.entries[index].is_process_exit {
-                true -> 0u64,
-                false -> external_imports.entries[index].boundary_id
-            };
-            fill_external_boundary_ids(external_imports, out, index + 1u64)
-        },
-        false -> {}
+    transition {
+        index >= out.length -> true,
+        external_imports.entries[index].is_process_exit || external_imports.entries[index].boundary_id == 0 -> false,
+        _ -> {
+            out[index] = external_imports.entries[index].boundary_id;
+            fill_external_boundary_ids(external_imports, out, index + 1)
+        }
     }
 }
 
@@ -1552,7 +1540,7 @@ public machine inspect_and_lower_to_admitted(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> BlockTranslationStatus {
     mutable empty_imports: |publication|::ExternalImportTable;
-    inspect_and_lower_to_admitted_with_externals(
+    let status: BlockTranslationStatus = inspect_saved_program(
         artifact_bytes,
         load_limits,
         selected_profile,
@@ -1560,13 +1548,16 @@ public machine inspect_and_lower_to_admitted(
         parameters,
         operations,
         arguments,
-        input_program,
         ids,
         scratch
-    )
+    );
+    transition status.ok {
+        true -> lower_input(selected_profile, @mutable scratch.summary, @empty_imports, parameters, operations, arguments, input_program),
+        false -> status
+    }
 }
 
-public machine inspect_and_lower_to_admitted_with_externals(
+public machine inspect_saved_program(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
@@ -1574,25 +1565,23 @@ public machine inspect_and_lower_to_admitted_with_externals(
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> BlockTranslationStatus {
     let stack_target: bool = |target_profile_mod|::profile_is_wasm(selected_profile);
-    let ext_count: u64 = match external_imports.count <= |publication|::MAX_EXTERNAL_IMPORTS {
-        true -> external_imports.count,
-        false -> 0u64
-    };
+    let ext_count: u64 = external_imports.count;
     mutable ext_ids: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
-    fill_external_boundary_ids(external_imports, @mutable ext_ids[..ext_count], 0u64);
     transition {
+        ext_count > ext_ids.length || external_imports.has_process_exit -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         arch_for_profile(selected_profile) == 255 ->
             BlockTranslationStatus {
                 error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,
                 error_site: selected_profile as u64,
                 ..
             },
-        _ ->
+        !fill_external_boundary_ids(external_imports, @mutable ext_ids[..ext_count], 0u64) ->
+            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+        _ -> {
             match |scalar_inspection|::inspect_program_with_externals(
                     artifact_bytes,
                     load_limits,
@@ -1605,8 +1594,7 @@ public machine inspect_and_lower_to_admitted_with_externals(
                     ids,
                     scratch
                 ) {
-                |scalar_inspection|::InspectionStatus::Program ->
-                    lower_input_with_externals(selected_profile, @mutable scratch.summary, external_imports, parameters, operations, arguments, input_program),
+                |scalar_inspection|::InspectionStatus::Program -> BlockTranslationStatus { ok: true, .. },
                 |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
                     BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: 0, .. },
                 |scalar_inspection|::InspectionStatus::UnsupportedShape -> {
@@ -1618,5 +1606,6 @@ public machine inspect_and_lower_to_admitted_with_externals(
                 },
                 _ -> BlockTranslationStatus { error_code: BRIDGE_ERR_INVALID_PSIART, error_site: 0, .. }
             }
+        }
     }
 }

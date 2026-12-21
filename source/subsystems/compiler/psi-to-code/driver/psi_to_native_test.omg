@@ -101,13 +101,10 @@ public machine test_published_executable_matches_canonical_result(
     require_true(published.ok && published.written > 0);
     // Reusing a workspace must not leak imports from a prior Windows build.
     mutable imports: |psiart_bridge|::ExternalImports = |psiart_bridge|::no_imports();
-    let exit: |psiart_bridge|::ImportSource = |psiart_bridge|::ImportSource::ProcessExit;
-    require_true(|psiart_bridge|::register_import(@mutable imports, exit, "kernel32.dll", "ExitProcess"));
-    require_true(!|psiart_bridge|::register_import(@mutable imports, exit, "kernel32.dll", "ExitProcess"));
     mutable no_params: [u8; 8];
-    mutable boundary: |psiart_bridge|::ImportSource = |psiart_bridge|::ImportSource::Boundary { id: 0, param_count: 0, param_kinds: no_params };
+    mutable boundary: |psiart_bridge|::BoundaryImport = |psiart_bridge|::BoundaryImport { id: 0, param_count: 0, param_kinds: no_params };
     require_true(!|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
-    boundary = |psiart_bridge|::ImportSource::Boundary { id: 17, param_count: 0, param_kinds: no_params };
+    boundary = |psiart_bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: no_params };
     require_true(|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
 
     // A refused symbol must leave room for a subsequent exact-fit pair.

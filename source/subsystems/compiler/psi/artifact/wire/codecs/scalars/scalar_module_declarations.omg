@@ -1085,9 +1085,9 @@ machine declarations(
                     declared[row_index] = row.callable as u64;
                     match row_index < graph.count && row_index < graph.rows.length {
                         true -> {
-                            graph.rows[row_index].decl = locate(row);
-                            graph.rows[row_index].callable = row.callable;
-                            graph.rows[row_index].owns_obligations = false;
+                            // Later sections append exits to this row. Start with empty
+                            // spans even when a previous inspection used the same slot.
+                            graph.rows[row_index] = GraphMachine { decl: locate(row), callable: row.callable, .. };
                         },
                         false -> {}
                     };

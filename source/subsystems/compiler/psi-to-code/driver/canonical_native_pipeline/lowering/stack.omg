@@ -1,6 +1,7 @@
 // Process builds receive the common Stage 00 input. Explicit core
 // exports and components inspect an artifact with no process entry ABI,
 // then pass the same admitted operations to the target.
+use {target_vocabulary}/publication.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
@@ -159,9 +160,11 @@ machine inspect(
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE,
         |scalar_inspection|::InspectionStatus::UnsupportedShape -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
         |scalar_inspection|::InspectionStatus::Program -> {
+            mutable imports: |publication|::ExternalImportTable;
             let lowered: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
                 profile,
                 @mutable inspection.summary,
+                @imports,
                 @mutable workspace.parameters[..],
                 @mutable workspace.operations[..],
                 @mutable workspace.arguments[..],
