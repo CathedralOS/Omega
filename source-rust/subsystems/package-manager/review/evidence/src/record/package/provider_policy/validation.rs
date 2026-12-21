@@ -124,11 +124,14 @@ impl PackagePolicySelectedProviders {
                 if let crate::record::PackageReviewProviderGrantSelectorKind::ProviderApplication(
                     application,
                 ) = grant
-                    && (plan.provider_type_declaration.is_none()
-                        || application.as_ref().is_some_and(String::is_empty))
+                    && !self.boundary_grants.iter().any(|accepted| {
+                        accepted.kind == crate::record::PackagePolicyBoundaryGrantKind::Provider
+                            && Some(&accepted.subject) == plan.provider_type_declaration.as_ref()
+                            && accepted.application == *application
+                    })
                 {
                     return Err(
-                        "a provider application grant needs its provider declaration and complete arguments",
+                        "a provider application grant needs its exact executed boundary acceptance",
                     );
                 }
             }

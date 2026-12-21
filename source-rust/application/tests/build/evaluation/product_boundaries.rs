@@ -114,7 +114,15 @@ fn package_review_retains_executed_boundary_grants() {
             String::from_utf8_lossy(&output.stderr)
         );
         let details = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(details.matches(r#"boundary-grant Provider "boundary_grant"::"main.omg::Writer" issued by "boundary_grant"::"build.omg::build""#).count(), expected, "{details}");
+        let grant = r#"boundary-grant Provider "boundary_grant"::"main.omg::Writer" issued by "boundary_grant"::"build.omg::build""#;
+        assert_eq!(details.matches(grant).count(), expected, "{details}");
+        assert_eq!(
+            details
+                .matches("grants [ProviderApplication(None)]")
+                .count(),
+            expected,
+            "{details}"
+        );
     }
 }
 

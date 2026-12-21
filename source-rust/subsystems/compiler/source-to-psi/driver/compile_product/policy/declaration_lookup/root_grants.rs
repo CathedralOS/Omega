@@ -81,7 +81,7 @@ fn resolve_root_grant_in_syntax(
                             path: path.to_owned(),
                         }
                     };
-                    Some((handle, subject, machine.name.clone(), None))
+                    Some((handle, subject, &machine.name, None))
                 }
                 Item::Trait(definition) if definition.is_boundary => {
                     let (owner_path, method_name) =
@@ -115,8 +115,8 @@ fn resolve_root_grant_in_syntax(
                                 symbol,
                                 path: path.to_owned(),
                             },
-                            definition.name.clone(),
-                            Some(method_name.to_owned()),
+                            &definition.name,
+                            Some(method_name),
                         )
                     })
                 }
@@ -137,7 +137,7 @@ fn resolve_root_grant_in_syntax(
                             symbol,
                             path: path.to_owned(),
                         },
-                        alias.clone(),
+                        alias,
                         None,
                     ))
                 }
@@ -146,14 +146,26 @@ fn resolve_root_grant_in_syntax(
         });
     match (matches.next(), matches.next()) {
         (Some((handle, subject, declaration, member)), None) => {
-            let application = operand.application.as_ref().map(|graph| {
-                crate::compile_product::package_selections::canonicalize_applied_provider_operand_with_graph(
-                    syntax, dense_index, resolved, sources,
-                    source_provenance::DependencyScope::Product, handle, declaration.as_str(syntax),
-                    path, operand.source_span.source_id, graph,
-                ).map(|(_, identity)| identity)
-            }).transpose()?;
+            use crate::compile_product::package_selections::canonicalize_applied_provider_operand_with_graph;
             let name = declaration.as_str(syntax);
+            let application = match &operand.application {
+                Some(graph) => {
+                    let (_, identity) = canonicalize_applied_provider_operand_with_graph(
+                        syntax,
+                        dense_index,
+                        resolved,
+                        sources,
+                        source_provenance::DependencyScope::Product,
+                        handle,
+                        name,
+                        path,
+                        operand.source_span.source_id,
+                        graph,
+                    )?;
+                    Some(identity)
+                }
+                None => None,
+            };
             Ok(SideTableAuthoredRootGrant {
                 subject,
                 declaration_span: declaration.source_span(),

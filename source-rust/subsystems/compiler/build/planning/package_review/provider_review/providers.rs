@@ -1012,7 +1012,29 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             target: plan.target.clone(),
             methods,
             rows,
-            grants: Vec::new(),
+            grants: checked
+                .prepared
+                .policy
+                .grants
+                .iter()
+                .find_map(|grant| {
+                    use source_compiler::compile_product::SideTableRootGrantSubject;
+                    match &grant.subject {
+                        SideTableRootGrantSubject::Provider { symbol, .. }
+                            if *symbol == selection.provider.symbol
+                                && grant.application == selection.provider.application =>
+                        {
+                            Some(PackageReviewProviderGrantSelectorKind::ProviderApplication(
+                                grant.application.clone(),
+                            ))
+                        }
+                        SideTableRootGrantSubject::Provider { .. }
+                        | SideTableRootGrantSubject::BoundaryRequirement { .. }
+                        | SideTableRootGrantSubject::AcceptedMachine { .. } => None,
+                    }
+                })
+                .into_iter()
+                .collect(),
         });
     }
     plans.sort_by(PackagePolicyProviderPlan::compare_canonical);
