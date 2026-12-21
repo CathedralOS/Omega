@@ -1,3 +1,5 @@
+use {wire}/codec_bytes.omg as encoded_bytes;
+use publication/recursive_calls.omg;
 use inspection/scalar_inspection.omg as inspect;
 use inspection/selected_providers.omg as install;
 use {wire}/cursor.omg;
@@ -286,6 +288,42 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     check(!publish(bufs));
     bufs.input.boundary_machines[0].source.present = false;
     check(publish(bufs) && bufs.scratch.checked_boundary_count == 0 && !bufs.scratch.boundary_sources[0].present && bufs.scratch.calls.summary_count == 0);
+    // A direct self-call follows two boundary calls. Only boundaries
+    // with proof declarations take up rows in the caller summary.
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3,
+        kind: |scalar|::UNIT_CALL,
+        callee: 1,
+        result: bufs.input.machines[0].result,
+        ..
+    };
+    bufs.input.op_count = 3;
+    bufs.input.blocks.rows[0].op_count = 3;
+    check(|canon|::record_progress(@mutable bufs.input, 1, 1, 0, 1));
+    check(publish(bufs));
+    check_ordinal(bufs, 0);
+    bufs.input.boundary_machines[0].source.path = member;
+    bufs.input.boundary_machines[0].source.present = true;
+    check(publish(bufs));
+    check_ordinal(bufs, 2);
+    bufs.input.recursion.calls[0].ordinal = 1;
+    check(!publish(bufs));
+
+    machine check_ordinal(
+        storage: @|fixture|::PublishTestBufs,
+        expected: u8
+    )
+        crashes? Trap {
+        mutable encoded: [u8; 32];
+        let result: |encoded_bytes|::WriteResult = |recursive_calls|::write(
+            @storage.input.recursion,
+            @storage.scratch.calls.progress,
+            @mutable encoded[..],
+            0,
+            1
+        );
+        check(result.ok && result.next_pos == 32 && encoded[24] == expected && encoded[28] == 1);
+    }
 }
 
 public machine test_checked_stream_calls_reopen_with_their_execution(

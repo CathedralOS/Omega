@@ -154,7 +154,7 @@ machine write_scope_rest(
         _ -> w7
     };
     let w8a: |codec_bytes|::WriteResult = match w8.ok {
-        true -> |recursive_calls|::write(@input.recursion, @mutable scratch.semantic_bytes[..], w8.next_pos, input.machine_count),
+        true -> |recursive_calls|::write(@input.recursion, @scratch.calls.progress, @mutable scratch.semantic_bytes[..], w8.next_pos, input.machine_count),
         _ -> w8
     };
     let w8b: |codec_bytes|::WriteResult = match w8a.ok {

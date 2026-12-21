@@ -1,3 +1,4 @@
+use publication/recursive_calls.omg;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
@@ -54,6 +55,8 @@ machine write_summary_calls(
             transition {
                 ordinal == 0 -> write_summary_calls(input, graph, out, offset, first_op, count, op_offset + 1),
                 direct > input.machine_count || ordinal > 4294967295 || graph.summary_count >= |canon|::CANONICAL_MAX_OPS ->
+                    |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                direct != 0 && !|recursive_calls|::observe_direct(@input.recursion, @mutable graph.progress, graph.direct_count, graph.summary_count, direct) ->
                     |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
                     let head: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, 0);

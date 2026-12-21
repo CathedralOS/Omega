@@ -784,6 +784,7 @@ public data IdentityLink [copy] {
 // Proof summaries retain every call to a declared owner. Behavior and
 // formation rows cover all runtime calls, even undeclared external ones.
 public data PublishedCalls {
+    progress: |recursive_calls|::Summary;
     boundary_declarations: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
     summary_count: u64;
     direct_count: u64;
