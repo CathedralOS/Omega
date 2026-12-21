@@ -177,7 +177,7 @@ public machine host_elapsed_nanoseconds(
                 false -> {
                     let whole_seconds: u64 = delta_ticks / rate;
                     let remainder_ticks: u64 = delta_ticks % rate;
-                    match whole_seconds >= MAX_SECONDS_FOR_NS {
+                    match whole_seconds > MAX_SECONDS_FOR_NS {
                         true -> MAX_U64_VALUE,
                         false -> {
                             let whole_ns: u64 = whole_seconds *% NANOSECONDS_PER_SECOND;
@@ -320,6 +320,20 @@ machine scan_arguments_budget(
     }
 }
 
+// Compute total command configuration bytes (`logical_path` + `arguments`) while
+// rejecting any argument containing NUL (`MAX_U64_VALUE`) and clamping sums above
+// `MAXIMUM_COMMAND_CONFIGURATION_BYTES` to `MAXIMUM_COMMAND_CONFIGURATION_BYTES + 1`.
+public machine launch_configuration_bytes(
+    logical_path: @[u8],
+    arguments: @[@[u8]]
+) -> u64
+    reaches none {
+    match logical_path.length > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES {
+        true -> |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES + 1u64,
+        false -> scan_arguments_budget(arguments, 0u64, logical_path.length)
+    }
+}
+
 // Validate process limits, argument count/bytes/NUL safety, grant presence,
 // and timeout ceiling before invoking `ProgramLauncher`.
 public machine admit_bounded_launch(
@@ -344,8 +358,8 @@ public machine admit_bounded_launch(
                         effective_timeout_ms: 0u64
                     },
                 false -> {
-                    let arg_bytes: u64 = scan_arguments_budget(arguments, 0u64, 0u64);
-                    match arg_bytes == MAX_U64_VALUE {
+                    let config_bytes: u64 = launch_configuration_bytes(logical_path, arguments);
+                    match config_bytes == MAX_U64_VALUE {
                         true ->
                             HostLaunchAdmission {
                                 status: HOST_SPAWN_ERR_INVALID_ARGUMENT,
@@ -353,7 +367,7 @@ public machine admit_bounded_launch(
                                 effective_timeout_ms: 0u64
                             },
                         false -> {
-                            let budget_status: u8 = |bp|::validate_prepared_command_budget(true, arguments.length, 0u64, arg_bytes);
+                            let budget_status: u8 = |bp|::validate_prepared_command_budget(true, arguments.length, 0u64, config_bytes);
                             match budget_status != |bp|::PREP_OK {
                                 true ->
                                     HostLaunchAdmission {

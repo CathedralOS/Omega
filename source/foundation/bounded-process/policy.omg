@@ -693,6 +693,41 @@ machine verify_outputs_sorted_and_valid(
     }
 }
 
+machine has_output_parent_in_initial(
+    pool: @[u8],
+    files: @[InitialFileSpec],
+    outputs: @[PathSpan]
+) -> bool
+    reaches none {
+    scan(pool, files, outputs, 0u64)
+
+    machine scan(
+        pool_bytes: @[u8],
+        initial_files: @[InitialFileSpec],
+        declared_outputs: @[PathSpan],
+        output_index: u64
+    ) -> bool
+        requires output_index <= declared_outputs.length
+        terminates by declared_outputs.length - output_index {
+        transition output_index < declared_outputs.length {
+            false -> false,
+            true -> {
+                let output_span: PathSpan = declared_outputs[output_index];
+                let output_start: u64 = output_span.start;
+                let output_length: u64 = output_span.len;
+                match output_start <= pool_bytes.length && output_length <= pool_bytes.length - output_start {
+                    false -> true,
+                    true ->
+                        match has_parent_in_initial(pool_bytes, initial_files, initial_files.length, @pool_bytes[output_start..output_start + output_length]) {
+                            true -> true,
+                            false -> scan(pool_bytes, initial_files, declared_outputs, output_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
 // Validates strictly-sorted initial files and non-decreasing outputs in a flat byte pool,
 // enforces the 64 MiB capacity ceiling and no-file-as-parent invariant, and counts read-only
 // vs writable initial files under `protect_inputs`.
@@ -731,11 +766,20 @@ public machine validate_private_root_contents(
         requires writable_count <= file_index
         terminates by initial_files.length - file_index {
         transition file_index < initial_files.length {
-            false -> PrivateRootSummary {
-                    status: ROOT_OK,
-                    total_bytes: total_bytes,
-                    read_only_count: read_only_count,
-                    writable_count: writable_count
+            false ->
+                match protect && has_output_parent_in_initial(pool_bytes, initial_files, declared_outputs) {
+                    true -> PrivateRootSummary {
+                            status: ROOT_ERR_FILE_IS_PARENT,
+                            total_bytes: 0u64,
+                            read_only_count: 0u64,
+                            writable_count: 0u64
+                        },
+                    false -> PrivateRootSummary {
+                            status: ROOT_OK,
+                            total_bytes: total_bytes,
+                            read_only_count: read_only_count,
+                            writable_count: writable_count
+                        }
                 },
             true -> {
                 let entry: InitialFileSpec = initial_files[file_index];
