@@ -698,11 +698,11 @@ public machine test_proposal_encode_negative_twins()
         @mutable encoded[..]
     ) in |pe|::ProposalEncodeError::ResolvedRefreshMismatch);
 
-    mutable resolved_wrong_target: |pe|::ProposalEncodeHeader = base_header;
-    resolved_wrong_target.has_source = true;
-    resolved_wrong_target.has_refresh_selection = true;
+    mutable resolved: |pe|::ProposalEncodeHeader = base_header;
+    resolved.has_source = true;
+    resolved.has_refresh_selection = true;
     require_true(check_encode_error(
-        @resolved_wrong_target,
+        @resolved,
         @arm_targets[..],
         @bad_refresh_keys[0u64..0u64],
         @empty_inputs[0u64..0u64],
@@ -765,6 +765,33 @@ public machine test_proposal_encode_negative_twins()
         @one_req[..],
         req_desc_pool,
         "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::NestedBuildInputPath);
+
+    // Matching the resolved source target still leaves the Build rows to check.
+    require_true(check_encode_error(
+        @resolved,
+        @valid_targets[..],
+        @bad_refresh_keys[..0],
+        @empty_inputs[..0],
+        "",
+        "build",
+        @bad_order_reqs[..],
+        req_desc_pool,
+        minimal_resolved_source_closure_linux_x86_64(),
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::BuildRequestOrder);
+    resolved.has_build_inputs = true;
+    require_true(check_encode_error(
+        @resolved,
+        @valid_targets[..],
+        @bad_refresh_keys[..0],
+        @nested_inputs[..],
+        nested_pool,
+        "build",
+        @bad_order_reqs[..],
+        req_desc_pool,
+        minimal_resolved_source_closure_linux_x86_64(),
         @mutable encoded[..]
     ) in |pe|::ProposalEncodeError::NestedBuildInputPath);
 

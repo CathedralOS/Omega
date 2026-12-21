@@ -596,62 +596,37 @@ machine validate_proposal_header_and_limits(
     build_requests: @[ProposalBuildRequest],
     source_text: @[u8]
 ) -> ProposalEncodeError {
-    transition header.command_kind != COMMAND_INSTALL && header.command_kind != COMMAND_UPDATE {
-        true -> ProposalEncodeError::InvalidKind,
-        false -> {
-            transition proposed_build.length > MAXIMUM_BUILD_DECLARATION_BYTES {
-                true -> ProposalEncodeError::BuildTooLarge,
-                false -> {
-                    transition !|selection|::is_valid_utf8(proposed_build) {
-                        true -> ProposalEncodeError::InvalidUtf8,
-                        false -> {
-                            transition target_ids.length == 0u64 {
-                                true -> ProposalEncodeError::EmptyTargets,
-                                false -> {
-                                    transition target_ids.length > MAXIMUM_TARGETS {
-                                        true -> ProposalEncodeError::TargetCountLimit,
-                                        false -> {
-                                            transition !header.has_source && build_requests.length == 0u64 {
-                                                true -> ProposalEncodeError::EmptyProposal,
-                                                false -> {
-                                                    transition header.has_source && (source_text.length == 0u64 || source_text.length > MAXIMUM_SOURCE_RECORD_BYTES) {
-                                                        true -> ProposalEncodeError::InvalidSourceClosure,
-                                                        false -> {
-                                                            transition header.has_source && !|selection|::is_valid_utf8(source_text) {
-                                                                true -> ProposalEncodeError::InvalidUtf8,
-                                                                false -> {
-                                                                    transition header.has_source && (!header.has_refresh_selection || refresh_keys.length > 0u64) {
-                                                                        true -> ProposalEncodeError::ResolvedRefreshMismatch,
-                                                                        false -> {
-                                                                            transition {
-                                                                                header.has_refresh_selection && refresh_keys.length > MAXIMUM_REFRESH_PACKAGES ->
-                                                                                    ProposalEncodeError::TooManyRefreshKeys,
-                                                                                header.has_build_inputs && build_inputs.length > MAXIMUM_BUILD_INPUTS ->
-                                                                                    ProposalEncodeError::TooManyBuildInputs,
-                                                                                build_requests.length > MAXIMUM_BUILD_REQUESTS ->
-                                                                                    ProposalEncodeError::TooManyBuildRequests,
-                                                                                _ -> ProposalEncodeError::None
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        header.command_kind != COMMAND_INSTALL && header.command_kind != COMMAND_UPDATE -> ProposalEncodeError::InvalidKind,
+        proposed_build.length > MAXIMUM_BUILD_DECLARATION_BYTES -> ProposalEncodeError::BuildTooLarge,
+        !|selection|::is_valid_utf8(proposed_build) -> ProposalEncodeError::InvalidUtf8,
+        target_ids.length == 0 -> ProposalEncodeError::EmptyTargets,
+        target_ids.length > MAXIMUM_TARGETS -> ProposalEncodeError::TargetCountLimit,
+        !header.has_source && build_requests.length == 0 -> ProposalEncodeError::EmptyProposal,
+        header.has_source && (source_text.length == 0 || source_text.length > MAXIMUM_SOURCE_RECORD_BYTES) -> ProposalEncodeError::InvalidSourceClosure,
+        header.has_source && !|selection|::is_valid_utf8(source_text) -> ProposalEncodeError::InvalidUtf8,
+        header.has_source && (!header.has_refresh_selection || refresh_keys.length > 0) -> ProposalEncodeError::ResolvedRefreshMismatch,
+        header.has_refresh_selection && refresh_keys.length > MAXIMUM_REFRESH_PACKAGES -> ProposalEncodeError::TooManyRefreshKeys,
+        header.has_build_inputs && build_inputs.length > MAXIMUM_BUILD_INPUTS -> ProposalEncodeError::TooManyBuildInputs,
+        build_requests.length > MAXIMUM_BUILD_REQUESTS -> ProposalEncodeError::TooManyBuildRequests,
+        _ -> ProposalEncodeError::None
     }
 }
 
+machine validate_source_target(
+    source_text: @[u8],
+    target: u64
+) -> ProposalEncodeError {
+    let declared: u64 = parse_source_closure_header_target(source_text);
+    transition {
+        declared == TARGET_ID_UNKNOWN -> ProposalEncodeError::InvalidSourceClosure,
+        declared != target -> ProposalEncodeError::SourceTargetMismatch,
+        _ -> ProposalEncodeError::None
+    }
+}
+
+// Validate in wire order. A resolved source still carries Build inputs
+// and requests, and their first error must be reported before any write.
 machine validate_proposal_collections(
     header: @ProposalEncodeHeader,
     target_ids: @[u64],
@@ -664,54 +639,35 @@ machine validate_proposal_collections(
     prefix_stack: @mutable [|views|::FieldSpan]
 ) -> ProposalEncodeError
     requires target_ids.length > 0u64 {
-    let target_error: ProposalEncodeError = validate_targets_loop(target_ids, 0u64, false, 0u64);
-    transition target_error {
-        ProposalEncodeError::None -> {
-            let source_error: ProposalEncodeError = match header.has_source {
-                false -> ProposalEncodeError::None,
-                true -> {
-                    let source_target_id: u64 = parse_source_closure_header_target(source_text);
-                    transition {
-                        source_target_id == TARGET_ID_UNKNOWN -> ProposalEncodeError::InvalidSourceClosure,
-                        source_target_id != target_ids[0u64] -> ProposalEncodeError::SourceTargetMismatch,
-                        _ -> ProposalEncodeError::None
-                    }
-                }
-            };
-            transition source_error {
-                ProposalEncodeError::None -> {
-                    let refresh_error: ProposalEncodeError = match header.has_refresh_selection {
-                        false -> ProposalEncodeError::None,
-                        true -> validate_refresh_keys_loop(refresh_keys, 0u64)
-                    };
-                    transition refresh_error {
-                        ProposalEncodeError::None -> {
-                            let inputs_error: ProposalEncodeError = match header.has_build_inputs {
-                                false -> ProposalEncodeError::None,
-                                true ->
-                                    validate_build_inputs_loop(
-                                        build_inputs,
-                                        build_input_pool,
-                                        0u64,
-                                        MAXIMUM_BUILD_INPUT_PATH_BYTES,
-                                        false,
-                                        |views|::FieldSpan { offset: 0u64, length: 0u64 },
-                                        prefix_stack,
-                                        0u64
-                                    )
-                            };
-                            transition inputs_error {
-                                ProposalEncodeError::None -> validate_build_requests_loop(build_requests, build_request_pool, 0u64),
-                                _ -> inputs_error
-                            }
-                        },
-                        _ -> refresh_error
-                    }
-                },
-                _ -> source_error
-            }
-        },
-        _ -> target_error
+    let targets: ProposalEncodeError = validate_targets_loop(target_ids, 0, false, 0);
+    let source: ProposalEncodeError = match {
+        !(targets in ProposalEncodeError::None) -> targets,
+        header.has_source -> validate_source_target(source_text, target_ids[0]),
+        _ -> ProposalEncodeError::None
+    };
+    let refresh: ProposalEncodeError = match {
+        !(source in ProposalEncodeError::None) -> source,
+        header.has_refresh_selection -> validate_refresh_keys_loop(refresh_keys, 0),
+        _ -> ProposalEncodeError::None
+    };
+    let inputs: ProposalEncodeError = match {
+        !(refresh in ProposalEncodeError::None) -> refresh,
+        header.has_build_inputs ->
+            validate_build_inputs_loop(
+                build_inputs,
+                build_input_pool,
+                0,
+                MAXIMUM_BUILD_INPUT_PATH_BYTES,
+                false,
+                |views|::FieldSpan { offset: 0, length: 0 },
+                prefix_stack,
+                0
+            ),
+        _ -> ProposalEncodeError::None
+    };
+    transition inputs {
+        ProposalEncodeError::None -> validate_build_requests_loop(build_requests, build_request_pool, 0),
+        _ -> inputs
     }
 }
 
