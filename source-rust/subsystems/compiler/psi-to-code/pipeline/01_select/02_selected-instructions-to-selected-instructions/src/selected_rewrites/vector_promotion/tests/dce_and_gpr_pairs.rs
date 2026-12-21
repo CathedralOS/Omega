@@ -3788,6 +3788,7 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
     Arc::make_mut(&mut func.contracts)
         .normalized_foreign_calls
         .push(selected_instructions::SelectedNormalizedForeignCall {
+            transport: Default::default(),
             instruction: SelectedInstructionId(2),
             invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_op),
             call: target_vocabulary::LegalizedNormalizedForeignCall {

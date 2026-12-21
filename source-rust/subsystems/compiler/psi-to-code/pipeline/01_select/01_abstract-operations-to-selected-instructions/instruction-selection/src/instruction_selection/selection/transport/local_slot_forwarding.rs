@@ -3698,6 +3698,7 @@ mod tests {
         )
         .unwrap();
         selected_instructions::SelectedNormalizedForeignCall {
+            transport: Default::default(),
             instruction: call_instruction,
             invocation_site: foreign_operation.into(),
             call: target_vocabulary::LegalizedNormalizedForeignCall {

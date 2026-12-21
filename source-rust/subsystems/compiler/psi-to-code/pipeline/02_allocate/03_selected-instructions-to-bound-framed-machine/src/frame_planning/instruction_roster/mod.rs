@@ -27,7 +27,7 @@ use selected_instructions::{
 struct RosterRow<'function> {
     block: &'function SelectedBlock, // Owning block for `instruction`.
     instruction: &'function SelectedInstruction, // Body instruction or block terminator.
-    terminator: bool, // Distinguishes terminator rows from body instructions when callers filter them out.
+    position: Option<u32>,           // Terminators have no position in the block body.
 }
 
 #[derive(Default)]
@@ -48,7 +48,7 @@ impl<'function> SelectedInstructionRoster<'function> {
         let mut prev_id: Option<SelectedInstructionId> = None;
         for block in blocks {
             rows.reserve(block.instructions.len() + 1);
-            for instruction in &block.instructions {
+            for (position, instruction) in block.instructions.iter().enumerate() {
                 if let Some(prev) = prev_id {
                     if instruction.id < prev {
                         sorted = false;
@@ -61,7 +61,7 @@ impl<'function> SelectedInstructionRoster<'function> {
                 rows.push(RosterRow {
                     block,
                     instruction,
-                    terminator: false,
+                    position: u32::try_from(position).ok(),
                 });
             }
             let term = terminator_instruction(&block.terminator);
@@ -77,7 +77,7 @@ impl<'function> SelectedInstructionRoster<'function> {
             rows.push(RosterRow {
                 block,
                 instruction: term,
-                terminator: true,
+                position: None,
             });
         }
         if !sorted {
@@ -143,7 +143,7 @@ impl<'function> SelectedInstructionRoster<'function> {
     ) -> Option<&'function SelectedInstruction> {
         self.rows(id)
             .iter()
-            .find(|row| !row.terminator)
+            .find(|row| row.position.is_some())
             .map(|row| row.instruction)
     }
 
@@ -165,11 +165,22 @@ impl<'function> SelectedInstructionRoster<'function> {
         &self,
         id: SelectedInstructionId,
     ) -> Option<(&'function SelectedBlock, &'function SelectedInstruction)> {
-        let mut body = self.rows(id).iter().filter(|row| !row.terminator);
+        let mut body = self.rows(id).iter().filter(|row| row.position.is_some());
         match (body.next(), body.next()) {
             (Some(row), None) => Some((row.block, row.instruction)),
             _ => None,
         }
+    }
+
+    pub(crate) fn position_in(
+        &self,
+        block: &SelectedBlock,
+        id: SelectedInstructionId,
+    ) -> Option<usize> {
+        let [row] = self.rows(id) else {
+            return None;
+        };
+        std::ptr::eq(block, row.block).then_some(row.position? as usize)
     }
 
     pub fn contains(&self, id: SelectedInstructionId) -> bool {

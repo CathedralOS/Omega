@@ -996,6 +996,7 @@ mod tests {
         };
 
         let make_abi = |machine: MachineId| LegalizedFunctionAbi {
+            ordinary_entry: None,
             machine,
             call_plan: unit_call_plan.clone(),
             entry_scalar_codecs: Vec::new(),
@@ -1730,6 +1731,7 @@ mod tests {
         };
 
         let make_abi = |machine: MachineId| LegalizedFunctionAbi {
+            ordinary_entry: None,
             machine,
             call_plan: unit_call_plan.clone(),
             entry_scalar_codecs: Vec::new(),

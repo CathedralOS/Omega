@@ -171,6 +171,7 @@ fn function_abi_finds_the_described_machine() {
     let plan = scalar_call_unit_plan();
     let function = &plan.scalar_functions[0];
     let abi = crate::LegalizedFunctionAbi {
+        ordinary_entry: None,
         assembly_return: None,
         assembly_register_versions: Vec::new(),
         assembly_hardware_entry: None,

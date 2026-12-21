@@ -138,6 +138,8 @@ optimization. It is archived with its validators under
 Its global value numbering, control-flow cleanup and proof-check elision passes
 are kept there to be ported as Psi-to-Psi passes.
 
+Stage 04 seals ordinary entry plans for activation workers and carries structural result layouts. Stage 05 records the instructions it emits for each foreign call, including descriptor guards, scalar arguments, floating controls and result capture. Rewrites renumber those IDs with the call. Stage 09 binds them to frame offsets and physical spans.
+
 ## Optimization phases
 
 The [optimization contract](../../../../wiki/spec/build/optimizations.md#exact-selection)

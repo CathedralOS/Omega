@@ -120,3 +120,32 @@ fn dense_and_sparse_unique_rosters_resolve_all_ids() {
         MachineId::new(5)
     );
 }
+
+#[test]
+fn transport_positions_follow_insertions_and_reject_ambiguous_ids() {
+    let blocks = [
+        block(
+            0,
+            vec![instruction(4, 1), instruction(42, 1), instruction(5, 1)],
+            6,
+        ),
+        block(1, vec![instruction(4, 1)], 7),
+    ];
+    let roster = SelectedInstructionRoster::new(blocks.iter());
+    assert_eq!(
+        roster.position_in(&blocks[0], SelectedInstructionId(5)),
+        Some(2)
+    );
+    assert_eq!(
+        roster.position_in(&blocks[1], SelectedInstructionId(5)),
+        None
+    );
+    assert_eq!(
+        roster.position_in(&blocks[0], SelectedInstructionId(4)),
+        None
+    );
+    assert_eq!(
+        roster.position_in(&blocks[0], SelectedInstructionId(6)),
+        None
+    );
+}

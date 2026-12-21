@@ -9,9 +9,9 @@ pub(crate) fn emit(
     call: &legalized_operations::LegalizedNormalizedForeignCall,
     operation: semantic_vocabulary::OperationId,
     builder: &mut Builder<'_>,
-) -> Result<(), SelectedInstructionError> {
+) -> Result<Option<[selected_instructions::SelectedInstructionId; 2]>, SelectedInstructionError> {
     let Some(guard) = call.descriptor_input else {
-        return Ok(());
+        return Ok(None);
     };
     let count = call
         .scalar_arguments
@@ -41,6 +41,11 @@ pub(crate) fn emit(
         bound,
         provenance(),
     )?;
+    let materialize = builder
+        .instructions
+        .last()
+        .ok_or_else(SelectedInstructionError::custody)?
+        .id;
     let output = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
     builder.registers[output.0 as usize].scalar_type = scalar.as_checking();
     let scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
@@ -61,5 +66,11 @@ pub(crate) fn emit(
         key,
         &[bound, count_register, output, scratch],
         provenance(),
-    )
+    )?;
+    let check = builder
+        .instructions
+        .last()
+        .ok_or_else(SelectedInstructionError::custody)?
+        .id;
+    Ok(Some([materialize, check]))
 }

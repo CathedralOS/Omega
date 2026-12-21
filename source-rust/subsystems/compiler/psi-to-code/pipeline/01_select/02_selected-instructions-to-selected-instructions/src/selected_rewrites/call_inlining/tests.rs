@@ -2014,6 +2014,7 @@ fn keeps_call_consumed_by_foreign_call_scalar_home() {
     caller
         .normalized_foreign_calls
         .push(selected_instructions::SelectedNormalizedForeignCall {
+            transport: Default::default(),
             instruction: SelectedInstructionId(1),
             invocation_site: semantic_vocabulary::InvocationSite::Operation(
                 OperationId::new(11).unwrap(),

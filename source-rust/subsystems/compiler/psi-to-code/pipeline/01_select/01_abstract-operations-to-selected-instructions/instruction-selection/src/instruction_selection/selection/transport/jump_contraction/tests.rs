@@ -5076,6 +5076,7 @@ fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() 
         )
         .unwrap();
         SelectedNormalizedForeignCall {
+            transport: Default::default(),
             instruction: SelectedInstructionId(99),
             invocation_site: foreign_op.into(),
             call: target_vocabulary::LegalizedNormalizedForeignCall {

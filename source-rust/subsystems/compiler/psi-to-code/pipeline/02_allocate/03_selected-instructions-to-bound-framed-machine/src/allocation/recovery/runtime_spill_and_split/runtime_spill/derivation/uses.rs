@@ -41,12 +41,8 @@ pub(super) struct VictimUses<'source> {
     pub register_instruction_spans: Vec<RegisterInstructionSpan>,
 }
 
-/// Returns whether `register` belongs to the pre-normalization return-transport
-/// sequence of a `NormalizedForeignCall`. Spilling such a register inserts spill
-/// stores or reloads inside the `NormalizedForeignCall -> [CopyI64*] ->
-/// [RestoreFloatingControl] -> [CopyI64*] -> normalization` window that Stage 09
-/// `return_transport::resolve` requires verbatim. The normalized result defined
-/// at `normalization_position` lies outside that window and remains spillable.
+/// Keep the call result and any inserted copies live until the selected
+/// normalization consumes them. Its output remains spillable.
 pub(crate) fn is_foreign_call_return_transport(
     function: &SelectedFunction,
     register: &VirtualRegister,
@@ -84,16 +80,17 @@ pub(crate) fn is_foreign_call_return_transport(
                 return true;
             };
             let block = &function.blocks[block_index];
-            let Some(transport) =
-                selected_instructions::calls::normalized_foreign::return_transport::resolve(
-                    function, block, call,
-                )
-            else {
+            let Some(&normalization) = call.transport.result_capture.last() else {
                 return true;
             };
-            block.instructions[transport.call_position..transport.normalization_position]
-                .iter()
-                .any(|inst| inst.id == instruction)
+            let (Some(start), Some(end), Some(position)) = (
+                block.instruction_index(call.instruction),
+                block.instruction_index(normalization),
+                block.instruction_index(instruction),
+            ) else {
+                return true;
+            };
+            (start..end).contains(&position)
         }),
         VirtualRegisterOrigin::ActivationOwner
         | VirtualRegisterOrigin::InstructionScratch { .. }

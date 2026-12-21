@@ -940,6 +940,7 @@ fn aapcs64_void_contracts(machine: MachineId) -> selected_instructions::Selected
     )
     .unwrap();
     let abis = [LegalizedFunctionAbi {
+        ordinary_entry: None,
         machine,
         call_plan,
         entry_scalar_codecs: Vec::new(),

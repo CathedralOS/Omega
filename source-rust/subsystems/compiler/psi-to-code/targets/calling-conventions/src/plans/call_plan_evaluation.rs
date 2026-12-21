@@ -101,6 +101,23 @@ const RISCV64_SYSCALL_ARGUMENTS: [MachineRegister; 6] = [
     MachineRegister::RiscvX(15),
 ];
 
+/// A native adapter receives a single frame pointer and returns no value.
+pub(super) fn adapter_frame_register(policy: CallingPolicy) -> Option<MachineRegister> {
+    match policy {
+        CallingPolicy::MicrosoftX64 => Some(MICROSOFT_INTEGER_INPUTS[0]),
+        CallingPolicy::SystemVAMD64 => Some(SYSTEM_V_INTEGER_INPUTS[0]),
+        CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => Some(AARCH64_INTEGER_INPUTS[0]),
+        CallingPolicy::Alpha
+        | CallingPolicy::RiscvLp64d
+        | CallingPolicy::LinuxSyscallRiscv64
+        | CallingPolicy::LinuxSyscallX86_64
+        | CallingPolicy::LinuxSyscallAarch64
+        | CallingPolicy::Wasm32Core
+        | CallingPolicy::Wasm64Core
+        | CallingPolicy::WasmCanonicalAbi => None,
+    }
+}
+
 fn evaluate_policy_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
@@ -693,13 +710,15 @@ fn validate_value_placement(
     Ok(())
 }
 
+const MICROSOFT_INTEGER_INPUTS: [MachineRegister; 4] = [
+    MachineRegister::X86Rcx,
+    MachineRegister::X86Rdx,
+    MachineRegister::X86R8,
+    MachineRegister::X86R9,
+];
+
 fn evaluate_microsoft_x64(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
-    let integer = [
-        MachineRegister::X86Rcx,
-        MachineRegister::X86Rdx,
-        MachineRegister::X86R8,
-        MachineRegister::X86R9,
-    ];
+    let integer = MICROSOFT_INTEGER_INPUTS;
     let indirect_result = signature.result.is_some_and(|shape| {
         matches!(shape.class, ValueClass::Integer) && !matches!(shape.byte_size, 1 | 2 | 4 | 8)
     });
@@ -775,21 +794,23 @@ fn evaluate_microsoft_x64(signature: &CallSignature) -> Result<CallPlan, PlanDia
     })
 }
 
+const SYSTEM_V_INTEGER_INPUTS: [MachineRegister; 9] = [
+    MachineRegister::X86Rdi,
+    MachineRegister::X86Rsi,
+    MachineRegister::X86Rdx,
+    MachineRegister::X86Rcx,
+    MachineRegister::X86R8,
+    MachineRegister::X86R9,
+    MachineRegister::X86R10,
+    MachineRegister::X86R11,
+    MachineRegister::X86Rax,
+];
+
 fn evaluate_system_v_amd64(
     signature: &CallSignature,
     inputs: SystemVInputs,
 ) -> Result<CallPlan, PlanDiagnostic> {
-    let integer = [
-        MachineRegister::X86Rdi,
-        MachineRegister::X86Rsi,
-        MachineRegister::X86Rdx,
-        MachineRegister::X86Rcx,
-        MachineRegister::X86R8,
-        MachineRegister::X86R9,
-        MachineRegister::X86R10,
-        MachineRegister::X86R11,
-        MachineRegister::X86Rax,
-    ];
+    let integer = SYSTEM_V_INTEGER_INPUTS;
     // Direct calls consume the last input before defining the result in rax.
     // Indirect dispatch uses both scratch registers. Only the direct GPR
     // constraint bank admits these extra inputs.

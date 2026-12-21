@@ -20,6 +20,7 @@ fn abi() -> LegalizedFunctionAbi {
         placement: call_plan.parameters[0].clone(),
     }];
     LegalizedFunctionAbi {
+        ordinary_entry: None,
         assembly_return: None,
         assembly_register_versions: Vec::new(),
         assembly_hardware_entry: None,

@@ -174,6 +174,7 @@ fn inlined_callee_inventory_and_provenance_require_verified_stage04_evidence() {
     };
 
     let make_abi = |machine: MachineId| LegalizedFunctionAbi {
+        ordinary_entry: None,
         machine,
         call_plan: unit_call_plan.clone(),
         entry_scalar_codecs: Vec::new(),

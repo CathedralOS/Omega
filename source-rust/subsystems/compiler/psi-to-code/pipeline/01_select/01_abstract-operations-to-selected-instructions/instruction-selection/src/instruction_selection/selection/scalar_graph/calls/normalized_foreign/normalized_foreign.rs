@@ -143,9 +143,10 @@ pub(crate) fn emit_invocation(
             ..Default::default()
         },
     ));
-    if let Some(operation) = operation {
-        descriptor_input::emit(call, operation.operation, builder)?;
-    }
+    let descriptor_guard = match operation {
+        Some(operation) => descriptor_input::emit(call, operation.operation, builder)?,
+        None => None,
+    };
     for callback in &call.callbacks {
         if matches!(
             callback.destination,
@@ -179,9 +180,12 @@ pub(crate) fn emit_invocation(
         .map(|operation| LocalStorageSlotId::Boundary {
             operation: operation.operation,
         });
+    use selected_instructions::calls::normalized_foreign::ScalarArgumentTransport;
+    let mut scalar_arguments = Vec::with_capacity(call.scalar_arguments.len());
     let mut operands = Vec::new();
     for argument in &call.scalar_arguments {
         let value = argument.source.source_value();
+        let start = builder.instructions.len();
         if super::super::scalar_stack::invocation_argument(
             builder,
             invocation_site,
@@ -189,6 +193,10 @@ pub(crate) fn emit_invocation(
             value,
             &argument.placement,
         )? {
+            let [address, store] = &builder.instructions[start..] else {
+                return Err(SelectedInstructionError::custody());
+            };
+            scalar_arguments.push(ScalarArgumentTransport::Stack([address.id, store.id]));
             continue;
         }
         let (_, input, site, scalar_type) = builder
@@ -224,6 +232,9 @@ pub(crate) fn emit_invocation(
                 },
             ),
         )?;
+        scalar_arguments.push(ScalarArgumentTransport::Register(
+            builder.instructions[start].id,
+        ));
         operands.push((argument.parameter_index, output));
     }
     for ((argument_index, argument), indices) in
@@ -283,7 +294,18 @@ pub(crate) fn emit_invocation(
         Some(operation) => structural::indirect_results::prepare_call(source, operation, builder)?,
         None => None,
     };
-    if let Some(saved_controls) = saved_controls {
+    let result_address = if hidden.is_some() || scalar_pointer.is_some() {
+        Some(
+            builder
+                .instructions
+                .last()
+                .ok_or_else(SelectedInstructionError::custody)?
+                .id,
+        )
+    } else {
+        None
+    };
+    let save = if let Some(saved_controls) = saved_controls {
         builder
             .transport
             .local_slots
@@ -309,7 +331,16 @@ pub(crate) fn emit_invocation(
                 },
             ),
         )?;
-    }
+        Some(
+            builder
+                .instructions
+                .last()
+                .ok_or_else(SelectedInstructionError::custody)?
+                .id,
+        )
+    } else {
+        None
+    };
     let mut result_registers = Vec::new();
     if let Some(pointer) = hidden {
         operands.push(pointer);
@@ -362,6 +393,12 @@ pub(crate) fn emit_invocation(
         .transport
         .normalized_foreign_calls
         .push(SelectedNormalizedForeignCall {
+            transport: selected_instructions::calls::normalized_foreign::ForeignCallTransport {
+                scalar_arguments,
+                descriptor_guard,
+                result_address,
+                ..Default::default()
+            },
             instruction: SelectedInstructionId(super::super::next_index(
                 builder.instructions.len(),
             )?),
@@ -399,7 +436,16 @@ pub(crate) fn emit_invocation(
                 },
             ),
         )?;
+        let restore = builder
+            .instructions
+            .last()
+            .ok_or_else(SelectedInstructionError::custody)?
+            .id;
+        builder.transport.normalized_foreign_calls[ordinal]
+            .transport
+            .controls = Some([save.ok_or_else(SelectedInstructionError::custody)?, restore]);
     }
+    let capture_start = builder.instructions.len();
     if let Some(operation) = operation {
         if hidden.is_some() {
             structural::indirect_results::finish_call(source, operation, builder)?;
@@ -448,6 +494,12 @@ pub(crate) fn emit_invocation(
             result.scalar_type,
         ));
     }
+    builder.transport.normalized_foreign_calls[ordinal]
+        .transport
+        .result_capture = builder.instructions[capture_start..]
+        .iter()
+        .map(|instruction| instruction.id)
+        .collect();
     Ok(())
 }
 

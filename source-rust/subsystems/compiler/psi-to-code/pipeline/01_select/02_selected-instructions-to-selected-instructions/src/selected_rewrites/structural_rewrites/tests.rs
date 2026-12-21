@@ -1784,6 +1784,7 @@ fn fully_inlined_bodies_stay_published_for_external_entries_and_boundary_owners(
     let helper = program.plan.functions[1].machine;
     let call_plan = program.plan.functions[0].calls[0].call.call_plan.clone();
     let abis = [entry, helper].map(|machine| LegalizedFunctionAbi {
+        ordinary_entry: None,
         machine,
         call_plan: call_plan.clone(),
         entry_scalar_codecs: Vec::new(),
