@@ -12,4 +12,4 @@ These packages verify the records that allow a native program to call a provider
 
 [Machine-code checks](../representations/machine-code/) verify frames, instruction encodings, and layouts against their contracts. [Stage validators](stage_validators.rs) run [published-object verification](published-objects/) against the emitted object and any retained originals; normal emission hands off the finished image directly.
 
-Provider admission reads reviewed classes, confined effects and file handle lifetimes from the [host import capabilities](../representations/admitted-native-inputs/host-providers/src/capabilities.rs). The verifier checks argument evidence and grants for the requested execution scope.
+Provider admission reads reviewed service cohorts, POSIX operations, authority classes, confined effects and file handle lifetimes from the [host import capabilities](../representations/admitted-native-inputs/host-providers/src/capabilities.rs). The verifier checks argument evidence and grants for the requested execution scope.

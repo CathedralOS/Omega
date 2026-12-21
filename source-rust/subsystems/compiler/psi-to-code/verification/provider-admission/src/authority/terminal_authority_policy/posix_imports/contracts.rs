@@ -18,76 +18,15 @@ impl Contract {
     pub(in super::super) fn for_import(
         import: NormalizedForeignTerminalMechanismIdentity,
     ) -> Option<Self> {
-        use target::TargetProfile::{LinuxArm64, LinuxX64, MacosArm64, MacosX64};
-
-        type Reviewed = (
-            target::TargetProfile,
-            target::ForeignLocatorIdentityDigest,
-            Contract,
-        );
-        static LOCATORS: std::sync::OnceLock<[Reviewed; 6]> = std::sync::OnceLock::new();
-        LOCATORS
-            .get_or_init(|| {
-                let darwin = |target, symbol, contract| {
-                    (
-                        target,
-                        super::super::host_cohorts::darwin_libsystem_locator(target, symbol)
-                            .expect("reviewed libSystem export"),
-                        contract,
-                    )
-                };
-                let linux = |target, version: &[u8], abi| {
-                    let locator = target::normalize_foreign_locator(
-                        target::ForeignLocatorCandidate::ElfVersioned {
-                            object: b"libc.so.6".to_vec(),
-                            symbol: b"socket".to_vec(),
-                            version: version.to_vec(),
-                        },
-                        target,
-                    )
-                    .expect("reviewed glibc socket export");
-                    (
-                        target,
-                        locator.identity_digest(),
-                        Self::OpenInternetDatagram { abi, darwin: false },
-                    )
-                };
-                [
-                    darwin(
-                        MacosArm64,
-                        b"_poll",
-                        Self::DescriptorFreePoll(CallingPolicy::DarwinAapcs64),
-                    ),
-                    darwin(
-                        MacosX64,
-                        b"_poll",
-                        Self::DescriptorFreePoll(CallingPolicy::SystemVAMD64),
-                    ),
-                    darwin(
-                        MacosArm64,
-                        b"_socket",
-                        Self::OpenInternetDatagram {
-                            abi: CallingPolicy::DarwinAapcs64,
-                            darwin: true,
-                        },
-                    ),
-                    darwin(
-                        MacosX64,
-                        b"_socket",
-                        Self::OpenInternetDatagram {
-                            abi: CallingPolicy::SystemVAMD64,
-                            darwin: true,
-                        },
-                    ),
-                    linux(LinuxX64, b"GLIBC_2.2.5", CallingPolicy::SystemVAMD64),
-                    linux(LinuxArm64, b"GLIBC_2.17", CallingPolicy::Aapcs64),
-                ]
-            })
-            .iter()
-            .find(|(target, locator, _)| {
-                *target == import.target() && *locator == import.locator_identity()
-            })
-            .map(|(_, _, contract)| *contract)
+        use host_provider_inputs::capabilities::services::PosixOperation;
+        let operation = PosixOperation::lookup(import.target(), import.locator_identity())?;
+        let abi = CallingPolicy::native_for_target(import.target().native_realization()?);
+        Some(match operation {
+            PosixOperation::DescriptorFreePoll => Self::DescriptorFreePoll(abi),
+            PosixOperation::OpenInternetDatagram { darwin } => {
+                Self::OpenInternetDatagram { abi, darwin }
+            }
+        })
     }
 
     pub(super) fn domain(self) -> &'static [u8] {

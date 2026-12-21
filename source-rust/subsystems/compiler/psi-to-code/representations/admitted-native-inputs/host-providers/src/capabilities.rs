@@ -6,6 +6,7 @@ mod confined;
 pub use confined::class_mask;
 mod handles;
 mod reviewed;
+pub mod services;
 pub use handles::FileHandleEffect;
 
 #[derive(Clone, Copy)]
