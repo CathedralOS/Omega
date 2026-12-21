@@ -417,44 +417,9 @@ public machine test_scalar_type_and_type_qualification()
     assert_true(q_dup.status == |vt|::STATUS_REJECTED);
 }
 
-public machine test_natural_order_recognition_and_suffix_match()
+public machine test_natural_order_recognition()
     satisfies Stage05TypingValuesAndOrderTests::run
     crashes? Trap {
-    let target: [u8; 8] = [115u8, 117u8, 98u8, 95u8, 115u8, 101u8, 108u8, 102u8];
-    let qualified: [u8; 13] = [
-        110u8,
-        97u8,
-        116u8,
-        58u8,
-        58u8,
-        115u8,
-        117u8,
-        98u8,
-        95u8,
-        115u8,
-        101u8,
-        108u8,
-        102u8
-    ];
-    let wrong_prefix: [u8; 10] = [
-        120u8,
-        95u8,
-        115u8,
-        117u8,
-        98u8,
-        95u8,
-        115u8,
-        101u8,
-        108u8,
-        102u8
-    ];
-    let one_colon: [u8; 9] = [58u8, 115u8, 117u8, 98u8, 95u8, 115u8, 101u8, 108u8, 102u8];
-
-    assert_true(|no|::match_qualified_suffix(@target [..], @target [..]));
-    assert_true(|no|::match_qualified_suffix(@qualified[..], @target [..]));
-    assert_true(!|no|::match_qualified_suffix(@wrong_prefix[..], @target [..]));
-    assert_true(!|no|::match_qualified_suffix(@one_colon[..], @target [..]));
-
     let shapes: [|no|::DataShapeRow; 2] = [
         |no|::DataShapeRow {
             case_count: 2u64,
@@ -737,8 +702,6 @@ public machine test_wired_all_typing_values_and_order_entrypoints()
     satisfies Stage05TypingValuesAndOrderTests::run
     crashes? Trap {
     // natural_order.omg through facade
-    assert_true(|ep|::match_qualified_suffix("foo::bar", "bar"));
-    assert_true(!|ep|::match_qualified_suffix("foo::bar", "baz"));
     assert_true(|ep|::canonical_pred_fingerprint(1u64, 2u64, 3u64) != 0u64);
 
     // value_types.omg through facade

@@ -2,7 +2,7 @@
 // declaring page before the type pool erases the spelling. This fact alone
 // establishes neither the element type nor permission to borrow storage.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {psi_tokens}/keywords.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -28,7 +28,7 @@ machine named(
     transition span.start <= span.end && span.end <= source.length {
         false -> false,
         true ->
-            span.start != span.end && !|keywords|::lexeme_equals(@source[span.start..span.end], "static") && !|keywords|::lexeme_equals(
+            span.start != span.end && !|side|::spelling_equals(@source[span.start..span.end], "static") && !|side|::spelling_equals(
                 @source[span.start..span.end],
                 "_"
             )
@@ -41,7 +41,7 @@ machine matches(
     right: |rel|::SyntaxSpan
 ) -> bool {
     transition left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length {
-        true -> |keywords|::lexeme_equals(@source[left.start..left.end], @source[right.start..right.end]),
+        true -> |side|::spelling_equals(@source[left.start..left.end], @source[right.start..right.end]),
         false -> false
     }
 }

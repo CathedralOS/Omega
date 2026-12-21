@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // declarations/items/mathematical.rs retains the term with its own binders.
 // Recognize the closed Strict<0> fragment of read/clauses/mathematics.rs.
 // Formation here neither proves a domain fact nor selects a runtime call.
@@ -549,7 +550,7 @@ data ValueWorkItem [copy] {
 // `Type<0>` mathematical definition. Fails closed on unknown forms, non-plain
 // carriers, unresolved field/callee types, and operand type mismatches.
 public machine check_identity_term(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -660,7 +661,7 @@ public machine check_identity_term(
     }
 
     machine lookup_ident_name_id(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         owned_arena: @|ids|::IdentifierTextArena,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         identifier: |ids|::Identifier
@@ -670,7 +671,7 @@ public machine check_identity_term(
                 let start: u64 = identifier.source_span.span.start;
                 let end: u64 = identifier.source_span.span.end;
                 transition start <= end && end <= source.length {
-                    true -> |symbols|::lookup_name_id(@resolved.names, @source[start..end]),
+                    true -> |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                     false -> 0u32
                 }
             },
@@ -746,7 +747,7 @@ public machine check_identity_term(
     }
 
     machine push_struct_fields(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         ctor_sym: u32,
@@ -787,7 +788,7 @@ public machine check_identity_term(
     }
 
     machine check_value_term(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
@@ -806,7 +807,7 @@ public machine check_identity_term(
     }
 
     machine check_value_work(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,

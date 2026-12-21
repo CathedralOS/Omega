@@ -1,3 +1,4 @@
+use storage/string_pool.omg as strings;
 // Source-backed and owned syntax identifiers and path joining (`Identifier`, `JoinedSyntaxPath`).
 // Exact paths share their authored bytes. Normalized spellings use the owned arena.
 
@@ -334,5 +335,60 @@ public machine ident_from_path(
         end: u64
     ) -> bool {
         start < source.length && start + 1 < source.length && end == start + 2 && source[start] == COLON && source[start + 1] == COLON
+    }
+}
+
+public machine pooled_path(
+    pool: @|strings|::StringPool,
+    arena: @mutable IdentifierTextArena,
+    members: @[Identifier]
+) -> Identifier {
+    transition {
+        members.length == 0 -> ident_missing(),
+        members.length == 1 -> members[0],
+        _ -> {
+            let base: u64 = arena.owned_len;
+            transition pool.count <= pool.entries.length {
+                false -> ident_missing(),
+                true ->
+                    match write_pooled_fragment(@pool.bytes[..], @pool.entries[..pool.count], arena, members, base) {
+                        PathWrite::Invalid -> ident_missing(),
+                        PathWrite::Written { written } -> finish_path(arena, members[0].source_span, members, written)
+                    }
+            }
+        }
+    }
+}
+
+public machine write_pooled_fragment(
+    bytes: @[u8],
+    entries: @[|strings|::Occurrence],
+    arena: @mutable IdentifierTextArena,
+    members: @[Identifier],
+    cursor: u64
+) -> PathWrite
+    terminates by members.length {
+    transition members.length == 0 {
+        true -> PathWrite::Invalid,
+        false -> {
+            mutable member: Identifier = members[0];
+            let span: |rel|::SyntaxSpan = member.source_span.span;
+            let text: @[u8] = |strings|::read(bytes, entries, span.start, span.end);
+            transition member.kind == IDENT_KIND_SOURCE_BACKED && text.length == 0 {
+                true -> PathWrite::Invalid,
+                false -> {
+                    member.source_span.span = |rel|::SyntaxSpan { start: 0, end: text.length };
+                    let fragment: [Identifier; 1] = [member];
+                    transition write_path_fragment(text, arena, @fragment[..], "::", cursor) {
+                        PathWrite::Invalid -> PathWrite::Invalid,
+                        PathWrite::Written { written } ->
+                            match members.length == 1 {
+                                true -> PathWrite::Written { written: written },
+                                false -> write_pooled_fragment(bytes, entries, arena, @members[1..], written)
+                            }
+                    }
+                }
+            }
+        }
     }
 }

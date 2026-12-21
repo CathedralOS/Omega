@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // read/clauses/rankings.rs. Validate the selected ranking and its inputs
 // before emitting the machine. The subject list and the fixed-bound list
 // are distinct even when their elements have the same type.
@@ -252,7 +253,7 @@ public machine progress(
 // pipeline. Selected files must use their authenticated declaration. Never
 // reinterpret a selected, ambiguous or stale declaration as a built-in.
 machine standalone_view(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     qualified: bool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -273,13 +274,13 @@ machine standalone_view(
                     mutable scratch: |ids|::IdentifierTextArena;
                     scratch.owned_len = tables.expressions.path_text.owned_len;
                     scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-                    let joined: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @tables.expressions.path_members[first - 1..first + 1]);
+                    let joined: |ids|::Identifier = |ids|::pooled_path(source, @mutable scratch, @tables.expressions.path_members[first - 1..first + 1]);
                     let span: |rel|::SyntaxSpan = joined.source_span.span;
                     let start: u64 = joined.owned_start;
                     let length: u64 = joined.owned_len;
                     transition {
                         joined.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-                            supplied(@source[span.start..span.end], qualified, resolved, owner),
+                            supplied(|spelling_pool|::spelling(source, span.start, span.end), qualified, resolved, owner),
                         joined.kind == |ids|::IDENT_KIND_OWNED && start <= scratch.owned_len && scratch.owned_len <= scratch.owned_bytes.length && length <= scratch.owned_len - start ->
                             supplied(@scratch.owned_bytes[start..start + length], qualified, resolved, owner),
                         _ -> 0
@@ -317,7 +318,7 @@ machine standalone_view(
 }
 
 public machine refusal(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     implicit: bool,
     qualified: bool,
     tables: @|trees|::SyntaxTreeTables,

@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/expression_queries.omg as queries;
 use types/record_fields.omg as records;
 use declarations/record_casts.omg;
@@ -287,7 +288,7 @@ machine push_expr_handle_span(
 }
 
 machine push_struct_field_exprs(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,

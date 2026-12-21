@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // expressions/operator_calls.rs::selection_for_operands_in_scope. Keep
 // the declaration selected by spelling and the qualifications on both sides.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -32,7 +33,7 @@ machine is_shift(
 // The ordinary signature already checked the generic binder. Retain the
 // authored domain on each operand before leaving its source page.
 public machine retain(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     references: @|types|::TypeReferenceTable,
     parameters: @|machines|::ParameterPage,
     declaration: |machines|::Machine,
@@ -146,7 +147,7 @@ machine same_binder(
 }
 
 machine qualification(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     references: @|types|::TypeReferenceTable,
     reference: |spans|::PageHandle,
     resolved: @|symbols|::ResolvedSyntaxSideTable
@@ -174,7 +175,7 @@ machine qualification(
                                     match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
                                         false -> INVALID,
                                         true -> {
-                                            let id: u32 = |symbols|::lookup_name_id(@resolved.names, @source[span.start..span.end]);
+                                            let id: u32 = |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start, span.end));
                                             let domain: u32 = |symbols|::find_child_by_name_and_kind(
                                                 resolved,
                                                 resolved.active_module,

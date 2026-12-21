@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/binary_operators.omg as binary;
 // Normalize scalar comparisons in requires and ensures clauses.
 // A fact outside this fragment stays an obligation at each call. In particular,
@@ -48,8 +49,7 @@ public machine lower(
     owner: Target,
     program: @mutable |ir|::LoweredProgram
 ) {
-    let empty_source: [u8; 0] = [];
-    lower_with_source(@empty_source[..], tables, resolved, typed, prepared, page, facts, owner, program)
+    lower_with_source(@tables.spellings, tables, resolved, typed, prepared, page, facts, owner, program)
 }
 
 // Domain symbols use the canonical carrier-qualified name. Only an exact
@@ -151,7 +151,7 @@ machine retain_membership_interval(
 }
 
 public machine lower_with_source(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -225,7 +225,7 @@ machine begin_clause(
 }
 
 machine visit(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -346,7 +346,7 @@ machine retain_residual(
 }
 
 machine read_term(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1024,7 +1024,7 @@ machine retain_parameters(
 }
 
 machine constrain(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1051,7 +1051,7 @@ machine constrain(
 }
 
 machine walk(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1137,7 +1137,7 @@ public machine array_equation(
 }
 
 machine collect(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1915,10 +1915,9 @@ machine retain_case_conjunction(
                                         }
                                     },
                                     _ -> {
-                                        let empty_source: [u8; 0] = [];
                                         let target: Target = Target::Record { symbol: owner, subject: subject };
                                         let ok: bool = compare(
-                                            @empty_source[..],
+                                            @tables.spellings,
                                             tables,
                                             resolved,
                                             typed,
@@ -1932,7 +1931,7 @@ machine retain_case_conjunction(
                                             false,
                                             program
                                         ) || compare(
-                                            @empty_source[..],
+                                            @tables.spellings,
                                             tables,
                                             resolved,
                                             typed,
@@ -2512,7 +2511,7 @@ machine parse_signed_float_bits(
 }
 
 machine parse_float_spelling_endpoint(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     typed: @|tside|::TypedSyntaxSideTable,
     spelling: |fspell|::FloatSpelling,
     expr_ty: u32,
@@ -2552,7 +2551,7 @@ machine parse_float_spelling_endpoint(
                             let s_start: u64 = spelling.span_start as u64;
                             let s_end: u64 = spelling.span_end as u64;
                             match spelling.kind == |fspell|::FLOAT_KIND_SOURCE_BACKED && s_start < s_end && s_end <= source.length {
-                                true -> parse_signed_float_bits(source, s_start, s_end - s_start, want_f64),
+                                true -> parse_signed_float_bits(|spelling_pool|::spelling(source, s_start, s_end), 0, s_end - s_start, want_f64),
                                 false -> |source_lexer|::ParsedFloat {
                                         bits: 0u64,
                                         is_f64: 0u8,
@@ -2585,7 +2584,7 @@ machine parse_float_spelling_endpoint(
 }
 
 machine float_endpoint_for_expr(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
     slot: u64
@@ -2753,7 +2752,7 @@ machine retain_result_param_equality(
 }
 
 machine compare_float(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2983,7 +2982,7 @@ machine retain_field_relation(
 }
 
 machine compare(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -4459,7 +4458,7 @@ machine natural(
 }
 
 machine subject_policy(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -4477,7 +4476,7 @@ machine subject_policy(
 }
 
 machine compound(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,

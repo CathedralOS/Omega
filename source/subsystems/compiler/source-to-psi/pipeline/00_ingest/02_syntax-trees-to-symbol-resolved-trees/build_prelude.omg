@@ -16,11 +16,13 @@ public machine install_build_prelude(
         true -> {
             resolved.has_file_selection = true;
             resolved.module_in_build_scope[0] = true;
-            seed_prelude_data_types(resolved);
-            seed_prelude_target_constants(resolved);
-            seed_prelude_protocols(resolved);
-            seed_prelude_helper_machines(resolved);
-            seed_prelude_namespaces(resolved);
+            mutable catalog: |rside|::BuildNames;
+            |rside|::intern_build_names(@mutable resolved.names, @mutable catalog);
+            resolved.build_names = catalog;
+            seed_prelude_data_types(resolved, @catalog);
+            seed_prelude_protocols(resolved, @catalog);
+            seed_prelude_helper_machines(resolved, @catalog);
+            seed_prelude_namespaces(resolved, @catalog);
         }
     }
 }
@@ -29,9 +31,9 @@ machine seed_root_symbol(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     kind: u8,
     namespace_mask: u32,
-    name_text: @[u8]
+    name_text: u32
 ) -> u32 {
-    let name: u32 = |rside|::intern_name(@mutable resolved.names, name_text);
+    let name: u32 = name_text;
     let existing: u32 = |rside|::find_direct_child_in_namespace(resolved, |rside|::ROOT_SYMBOL, name, namespace_mask);
     transition {
         name == 0 || !|rside|::is_ok(resolved) -> |rside|::SYMBOL_NONE,
@@ -44,12 +46,12 @@ machine seed_child_symbol(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     parent: u32,
     kind: u8,
-    name_text: @[u8]
+    name_text: u32
 ) -> u32 {
     transition parent == |rside|::SYMBOL_NONE || !|rside|::is_ok(resolved) {
         true -> |rside|::SYMBOL_NONE,
         false -> {
-            let name: u32 = |rside|::intern_name(@mutable resolved.names, name_text);
+            let name: u32 = name_text;
             let existing: u32 = |rside|::find_child_by_name_and_kind(resolved, parent, name, kind);
             transition {
                 name == 0 || !|rside|::is_ok(resolved) -> |rside|::SYMBOL_NONE,
@@ -62,7 +64,7 @@ machine seed_child_symbol(
 
 machine seed_prelude_data(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    name_text: @[u8],
+    name_text: u32,
     lifetime_count: u32
 ) -> u32 {
     let symbol: u32 = seed_root_symbol(resolved, |rside|::KIND_DATA, |rside|::NS_TYPE, name_text);
@@ -83,23 +85,24 @@ machine seed_variant(
     owner: u32,
     name_text: @[u8]
 ) {
-    _ = seed_child_symbol(resolved, owner, |rside|::KIND_VARIANT, name_text);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, name_text);
+    _ = seed_child_symbol(resolved, owner, |rside|::KIND_VARIANT, name);
 }
 
 machine seed_field(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     owner: u32,
-    name_text: @[u8]
-) {
-    _ = seed_child_symbol(resolved, owner, |rside|::KIND_FIELD, name_text);
+    name_text: u32
+) -> u32 {
+    seed_child_symbol(resolved, owner, |rside|::KIND_FIELD, name_text)
 }
 
 machine seed_view_field(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     parent: u32,
     lifetime_owner: u32,
-    name_text: @[u8]
-) {
+    name_text: u32
+) -> u32 {
     let field_sym: u32 = seed_child_symbol(resolved, parent, |rside|::KIND_FIELD, name_text);
     let slot: u64 = (field_sym -| 1u32) as u64;
     match field_sym != |rside|::SYMBOL_NONE && slot < resolved.stored_view_owner.length {
@@ -108,37 +111,39 @@ machine seed_view_field(
         },
         false -> {}
     };
+    field_sym
 }
 
 machine seed_prelude_data_types(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    catalog: @|rside|::BuildNames
 ) {
-    let cpu_policy: u32 = seed_prelude_data(resolved, "CpuFeaturePolicy", 0u32);
+    let cpu_policy: u32 = seed_prelude_data(resolved, catalog.type_cpu_feature_policy, 0u32);
     seed_variant(resolved, cpu_policy, "Runtime");
     seed_variant(resolved, cpu_policy, "Guaranteed");
     seed_variant(resolved, cpu_policy, "Disabled");
 
-    let cpu_setting: u32 = seed_prelude_data(resolved, "CpuFeatureSetting", 0u32);
-    _ = seed_child_symbol(resolved, cpu_setting, |rside|::KIND_GENERIC_PARAM, "Extension");
+    let cpu_setting: u32 = seed_prelude_data(resolved, catalog.type_cpu_feature_setting, 0u32);
+    _ = seed_child_symbol(resolved, cpu_setting, |rside|::KIND_GENERIC_PARAM, catalog.type_extension);
     seed_variant(resolved, cpu_setting, "Unset");
-    seed_variant(resolved, cpu_setting, "Set");
+    resolved.build_payloads.setting_set = seed_child_symbol(resolved, cpu_setting, |rside|::KIND_VARIANT, catalog.type_set);
 
-    let subsystem: u32 = seed_prelude_data(resolved, "Subsystem", 0u32);
+    let subsystem: u32 = seed_prelude_data(resolved, catalog.type_subsystem, 0u32);
     seed_variant(resolved, subsystem, "Console");
     seed_variant(resolved, subsystem, "Gui");
     seed_variant(resolved, subsystem, "EfiApplication");
-    let subsystem_unspec: u32 = seed_child_symbol(resolved, subsystem, |rside|::KIND_VARIANT, "Unspecified");
-    seed_field(resolved, subsystem_unspec, "value");
+    let subsystem_unspec: u32 = seed_child_symbol(resolved, subsystem, |rside|::KIND_VARIANT, catalog.type_unspecified);
+    resolved.build_payloads.subsystem_value = seed_field(resolved, subsystem_unspec, catalog.member_value);
 
-    let composition_mode: u32 = seed_prelude_data(resolved, "CompositionMode", 0u32);
+    let composition_mode: u32 = seed_prelude_data(resolved, catalog.type_composition_mode, 0u32);
     seed_variant(resolved, composition_mode, "Fused");
     seed_variant(resolved, composition_mode, "Independent");
 
-    let crash_cause: u32 = seed_prelude_data(resolved, "CrashCause", 0u32);
+    let crash_cause: u32 = seed_prelude_data(resolved, catalog.type_crash_cause, 0u32);
     seed_variant(resolved, crash_cause, "Trap");
     seed_variant(resolved, crash_cause, "Abort");
 
-    let authority_class: u32 = seed_prelude_data(resolved, "PhysicalAuthorityClass", 0u32);
+    let authority_class: u32 = seed_prelude_data(resolved, catalog.type_physical_authority_class, 0u32);
     seed_variant(resolved, authority_class, "FilesystemContentRead");
     seed_variant(resolved, authority_class, "FilesystemContentWrite");
     seed_variant(resolved, authority_class, "FilesystemMetadataQuery");
@@ -156,7 +161,7 @@ machine seed_prelude_data_types(
     seed_variant(resolved, authority_class, "HostNetworkStack");
     seed_variant(resolved, authority_class, "OffMachineNetworkTransmit");
 
-    let x86_features: u32 = seed_prelude_data(resolved, "X86DeploymentFeatures", 0u32);
+    let x86_features: u32 = seed_prelude_data(resolved, catalog.type_x86_deployment_features, 0u32);
     seed_variant(resolved, x86_features, "Baseline");
     seed_variant(resolved, x86_features, "AvxFma3");
     seed_variant(resolved, x86_features, "AvxVnni");
@@ -168,174 +173,176 @@ machine seed_prelude_data_types(
     seed_variant(resolved, x86_features, "Avx512Vnni");
     seed_variant(resolved, x86_features, "Avx512F");
 
-    let build_target: u32 = seed_prelude_data(resolved, "BuildTarget", 0u32);
-    seed_variant(resolved, build_target, "LinuxArm64");
-    seed_variant(resolved, build_target, "LinuxX86_64");
-    seed_variant(resolved, build_target, "MacosArm64");
-    seed_variant(resolved, build_target, "MacosX86_64");
-    seed_variant(resolved, build_target, "WindowsX86_64");
-    seed_variant(resolved, build_target, "UefiX86_64");
-    seed_variant(resolved, build_target, "CrossPlatformCli");
-    seed_variant(resolved, build_target, "LocalUnchecked");
-    seed_variant(resolved, build_target, "AlphaBootstrap");
-    seed_variant(resolved, build_target, "WindowsArm64");
-    seed_variant(resolved, build_target, "Interpreter");
-    seed_variant(resolved, build_target, "Wasm32Wasi");
-    seed_variant(resolved, build_target, "Wasm32Freestanding");
-    seed_variant(resolved, build_target, "Wasm32WasiP2");
-    seed_variant(resolved, build_target, "Wasm64Wasi");
-    seed_variant(resolved, build_target, "Wasm64Freestanding");
-    seed_variant(resolved, build_target, "LinuxRiscv64");
+    let build_target: u32 = seed_prelude_data(resolved, catalog.type_build_target, 0u32);
+    resolved.build_target = build_target;
+    seed_target(resolved, 0u64, catalog.member_linux_arm64, catalog.type_linux_arm64);
+    seed_target(resolved, 1u64, catalog.member_linux_x86_64, catalog.type_linux_x86_64);
+    seed_target(resolved, 2u64, catalog.member_macos_arm64, catalog.type_macos_arm64);
+    seed_target(resolved, 3u64, catalog.member_macos_x86_64, catalog.type_macos_x86_64);
+    seed_target(resolved, 4u64, catalog.member_windows_x86_64, catalog.type_windows_x86_64);
+    seed_target(resolved, 5u64, catalog.member_uefi_x86_64, catalog.type_uefi_x86_64);
+    seed_target(resolved, 6u64, catalog.member_cross_platform_cli, catalog.type_cross_platform_cli);
+    seed_target(resolved, 7u64, catalog.member_local_unchecked, catalog.type_local_unchecked);
+    seed_target(resolved, 8u64, catalog.member_alpha_bootstrap, catalog.type_alpha_bootstrap);
+    seed_target(resolved, 9u64, catalog.member_windows_arm64, catalog.type_windows_arm64);
+    seed_target(resolved, 10u64, catalog.member_interpreter, catalog.type_interpreter);
+    seed_target(resolved, 11u64, catalog.member_wasm32_wasi, catalog.type_wasm32_wasi);
+    seed_target(resolved, 12u64, catalog.member_wasm32_freestanding, catalog.type_wasm32_freestanding);
+    seed_target(resolved, 13u64, catalog.member_wasm32_wasi_p2, catalog.type_wasm32_wasi_p2);
+    seed_target(resolved, 14u64, catalog.member_wasm64_wasi, catalog.type_wasm64_wasi);
+    seed_target(resolved, 15u64, catalog.member_wasm64_freestanding, catalog.type_wasm64_freestanding);
+    seed_target(resolved, 16u64, catalog.member_linux_riscv64, catalog.type_linux_riscv64);
 
-    let cpu_policies: u32 = seed_prelude_data(resolved, "CpuFeaturePolicies", 0u32);
-    seed_field(resolved, cpu_policies, "linux_arm64");
-    seed_field(resolved, cpu_policies, "linux_x86_64");
-    seed_field(resolved, cpu_policies, "macos_arm64");
-    seed_field(resolved, cpu_policies, "macos_x86_64");
-    seed_field(resolved, cpu_policies, "windows_x86_64");
-    seed_field(resolved, cpu_policies, "windows_arm64");
-    seed_field(resolved, cpu_policies, "uefi_x86_64");
+    let cpu_policies: u32 = seed_prelude_data(resolved, catalog.type_cpu_feature_policies, 0u32);
+    _ = seed_field(resolved, cpu_policies, catalog.member_linux_arm64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_linux_x86_64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_macos_arm64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_macos_x86_64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_windows_x86_64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_windows_arm64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_uefi_x86_64);
 
-    seed_optimization_enum(resolved);
+    seed_optimization_enum(resolved, catalog);
 
-    let optimizations: u32 = seed_prelude_data(resolved, "Optimizations", 0u32);
-    seed_field(resolved, optimizations, "human_report");
-    seed_field(resolved, optimizations, "selected");
+    let optimizations: u32 = seed_prelude_data(resolved, catalog.type_optimizations, 0u32);
+    _ = seed_field(resolved, optimizations, catalog.member_human_report);
+    _ = seed_field(resolved, optimizations, catalog.member_selected);
 
-    _ = seed_prelude_data(resolved, "BuildPath", 0u32);
-    _ = seed_prelude_data(resolved, "BuildLog", 0u32);
-    _ = seed_prelude_data(resolved, "BuildDeclarations", 0u32);
-    _ = seed_prelude_data(resolved, "ProductEntryRef", 0u32);
-    _ = seed_prelude_data(resolved, "ProductProviderRef", 0u32);
-    _ = seed_prelude_data(resolved, "ProductTypeSchema", 0u32);
-    _ = seed_prelude_data(resolved, "RequiredOutput", 0u32);
-    _ = seed_prelude_data(resolved, "OutputReceipt", 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_build_path, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_build_log, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_build_declarations, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_product_entry_ref, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_product_provider_ref, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_product_type_schema, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_required_output, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_output_receipt, 0u32);
 
-    let output_completion: u32 = seed_prelude_data(resolved, "OutputCompletion", 0u32);
-    let out_sealed: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, "Sealed");
-    seed_field(resolved, out_sealed, "receipt");
-    let out_retry: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, "Retry");
-    seed_field(resolved, out_retry, "obligation");
-    seed_field(resolved, out_retry, "file");
+    let output_completion: u32 = seed_prelude_data(resolved, catalog.type_output_completion, 0u32);
+    let out_sealed: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, catalog.type_sealed);
+    resolved.build_payloads.sealed_receipt = seed_field(resolved, out_sealed, catalog.member_receipt);
+    let out_retry: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, catalog.type_retry);
+    resolved.build_payloads.retry_obligation = seed_field(resolved, out_retry, catalog.member_obligation);
+    resolved.build_payloads.retry_file = seed_field(resolved, out_retry, catalog.member_file);
 
-    let elf_interp: u32 = seed_prelude_data(resolved, "ElfInterpreterSelection", 1u32);
-    seed_view_field(resolved, elf_interp, elf_interp, "linux_arm64");
-    seed_view_field(resolved, elf_interp, elf_interp, "linux_x86_64");
+    let elf_interp: u32 = seed_prelude_data(resolved, catalog.type_elf_interpreter_selection, 1u32);
+    _ = seed_view_field(resolved, elf_interp, elf_interp, catalog.member_linux_arm64);
+    _ = seed_view_field(resolved, elf_interp, elf_interp, catalog.member_linux_x86_64);
 
-    let build_tests: u32 = seed_prelude_data(resolved, "BuildTests", 0u32);
-    seed_field(resolved, build_tests, "disabled");
+    let build_tests: u32 = seed_prelude_data(resolved, catalog.type_build_tests, 0u32);
+    _ = seed_field(resolved, build_tests, catalog.member_disabled);
 
-    _ = seed_root_symbol(resolved, |rside|::KIND_TYPE_ALIAS, |rside|::NS_TYPE, "TestGroup");
+    _ = seed_root_symbol(resolved, |rside|::KIND_TYPE_ALIAS, |rside|::NS_TYPE, catalog.type_test_group);
 
-    let test_group_settings: u32 = seed_prelude_data(resolved, "TestGroupSettings", 0u32);
-    seed_field(resolved, test_group_settings, "disabled");
-    seed_field(resolved, test_group_settings, "inputs");
+    let test_group_settings: u32 = seed_prelude_data(resolved, catalog.type_test_group_settings, 0u32);
+    _ = seed_field(resolved, test_group_settings, catalog.member_disabled);
+    _ = seed_field(resolved, test_group_settings, catalog.member_inputs);
 
-    let test_engine: u32 = seed_prelude_data(resolved, "TestEngine", 0u32);
+    let test_engine: u32 = seed_prelude_data(resolved, catalog.type_test_engine, 0u32);
     seed_variant(resolved, test_engine, "Psi");
     seed_variant(resolved, test_engine, "Native");
 
-    let test_engine_policy: u32 = seed_prelude_data(resolved, "TestEnginePolicy", 0u32);
+    let test_engine_policy: u32 = seed_prelude_data(resolved, catalog.type_test_engine_policy, 0u32);
     seed_variant(resolved, test_engine_policy, "IfAvailable");
     seed_variant(resolved, test_engine_policy, "Required");
     seed_variant(resolved, test_engine_policy, "Disabled");
 
-    let test_output: u32 = seed_prelude_data(resolved, "TestOutput", 0u32);
+    let test_output: u32 = seed_prelude_data(resolved, catalog.type_test_output, 0u32);
     seed_variant(resolved, test_output, "Stdout");
     seed_variant(resolved, test_output, "Stderr");
 
-    let test_inputs: u32 = seed_prelude_data(resolved, "TestInvocationInputs", 0u32);
-    seed_field(resolved, test_inputs, "private_filesystem");
+    let test_inputs: u32 = seed_prelude_data(resolved, catalog.type_test_invocation_inputs, 0u32);
+    _ = seed_field(resolved, test_inputs, catalog.member_private_filesystem);
 
-    let build_seal: u32 = seed_prelude_data(resolved, "BuildSeal", 0u32);
-    _ = seed_child_symbol(resolved, build_seal, |rside|::KIND_DOMAIN, "Issued");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "BuildSealAccess");
+    let build_seal: u32 = seed_prelude_data(resolved, catalog.type_build_seal, 0u32);
+    _ = seed_child_symbol(resolved, build_seal, |rside|::KIND_DOMAIN, catalog.type_issued);
+    _ = seed_root_symbol(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, catalog.type_build_seal_access);
 
-    _ = seed_prelude_data(resolved, "WorkspaceMembers", 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_workspace_members, 0u32);
 
-    let build_product: u32 = seed_prelude_data(resolved, "BuildProduct", 1u32);
+    let build_product: u32 = seed_prelude_data(resolved, catalog.type_build_product, 1u32);
     seed_variant(resolved, build_product, "Unselected");
-    let bp_pkg: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Package");
-    seed_view_field(resolved, bp_pkg, build_product, "name");
-    let bp_app: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Application");
-    seed_view_field(resolved, bp_app, build_product, "name");
-    let bp_shlib: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "SharedLibrary");
-    seed_view_field(resolved, bp_shlib, build_product, "name");
-    let bp_ws: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Workspace");
-    seed_field(resolved, bp_ws, "members");
-    let bp_interp: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "InterpretedBuild");
-    seed_view_field(resolved, bp_interp, build_product, "entry");
+    let bp_pkg: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, catalog.type_package);
+    resolved.build_payloads.package_name = seed_view_field(resolved, bp_pkg, build_product, catalog.member_name);
+    let bp_app: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, catalog.type_application);
+    resolved.build_payloads.application_name = seed_view_field(resolved, bp_app, build_product, catalog.member_name);
+    let bp_shlib: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, catalog.type_shared_library);
+    resolved.build_payloads.library_name = seed_view_field(resolved, bp_shlib, build_product, catalog.member_name);
+    let bp_ws: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, catalog.type_workspace);
+    resolved.build_payloads.workspace_members = seed_field(resolved, bp_ws, catalog.member_members);
+    let bp_interp: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, catalog.type_interpreted_build);
+    resolved.build_payloads.interpreted_entry = seed_view_field(resolved, bp_interp, build_product, catalog.member_entry);
 
-    let package_root: u32 = seed_prelude_data(resolved, "BuildPackageRoot", 0u32);
+    let package_root: u32 = seed_prelude_data(resolved, catalog.type_build_package_root, 0u32);
     seed_variant(resolved, package_root, "Current");
-    let pkg_root_dir: u32 = seed_child_symbol(resolved, package_root, |rside|::KIND_VARIANT, "Directory");
-    seed_field(resolved, pkg_root_dir, "path");
+    let pkg_root_dir: u32 = seed_child_symbol(resolved, package_root, |rside|::KIND_VARIANT, catalog.type_directory);
+    resolved.build_payloads.directory_path = seed_field(resolved, pkg_root_dir, catalog.member_path);
 
-    _ = seed_prelude_data(resolved, "BuildDirectories", 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_build_directories, 0u32);
 
-    let proof_policy: u32 = seed_prelude_data(resolved, "ProofWorkPolicy", 0u32);
-    seed_field(resolved, proof_policy, "index_expansion_terms");
+    let proof_policy: u32 = seed_prelude_data(resolved, catalog.type_proof_work_policy, 0u32);
+    _ = seed_field(resolved, proof_policy, catalog.member_index_expansion_terms);
 
-    let build_plan: u32 = seed_prelude_data(resolved, "BuildPlan", 1u32);
+    let build_plan: u32 = seed_prelude_data(resolved, catalog.type_build_plan, 1u32);
     resolved.build_plan = build_plan;
-    seed_view_field(resolved, build_plan, build_plan, "arguments");
-    seed_view_field(resolved, build_plan, build_plan, "product");
-    seed_field(resolved, build_plan, "package_root");
-    seed_field(resolved, build_plan, "directories");
-    seed_field(resolved, build_plan, "seal");
-    seed_field(resolved, build_plan, "x86_deployment_features");
-    seed_field(resolved, build_plan, "cpu_features");
-    seed_field(resolved, build_plan, "subsystem");
-    seed_view_field(resolved, build_plan, build_plan, "identifier");
-    seed_view_field(resolved, build_plan, build_plan, "elf_interpreter");
-    seed_field(resolved, build_plan, "optimizations");
-    seed_field(resolved, build_plan, "proof");
-    seed_field(resolved, build_plan, "log");
-    seed_field(resolved, build_plan, "declarations");
-    seed_field(resolved, build_plan, "tests");
+    _ = seed_view_field(resolved, build_plan, build_plan, catalog.member_arguments);
+    _ = seed_view_field(resolved, build_plan, build_plan, catalog.member_product);
+    _ = seed_field(resolved, build_plan, catalog.member_package_root);
+    _ = seed_field(resolved, build_plan, catalog.member_directories);
+    _ = seed_field(resolved, build_plan, catalog.member_seal);
+    _ = seed_field(resolved, build_plan, catalog.member_x86_deployment_features);
+    _ = seed_field(resolved, build_plan, catalog.member_cpu_features);
+    _ = seed_field(resolved, build_plan, catalog.member_subsystem);
+    _ = seed_view_field(resolved, build_plan, build_plan, catalog.member_identifier);
+    _ = seed_view_field(resolved, build_plan, build_plan, catalog.member_elf_interpreter);
+    _ = seed_field(resolved, build_plan, catalog.member_optimizations);
+    _ = seed_field(resolved, build_plan, catalog.member_proof);
+    _ = seed_field(resolved, build_plan, catalog.member_log);
+    _ = seed_field(resolved, build_plan, catalog.member_declarations);
+    _ = seed_field(resolved, build_plan, catalog.member_tests);
 
-    let package_selection: u32 = seed_prelude_data(resolved, "PackageSelection", 1u32);
+    let package_selection: u32 = seed_prelude_data(resolved, catalog.type_package_selection, 1u32);
     seed_variant(resolved, package_selection, "Root");
-    let pkg_sel_named: u32 = seed_child_symbol(resolved, package_selection, |rside|::KIND_VARIANT, "Named");
-    seed_view_field(resolved, pkg_sel_named, package_selection, "package");
+    let pkg_sel_named: u32 = seed_child_symbol(resolved, package_selection, |rside|::KIND_VARIANT, catalog.type_named);
+    resolved.build_payloads.named_package = seed_view_field(resolved, pkg_sel_named, package_selection, catalog.member_package);
 
-    let source_data: u32 = seed_prelude_data(resolved, "Source", 1u32);
-    let src_path: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Path");
-    seed_view_field(resolved, src_path, source_data, "location");
-    let src_git: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Git");
-    seed_view_field(resolved, src_git, source_data, "repository");
-    seed_view_field(resolved, src_git, source_data, "revision");
-    seed_view_field(resolved, src_git, source_data, "selection");
-    let src_bundled: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Bundled");
-    seed_view_field(resolved, src_bundled, source_data, "name");
+    let source_data: u32 = seed_prelude_data(resolved, catalog.type_source, 1u32);
+    let src_path: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, catalog.type_path);
+    resolved.build_payloads.path_location = seed_view_field(resolved, src_path, source_data, catalog.member_location);
+    let src_git: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, catalog.type_git);
+    resolved.build_payloads.git_repository = seed_view_field(resolved, src_git, source_data, catalog.member_repository);
+    resolved.build_payloads.git_revision = seed_view_field(resolved, src_git, source_data, catalog.member_revision);
+    resolved.build_payloads.git_selection = seed_view_field(resolved, src_git, source_data, catalog.member_selection);
+    let src_bundled: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, catalog.type_bundled);
+    resolved.build_payloads.bundled_name = seed_view_field(resolved, src_bundled, source_data, catalog.member_name);
 
-    _ = seed_prelude_data(resolved, "ChildFilesystem", 1u32);
+    _ = seed_prelude_data(resolved, catalog.type_child_filesystem, 1u32);
 
-    let dep_desc: u32 = seed_prelude_data(resolved, "DependencyDescription", 1u32);
-    seed_view_field(resolved, dep_desc, dep_desc, "source");
-    seed_field(resolved, dep_desc, "explicit_alias");
-    seed_view_field(resolved, dep_desc, dep_desc, "alias");
-    seed_view_field(resolved, dep_desc, dep_desc, "filesystem");
+    let dep_desc: u32 = seed_prelude_data(resolved, catalog.type_dependency_description, 1u32);
+    _ = seed_view_field(resolved, dep_desc, dep_desc, catalog.member_source);
+    _ = seed_field(resolved, dep_desc, catalog.member_explicit_alias);
+    _ = seed_view_field(resolved, dep_desc, dep_desc, catalog.member_alias);
+    _ = seed_view_field(resolved, dep_desc, dep_desc, catalog.member_filesystem);
 
-    _ = seed_prelude_data(resolved, "DependencyRegistration", 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_dependency_registration, 0u32);
 
-    let borrowed_reg: u32 = seed_prelude_data(resolved, "BorrowedRegistration", 1u32);
-    seed_field(resolved, borrowed_reg, "registration");
-    seed_view_field(resolved, borrowed_reg, borrowed_reg, "filesystem");
+    let borrowed_reg: u32 = seed_prelude_data(resolved, catalog.type_borrowed_registration, 1u32);
+    _ = seed_field(resolved, borrowed_reg, catalog.member_registration);
+    _ = seed_view_field(resolved, borrowed_reg, borrowed_reg, catalog.member_filesystem);
 
-    _ = seed_prelude_data(resolved, "PackageBinding", 0u32);
-    _ = seed_prelude_data(resolved, "BoundaryServiceReference", 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_package_binding, 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_boundary_service_reference, 0u32);
 
-    let networking: u32 = seed_prelude_data(resolved, "Networking", 0u32);
+    let networking: u32 = seed_prelude_data(resolved, catalog.type_networking, 0u32);
     seed_variant(resolved, networking, "Inherit");
 
-    _ = seed_prelude_data(resolved, "DependencyOptions", 0u32);
+    _ = seed_prelude_data(resolved, catalog.type_dependency_options, 0u32);
 }
 
 machine seed_optimization_enum(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    catalog: @|rside|::BuildNames
 ) {
-    let optimization: u32 = seed_prelude_data(resolved, "Optimization", 0u32);
+    let optimization: u32 = seed_prelude_data(resolved, catalog.type_optimization, 0u32);
     seed_variant(resolved, optimization, "ControlFlowCleanup");
     seed_variant(resolved, optimization, "SparseConditionalConstantPropagation");
     seed_variant(resolved, optimization, "CopyPropagation");
@@ -415,31 +422,9 @@ machine seed_optimization_enum(
     seed_variant(resolved, optimization, "SelectedLoopOptimization");
 }
 
-machine seed_prelude_target_constants(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
-) {
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "linux_arm64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "linux_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "macos_arm64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "macos_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "windows_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "uefi_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "cross_platform_cli");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "local_unchecked");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "alpha_bootstrap");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "windows_arm64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "interpreter");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm32_wasi");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm32_freestanding");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm32_wasi_p2");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm64_wasi");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm64_freestanding");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "linux_riscv64");
-}
-
 machine seed_boundary_trait(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    name_text: @[u8]
+    name_text: u32
 ) -> u32 {
     let symbol: u32 = seed_root_symbol(resolved, |rside|::KIND_TRAIT, |rside|::NS_TYPE, name_text);
     match symbol > 0 && (symbol as u64) <= resolved.symbol_is_boundary_trait.length {
@@ -452,84 +437,86 @@ machine seed_boundary_trait(
 }
 
 machine seed_prelude_protocols(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    catalog: @|rside|::BuildNames
 ) {
-    let product_ops: u32 = seed_boundary_trait(resolved, "BuildProductOperations");
-    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, "entry");
-    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, "schema");
-    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, "provider");
-    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, "schema_path");
-    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, "provider_path");
+    let product_ops: u32 = seed_boundary_trait(resolved, catalog.type_build_product_operations);
+    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, catalog.member_entry);
+    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, catalog.member_schema);
+    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, catalog.member_provider);
+    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, catalog.member_schema_path);
+    _ = seed_child_symbol(resolved, product_ops, |rside|::KIND_MACHINE, catalog.member_provider_path);
 
-    let binding_ops: u32 = seed_boundary_trait(resolved, "BuildBindingOperations");
+    let binding_ops: u32 = seed_boundary_trait(resolved, catalog.type_build_binding_operations);
     resolved.selection_protocol = binding_ops;
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "enable_unsafe");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "describe_service");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "describe_parameter");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "describe_field");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "describe_case");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "prepare");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "prepare_tests");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "await_provider");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "bind");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "bind_description");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "bind_native");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "export_native");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "register_test_group");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "select");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "select_provider");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "select_provider_option");
-    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, "exclude");
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_enable_unsafe);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_describe_service);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_describe_parameter);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_describe_field);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_describe_case);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_prepare);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_prepare_tests);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_await_provider);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_bind);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_bind_description);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_bind_native);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_export_native);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_register_test_group);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_select);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_select_provider);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_select_provider_option);
+    _ = seed_child_symbol(resolved, binding_ops, |rside|::KIND_MACHINE, catalog.member_exclude);
 
-    let request_ops: u32 = seed_boundary_trait(resolved, "BuildRequestOperations");
+    let request_ops: u32 = seed_boundary_trait(resolved, catalog.type_build_request_operations);
     resolved.request_protocol = request_ops;
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "copy_bytes");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "extend_workspace");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "artifact_only");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "register_path_dependency");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "register_bundled_dependency");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "register_git_dependency");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "input_binding");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "inherit_network");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "delegate_programs");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "remap_directory");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "extend_reach");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "add_binding");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "validate_binding");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "validate_dependency");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "prepare_dependency");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "configure_test_engine");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "configure_test_fixture");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "write_log");
-    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, "configure_test_tag");
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_copy_bytes);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_extend_workspace);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_artifact_only);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_register_path_dependency);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_register_bundled_dependency);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_register_git_dependency);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_input_binding);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_inherit_network);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_delegate_programs);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_remap_directory);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_extend_reach);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_add_binding);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_validate_binding);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_validate_dependency);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_prepare_dependency);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_configure_test_engine);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_configure_test_fixture);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_write_log);
+    _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_configure_test_tag);
 
-    let fs_ops: u32 = seed_boundary_trait(resolved, "BuildFilesystemOperations");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "resolve_source");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "resolve_output");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "map_directory");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "forward_directory");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "require");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "can_complete");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "complete");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "fail");
-    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, "required_path");
+    let fs_ops: u32 = seed_boundary_trait(resolved, catalog.type_build_filesystem_operations);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_resolve_source);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_resolve_output);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_map_directory);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_forward_directory);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_require);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_can_complete);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_complete);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_fail);
+    _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_required_path);
 }
 
 machine seed_prelude_helper_machines(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    catalog: @|rside|::BuildNames
 ) {
-    resolved.selection_target = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, "build_selection_target");
-    resolved.selection_receiver = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, "build_selection_receiver");
-    _ = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, "build_exclusion_crash_code");
-    _ = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, "build_exclusion_physical_code");
-    _ = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, "build_selection_independent");
+    resolved.selection_target = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, catalog.member_build_selection_target);
+    resolved.selection_receiver = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, catalog.member_build_selection_receiver);
+    _ = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, catalog.member_build_exclusion_crash_code);
+    _ = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, catalog.member_build_exclusion_physical_code);
+    _ = seed_root_symbol(resolved, |rside|::KIND_MACHINE, |rside|::NS_VALUE, catalog.member_build_selection_independent);
 }
 
 machine seed_namespace_module(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    name_text: @[u8]
+    name_text: u32
 ) -> u32 {
-    let name: u32 = |rside|::intern_name(@mutable resolved.names, name_text);
+    let name: u32 = name_text;
     let existing: u32 = |rside|::find_child_by_name_and_kind(resolved, |rside|::ROOT_SYMBOL, name, |rside|::KIND_MODULE);
     transition {
         name == 0 || !|rside|::is_ok(resolved) -> |rside|::SYMBOL_NONE,
@@ -558,60 +545,77 @@ machine seed_namespace_module(
 }
 
 machine seed_prelude_namespaces(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    catalog: @|rside|::BuildNames
 ) {
     // Ordinary Build::* helpers live under the Build namespace module;
     // designated operations (bind, select_provider, bind_native, service, etc.)
     // are intentionally absent so `resolve_namespace_call` routes them as
     // `CALL_PRODUCT` via `selection_module`.
-    let build_mod: u32 = seed_namespace_module(resolved, "Build");
+    let build_mod: u32 = seed_namespace_module(resolved, catalog.type_build);
     resolved.selection_module = build_mod;
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "dependency");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "dependency_borrowed");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "finish_borrowed");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "validate");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "prepare_dependency");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "artifact_only");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "exclude_crash");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "exclude_physical_authority");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "map_readonly");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "map_readwrite");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "forward_readonly");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "forward_readwrite");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "source_path");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "output_path");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "require_artifact");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "fail_artifact");
-    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, "complete_artifact");
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_dependency);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_dependency_borrowed);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_finish_borrowed);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_validate);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_prepare_dependency);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_artifact_only);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_exclude_crash);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_exclude_physical_authority);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_map_readonly);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_map_readwrite);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_forward_readonly);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_forward_readwrite);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_source_path);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_output_path);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_require_artifact);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_fail_artifact);
+    _ = seed_child_symbol(resolved, build_mod, |rside|::KIND_MACHINE, catalog.member_complete_artifact);
 
-    let required_output_mod: u32 = seed_namespace_module(resolved, "RequiredOutput");
-    _ = seed_child_symbol(resolved, required_output_mod, |rside|::KIND_MACHINE, "path");
+    let required_output_mod: u32 = seed_namespace_module(resolved, catalog.type_required_output);
+    _ = seed_child_symbol(resolved, required_output_mod, |rside|::KIND_MACHINE, catalog.member_path);
 
-    let schema_mod: u32 = seed_namespace_module(resolved, "ProductTypeSchema");
-    _ = seed_child_symbol(resolved, schema_mod, |rside|::KIND_MACHINE, "path");
+    let schema_mod: u32 = seed_namespace_module(resolved, catalog.type_product_type_schema);
+    _ = seed_child_symbol(resolved, schema_mod, |rside|::KIND_MACHINE, catalog.member_path);
 
-    let provider_mod: u32 = seed_namespace_module(resolved, "ProductProviderRef");
-    _ = seed_child_symbol(resolved, provider_mod, |rside|::KIND_MACHINE, "path");
+    let provider_mod: u32 = seed_namespace_module(resolved, catalog.type_product_provider_ref);
+    _ = seed_child_symbol(resolved, provider_mod, |rside|::KIND_MACHINE, catalog.member_path);
 
-    let test_group_mod: u32 = seed_namespace_module(resolved, "TestGroup");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "tag");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "stdin");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "expect");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "seed_file");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "observe_file");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "expect_missing");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "expect_file");
-    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, "engine");
+    let test_group_mod: u32 = seed_namespace_module(resolved, catalog.type_test_group);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_tag);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_stdin);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_expect);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_seed_file);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_observe_file);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_expect_missing);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_expect_file);
+    _ = seed_child_symbol(resolved, test_group_mod, |rside|::KIND_MACHINE, catalog.member_engine);
 
-    let build_log_mod: u32 = seed_namespace_module(resolved, "BuildLog");
-    _ = seed_child_symbol(resolved, build_log_mod, |rside|::KIND_MACHINE, "write_line");
+    let build_log_mod: u32 = seed_namespace_module(resolved, catalog.type_build_log);
+    _ = seed_child_symbol(resolved, build_log_mod, |rside|::KIND_MACHINE, catalog.member_write_line);
 
-    let build_decl_mod: u32 = seed_namespace_module(resolved, "BuildDeclarations");
-    _ = seed_child_symbol(resolved, build_decl_mod, |rside|::KIND_MACHINE, "entry");
-    _ = seed_child_symbol(resolved, build_decl_mod, |rside|::KIND_MACHINE, "schema");
-    _ = seed_child_symbol(resolved, build_decl_mod, |rside|::KIND_MACHINE, "provider");
+    let build_decl_mod: u32 = seed_namespace_module(resolved, catalog.type_build_declarations);
+    _ = seed_child_symbol(resolved, build_decl_mod, |rside|::KIND_MACHINE, catalog.member_entry);
+    _ = seed_child_symbol(resolved, build_decl_mod, |rside|::KIND_MACHINE, catalog.member_schema);
+    _ = seed_child_symbol(resolved, build_decl_mod, |rside|::KIND_MACHINE, catalog.member_provider);
 
-    let optimizations_mod: u32 = seed_namespace_module(resolved, "Optimizations");
-    _ = seed_child_symbol(resolved, optimizations_mod, |rside|::KIND_MACHINE, "enable");
-    _ = seed_child_symbol(resolved, optimizations_mod, |rside|::KIND_MACHINE, "emit_report");
+    let optimizations_mod: u32 = seed_namespace_module(resolved, catalog.type_optimizations);
+    _ = seed_child_symbol(resolved, optimizations_mod, |rside|::KIND_MACHINE, catalog.member_enable);
+    _ = seed_child_symbol(resolved, optimizations_mod, |rside|::KIND_MACHINE, catalog.member_emit_report);
+}
+
+machine seed_target(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    index: u64,
+    constant_name: u32,
+    variant_name: u32
+)
+    requires index < |rside|::BUILD_TARGET_COUNT {
+    let owner: u32 = resolved.build_target;
+    let variant_symbol: u32 = seed_child_symbol(resolved, owner, |rside|::KIND_VARIANT, variant_name);
+    let constant_symbol: u32 = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, constant_name);
+    resolved.build_targets[index] = |rside|::BuildTargetBinding {
+        constant_symbol: constant_symbol,
+        variant_symbol: variant_symbol
+    };
 }

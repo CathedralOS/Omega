@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Stage 03 declaration pass. Seed the shared type pool and lower type
 // references and signatures before checking bodies on any source page.
 // Machine signatures and bodies use the same nested machine traversal.
@@ -2535,13 +2536,13 @@ public machine binder_of(
 // signature. Keep binder and result identities on their source symbols and
 // the term type on its expression. Other named terms need kernel formation.
 public machine type_mathematical_definition(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     definition: |math|::Definition,
     owner: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
     let span: |rel|::SyntaxSpan = definition.name.source_span.span;
     transition {
         !|tside|::is_ok(typed) -> {},
@@ -2753,7 +2754,7 @@ public machine type_mathematical_definition(
     }
 
     machine check_term(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         term: |rel|::PageHandle,

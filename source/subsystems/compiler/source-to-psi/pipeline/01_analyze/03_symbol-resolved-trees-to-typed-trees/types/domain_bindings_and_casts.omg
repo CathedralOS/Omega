@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/expression_queries.omg as queries;
 use expressions/member_resolution.omg as members;
 use types/value_destinations.omg as destinations;
@@ -115,7 +116,7 @@ machine supplied_domain(
 }
 
 machine bind_generic_scalar_domain(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     reference: |rel|::PageHandle,
@@ -162,7 +163,7 @@ machine bind_generic_scalar_domain(
 // Only operations returning the prior resident value preserve a field's
 // domain. Check both the declaration identity and its exact argument.
 machine resident_result(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32,
@@ -285,7 +286,7 @@ machine resident_result(
     }
 
     machine indexed_domain(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         reference: u64,
@@ -332,7 +333,7 @@ machine resident_result(
 }
 
 machine check_binding_domain(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32,
@@ -404,7 +405,7 @@ machine local_array_domain(
 }
 
 machine resolve_cast_domain_symbol(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     page: @|types|::TypeReferenceTable,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     constraint: |types|::DomainConstraint,
@@ -426,7 +427,7 @@ machine resolve_cast_domain_symbol(
                     match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
                         false -> |rside|::SYMBOL_NONE,
                         true -> {
-                            let leaf_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]);
+                            let leaf_id: u32 = |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start, span.end));
                             let scope: u32 = match local_array_domain(name, @typed.pool, carrier_ty) {
                                 true -> resolved.active_module,
                                 false -> |rside|::SYMBOL_NONE
@@ -504,7 +505,7 @@ machine slice_equals(
 }
 
 machine is_builtin_numeric_policy_cast(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     page: @|types|::TypeReferenceTable,
     constraint: |types|::DomainConstraint
 ) -> bool {
@@ -514,7 +515,7 @@ machine is_builtin_numeric_policy_cast(
     let first: u64 = name.path.start.arena_index as u64;
     transition {
         name.qualifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || qspan.start >= qspan.end || qspan.end > source.length -> false,
-        !slice_equals(@source[qspan.start..qspan.end], "numeric_policy") -> false,
+        !slice_equals(|spelling_pool|::spelling(source, qspan.start, qspan.end), "numeric_policy") -> false,
         count != 1 || first == 0 || first > page.names.length -> false,
         _ -> {
             let leaf: |ids|::Identifier = page.names[first - 1];
@@ -522,7 +523,7 @@ machine is_builtin_numeric_policy_cast(
             match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lspan.start < lspan.end && lspan.end <= source.length {
                 false -> false,
                 true -> {
-                    let text: @[u8] = @source[lspan.start..lspan.end];
+                    let text: @[u8] = |spelling_pool|::spelling(source, lspan.start, lspan.end);
                     slice_equals(text, "Wrapping") || slice_equals(text, "Saturating") || slice_equals(text, "Trapping")
                 }
             }
@@ -666,7 +667,7 @@ machine policy_operand(
 }
 
 machine account_domain_entry_cast(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     cast: |exprs|::TableCastExpression,
@@ -783,7 +784,7 @@ machine account_domain_entry_cast(
 }
 
 machine check_record_cast(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     destination: |rel|::PageHandle,

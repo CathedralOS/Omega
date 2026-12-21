@@ -1,0 +1,18 @@
+// Hand-built syntax tests address fragments within a single fixture string.
+// Parsed input instead interns each token at the parser boundary.
+use storage/string_pool.omg as strings;
+
+public machine prepare(
+    pool: @mutable |strings|::StringPool,
+    text: @[u8]
+)
+    crashes? Trap {
+    |strings|::clear(pool);
+    pool.length = text.length;
+    match text.length > 0 && !|strings|::intern(pool, 0, text) {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    }
+}

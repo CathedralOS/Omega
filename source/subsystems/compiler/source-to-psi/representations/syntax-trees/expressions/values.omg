@@ -1,3 +1,4 @@
+use storage/string_pool.omg as strings;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use names/identifiers.omg;
 use names/import_qualifiers.omg as imports;
@@ -613,11 +614,39 @@ public machine selected_name(
     paths: @[|identifiers|::Identifier],
     members: @[StaticMachineArgument]
 ) -> |identifiers|::Identifier {
+    let empty: [|strings|::Occurrence; 0] = [];
+    select_name(source, @empty[..], false, arena, selection, paths, members)
+}
+
+public machine pooled_selected_name(
+    pool: @|strings|::StringPool,
+    arena: @mutable |identifiers|::IdentifierTextArena,
+    selection: StaticMachineArgument,
+    paths: @[|identifiers|::Identifier],
+    members: @[StaticMachineArgument]
+) -> |identifiers|::Identifier {
+    match pool.count <= pool.entries.length {
+        true -> select_name(@pool.bytes[..], @pool.entries[..pool.count], true, arena, selection, paths, members),
+        false -> |identifiers|::ident_missing()
+    }
+}
+
+machine select_name(
+    bytes: @[u8],
+    entries: @[|strings|::Occurrence],
+    pooled: bool,
+    arena: @mutable |identifiers|::IdentifierTextArena,
+    selection: StaticMachineArgument,
+    paths: @[|identifiers|::Identifier],
+    members: @[StaticMachineArgument]
+) -> |identifiers|::Identifier {
     let base: u64 = arena.owned_len;
-    select_path(source, arena, selection, paths, members, base, |rel|::SyntaxSourceSpan { .. }, members.length)
+    select_path(bytes, entries, pooled, arena, selection, paths, members, base, |rel|::SyntaxSourceSpan { .. }, members.length)
 
     machine select_path(
-        source: @[u8],
+        bytes: @[u8],
+        entries: @[|strings|::Occurrence],
+        pooled: bool,
         arena: @mutable |identifiers|::IdentifierTextArena,
         selection: StaticMachineArgument,
         paths: @[|identifiers|::Identifier],
@@ -640,19 +669,27 @@ public machine selected_name(
                         let start: u64 = first - 1;
                         let end: u64 = start + count;
                         let fragment: @[|identifiers|::Identifier] = @paths[start..end];
-                        transition remaining == members.length && next == 0 {
-                            true -> |identifiers|::ident_from_path(source, arena, fragment),
+                        transition remaining == members.length && next == 0 && (!pooled || count == 1) {
+                            true ->
+                                match pooled {
+                                    false -> |identifiers|::ident_from_path(bytes, arena, fragment),
+                                    true -> paths[start]
+                                },
                             false -> {
                                 let span: |rel|::SyntaxSourceSpan = match remaining == members.length {
                                     true -> paths[start].source_span,
                                     false -> location
                                 };
-                                transition |identifiers|::write_path_fragment(source, arena, fragment, "::", cursor) {
+                                let outcome: |identifiers|::PathWrite = match pooled {
+                                    false -> |identifiers|::write_path_fragment(bytes, arena, fragment, "::", cursor),
+                                    true -> |identifiers|::write_pooled_fragment(bytes, entries, arena, fragment, cursor)
+                                };
+                                transition outcome {
                                     |identifiers|::PathWrite::Invalid -> |identifiers|::ident_missing(),
                                     |identifiers|::PathWrite::Written { written } -> {
                                         transition next == 0 {
                                             true -> |identifiers|::finish_path(arena, span, fragment, written),
-                                            false -> select_path(source, arena, members[next - 1], paths, members, written, span, remaining - 1)
+                                            false -> select_path(bytes, entries, pooled, arena, members[next - 1], paths, members, written, span, remaining - 1)
                                         }
                                     }
                                 }

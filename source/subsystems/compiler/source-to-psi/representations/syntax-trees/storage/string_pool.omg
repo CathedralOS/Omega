@@ -1,0 +1,209 @@
+// Ordered occurrence spans share a single copy of each distinct token spelling.
+const CAPACITY: u64 = 204800;
+const BYTE_CAPACITY: u64 = 4194304;
+const BUCKETS: u64 = 65536;
+
+public data Occurrence [copy] {
+    start: u32;
+    offset: u32;
+    length: u32;
+    previous: u32;
+}
+
+public data StringPool {
+    length: u64;
+    used: u64;
+    count: u64;
+    bytes: [u8; BYTE_CAPACITY];
+    entries: [Occurrence; CAPACITY];
+    buckets: [u32; BUCKETS];
+}
+
+public machine clear(
+    pool: @mutable StringPool
+) {
+    pool.length = 0;
+    pool.used = 0;
+    pool.count = 0;
+    pool.buckets = zero_value::<[u32; BUCKETS]>();
+}
+
+machine hash(
+    text: @[u8],
+    index: u64,
+    value: u64
+) -> u64
+    requires index <= text.length
+    terminates by text.length - index {
+    transition index < text.length {
+        true -> hash(text, index + 1, (value ^ (text[index] as u64)) *% 1099511628211u64),
+        false -> value
+    }
+}
+
+machine same(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires index <= left.length && left.length == right.length
+    terminates by left.length - index {
+    transition {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> same(left, right, index + 1)
+    }
+}
+
+machine lookup(
+    pool: @StringPool,
+    text: @[u8],
+    link: u64,
+    limit: u64
+) -> u64
+    terminates by limit {
+    transition {
+        link == 0 || link > limit || link > CAPACITY -> BYTE_CAPACITY,
+        _ -> {
+            let entry: Occurrence = pool.entries[link - 1];
+            let base: u64 = entry.offset as u64;
+            transition text.length == entry.length as u64 && base <= BYTE_CAPACITY && text.length <= BYTE_CAPACITY - base && same(
+                    @pool.bytes[base..base + text.length],
+                    text,
+                    0
+                ) {
+                true -> base,
+                false -> lookup(pool, text, entry.previous as u64, link - 1)
+            }
+        }
+    }
+}
+
+machine copy_text(
+    bytes: @mutable [u8],
+    text: @[u8],
+    index: u64
+)
+    requires index <= text.length && text.length == bytes.length
+    terminates by text.length - index {
+    transition index < text.length {
+        false -> {},
+        true -> {
+            bytes[index] = text[index];
+            copy_text(bytes, text, index + 1)
+        }
+    }
+}
+
+public machine intern(
+    pool: @mutable StringPool,
+    start: u32,
+    text: @[u8]
+) -> bool {
+    let slot: u64 = pool.count;
+    let bucket: u64 = hash(text, 0, 14695981039346656037u64) % BUCKETS;
+    let base: u64 = pool.used;
+    transition {
+        slot >= CAPACITY || bucket >= BUCKETS || text.length == 0 || text.length > BYTE_CAPACITY -> false,
+        slot > 0 && pool.entries[slot - 1].start >= start -> false,
+        _ -> {
+            let head: u32 = pool.buckets[bucket];
+            let known: u64 = lookup(pool, text, head as u64, slot);
+            transition {
+                known < BYTE_CAPACITY -> {
+                    pool.entries[slot] = Occurrence {
+                        start: start,
+                        offset: known as u32,
+                        length: text.length as u32,
+                        previous: 0
+                    };
+                    pool.count = slot + 1;
+                    true
+                },
+                base > BYTE_CAPACITY || text.length > BYTE_CAPACITY - base -> false,
+                _ -> {
+                    copy_text(@mutable pool.bytes[base..base + text.length], text, 0);
+                    pool.entries[slot] = Occurrence {
+                        start: start,
+                        offset: base as u32,
+                        length: text.length as u32,
+                        previous: head
+                    };
+                    pool.buckets[bucket] = (slot + 1) as u32;
+                    pool.used = base + text.length;
+                    pool.count = slot + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine locate(
+    entries: @[Occurrence],
+    start: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= CAPACITY && high <= entries.length
+    terminates by high - low {
+    transition low == high {
+        true ->
+            match low == 0 {
+                true -> CAPACITY,
+                false -> low - 1
+            },
+        false -> {
+            let middle: u64 = low + (high - low) / 2;
+            transition {
+                middle < low || middle >= high || middle >= CAPACITY -> CAPACITY,
+                (entries[middle].start as u64) > start -> locate(entries, start, low, middle),
+                _ -> locate(entries, start, middle + 1, high)
+            }
+        }
+    }
+}
+
+// Digits and suffixes may occupy just part of a numeric token.
+public machine spelling(
+    pool: @StringPool,
+    start: u64,
+    end: u64
+) -> @[u8] {
+    match pool.count <= CAPACITY {
+        true -> read(@pool.bytes[..], @pool.entries[..pool.count], start, end),
+        false -> @pool.bytes[..0]
+    }
+}
+
+public machine read(
+    bytes: @[u8],
+    entries: @[Occurrence],
+    start: u64,
+    end: u64
+) -> @[u8] {
+    let slot: u64 = match entries.length <= CAPACITY {
+        true -> locate(entries, start, 0, entries.length),
+        false -> CAPACITY
+    };
+    transition {
+        start >= end || slot >= CAPACITY || slot >= entries.length -> @bytes[..0],
+        _ -> {
+            let item: Occurrence = entries[slot];
+            let first: u64 = item.start as u64;
+            let base: u64 = item.offset as u64;
+            let size: u64 = item.length as u64;
+            transition first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
+                false -> @bytes[..0],
+                true -> {
+                    let left: u64 = base + (start - first);
+                    let right: u64 = base + (end - first);
+                    match left <= right && right <= bytes.length {
+                        true -> @bytes[left..right],
+                        false -> @bytes[..0]
+                    }
+                }
+            }
+        }
+    }
+}

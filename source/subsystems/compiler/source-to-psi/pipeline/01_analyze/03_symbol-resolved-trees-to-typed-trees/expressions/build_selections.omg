@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/expression_queries.omg as queries;
 use build_root_operands.omg;
 use expressions/inferred_call_types.omg;
@@ -15,7 +16,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 // Retain Product names before the next source page replaces the current one. The runtime
 // values flow through the installed receiver, prepare and commit signatures.
 machine type_build_selection(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     site: |exprs|::TableCallExpression,
@@ -169,7 +170,7 @@ machine type_build_selection(
     // core call with exactly one zero-argument protocol commit. Its
     // authenticated stub may still be deferred (no typed signature).
     machine describe(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         expressions: @|exprs|::ExpressionTable,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,

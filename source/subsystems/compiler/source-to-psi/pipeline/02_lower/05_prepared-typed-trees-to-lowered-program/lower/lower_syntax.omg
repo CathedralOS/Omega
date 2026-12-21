@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use lower/positivity.omg;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use read/binary_operators.omg as binary;
@@ -132,7 +133,7 @@ data ExprValueMap {
 }
 
 machine domain_symbol_from_type_ref(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     handle: |rel|::PageHandle
@@ -166,7 +167,7 @@ machine domain_symbol_from_type_ref(
                                             transition leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
                                                 false -> 0u32,
                                                 true -> {
-                                                    let name_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[start..end]);
+                                                    let name_id: u32 = |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end));
                                                     |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, name_id, |rside|::KIND_DOMAIN)
                                                 }
                                             }
@@ -364,7 +365,7 @@ machine get_expr_type(
 }
 
 machine lookup_identifier_name_id(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     owned_arena: @|ids|::IdentifierTextArena,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     identifier: |ids|::Identifier
@@ -374,7 +375,7 @@ machine lookup_identifier_name_id(
             let start: u64 = identifier.source_span.span.start;
             let end: u64 = identifier.source_span.span.end;
             transition start <= end && end <= source.length {
-                true -> |rside|::lookup_name_id(@resolved.names, @source[start..end]),
+                true -> |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                 false -> 0u32
             }
         },
@@ -872,7 +873,7 @@ machine append_call_args_from_span(
 // Authored operands have already run in source order. Use the field symbols
 // indexed in declaration order for storage, including explicit .. defaults.
 machine emit_literal(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -924,7 +925,7 @@ machine emit_literal(
     }
 
     machine collect(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -1259,7 +1260,7 @@ machine parse_signed_float_bits(
 }
 
 machine emit_float_literal(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     spelling: |fspell|::FloatSpelling,
     expr_ty: u32,
     span_start: u64,
@@ -1309,7 +1310,7 @@ machine emit_float_literal(
                             let s_start: u64 = spelling.span_start as u64;
                             let s_end: u64 = spelling.span_end as u64;
                             match spelling.kind == |fspell|::FLOAT_KIND_SOURCE_BACKED && s_start < s_end && s_end <= source.length {
-                                true -> parse_signed_float_bits(source, s_start, s_end - s_start, want_f64),
+                                true -> parse_signed_float_bits(|spelling_pool|::spelling(source, s_start, s_end), 0, s_end - s_start, want_f64),
                                 false -> |source_lexer|::ParsedFloat {
                                         bits: 0u64,
                                         is_f64: 0u8,
@@ -1384,7 +1385,7 @@ machine bytes_eq_literal(
 }
 
 machine ident_matches(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     arena: @|ids|::IdentifierTextArena,
     ident: |ids|::Identifier,
     expected: @[u8]
@@ -1394,7 +1395,7 @@ machine ident_matches(
     let length: u64 = ident.owned_len;
     transition {
         ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-            bytes_eq_literal(@source[span.start..span.end], expected),
+            bytes_eq_literal(|spelling_pool|::spelling(source, span.start, span.end), expected),
         ident.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
             bytes_eq_literal(@arena.owned_bytes[start..start + length], expected),
         _ -> false
@@ -1402,7 +1403,7 @@ machine ident_matches(
 }
 
 machine ordering_literal_code(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     name: |ids|::Identifier,
     members: |rel|::PageHandleSpan
@@ -1420,7 +1421,7 @@ machine ordering_literal_code(
     }
 
     machine match_ordering_ident(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         arena: @|ids|::IdentifierTextArena,
         ident: |ids|::Identifier
     ) -> u8 {
@@ -1436,7 +1437,7 @@ machine ordering_literal_code(
 }
 
 machine atomic_op_code(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
     callee: |rel|::PageHandle,
@@ -2068,7 +2069,7 @@ machine emit_const_value(
 
 // Check the original value against its written carrier before any policy can wrap it.
 machine emit_integer128(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     digits: |rel|::SyntaxSpan,
     value: |numbers|::IntegerLiteral,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2082,7 +2083,7 @@ machine emit_integer128(
     };
     let bits: |numbers|::Integer128 = match digits.start < digits.end && digits.end <= source.length && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
             && |tside|::type_data_b(@typed.pool, ty) == 128 && value.landing.landed_type.carrier.sign == sign {
-        true -> |numbers|::integer128(value, @source[digits.start..digits.end]),
+        true -> |numbers|::integer128(value, |spelling_pool|::spelling(source, digits.start, digits.end)),
         false -> |numbers|::Integer128::Invalid
     };
     transition bits {
@@ -2400,7 +2401,7 @@ machine specialized_result(
 machine finish_lower_expr(
     initializer: u32,
     suspension_position: bool,
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2810,37 +2811,20 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::StructLiteral { value } -> {
                                     let constructor: u32 = resolved.expr_syms[slot];
-                                    match |prelude_lower|::is_synthetic_prelude_variant(resolved, typed, constructor) {
-                                        true ->
-                                            |prelude_lower|::emit_prelude_variant_literal(
-                                                source,
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                block_id,
-                                                constructor,
-                                                expr_ty,
-                                                value.fields,
-                                                value.zero_omitted_fields,
-                                                @val_map.values,
-                                                program
-                                            ),
-                                        false ->
-                                            emit_literal(
-                                                source,
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                block_id,
-                                                constructor,
-                                                expr_ty,
-                                                value.fields,
-                                                value.zero_omitted_fields,
-                                                val_map,
-                                                program
-                                            )
-                                    }
+                                    emit_literal(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        block_id,
+                                        constructor,
+                                        expr_ty,
+                                        value.fields,
+                                        value.zero_omitted_fields,
+                                        val_map,
+                                        program
+                                    )
                                 },
                                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
                                     let args_start: u32 = append_call_args_from_span(tables, typed, prepared, expr_ty, 0, elements, val_map, program);
@@ -3919,7 +3903,7 @@ machine fold_fact(
 // A destructuring marker owns no storage. Its field bindings read the
 // subject directly. Other locals select one carrier for storage and SSA.
 machine expand_local(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3962,7 +3946,7 @@ machine expand_local(
 }
 
 machine drain_lower_worklist(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -4912,7 +4896,7 @@ machine is_proof_only_inductive_machine(
 
 machine lower_single_machine(
     core: CoreRankings,
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -4940,7 +4924,7 @@ machine lower_single_machine(
 
     machine emit_instances(
         core: CoreRankings,
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         decoded: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -5165,20 +5149,20 @@ public machine closed_instance(
 // The type pool erases region arguments. Within one signature, a
 // forwarded implementation must keep each of its written binders.
 machine same_binder(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|references|::TypeReferenceTable,
     input: |ids|::Identifier,
     result: |ids|::Identifier
 ) -> bool {
     let span: |rel|::SyntaxSpan = input.source_span.span;
     transition input.kind == |ids|::IDENT_KIND_SOURCE_BACKED && input.source_gen == result.source_gen && span.start < span.end && span.end <= source.length {
-        true -> ident_matches(source, @table.generated_names, result, @source[span.start..span.end]),
+        true -> ident_matches(source, @table.generated_names, result, |spelling_pool|::spelling(source, span.start, span.end)),
         false -> false
     }
 }
 
 machine same_regions(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|references|::TypeReferenceTable,
     left: u64,
     right: u64,
@@ -5215,7 +5199,7 @@ machine application_regions(
 }
 
 machine argument_regions(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|references|::TypeReferenceTable,
     left: u64,
     right: u64,
@@ -5252,7 +5236,7 @@ machine application_arguments(
 }
 
 public machine preserves_argument_regions(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|references|::TypeReferenceTable,
     input: |rel|::PageHandle,
     output: |rel|::PageHandle
@@ -5278,7 +5262,7 @@ public machine preserves_argument_regions(
 
 machine lower_instance(
     core: CoreRankings,
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -5490,7 +5474,7 @@ machine lower_instance(
     }
 
     machine lower_contracts(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -5613,7 +5597,7 @@ machine lower_instance(
     }
 
     machine lower_params(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -5737,7 +5721,6 @@ machine lower_instance(
 
 // Lowers a root machine and all its nested machines into `program`.
 public machine lower_machine(
-    source: @[u8],
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -5749,7 +5732,7 @@ public machine lower_machine(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    lower_machine_with_core(CoreRankings { .. }, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program)
+    lower_machine_with_core(CoreRankings { .. }, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program)
 }
 
 public data CoreRankings [copy] {
@@ -5759,7 +5742,6 @@ public data CoreRankings [copy] {
 
 public machine lower_machine_with_core(
     core: CoreRankings,
-    source: @[u8],
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -5771,6 +5753,7 @@ public machine lower_machine_with_core(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
     match is_proof_only_inductive_machine(resolved, typed, machine_sym) {
         true -> {},
         false -> {
@@ -5798,7 +5781,7 @@ public machine lower_machine_with_core(
 
     machine drain_nested(
         core: CoreRankings,
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         decoded: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,

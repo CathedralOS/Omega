@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/domain_bindings_and_casts.omg as domains;
 use expressions/expression_queries.omg as queries;
 use expressions/member_resolution.omg as members;
@@ -5,7 +6,6 @@ use types/type_compatibility.omg as compatibility;
 use types/value_destinations.omg as destinations;
 use declarations/record_casts.omg;
 use expressions/inferred_constructor_arguments.omg as constructors;
-use types/build_prelude_types.omg as build_prelude;
 use types/input_indices.omg;
 use types/type_declarations.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
@@ -17,7 +17,7 @@ use {typed_trees_type_system_indices}/substitution.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 machine literal_field(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -55,7 +55,7 @@ machine unspecialized_generic_data(
 // Keep its receiver in the resolved table and select the field on the
 // receiver's declared type, including any applied field substitutions.
 machine type_argument_fields(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -203,7 +203,7 @@ machine check_field_coverage(
 }
 
 machine check_struct_literal_fields(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -223,103 +223,26 @@ machine check_struct_literal_fields(
     };
     let count: u64 = fields_span.count as u64;
     let valid: bool = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
-    transition resolved.module_in_build_scope[0] && |build_prelude|::is_synthetic_prelude_variant(resolved, typed, owner) {
-        true -> {
-            match valid {
-                true -> check_prelude_variant_fields(source, tables, resolved, owner, base, 0u64, count, 0u8, typed),
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
-            };
-            receiver
-        },
-        false -> {
-            |tside|::begin_field_selection(@mutable typed.selected_fields);
-            match valid {
-                true -> collect(source, tables, resolved, owner, base, 0, count, @mutable fields[..], @mutable arguments, typed),
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
-            };
-            let applied: u32 = |constructors|::finish(resolved, typed, @mutable arguments, receiver, start, end);
-            match base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-                true -> check_fields(source, tables, resolved, applied, base, 0, count, @fields[..], typed),
-                false -> {}
-            };
-            let limit: u64 = resolved.symbol_count as u64;
-            match {
-                !|tside|::is_ok(typed) || |tside|::is_variant(typed, owner) -> {},
-                limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
-                _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
-            };
-            applied
-        }
-    }
-
-    machine check_prelude_variant_fields(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        owner: u32,
-        base: u64,
-        offset: u64,
-        count: u64,
-        seen_mask: u8,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset {
-        transition offset < count && |tside|::is_ok(typed) {
-            false -> {},
-            true -> {
-                let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
-                let fname_span: |rel|::SyntaxSpan = field_init.name.source_span.span;
-                let info: |build_prelude|::PreludeVariantField = match {
-                    field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING ->
-                        |build_prelude|::PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE },
-                    field_init.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && fname_span.start <= fname_span.end && fname_span.end <= source.length ->
-                        |build_prelude|::lookup_prelude_variant_field(resolved, typed, owner, @source[fname_span.start..fname_span.end]),
-                    field_init.name.kind == |ids|::IDENT_KIND_OWNED && field_init.name.owned_start <= tables.expressions.path_text.owned_bytes.length && field_init.name.owned_len <= tables.expressions.path_text.owned_bytes.length - field_init.name.owned_start ->
-                        |build_prelude|::lookup_prelude_variant_field(
-                            resolved,
-                            typed,
-                            owner,
-                            @tables.expressions.path_text.owned_bytes[field_init.name.owned_start..(field_init.name.owned_start + field_init.name.owned_len)]
-                        ),
-                    _ -> |build_prelude|::PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                };
-                let bit: u8 = match info.slot {
-                    0u8 -> 1u8,
-                    1u8 -> 2u8,
-                    2u8 -> 4u8,
-                    _ -> 8u8
-                };
-                match !info.found || info.type_id == |tside|::TYPE_NONE || (seen_mask & bit) != 0u8 {
-                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, fname_span.start, fname_span.end, 0u32, 0u32),
-                    false -> {
-                        let actual_ty: u32 = |destinations|::destination_type(tables, resolved, field_init.value, info.type_id, typed);
-                        match |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, info.type_id) || |compatibility|::types_compatible_with_generic(
-                                resolved,
-                                @typed.pool,
-                                info.type_id,
-                                actual_ty
-                            ) {
-                            true -> {},
-                            false ->
-                                |destinations|::reject_destination(
-                                    @tables.expressions,
-                                    field_init.value,
-                                    |tside|::TypeEvidence::Field,
-                                    info.type_id,
-                                    actual_ty,
-                                    typed
-                                )
-                        };
-                    }
-                };
-                check_prelude_variant_fields(source, tables, resolved, owner, base, offset + 1u64, count, seen_mask | bit, typed)
-            }
-        }
-    }
+    |tside|::begin_field_selection(@mutable typed.selected_fields);
+    match valid {
+        true -> collect(source, tables, resolved, owner, base, 0, count, @mutable fields[..], @mutable arguments, typed),
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
+    };
+    let applied: u32 = |constructors|::finish(resolved, typed, @mutable arguments, receiver, start, end);
+    match base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
+        true -> check_fields(source, tables, resolved, applied, base, 0, count, @fields[..], typed),
+        false -> {}
+    };
+    let limit: u64 = resolved.symbol_count as u64;
+    match {
+        !|tside|::is_ok(typed) || |tside|::is_variant(typed, owner) -> {},
+        limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+        _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
+    };
+    applied
 
     machine collect(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner: u32,
@@ -359,7 +282,7 @@ machine check_struct_literal_fields(
     }
 
     machine check_fields(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         receiver: u32,

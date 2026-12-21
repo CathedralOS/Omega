@@ -1,3 +1,4 @@
+use storage/string_pool.omg as strings;
 // Float literal spelling with owned, source-backed, and materialized forms,
 // ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/float_spelling.rs`.
@@ -147,17 +148,17 @@ public machine landing(
         spelling.kind == FLOAT_KIND_MATERIALIZED && spelling.format == FLOAT_FMT_F64 -> FloatLanding::F64,
         _ -> FloatLanding::Invalid
     }
+}
 
-    machine text_landing(
-        text: @[u8]
-    ) -> FloatLanding {
-        let split: |numbers|::FloatSuffixSplit = |numbers|::float_strip_suffix(text);
-        match {
-            split.body_len == 0 -> FloatLanding::Invalid,
-            split.landing == |numbers|::FLOAT_FMT_F32 -> FloatLanding::F32,
-            split.landing == |numbers|::FLOAT_FMT_F64 -> FloatLanding::F64,
-            _ -> FloatLanding::Anonymous
-        }
+machine text_landing(
+    text: @[u8]
+) -> FloatLanding {
+    let split: |numbers|::FloatSuffixSplit = |numbers|::float_strip_suffix(text);
+    match {
+        split.body_len == 0 -> FloatLanding::Invalid,
+        split.landing == |numbers|::FLOAT_FMT_F32 -> FloatLanding::F32,
+        split.landing == |numbers|::FLOAT_FMT_F64 -> FloatLanding::F64,
+        _ -> FloatLanding::Anonymous
     }
 }
 
@@ -392,5 +393,19 @@ public machine float_spelling_same_syntax(
                 }
             }
         }
+    }
+}
+
+public machine pooled_landing(
+    spelling: @FloatSpelling,
+    owner: @|own|::SyntaxTextOwner,
+    pool: @|strings|::StringPool
+) -> FloatLanding {
+    match spelling.kind == FLOAT_KIND_SOURCE_BACKED {
+        true -> {
+            let span: |spans|::SyntaxSpan = source_range(spelling, owner, pool.length);
+            text_landing(|strings|::spelling(pool, span.start, span.end))
+        },
+        false -> landing(spelling, owner, "")
     }
 }

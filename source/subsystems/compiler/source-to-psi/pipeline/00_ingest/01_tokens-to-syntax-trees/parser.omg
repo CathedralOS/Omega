@@ -13,6 +13,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {syntax_trees_text}/storage/owner.omg;
+use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/mathematics.omg as math;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/mathematical_bindings.omg as bindings;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/measures.omg;
@@ -100,8 +101,10 @@ public machine parse_into(
 ) -> ParseResult
     crashes? Trap {
     clear(roots);
-    transition generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length {
+    transition generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length
+            && retain_spellings(source, stream, 0, @mutable roots.tables.spellings) {
         true -> {
+            roots.tables.spellings.length = source.length;
             mutable cursor: |input|::ParserCursor = |input|::cursor_new(stream, source_id);
             cursor.source_owner = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
             mutable pending: |qualifiers|::Pending;
@@ -614,6 +617,32 @@ machine resolve_root_operands(
                     _ -> {}
                 };
                 resolve(source, items, tables, named, rows, i + 1)
+            }
+        }
+    }
+}
+
+machine retain_spellings(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    index: u64,
+    pool: @mutable |string_pool|::StringPool
+) -> bool
+    requires index <= |tokens|::COMPACT_MAX_TOKENS
+    terminates by |tokens|::COMPACT_MAX_TOKENS - index {
+    transition {
+        index == stream.token_len -> true,
+        index >= |tokens|::COMPACT_MAX_TOKENS -> false,
+        _ -> {
+            let code: u8 = stream.kinds[index];
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
+            let start: u64 = span.start as u64;
+            let end: u64 = span.end as u64;
+            transition {
+                start >= end || end > source.length -> false,
+                (code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(code) || |tokens|::compact_is_numeric(code)) && !|string_pool|::intern(pool, span.start, @source[start..end]) ->
+                    false,
+                _ -> retain_spellings(source, stream, index + 1, pool)
             }
         }
     }

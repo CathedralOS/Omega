@@ -1,4 +1,4 @@
-// Stage 05 natural-order recognition, fuel-lemma suffix matching, ranking
+// Stage 05 natural-order recognition, ranking
 // validation, and closed inhabitant construction (`read/typing/signature/laws/natural_order.rs`).
 
 public const ORDER_OK: u64 = 0u64;
@@ -146,55 +146,6 @@ public machine natural_terms(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-// Zero-allocation qualified-name suffix check equivalent to
-// `name == target || name.ends_with(&format!("::{target}"))`.
-public machine bytes_equal_at_loop(
-    haystack: @[u8],
-    needle: @[u8],
-    offset: u64,
-    pos: u64
-) -> bool
-    requires offset <= haystack.length
-    requires needle.length <= haystack.length - offset
-    requires pos <= needle.length
-    terminates by needle.length - pos {
-    match pos >= needle.length {
-        true -> true,
-        false ->
-            match haystack[offset + pos] == needle[pos] {
-                true -> bytes_equal_at_loop(haystack, needle, offset, pos + 1u64),
-                false -> false
-            }
-    }
-}
-
-public machine match_qualified_suffix(
-    name: @[u8],
-    target: @[u8]
-) -> bool {
-    match name.length < target.length {
-        true -> false,
-        false -> {
-            let offset: u64 = name.length - target.length;
-            match offset == 0u64 {
-                true -> bytes_equal_at_loop(name, target, 0u64, 0u64),
-                false ->
-                    match offset < 2u64 {
-                        true -> false,
-                        false -> {
-                            let c1: u8 = name[offset - 2u64];
-                            let c2: u8 = name[offset - 1u64];
-                            match c1 == 58u8 && c2 == 58u8 {
-                                true -> bytes_equal_at_loop(name, target, offset, 0u64),
-                                false -> false
-                            }
-                        }
-                    }
             }
         }
     }

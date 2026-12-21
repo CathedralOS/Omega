@@ -1,6 +1,7 @@
 // Unit & parity tests for `owner.omg`.
 
 use storage/owner.omg as own;
+use storage/string_pool.omg as strings;
 
 public data OwnerTestBufs {
     left: |own|::SyntaxTextOwner;
@@ -154,4 +155,25 @@ public machine test_overflow_preserves_previous_owner(
             }
         }
     }
+}
+
+public machine test_interned_spelling_ranges(
+    bufs: @mutable OwnerTestBufs
+)
+    satisfies OwnerTests::run
+    crashes? Trap {
+    mutable pool: |strings|::StringPool;
+    |strings|::clear(@mutable pool);
+    require_true(|strings|::intern(@mutable pool, 0, "item"));
+    require_true(|strings|::intern(@mutable pool, 7, "12u8"));
+    require_true(|strings|::intern(@mutable pool, 20, "item"));
+    require_true(pool.used == 8 && pool.count == 3);
+    require_true(!|strings|::intern(@mutable pool, 20, "other"));
+    let suffix: @[u8] = |strings|::spelling(@pool, 9, 11);
+    require_true(suffix.length == 2 && suffix[0] == 117u8 && suffix[1] == 56u8);
+    require_true(|strings|::spelling(@pool, 3, 8).length == 0);
+    require_true(|strings|::spelling(@pool, 4, 6).length == 0);
+    require_true(|strings|::spelling(@pool, 20, 24).length == 4);
+    |strings|::clear(@mutable pool);
+    require_true(|strings|::spelling(@pool, 20, 24).length == 0);
 }

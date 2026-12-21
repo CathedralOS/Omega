@@ -48,7 +48,7 @@ public machine direct_storage(
                 _ -> false
             };
             layout && |record_storage|::explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && |record_storage|::plain_storage(
-                "",
+                false,
                 @roots.tables,
                 resolved,
                 typed,
@@ -176,7 +176,7 @@ machine emit(
                                 true -> {
                                     let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
                                     |parameter_bounds|::lower_with_source(
-                                        source,
+                                        @roots.tables.spellings,
                                         @roots.tables,
                                         resolved,
                                         typed,
@@ -189,21 +189,18 @@ machine emit(
                                 },
                                 false -> {}
                             };
-                            let policy_source: @[u8] = match !resolved.has_file_selection && bundled_module(
-                                    "numeric",
-                                    "numeric_policy",
-                                    source,
-                                    roots,
-                                    roots.import_count,
-                                    false
-                                ) {
-                                true -> source,
-                                false -> ""
-                            };
+                            let policy_enabled: bool = !resolved.has_file_selection && bundled_module(
+                                "numeric",
+                                "numeric_policy",
+                                source,
+                                roots,
+                                roots.import_count,
+                                false
+                            );
                             |record_storage|::retain_candidate(
                                 prepared,
                                 @roots.clauses,
-                                policy_source,
+                                policy_enabled,
                                 @roots.tables,
                                 resolved,
                                 typed,
@@ -215,7 +212,7 @@ machine emit(
                         },
                         |records|::DataItem::Alias { definition } ->
                             |callable_bounds|::retain(
-                                source,
+                                @roots.tables.spellings,
                                 @roots.tables,
                                 @roots.signatures,
                                 @roots.parameters,
@@ -252,7 +249,7 @@ machine emit(
                                         }
                                     );
                                     |parameter_bounds|::lower_with_source(
-                                        source,
+                                        @roots.tables.spellings,
                                         @roots.tables,
                                         resolved,
                                         typed,
@@ -325,7 +322,6 @@ machine emit(
                                         false
                                     )
                                 },
-                                source,
                                 decoded,
                                 @roots.tables,
                                 resolved,
@@ -597,7 +593,6 @@ machine emit(
                     member == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     _ ->
                         |stage05|::lower_machine(
-                            source,
                             decoded,
                             @roots.tables,
                             resolved,
@@ -657,7 +652,6 @@ machine emit(
                                     _ -> {
                                         let before: u32 = program.machine_count;
                                         |stage05|::lower_machine(
-                                            source,
                                             decoded,
                                             @roots.tables,
                                             resolved,
@@ -897,7 +891,6 @@ public machine lower_single_machine(
                 true -> {},
                 false ->
                     |stage05|::lower_machine(
-                        source,
                         @parsed.tokens.decoded_bytes[..used],
                         @parsed.roots.tables,
                         resolved,

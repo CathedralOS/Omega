@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
@@ -101,7 +102,7 @@ machine expr_span_end(
 }
 
 machine lookup_identifier_name_id(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     owned_arena: @|ids|::IdentifierTextArena,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     identifier: |ids|::Identifier
@@ -111,7 +112,7 @@ machine lookup_identifier_name_id(
             let start: u64 = identifier.source_span.span.start;
             let end: u64 = identifier.source_span.span.end;
             transition start <= end && end <= source.length {
-                true -> |rside|::lookup_name_id(@resolved.names, @source[start..end]),
+                true -> |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                 false -> 0u32
             }
         },

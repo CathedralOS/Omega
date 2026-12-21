@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // An open implementation supplies a value, not just the value's carrier.
 // Match a forwarded trait argument by its declaration slot. Compare the
 // caller's two constant expressions before specializing a direct call.
@@ -47,7 +48,7 @@ machine operand(
 }
 
 public machine check(
-    bytes: @[u8],
+    bytes: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -64,7 +65,7 @@ public machine check(
     }
 
     machine visit(
-        bytes: @[u8],
+        bytes: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
@@ -119,7 +120,7 @@ public machine check(
 }
 
 machine matches_provider(
-    bytes: @[u8],
+    bytes: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -210,7 +211,7 @@ machine argument_position(
 // Structural equality here is sufficient evidence for an open argument.
 // Unsupported operations cannot establish equality by sharing a result type.
 public machine same_value(
-    bytes: @[u8],
+    bytes: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     expected: |rel|::PageHandle,
@@ -293,7 +294,7 @@ machine compare_elements(
 }
 
 machine field(
-    bytes: @[u8],
+    bytes: @|spelling_pool|::StringPool,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
     item: |exprs|::TableStructLiteralField
@@ -302,12 +303,18 @@ machine field(
     let end: u64 = item.name.source_span.span.end;
     transition item.qualifier.kind == |ids|::IDENT_KIND_MISSING && item.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= bytes.length {
         false -> 0,
-        true -> |symbols|::find_child_by_name_and_kind(resolved, owner, |symbols|::lookup_name_id(@resolved.names, @bytes[start..end]), |symbols|::KIND_FIELD)
+        true ->
+            |symbols|::find_child_by_name_and_kind(
+                resolved,
+                owner,
+                |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(bytes, start, end)),
+                |symbols|::KIND_FIELD
+            )
     }
 }
 
 machine compare_fields(
-    bytes: @[u8],
+    bytes: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     expected: |rel|::PageHandleSpan,

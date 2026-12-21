@@ -300,6 +300,32 @@ public data BoundaryParent [copy] {
     parent: u32;
 }
 
+public data BuildPayloadSymbols [copy] {
+    setting_set: u32;
+    subsystem_value: u32;
+    sealed_receipt: u32;
+    retry_obligation: u32;
+    retry_file: u32;
+    package_name: u32;
+    application_name: u32;
+    library_name: u32;
+    workspace_members: u32;
+    interpreted_entry: u32;
+    directory_path: u32;
+    named_package: u32;
+    path_location: u32;
+    git_repository: u32;
+    git_revision: u32;
+    git_selection: u32;
+    bundled_name: u32;
+}
+
+public const BUILD_TARGET_COUNT: u64 = 17u64;
+public data BuildTargetBinding [copy] {
+    constant_symbol: u32;
+    variant_symbol: u32;
+}
+
 public data ResolvedSyntaxSideTable {
     // Page-local occurrences share a dense module arena. Only the active
     // page uses the full parser limit during resolution.
@@ -327,6 +353,10 @@ public data ResolvedSyntaxSideTable {
     // Only the authenticated layout module supplies atomic result declarations.
     atomic_outcomes: [u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT];
     build_plan: u32;
+    build_names: BuildNames;
+    build_target: u32;
+    build_payloads: BuildPayloadSymbols;
+    build_targets: [BuildTargetBinding; BUILD_TARGET_COUNT];
     request_protocol: u32;
     selection_protocol: u32;
     selection_receiver: u32;
@@ -2140,6 +2170,10 @@ public machine init_side_table(
     resolved.shared_end = 0;
     resolved.atomic_outcomes = zero_value::<[u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT]>();
     resolved.build_plan = SYMBOL_NONE;
+    resolved.build_names = BuildNames { .. };
+    resolved.build_target = SYMBOL_NONE;
+    resolved.build_payloads = BuildPayloadSymbols { .. };
+    resolved.build_targets = zero_value::<[BuildTargetBinding; BUILD_TARGET_COUNT]>();
     resolved.request_protocol = SYMBOL_NONE;
     resolved.selection_protocol = SYMBOL_NONE;
     resolved.selection_receiver = SYMBOL_NONE;
@@ -2253,7 +2287,7 @@ public data CoreObservation [copy] {
     byte_predicate: u8;
 }
 
-machine member_bytes_equal(
+public machine spelling_equals(
     left: @[u8],
     right: @[u8]
 ) -> bool
@@ -2288,21 +2322,21 @@ public machine build_call_from_member(
 ) -> BuildCallResult
     reaches none {
     transition {
-        member_bytes_equal(member_name, "bind") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND },
-        member_bytes_equal(member_name, "service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SERVICE },
-        member_bytes_equal(member_name, "select_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_PROVIDER },
-        member_bytes_equal(member_name, "bind_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND_NATIVE },
-        member_bytes_equal(member_name, "export_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_NATIVE },
-        member_bytes_equal(member_name, "select_representation") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_REPRESENTATION },
-        member_bytes_equal(member_name, "accept_boundary") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ACCEPT_BOUNDARY },
-        member_bytes_equal(member_name, "exclude_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXCLUDE_SERVICE },
-        member_bytes_equal(member_name, "enable_unsafe") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ENABLE_UNSAFE },
-        member_bytes_equal(member_name, "require_wire_compatibility") -> BuildCallResult {
+        spelling_equals(member_name, "bind") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND },
+        spelling_equals(member_name, "service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SERVICE },
+        spelling_equals(member_name, "select_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_PROVIDER },
+        spelling_equals(member_name, "bind_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND_NATIVE },
+        spelling_equals(member_name, "export_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_NATIVE },
+        spelling_equals(member_name, "select_representation") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_REPRESENTATION },
+        spelling_equals(member_name, "accept_boundary") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ACCEPT_BOUNDARY },
+        spelling_equals(member_name, "exclude_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXCLUDE_SERVICE },
+        spelling_equals(member_name, "enable_unsafe") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ENABLE_UNSAFE },
+        spelling_equals(member_name, "require_wire_compatibility") -> BuildCallResult {
                 found: true,
                 call_kind: BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY
             },
-        member_bytes_equal(member_name, "audit_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AUDIT_SERVICE },
-        member_bytes_equal(member_name, "await_provider") || member_bytes_equal(member_name, "export_provider") ->
+        spelling_equals(member_name, "audit_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AUDIT_SERVICE },
+        spelling_equals(member_name, "await_provider") || spelling_equals(member_name, "export_provider") ->
             BuildCallResult { found: true, call_kind: BUILD_CALL_UNSUPPORTED },
         _ -> BuildCallResult { found: false, call_kind: 0u8 }
     }
@@ -2414,4 +2448,455 @@ public machine declaration_file(
             _ -> find_file(files, scope, index + 1)
         }
     }
+}
+
+// Stage 02 interns the Build vocabulary once per symbol table. The IDs
+// remain scoped to the same name pool for typing and member selection.
+public data BuildNames [copy] {
+    type_alpha_bootstrap: u32;
+    type_application: u32;
+    type_borrowed_registration: u32;
+    type_boundary_service_reference: u32;
+    type_build: u32;
+    type_build_binding_operations: u32;
+    type_build_declarations: u32;
+    type_build_directories: u32;
+    type_build_filesystem_operations: u32;
+    type_build_log: u32;
+    type_build_package_root: u32;
+    type_build_path: u32;
+    type_build_plan: u32;
+    type_build_product: u32;
+    type_build_product_operations: u32;
+    type_build_request_operations: u32;
+    type_build_seal: u32;
+    type_build_seal_access: u32;
+    type_build_target: u32;
+    type_build_tests: u32;
+    type_bundled: u32;
+    type_child_filesystem: u32;
+    type_composition_mode: u32;
+    type_cpu_feature_policies: u32;
+    type_cpu_feature_policy: u32;
+    type_cpu_feature_setting: u32;
+    type_crash_cause: u32;
+    type_cross_platform_cli: u32;
+    type_dependency_description: u32;
+    type_dependency_options: u32;
+    type_dependency_registration: u32;
+    type_directory: u32;
+    type_elf_interpreter_selection: u32;
+    type_extension: u32;
+    type_git: u32;
+    type_interpreted_build: u32;
+    type_interpreter: u32;
+    type_issued: u32;
+    type_linux_arm64: u32;
+    type_linux_riscv64: u32;
+    type_linux_x86_64: u32;
+    type_local_unchecked: u32;
+    type_macos_arm64: u32;
+    type_macos_x86_64: u32;
+    type_named: u32;
+    type_networking: u32;
+    type_optimization: u32;
+    type_optimizations: u32;
+    type_output_completion: u32;
+    type_output_receipt: u32;
+    type_package: u32;
+    type_package_binding: u32;
+    type_package_selection: u32;
+    type_path: u32;
+    type_physical_authority_class: u32;
+    type_product_entry_ref: u32;
+    type_product_provider_ref: u32;
+    type_product_type_schema: u32;
+    type_proof_work_policy: u32;
+    type_required_output: u32;
+    type_retry: u32;
+    type_sealed: u32;
+    type_set: u32;
+    type_shared_library: u32;
+    type_source: u32;
+    type_subsystem: u32;
+    type_test_engine: u32;
+    type_test_engine_policy: u32;
+    type_test_group: u32;
+    type_test_group_settings: u32;
+    type_test_invocation_inputs: u32;
+    type_test_output: u32;
+    type_uefi_x86_64: u32;
+    type_unspecified: u32;
+    type_wasm32_freestanding: u32;
+    type_wasm32_wasi: u32;
+    type_wasm32_wasi_p2: u32;
+    type_wasm64_freestanding: u32;
+    type_wasm64_wasi: u32;
+    type_windows_arm64: u32;
+    type_windows_x86_64: u32;
+    type_workspace: u32;
+    type_workspace_members: u32;
+    type_x86_deployment_features: u32;
+    member_add_binding: u32;
+    member_alias: u32;
+    member_alpha_bootstrap: u32;
+    member_arguments: u32;
+    member_artifact_only: u32;
+    member_await_provider: u32;
+    member_bind: u32;
+    member_bind_description: u32;
+    member_bind_native: u32;
+    member_build_exclusion_crash_code: u32;
+    member_build_exclusion_physical_code: u32;
+    member_build_selection_independent: u32;
+    member_build_selection_receiver: u32;
+    member_build_selection_target: u32;
+    member_can_complete: u32;
+    member_complete: u32;
+    member_complete_artifact: u32;
+    member_configure_test_engine: u32;
+    member_configure_test_fixture: u32;
+    member_configure_test_tag: u32;
+    member_copy_bytes: u32;
+    member_cpu_features: u32;
+    member_cross_platform_cli: u32;
+    member_declarations: u32;
+    member_delegate_programs: u32;
+    member_dependency: u32;
+    member_dependency_borrowed: u32;
+    member_describe_case: u32;
+    member_describe_field: u32;
+    member_describe_parameter: u32;
+    member_describe_service: u32;
+    member_directories: u32;
+    member_disabled: u32;
+    member_elf_interpreter: u32;
+    member_emit_report: u32;
+    member_enable: u32;
+    member_enable_unsafe: u32;
+    member_engine: u32;
+    member_entry: u32;
+    member_exclude: u32;
+    member_exclude_crash: u32;
+    member_exclude_physical_authority: u32;
+    member_expect: u32;
+    member_expect_file: u32;
+    member_expect_missing: u32;
+    member_explicit_alias: u32;
+    member_export_native: u32;
+    member_extend_reach: u32;
+    member_extend_workspace: u32;
+    member_fail: u32;
+    member_fail_artifact: u32;
+    member_file: u32;
+    member_filesystem: u32;
+    member_finish_borrowed: u32;
+    member_forward_directory: u32;
+    member_forward_readonly: u32;
+    member_forward_readwrite: u32;
+    member_human_report: u32;
+    member_identifier: u32;
+    member_index_expansion_terms: u32;
+    member_inherit_network: u32;
+    member_input_binding: u32;
+    member_inputs: u32;
+    member_interpreter: u32;
+    member_linux_arm64: u32;
+    member_linux_riscv64: u32;
+    member_linux_x86_64: u32;
+    member_local_unchecked: u32;
+    member_location: u32;
+    member_log: u32;
+    member_macos_arm64: u32;
+    member_macos_x86_64: u32;
+    member_map_directory: u32;
+    member_map_readonly: u32;
+    member_map_readwrite: u32;
+    member_members: u32;
+    member_name: u32;
+    member_obligation: u32;
+    member_observe_file: u32;
+    member_optimizations: u32;
+    member_output_path: u32;
+    member_package: u32;
+    member_package_root: u32;
+    member_path: u32;
+    member_prepare: u32;
+    member_prepare_dependency: u32;
+    member_prepare_tests: u32;
+    member_private_filesystem: u32;
+    member_product: u32;
+    member_proof: u32;
+    member_provider: u32;
+    member_provider_path: u32;
+    member_receipt: u32;
+    member_register_bundled_dependency: u32;
+    member_register_git_dependency: u32;
+    member_register_path_dependency: u32;
+    member_register_test_group: u32;
+    member_registration: u32;
+    member_remap_directory: u32;
+    member_repository: u32;
+    member_require: u32;
+    member_require_artifact: u32;
+    member_required_path: u32;
+    member_resolve_output: u32;
+    member_resolve_source: u32;
+    member_revision: u32;
+    member_schema: u32;
+    member_schema_path: u32;
+    member_seal: u32;
+    member_seed_file: u32;
+    member_select: u32;
+    member_select_provider: u32;
+    member_select_provider_option: u32;
+    member_selected: u32;
+    member_selection: u32;
+    member_source: u32;
+    member_source_path: u32;
+    member_stdin: u32;
+    member_subsystem: u32;
+    member_tag: u32;
+    member_tests: u32;
+    member_uefi_x86_64: u32;
+    member_validate: u32;
+    member_validate_binding: u32;
+    member_validate_dependency: u32;
+    member_value: u32;
+    member_wasm32_freestanding: u32;
+    member_wasm32_wasi: u32;
+    member_wasm32_wasi_p2: u32;
+    member_wasm64_freestanding: u32;
+    member_wasm64_wasi: u32;
+    member_windows_arm64: u32;
+    member_windows_x86_64: u32;
+    member_write_line: u32;
+    member_write_log: u32;
+    member_x86_deployment_features: u32;
+}
+
+public machine intern_build_names(
+    pool: @mutable NamePool,
+    names: @mutable BuildNames
+) {
+    names.type_alpha_bootstrap = intern_name(pool, "AlphaBootstrap");
+    names.type_application = intern_name(pool, "Application");
+    names.type_borrowed_registration = intern_name(pool, "BorrowedRegistration");
+    names.type_boundary_service_reference = intern_name(pool, "BoundaryServiceReference");
+    names.type_build = intern_name(pool, "Build");
+    names.type_build_binding_operations = intern_name(pool, "BuildBindingOperations");
+    names.type_build_declarations = intern_name(pool, "BuildDeclarations");
+    names.type_build_directories = intern_name(pool, "BuildDirectories");
+    names.type_build_filesystem_operations = intern_name(pool, "BuildFilesystemOperations");
+    names.type_build_log = intern_name(pool, "BuildLog");
+    names.type_build_package_root = intern_name(pool, "BuildPackageRoot");
+    names.type_build_path = intern_name(pool, "BuildPath");
+    names.type_build_plan = intern_name(pool, "BuildPlan");
+    names.type_build_product = intern_name(pool, "BuildProduct");
+    names.type_build_product_operations = intern_name(pool, "BuildProductOperations");
+    names.type_build_request_operations = intern_name(pool, "BuildRequestOperations");
+    names.type_build_seal = intern_name(pool, "BuildSeal");
+    names.type_build_seal_access = intern_name(pool, "BuildSealAccess");
+    names.type_build_target = intern_name(pool, "BuildTarget");
+    names.type_build_tests = intern_name(pool, "BuildTests");
+    names.type_bundled = intern_name(pool, "Bundled");
+    names.type_child_filesystem = intern_name(pool, "ChildFilesystem");
+    names.type_composition_mode = intern_name(pool, "CompositionMode");
+    names.type_cpu_feature_policies = intern_name(pool, "CpuFeaturePolicies");
+    names.type_cpu_feature_policy = intern_name(pool, "CpuFeaturePolicy");
+    names.type_cpu_feature_setting = intern_name(pool, "CpuFeatureSetting");
+    names.type_crash_cause = intern_name(pool, "CrashCause");
+    names.type_cross_platform_cli = intern_name(pool, "CrossPlatformCli");
+    names.type_dependency_description = intern_name(pool, "DependencyDescription");
+    names.type_dependency_options = intern_name(pool, "DependencyOptions");
+    names.type_dependency_registration = intern_name(pool, "DependencyRegistration");
+    names.type_directory = intern_name(pool, "Directory");
+    names.type_elf_interpreter_selection = intern_name(pool, "ElfInterpreterSelection");
+    names.type_extension = intern_name(pool, "Extension");
+    names.type_git = intern_name(pool, "Git");
+    names.type_interpreted_build = intern_name(pool, "InterpretedBuild");
+    names.type_interpreter = intern_name(pool, "Interpreter");
+    names.type_issued = intern_name(pool, "Issued");
+    names.type_linux_arm64 = intern_name(pool, "LinuxArm64");
+    names.type_linux_riscv64 = intern_name(pool, "LinuxRiscv64");
+    names.type_linux_x86_64 = intern_name(pool, "LinuxX86_64");
+    names.type_local_unchecked = intern_name(pool, "LocalUnchecked");
+    names.type_macos_arm64 = intern_name(pool, "MacosArm64");
+    names.type_macos_x86_64 = intern_name(pool, "MacosX86_64");
+    names.type_named = intern_name(pool, "Named");
+    names.type_networking = intern_name(pool, "Networking");
+    names.type_optimization = intern_name(pool, "Optimization");
+    names.type_optimizations = intern_name(pool, "Optimizations");
+    names.type_output_completion = intern_name(pool, "OutputCompletion");
+    names.type_output_receipt = intern_name(pool, "OutputReceipt");
+    names.type_package = intern_name(pool, "Package");
+    names.type_package_binding = intern_name(pool, "PackageBinding");
+    names.type_package_selection = intern_name(pool, "PackageSelection");
+    names.type_path = intern_name(pool, "Path");
+    names.type_physical_authority_class = intern_name(pool, "PhysicalAuthorityClass");
+    names.type_product_entry_ref = intern_name(pool, "ProductEntryRef");
+    names.type_product_provider_ref = intern_name(pool, "ProductProviderRef");
+    names.type_product_type_schema = intern_name(pool, "ProductTypeSchema");
+    names.type_proof_work_policy = intern_name(pool, "ProofWorkPolicy");
+    names.type_required_output = intern_name(pool, "RequiredOutput");
+    names.type_retry = intern_name(pool, "Retry");
+    names.type_sealed = intern_name(pool, "Sealed");
+    names.type_set = intern_name(pool, "Set");
+    names.type_shared_library = intern_name(pool, "SharedLibrary");
+    names.type_source = intern_name(pool, "Source");
+    names.type_subsystem = intern_name(pool, "Subsystem");
+    names.type_test_engine = intern_name(pool, "TestEngine");
+    names.type_test_engine_policy = intern_name(pool, "TestEnginePolicy");
+    names.type_test_group = intern_name(pool, "TestGroup");
+    names.type_test_group_settings = intern_name(pool, "TestGroupSettings");
+    names.type_test_invocation_inputs = intern_name(pool, "TestInvocationInputs");
+    names.type_test_output = intern_name(pool, "TestOutput");
+    names.type_uefi_x86_64 = intern_name(pool, "UefiX86_64");
+    names.type_unspecified = intern_name(pool, "Unspecified");
+    names.type_wasm32_freestanding = intern_name(pool, "Wasm32Freestanding");
+    names.type_wasm32_wasi = intern_name(pool, "Wasm32Wasi");
+    names.type_wasm32_wasi_p2 = intern_name(pool, "Wasm32WasiP2");
+    names.type_wasm64_freestanding = intern_name(pool, "Wasm64Freestanding");
+    names.type_wasm64_wasi = intern_name(pool, "Wasm64Wasi");
+    names.type_windows_arm64 = intern_name(pool, "WindowsArm64");
+    names.type_windows_x86_64 = intern_name(pool, "WindowsX86_64");
+    names.type_workspace = intern_name(pool, "Workspace");
+    names.type_workspace_members = intern_name(pool, "WorkspaceMembers");
+    names.type_x86_deployment_features = intern_name(pool, "X86DeploymentFeatures");
+    names.member_add_binding = intern_name(pool, "add_binding");
+    names.member_alias = intern_name(pool, "alias");
+    names.member_alpha_bootstrap = intern_name(pool, "alpha_bootstrap");
+    names.member_arguments = intern_name(pool, "arguments");
+    names.member_artifact_only = intern_name(pool, "artifact_only");
+    names.member_await_provider = intern_name(pool, "await_provider");
+    names.member_bind = intern_name(pool, "bind");
+    names.member_bind_description = intern_name(pool, "bind_description");
+    names.member_bind_native = intern_name(pool, "bind_native");
+    names.member_build_exclusion_crash_code = intern_name(pool, "build_exclusion_crash_code");
+    names.member_build_exclusion_physical_code = intern_name(pool, "build_exclusion_physical_code");
+    names.member_build_selection_independent = intern_name(pool, "build_selection_independent");
+    names.member_build_selection_receiver = intern_name(pool, "build_selection_receiver");
+    names.member_build_selection_target = intern_name(pool, "build_selection_target");
+    names.member_can_complete = intern_name(pool, "can_complete");
+    names.member_complete = intern_name(pool, "complete");
+    names.member_complete_artifact = intern_name(pool, "complete_artifact");
+    names.member_configure_test_engine = intern_name(pool, "configure_test_engine");
+    names.member_configure_test_fixture = intern_name(pool, "configure_test_fixture");
+    names.member_configure_test_tag = intern_name(pool, "configure_test_tag");
+    names.member_copy_bytes = intern_name(pool, "copy_bytes");
+    names.member_cpu_features = intern_name(pool, "cpu_features");
+    names.member_cross_platform_cli = intern_name(pool, "cross_platform_cli");
+    names.member_declarations = intern_name(pool, "declarations");
+    names.member_delegate_programs = intern_name(pool, "delegate_programs");
+    names.member_dependency = intern_name(pool, "dependency");
+    names.member_dependency_borrowed = intern_name(pool, "dependency_borrowed");
+    names.member_describe_case = intern_name(pool, "describe_case");
+    names.member_describe_field = intern_name(pool, "describe_field");
+    names.member_describe_parameter = intern_name(pool, "describe_parameter");
+    names.member_describe_service = intern_name(pool, "describe_service");
+    names.member_directories = intern_name(pool, "directories");
+    names.member_disabled = intern_name(pool, "disabled");
+    names.member_elf_interpreter = intern_name(pool, "elf_interpreter");
+    names.member_emit_report = intern_name(pool, "emit_report");
+    names.member_enable = intern_name(pool, "enable");
+    names.member_enable_unsafe = intern_name(pool, "enable_unsafe");
+    names.member_engine = intern_name(pool, "engine");
+    names.member_entry = intern_name(pool, "entry");
+    names.member_exclude = intern_name(pool, "exclude");
+    names.member_exclude_crash = intern_name(pool, "exclude_crash");
+    names.member_exclude_physical_authority = intern_name(pool, "exclude_physical_authority");
+    names.member_expect = intern_name(pool, "expect");
+    names.member_expect_file = intern_name(pool, "expect_file");
+    names.member_expect_missing = intern_name(pool, "expect_missing");
+    names.member_explicit_alias = intern_name(pool, "explicit_alias");
+    names.member_export_native = intern_name(pool, "export_native");
+    names.member_extend_reach = intern_name(pool, "extend_reach");
+    names.member_extend_workspace = intern_name(pool, "extend_workspace");
+    names.member_fail = intern_name(pool, "fail");
+    names.member_fail_artifact = intern_name(pool, "fail_artifact");
+    names.member_file = intern_name(pool, "file");
+    names.member_filesystem = intern_name(pool, "filesystem");
+    names.member_finish_borrowed = intern_name(pool, "finish_borrowed");
+    names.member_forward_directory = intern_name(pool, "forward_directory");
+    names.member_forward_readonly = intern_name(pool, "forward_readonly");
+    names.member_forward_readwrite = intern_name(pool, "forward_readwrite");
+    names.member_human_report = intern_name(pool, "human_report");
+    names.member_identifier = intern_name(pool, "identifier");
+    names.member_index_expansion_terms = intern_name(pool, "index_expansion_terms");
+    names.member_inherit_network = intern_name(pool, "inherit_network");
+    names.member_input_binding = intern_name(pool, "input_binding");
+    names.member_inputs = intern_name(pool, "inputs");
+    names.member_interpreter = intern_name(pool, "interpreter");
+    names.member_linux_arm64 = intern_name(pool, "linux_arm64");
+    names.member_linux_riscv64 = intern_name(pool, "linux_riscv64");
+    names.member_linux_x86_64 = intern_name(pool, "linux_x86_64");
+    names.member_local_unchecked = intern_name(pool, "local_unchecked");
+    names.member_location = intern_name(pool, "location");
+    names.member_log = intern_name(pool, "log");
+    names.member_macos_arm64 = intern_name(pool, "macos_arm64");
+    names.member_macos_x86_64 = intern_name(pool, "macos_x86_64");
+    names.member_map_directory = intern_name(pool, "map_directory");
+    names.member_map_readonly = intern_name(pool, "map_readonly");
+    names.member_map_readwrite = intern_name(pool, "map_readwrite");
+    names.member_members = intern_name(pool, "members");
+    names.member_name = intern_name(pool, "name");
+    names.member_obligation = intern_name(pool, "obligation");
+    names.member_observe_file = intern_name(pool, "observe_file");
+    names.member_optimizations = intern_name(pool, "optimizations");
+    names.member_output_path = intern_name(pool, "output_path");
+    names.member_package = intern_name(pool, "package");
+    names.member_package_root = intern_name(pool, "package_root");
+    names.member_path = intern_name(pool, "path");
+    names.member_prepare = intern_name(pool, "prepare");
+    names.member_prepare_dependency = intern_name(pool, "prepare_dependency");
+    names.member_prepare_tests = intern_name(pool, "prepare_tests");
+    names.member_private_filesystem = intern_name(pool, "private_filesystem");
+    names.member_product = intern_name(pool, "product");
+    names.member_proof = intern_name(pool, "proof");
+    names.member_provider = intern_name(pool, "provider");
+    names.member_provider_path = intern_name(pool, "provider_path");
+    names.member_receipt = intern_name(pool, "receipt");
+    names.member_register_bundled_dependency = intern_name(pool, "register_bundled_dependency");
+    names.member_register_git_dependency = intern_name(pool, "register_git_dependency");
+    names.member_register_path_dependency = intern_name(pool, "register_path_dependency");
+    names.member_register_test_group = intern_name(pool, "register_test_group");
+    names.member_registration = intern_name(pool, "registration");
+    names.member_remap_directory = intern_name(pool, "remap_directory");
+    names.member_repository = intern_name(pool, "repository");
+    names.member_require = intern_name(pool, "require");
+    names.member_require_artifact = intern_name(pool, "require_artifact");
+    names.member_required_path = intern_name(pool, "required_path");
+    names.member_resolve_output = intern_name(pool, "resolve_output");
+    names.member_resolve_source = intern_name(pool, "resolve_source");
+    names.member_revision = intern_name(pool, "revision");
+    names.member_schema = intern_name(pool, "schema");
+    names.member_schema_path = intern_name(pool, "schema_path");
+    names.member_seal = intern_name(pool, "seal");
+    names.member_seed_file = intern_name(pool, "seed_file");
+    names.member_select = intern_name(pool, "select");
+    names.member_select_provider = intern_name(pool, "select_provider");
+    names.member_select_provider_option = intern_name(pool, "select_provider_option");
+    names.member_selected = intern_name(pool, "selected");
+    names.member_selection = intern_name(pool, "selection");
+    names.member_source = intern_name(pool, "source");
+    names.member_source_path = intern_name(pool, "source_path");
+    names.member_stdin = intern_name(pool, "stdin");
+    names.member_subsystem = intern_name(pool, "subsystem");
+    names.member_tag = intern_name(pool, "tag");
+    names.member_tests = intern_name(pool, "tests");
+    names.member_uefi_x86_64 = intern_name(pool, "uefi_x86_64");
+    names.member_validate = intern_name(pool, "validate");
+    names.member_validate_binding = intern_name(pool, "validate_binding");
+    names.member_validate_dependency = intern_name(pool, "validate_dependency");
+    names.member_value = intern_name(pool, "value");
+    names.member_wasm32_freestanding = intern_name(pool, "wasm32_freestanding");
+    names.member_wasm32_wasi = intern_name(pool, "wasm32_wasi");
+    names.member_wasm32_wasi_p2 = intern_name(pool, "wasm32_wasi_p2");
+    names.member_wasm64_freestanding = intern_name(pool, "wasm64_freestanding");
+    names.member_wasm64_wasi = intern_name(pool, "wasm64_wasi");
+    names.member_windows_arm64 = intern_name(pool, "windows_arm64");
+    names.member_windows_x86_64 = intern_name(pool, "windows_x86_64");
+    names.member_write_line = intern_name(pool, "write_line");
+    names.member_write_log = intern_name(pool, "write_log");
+    names.member_x86_deployment_features = intern_name(pool, "x86_deployment_features");
 }

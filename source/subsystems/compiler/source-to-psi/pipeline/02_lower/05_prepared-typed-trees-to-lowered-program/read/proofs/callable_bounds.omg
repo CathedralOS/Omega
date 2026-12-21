@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Preserve a closed unary signature with one unsigned upper bound.
 // The resolved signature scope distinguishes structurally identical aliases.
 // An unsupported clause leaves the entire contract unavailable.
@@ -17,7 +18,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 
 public machine retain(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
@@ -62,7 +63,7 @@ public machine retain(
 }
 
 machine contract(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     parameters: @|machines|::ParameterPage,
     clauses: @|machines|::ClausePage,
@@ -121,17 +122,20 @@ machine contract(
 }
 
 machine matches(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     name: |names|::Identifier,
     expected: @[u8]
 ) -> bool {
     let start: u64 = name.source_span.span.start;
     let end: u64 = name.source_span.span.end;
-    name.kind == |names|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |spelling|::policy_bytes_eq(@source[start..end], expected)
+    name.kind == |names|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |spelling|::policy_bytes_eq(
+        |spelling_pool|::spelling(source, start, end),
+        expected
+    )
 }
 
 public machine bound(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     formal: |names|::Identifier,
     index: u64,
@@ -162,7 +166,7 @@ public machine bound(
                         |expressions|::ExpressionNode::Name { name, members, application } -> {
                             let expected: @[u8] = match output {
                                 true -> "result",
-                                false -> @source[start..end]
+                                false -> |spelling_pool|::spelling(source, start, end)
                             };
                             let valid: bool = members.count == 1 && !|expressions|::has_application(application) && application.member.arena_index == 0
                                 && name.source_gen == generation && matches(source, name, expected);
