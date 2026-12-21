@@ -9,7 +9,8 @@
 // `coordination` binds boundary settlements and provider evidence once across
 // the plan and lowers every function through a dominating-definition control
 // graph (`control_flow`, `function_signature`, `structural_layout`, `scalar`,
-// and `unit`). Finally, `prepare` joins the lowered `TargetOperationPlan` to
+// and `unit`). In parallel, we compute callable reach from the same admitted
+// unit. Finally, `prepare` joins the lowered `TargetOperationPlan` to
 // closed module types, callable bindings, and obligation facts into a
 // `PreparedExecutionPlan` so instruction selection receives a single sealed
 // input.
@@ -66,6 +67,7 @@ pub(crate) mod optimized {
     use target_operations::TargetOperationPlan;
     use verified_optimization_input::AdmittedLoweringFacts;
 
+    use crate::preparation::{NativeCallableBindings, PreparedCallableInvocations};
     use crate::target_lowering::{AdmittedBoundarySettlement, LoweringError};
 
     /// The two ways a target body can name a private function are a retained
@@ -144,7 +146,10 @@ pub(crate) mod optimized {
         let allow_scalar_cleanup = target_rules
             .selections()
             .contains(optimization_core::Optimization::TargetScalarCleanup);
-        let program =
+        // Provider admission has already fixed the roots and checked bodies.
+        // Callable reach depends on the abstract unit, not on target operations.
+        // Consume the results in stage order to preserve refusal precedence.
+        let lower = || {
             super::coordination::lower_to_target_operations_with_settlements_and_installation(
                 optimized.plan(),
                 optimized.unit(),
@@ -155,12 +160,27 @@ pub(crate) mod optimized {
                 Some(&lowering_facts),
                 allow_scalar_cleanup,
             )
-            .map_err(|error| error.with_boundary_context(optimized.plan()))?;
+            .map_err(|error| error.with_boundary_context(optimized.plan()))
+        };
+        let reach = || {
+            PreparedCallableInvocations::new(
+                optimized.unit(),
+                &NativeCallableBindings::from_admission(&lowering_facts),
+            )
+        };
+        let (program, invocations) =
+            if worker_budget::current_workers() > 1 && optimized.unit().functions.len() >= 2 {
+                let (program, invocations) = worker_budget::join(lower, reach);
+                (program?, invocations)
+            } else {
+                (lower()?, reach())
+            };
         let prepared = Arc::new(prepare(
             &optimized,
             &lowering_facts,
             installation.as_ref(),
             &program,
+            invocations,
         )?);
         let private_references = retained_private_references(&prepared, &lowering_facts);
         let selection = legalized_operations::PreparedInstructionSelection {
@@ -219,6 +239,7 @@ pub(crate) mod optimized {
         lowering_facts: &AdmittedLoweringFacts,
         installation: Option<&AdmittedProviderInstallation>,
         program: &TargetOperationPlan,
+        invocations: Result<PreparedCallableInvocations, &'static str>,
     ) -> Result<legalized_operations::PreparedExecutionPlan, LoweringError> {
         let custody = || {
             LoweringError::Preparation(Box::new(
@@ -232,22 +253,16 @@ pub(crate) mod optimized {
             lowering_facts.module(),
         )
         .ok_or_else(custody)?;
-        let callable_bindings =
-            crate::preparation::NativeCallableBindings::from_target_plan(lowering_facts, program)
-                .map_err(|reason| {
-                LoweringError::Preparation(Box::new(
-                    crate::preparation::TargetOperationAuditError::CallableBindings { reason },
-                ))
-            })?;
-        let callable_invocations =
-            crate::preparation::PreparedCallableInvocations::new(unit, &callable_bindings)
-                .map_err(|reason| {
-                    LoweringError::Preparation(Box::new(
-                        crate::preparation::TargetOperationAuditError::CallableValueProvenance {
-                            reason,
-                        },
-                    ))
-                })?;
+        NativeCallableBindings::require_target(lowering_facts, program).map_err(|reason| {
+            LoweringError::Preparation(Box::new(
+                crate::preparation::TargetOperationAuditError::CallableBindings { reason },
+            ))
+        })?;
+        let callable_invocations = invocations.map_err(|reason| {
+            LoweringError::Preparation(Box::new(
+                crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
+            ))
+        })?;
         crate::preparation::prepare_execution_plan(
             program,
             crate::preparation::PreparationEvidence {

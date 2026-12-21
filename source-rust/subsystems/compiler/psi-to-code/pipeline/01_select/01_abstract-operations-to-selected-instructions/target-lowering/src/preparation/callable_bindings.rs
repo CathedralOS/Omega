@@ -37,13 +37,25 @@ impl NativeCallableBindings {
         lowering: &AdmittedLoweringFacts,
         target: &TargetOperationPlan,
     ) -> Result<Self, String> {
+        Self::require_target(lowering, target)?;
+        Ok(Self::from_admission(lowering))
+    }
+
+    pub(crate) fn require_target(
+        lowering: &AdmittedLoweringFacts,
+        target: &TargetOperationPlan,
+    ) -> Result<(), String> {
         if target.psi != lowering.terminal() || target.entry != lowering.entry() {
             return Err("callable roots belong to another Terminal program or entry".into());
         }
-        Ok(Self {
+        Ok(())
+    }
+
+    pub(crate) fn from_admission(lowering: &AdmittedLoweringFacts) -> Self {
+        Self {
             additional_exports: lowering.additional_exports().to_vec(),
             private_entries: lowering.private_entry_roots().clone(),
             checked_bodies: lowering.checked_bodies().to_vec(),
-        })
+        }
     }
 }
