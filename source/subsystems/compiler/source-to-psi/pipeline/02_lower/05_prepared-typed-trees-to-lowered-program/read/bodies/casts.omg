@@ -65,6 +65,8 @@ machine byte_literal(
             transition {
                 row.type_id != carrier -> false,
                 row.op == |ir|::OP_CONST_BYTES -> true,
+                // Keep each addition on the same carrier as a separate byte obligation.
+                row.op == |ir|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 -> true,
                 row.op != |ir|::OP_ARRAY_INIT || input != program.inst_count || !|types|::accepts_byte_literal(@typed.pool, carrier, count) -> false,
                 first + count != (program.arg_count as u64) || first + count > program.args.length -> false,
                 start > program.literal_bytes.length || count > program.literal_bytes.length - start -> false,
