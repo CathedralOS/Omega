@@ -2,140 +2,24 @@
 //
 // Directory map:
 // - `admission_and_funding.omg`: Layer 1 instance admission, activation funding, and host boundary inputs/values/effects.
-// - `components.omg`: embedded component binding and slice preparation.
+// - `components.omg`: prepare_component_binding validates the roster before dispatch_prepared_component_call.
 // - `dispatch_and_frames.omg`: Layer 2 VM dispatch, frames, and terminators.
 // - `host_boundary.omg`: hosted runtime request/observation facade.
 // - `interpreter.omg`: top-level embedded interpreter state and entry orchestration.
 // - `memory_and_records.omg`: Layer 3 memory custody, references, providers, and structural records.
 
 use admission_and_funding.omg as admit;
-use components.omg as comp;
 use dispatch_and_frames.omg as disp;
 use host_boundary.omg as hb;
 use interpreter.omg as interp;
 use memory_and_records.omg as memrec;
 use {interpreter_memory_references}/placed/placed.omg;
-use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
 
 // 1. admission_and_funding.omg
 public machine facade_admit_embedded_instance_entry(
     request: @|admit|::InstanceAdmissionRequest
 ) -> |admit|::InstanceAdmissionOutcome {
     |admit|::admit_embedded_instance_entry(request)
-}
-
-// 2. components.omg
-public machine facade_empty_component_binding(
-) -> |comp|::TerminalComponentBinding {
-    |comp|::empty_component_binding()
-}
-
-public machine facade_prepare_component_binding_slices(
-    components: @[|comp|::RuntimeComponentSliceRecord],
-    component_count: u64,
-    child_component_ids: @[u64],
-    root_component_id: u64,
-    has_cpu_features: bool8,
-    max_depth: u64,
-    max_steps: u64,
-    work_stack: @mutable [|comp|::ComponentWorkEntry],
-    bound_child_ids: @mutable [u64]
-) -> |comp|::PrepareComponentSliceOutcome {
-    |comp|::prepare_component_binding_slices(
-        components,
-        component_count,
-        child_component_ids,
-        root_component_id,
-        has_cpu_features,
-        max_depth,
-        max_steps,
-        work_stack,
-        bound_child_ids
-    )
-}
-
-public machine facade_prepare_component_binding_indexed(
-    components: @[|comp|::RuntimeComponentSliceRecord],
-    component_count: u64,
-    child_component_ids: @[u64],
-    root_component_id: u64,
-    has_cpu_features: bool8,
-    max_depth: u64,
-    max_steps: u64,
-    component_slots: @mutable [u64],
-    work_stack: @mutable [|comp|::ComponentWorkEntry],
-    bound_child_ids: @mutable [u64]
-) -> |comp|::PrepareComponentSliceOutcome {
-    |comp|::prepare_component_binding_indexed(
-        components,
-        component_count,
-        child_component_ids,
-        root_component_id,
-        has_cpu_features,
-        max_depth,
-        max_steps,
-        component_slots,
-        work_stack,
-        bound_child_ids
-    )
-}
-
-public machine facade_prepare_and_dispatch_component_call_slices(
-    components: @[|comp|::RuntimeComponentSliceRecord],
-    component_count: u64,
-    child_component_ids: @[u64],
-    root_component_id: u64,
-    has_cpu_features: bool8,
-    max_depth: u64,
-    max_steps: u64,
-    work_stack: @mutable [|comp|::ComponentWorkEntry],
-    bound_child_ids: @mutable [u64],
-    dispatch_request: @|disp|::CallAndComponentDispatchRequest,
-    return_check: |decl_inst|::ComponentReturnCheckInput
-) -> |comp|::ComponentCallDispatchSliceOutcome {
-    |comp|::prepare_and_dispatch_component_call_slices(
-        components,
-        component_count,
-        child_component_ids,
-        root_component_id,
-        has_cpu_features,
-        max_depth,
-        max_steps,
-        work_stack,
-        bound_child_ids,
-        dispatch_request,
-        return_check
-    )
-}
-
-public machine facade_prepare_and_dispatch_component_call_indexed(
-    components: @[|comp|::RuntimeComponentSliceRecord],
-    component_count: u64,
-    child_component_ids: @[u64],
-    root_component_id: u64,
-    has_cpu_features: bool8,
-    max_depth: u64,
-    max_steps: u64,
-    component_slots: @mutable [u64],
-    work_stack: @mutable [|comp|::ComponentWorkEntry],
-    bound_child_ids: @mutable [u64],
-    dispatch_request: @|disp|::CallAndComponentDispatchRequest,
-    return_check: |decl_inst|::ComponentReturnCheckInput
-) -> |comp|::ComponentCallDispatchSliceOutcome {
-    |comp|::prepare_and_dispatch_component_call_indexed(
-        components,
-        component_count,
-        child_component_ids,
-        root_component_id,
-        has_cpu_features,
-        max_depth,
-        max_steps,
-        component_slots,
-        work_stack,
-        bound_child_ids,
-        dispatch_request,
-        return_check
-    )
 }
 
 // 3. dispatch_and_frames.omg
