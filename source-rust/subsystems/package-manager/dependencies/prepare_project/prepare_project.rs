@@ -683,7 +683,9 @@ pub(crate) fn discover_package_command_source_request(
     let owned_text;
     let entry_text: Option<&str> = match entry_override {
         Some(text) => Some(text),
-        None => match std::fs::read_to_string(project_root.join(entry_relative)) {
+        None => match build_consent::source_acquisition::capture::reads::discovery_text(
+            &project_root.join(entry_relative),
+        ) {
             Ok(content) => {
                 owned_text = content;
                 Some(&owned_text)

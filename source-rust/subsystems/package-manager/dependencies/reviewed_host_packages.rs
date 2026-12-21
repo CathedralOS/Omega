@@ -21,14 +21,32 @@ impl ReviewedHostPackages {
         let expected = decode_hex_digest_ignore_case(expected_blake3)
             .ok_or("the host package lock pin must be a 64-digit hexadecimal BLAKE3 digest")?;
         let limits = PackageLockRecoveryLimits::default();
+        let path_metadata = std::fs::metadata(path)
+            .map_err(|e| format!("cannot inspect host package lock {}: {e}", path.display()))?;
+        if !path_metadata.is_file() {
+            return Err(format!(
+                "host package lock {} must be a regular file",
+                path.display()
+            ));
+        }
         let file = std::fs::File::open(path)
             .map_err(|e| format!("cannot open host package lock {}: {e}", path.display()))?;
-        let initial_capacity = file
+        let open_metadata = file
             .metadata()
-            .ok()
-            .map(|metadata| metadata.len().min(limits.maximum_bytes as u64) as usize)
-            .unwrap_or(0);
-        let mut bytes = Vec::with_capacity(initial_capacity);
+            .map_err(|e| format!("cannot inspect host package lock {}: {e}", path.display()))?;
+        if !open_metadata.is_file() {
+            return Err(format!(
+                "host package lock {} must be a regular file",
+                path.display()
+            ));
+        }
+        let initial_capacity =
+            usize::try_from(open_metadata.len().min(limits.maximum_bytes as u64))
+                .map_err(|_| PackageLockError::ByteLimitExceeded.to_string())?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(initial_capacity)
+            .map_err(|_| "cannot allocate memory for host package lock".to_owned())?;
         file.take(limits.maximum_bytes as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("cannot read host package lock {}: {e}", path.display()))?;
@@ -184,5 +202,34 @@ mod tests {
             assert!(!seen_roles.insert_tag(duplicate));
         }
         assert!(seen_roles.insert_tag(127));
+    }
+
+    #[test]
+    fn open_rejects_directories_and_named_pipes_without_blocking() {
+        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "reviewed-host-packages",
+            false,
+        )
+        .unwrap();
+        let zero_digest = "0".repeat(64);
+
+        let dir_error = super::ReviewedHostPackages::open(temp.path(), &zero_digest)
+            .err()
+            .expect("directory must be rejected");
+        assert!(dir_error.contains("regular file"), "{dir_error}");
+
+        #[cfg(unix)]
+        {
+            let fifo_path = temp.path().join("pipe.lock");
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo_path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let fifo_error = super::ReviewedHostPackages::open(&fifo_path, &zero_digest)
+                .err()
+                .expect("FIFO must be rejected without blocking");
+            assert!(fifo_error.contains("regular file"), "{fifo_error}");
+        }
     }
 }
