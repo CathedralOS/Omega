@@ -422,6 +422,7 @@ fn mixed_int_float_structs_source() -> String {
     let mut source = String::from(
         r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 "#,
@@ -655,7 +656,7 @@ machine step_reg_pairs(
     let r_i_bits: u32 = $(@r_i.a as @u32);
     let out: MixU64F64 = MixU64F64 {
         a: (r_i_bits as u64) +% r_fu.b ^ (|flt|::to_bits(e.d) as u64),
-        b: b.b + r_fu.a + d.a + (r_i.b as f64) + (e.b as f64) - (e.c as f64)
+        b: b.b + r_fu.a + d.a + |float_operations|::F64::from_f32(r_i.b) + |float_operations|::F64::from_f32(e.b) - |float_operations|::F64::from_f32(e.c)
     };
     transition depth == 0u64 {
         true -> out,
@@ -776,6 +777,7 @@ fn high_arity_and_alignment_source() -> String {
     let mut source = String::from(
         r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {hardware}/simd/simd.omg;
@@ -935,7 +937,7 @@ machine mix10_grouped(
     let fsum: f64 = f0 * 0.5 + f1 * 1.25 - f2 * 0.75 + f3 * 1.5 - f4 * 0.25
         + f5 * 2.0 - f6 * 0.125 + f7 * 3.0 - f8 * 1.75 + f9 * 4.0;
     let acc: u64 = mix64(isum, |flt|::to_bits(fsum));
-    let probe: u64 = simd_align_probe(f0 as f32, f9 as f32) as u64;
+    let probe: u64 = simd_align_probe(|float_operations|::F32::from_f64(f0), |float_operations|::F32::from_f64(f9)) as u64;
     transition i0 == 0u64 {
         true -> mix64(acc, probe),
         false -> mix10_grouped(
@@ -955,7 +957,7 @@ machine mix10_interleaved(
     let fsum: f64 = f0 * 4.0 - f1 * 1.75 + f2 * 3.0 - f3 * 0.125 + f4 * 2.0
         - f5 * 0.25 + f6 * 1.5 - f7 * 0.75 + f8 * 1.25 + f9 * 0.5;
     let acc: u64 = mix64(isum, |flt|::to_bits(fsum));
-    let probe: u64 = simd_align_probe(f1 as f32, f8 as f32) as u64;
+    let probe: u64 = simd_align_probe(|float_operations|::F32::from_f64(f1), |float_operations|::F32::from_f64(f8)) as u64;
     transition i0 == 0u64 {
         true -> mix64(acc, probe),
         false -> mix10_interleaved(
