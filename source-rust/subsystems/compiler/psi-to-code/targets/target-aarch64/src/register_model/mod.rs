@@ -44,7 +44,6 @@ mod vector_calls;
 pub use system_calls::aarch64_linux_system_call_keys;
 #[cfg(test)]
 mod tests;
-pub use call_keys::AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64;
 pub use call_keys::{
     AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_RETURN, AARCH64_AAPCS64_RETURN_UNIT, AARCH64_DARWIN_CALL,
     AARCH64_DARWIN_RETURN, AARCH64_DARWIN_RETURN_UNIT,

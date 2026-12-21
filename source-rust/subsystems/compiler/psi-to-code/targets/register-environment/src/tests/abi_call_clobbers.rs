@@ -35,9 +35,8 @@ use target_aarch64::{
 };
 use target_x86_64::X86_64MachineEffectCatalogValidationError as X86_64EffectError;
 use target_x86_64::{
-    X86_64_MICROSOFT_CALL, X86_64_MICROSOFT_CALL_UNIT, X86_64_SYSTEM_V_CALL,
-    validate_x86_64_machine_effect_catalog, x86_64_machine_effect_catalog,
-    x86_64_preservation_convention_for_target,
+    X86_64_MICROSOFT_CALL, X86_64_SYSTEM_V_CALL, validate_x86_64_machine_effect_catalog,
+    x86_64_machine_effect_catalog, x86_64_preservation_convention_for_target,
 };
 
 use super::super::catalog::scalar_call_constraint_key;
@@ -526,7 +525,9 @@ fn platform_abi_differences_are_explicit_call_clobber_facts() {
 fn microsoft_unit_call_clobbers_match_every_coff_target() {
     for target in [NativeTarget::windows_x64(), NativeTarget::uefi_x64()] {
         let environment = baseline_target_register_environment(target).unwrap();
-        let row = environment.constraint(X86_64_MICROSOFT_CALL_UNIT).unwrap();
+        let row = environment
+            .constraint(target_x86_64::x86_64_microsoft_register_unit_call_keys()[2])
+            .unwrap();
         assert_eq!(row.operands.len(), 2);
         for (operand, name) in row.operands.iter().zip(["rcx", "rdx"]) {
             assert_eq!(operand.access, register_model::RegisterOperandAccess::Use);

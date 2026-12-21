@@ -600,19 +600,19 @@ public machine test_calling_and_keys(
     assert_true(cnt_lin.ordinary_call_count == 1092u64 && !cnt_x64.valid);
 
     // Key ranges across AAPCS64 vs Darwin (including private 9..15-arg call keys).
-    assert_true(|ck|::register_call_key_at(false, 0u64).variant == 3u32);
-    assert_true(|ck|::register_call_key_at(false, 2u64).variant == 2u32);
-    assert_true(|ck|::register_call_key_at(false, 9u64).variant == 40007u32);
-    assert_true(|ck|::register_call_key_at(false, 15u64).variant == 40013u32);
-    assert_true(|ck|::register_call_key_at(true, 0u64).variant == 11u32);
-    assert_true(|ck|::register_call_key_at(true, 9u64).variant == 40000u32);
-    assert_true(|ck|::register_call_key_at(true, 15u64).variant == 40006u32);
+    assert_true(|ck|::register_call_key_at(false, 0u64).variant == 2u32);
+    assert_true(|ck|::register_call_key_at(false, 2u64).variant == 4u32);
+    assert_true(|ck|::register_call_key_at(false, 9u64).variant == 11u32);
+    assert_true(|ck|::register_call_key_at(false, 15u64).variant == 17u32);
+    assert_true(|ck|::register_call_key_at(true, 0u64).variant == 18u32);
+    assert_true(|ck|::register_call_key_at(true, 9u64).variant == 27u32);
+    assert_true(|ck|::register_call_key_at(true, 15u64).variant == 33u32);
     assert_true(|ck|::register_unit_call_key_at(false, 8u64).variant == 708u32);
     assert_true(|ck|::register_unit_call_key_at(false, 15u64).variant == 715u32);
     assert_true(|ck|::register_unit_call_key_at(true, 8u64).variant == 728u32);
     assert_true(|ck|::register_unit_call_key_at(true, 15u64).variant == 735u32);
-    assert_true(|ck|::register_aggregate_call_key_at(false, 18u64).variant == 40014u32);
-    assert_true(|ck|::register_aggregate_call_key_at(true, 24u64).variant == 40027u32);
+    assert_true(|ck|::register_aggregate_call_key_at(false, 18u64).variant == 1018u32);
+    assert_true(|ck|::register_aggregate_call_key_at(true, 24u64).variant == 1049u32);
     assert_true(|ck|::mixed_unit_call_key_at(false, 71u64).variant == 871u32);
     assert_true(|ck|::mixed_unit_call_key_at(true, 0u64).variant == 872u32);
     assert_true(|ck|::mixed_aggregate_call_key_at(false, 143u64).variant == 1243u32);

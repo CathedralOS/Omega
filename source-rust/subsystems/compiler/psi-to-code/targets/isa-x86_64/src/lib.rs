@@ -175,7 +175,7 @@ pub use register_model::X86_64_HOSTED_EXIT_PROCESS_I32;
 pub use register_model::x86_64_indirect_aggregate_call_keys;
 pub use register_model::{
     X86_64_ADDRESS_OFFSET, X86_64_BYTE_LITERAL_IMAGE_ADDRESS, X86_64_FRAME_ADDRESS,
-    X86_64_LOAD8_INDEXED, X86_64_LOAD64, X86_64_MICROSOFT_CALL_UNIT, X86_64_STORE, X86_64_STORE64,
+    X86_64_LOAD8_INDEXED, X86_64_LOAD64, X86_64_STORE, X86_64_STORE64,
 };
 pub use register_model::{x86_64_float_scalar_call_keys, x86_64_float_scalar_return_keys};
 pub use register_model::{

@@ -18,12 +18,12 @@ public const ABI_SYSTEM_V: u8 = 1u8;
 public const ABI_MICROSOFT: u8 = 2u8;
 
 // Pinned key counts (`operation_keys.rs` & `calling/*.rs`).
-public const X86_64_ORDINARY_CONSTRAINT_COUNT: u64 = 445u64;
-public const SYSV_REG_CALL_KEY_COUNT: u64 = 7u64;
+public const X86_64_ORDINARY_CONSTRAINT_COUNT: u64 = 456u64;
+public const SYSV_REG_CALL_KEY_COUNT: u64 = 10u64;
 public const MS_REG_CALL_KEY_COUNT: u64 = 5u64;
-public const SYSV_UNIT_CALL_KEY_COUNT: u64 = 7u64;
+public const SYSV_UNIT_CALL_KEY_COUNT: u64 = 10u64;
 public const MS_UNIT_CALL_KEY_COUNT: u64 = 5u64;
-public const SYSV_AGG_CALL_KEY_COUNT: u64 = 14u64;
+public const SYSV_AGG_CALL_KEY_COUNT: u64 = 20u64;
 public const SYSV_AGG_RET_KEY_COUNT: u64 = 2u64;
 public const MS_AGG_CALL_KEY_COUNT: u64 = 5u64;
 public const MS_AGG_RET_KEY_COUNT: u64 = 1u64;
@@ -33,7 +33,7 @@ public const SYSV_MIXED_AGG_KEY_COUNT: u64 = 112u64;
 public const MS_MIXED_AGG_KEY_COUNT: u64 = 26u64;
 public const SYSV_FLOAT_CALL_KEY_COUNT: u64 = 119u64;
 public const MS_FLOAT_CALL_KEY_COUNT: u64 = 57u64;
-public const SYSV_INDIRECT_AGG_KEY_COUNT: u64 = 54u64;
+public const SYSV_INDIRECT_AGG_KEY_COUNT: u64 = 57u64;
 public const MS_INDIRECT_AGG_KEY_COUNT: u64 = 15u64;
 public const SYSV_VEC128_AGG_KEY_COUNT: u64 = 63u64;
 public const LINUX_SYSCALL_KEY_COUNT: u64 = 14u64;
@@ -72,8 +72,6 @@ public machine key_inline_asm(
 // Core call/return/instruction variants (`call_keys.rs`, `operation_keys.rs`, `packed_memory.rs`).
 public const CALL_SYSTEM_V_BASE: u32 = 0u32;
 public const CALL_MICROSOFT_BASE: u32 = 1u32;
-public const CALL_SYSTEM_V_I64_PAIR_TO_I64: u32 = 3u32;
-public const CALL_MICROSOFT_UNIT_2: u32 = 700u32;
 public const CALL_NORM_FOREIGN_SYSV: u32 = 3000u32;
 public const CALL_NORM_FOREIGN_MS: u32 = 3300u32;
 
@@ -192,39 +190,35 @@ public machine x86_64_selected_key_counts(
                 true -> LINUX_SYSCALL_KEY_COUNT,
                 _ -> 0u64
             };
+            // Every target can make private System V calls. COFF appends
+            // that bank to the native one. Foreign calls use only the native ABI.
+            mutable counts: TargetX86KeyCounts = TargetX86KeyCounts {
+                valid: true,
+                abi: abi,
+                has_hosted_io: hosted,
+                has_linux_syscalls: linux_sc,
+                call_unit_count: SYSV_UNIT_CALL_KEY_COUNT,
+                call_unit_mixed_count: SYSV_MIXED_UNIT_KEY_COUNT,
+                call_scalar_count: SYSV_REG_CALL_KEY_COUNT + SYSV_FLOAT_CALL_KEY_COUNT,
+                call_normalized_foreign_count: 1u64 + extra_sc,
+                call_aggregate_count: SYSV_AGG_CALL_KEY_COUNT + SYSV_MIXED_AGG_KEY_COUNT + SYSV_INDIRECT_AGG_KEY_COUNT + SYSV_VEC128_AGG_KEY_COUNT,
+                return_aggregate_count: SYSV_AGG_RET_KEY_COUNT + 1u64,
+                return_float_count: 1u64,
+                return_i64: key_ret(RET_SYSTEM_V_I64),
+                return_unit: key_ret(RET_SYSTEM_V_UNIT)
+            };
             transition is_ms {
-                true ->
-                    TargetX86KeyCounts {
-                        valid: true,
-                        abi: ABI_MICROSOFT,
-                        has_hosted_io: hosted,
-                        has_linux_syscalls: false,
-                        call_unit_count: MS_UNIT_CALL_KEY_COUNT,
-                        call_unit_mixed_count: MS_MIXED_UNIT_KEY_COUNT,
-                        call_scalar_count: MS_REG_CALL_KEY_COUNT + MS_FLOAT_CALL_KEY_COUNT,
-                        call_normalized_foreign_count: 1u64,
-                        call_aggregate_count: MS_AGG_CALL_KEY_COUNT + MS_MIXED_AGG_KEY_COUNT + MS_INDIRECT_AGG_KEY_COUNT,
-                        return_aggregate_count: MS_AGG_RET_KEY_COUNT,
-                        return_float_count: 1u64,
-                        return_i64: key_ret(RET_MICROSOFT_I64),
-                        return_unit: key_ret(RET_MICROSOFT_UNIT)
-                    },
-                _ ->
-                    TargetX86KeyCounts {
-                        valid: true,
-                        abi: ABI_SYSTEM_V,
-                        has_hosted_io: hosted,
-                        has_linux_syscalls: linux_sc,
-                        call_unit_count: SYSV_UNIT_CALL_KEY_COUNT,
-                        call_unit_mixed_count: SYSV_MIXED_UNIT_KEY_COUNT,
-                        call_scalar_count: SYSV_REG_CALL_KEY_COUNT + SYSV_FLOAT_CALL_KEY_COUNT,
-                        call_normalized_foreign_count: 1u64 + extra_sc,
-                        call_aggregate_count: SYSV_AGG_CALL_KEY_COUNT + SYSV_MIXED_AGG_KEY_COUNT + SYSV_INDIRECT_AGG_KEY_COUNT + SYSV_VEC128_AGG_KEY_COUNT,
-                        return_aggregate_count: SYSV_AGG_RET_KEY_COUNT + 1u64,
-                        return_float_count: 1u64,
-                        return_i64: key_ret(RET_SYSTEM_V_I64),
-                        return_unit: key_ret(RET_SYSTEM_V_UNIT)
-                    }
+                false -> counts,
+                true -> {
+                    counts.call_unit_count = counts.call_unit_count + MS_UNIT_CALL_KEY_COUNT;
+                    counts.call_unit_mixed_count = counts.call_unit_mixed_count + MS_MIXED_UNIT_KEY_COUNT;
+                    counts.call_scalar_count = counts.call_scalar_count + MS_REG_CALL_KEY_COUNT + MS_FLOAT_CALL_KEY_COUNT;
+                    counts.call_aggregate_count = counts.call_aggregate_count + MS_AGG_CALL_KEY_COUNT + MS_MIXED_AGG_KEY_COUNT + MS_INDIRECT_AGG_KEY_COUNT;
+                    counts.return_aggregate_count = counts.return_aggregate_count + MS_AGG_RET_KEY_COUNT;
+                    counts.return_i64 = key_ret(RET_MICROSOFT_I64);
+                    counts.return_unit = key_ret(RET_MICROSOFT_UNIT);
+                    counts
+                }
             }
         }
     }
@@ -232,53 +226,44 @@ public machine x86_64_selected_key_counts(
 
 // --- Indexed key lookup helpers (`calling/*.rs`) ---
 
-public machine system_v_register_call_key_at(
+machine call_key_at(
+    first: u32,
+    count: u64,
     idx: u64
 ) -> OptKey {
-    match idx {
-        0u64 -> OptKey { some: true, key: key_call(4u32) },
-        1u64 -> OptKey { some: true, key: key_call(5u32) },
-        2u64 -> OptKey { some: true, key: key_call(3u32) },
-        3u64 -> OptKey { some: true, key: key_call(6u32) },
-        4u64 -> OptKey { some: true, key: key_call(7u32) },
-        5u64 -> OptKey { some: true, key: key_call(8u32) },
-        6u64 -> OptKey { some: true, key: key_call(9u32) },
-        _ -> OptKey { some: false, key: key_call(0u32) }
+    transition {
+        idx >= count || idx >(4294967295u32 - first) as u64 -> OptKey { some: false, key: key_call(0u32) },
+        _ -> OptKey { some: true, key: key_call(first + (idx as u32)) }
     }
 }
 
-public machine microsoft_register_call_key_at(
+public machine register_call_key_at(
+    microsoft: bool8,
     idx: u64
 ) -> OptKey {
-    transition idx < MS_REG_CALL_KEY_COUNT {
-        true -> OptKey { some: true, key: key_call(10u32 + (idx as u32)) },
-        _ -> OptKey { some: false, key: key_call(0u32) }
+    transition microsoft {
+        true -> call_key_at(12u32, MS_REG_CALL_KEY_COUNT, idx),
+        false -> call_key_at(2u32, SYSV_REG_CALL_KEY_COUNT, idx)
     }
 }
 
-public machine system_v_register_unit_call_key_at(
-    arity: u64
+public machine register_unit_call_key_at(
+    microsoft: bool8,
+    idx: u64
 ) -> OptKey {
-    transition arity < SYSV_UNIT_CALL_KEY_COUNT {
-        true -> OptKey { some: true, key: key_call(740u32 + (arity as u32)) },
-        _ -> OptKey { some: false, key: key_call(0u32) }
+    transition microsoft {
+        true -> call_key_at(720u32, MS_UNIT_CALL_KEY_COUNT, idx),
+        false -> call_key_at(740u32, SYSV_UNIT_CALL_KEY_COUNT, idx)
     }
 }
 
-public machine microsoft_register_unit_call_key_at(
-    arity: u64
+public machine register_aggregate_call_key_at(
+    microsoft: bool8,
+    idx: u64
 ) -> OptKey {
-    transition arity < MS_UNIT_CALL_KEY_COUNT {
-        true -> {
-            let v: u32 = match arity == 2u64 {
-                true -> 700u32,
-                _ -> {
-                    720u32 + (arity as u32)
-                }
-            };
-            OptKey { some: true, key: key_call(v) }
-        },
-        _ -> OptKey { some: false, key: key_call(0u32) }
+    transition microsoft {
+        true -> call_key_at(1020u32, MS_AGG_CALL_KEY_COUNT, idx),
+        false -> call_key_at(1000u32, SYSV_AGG_CALL_KEY_COUNT, idx)
     }
 }
 
@@ -287,18 +272,8 @@ public machine mixed_unit_call_key_at(
     idx: u64
 ) -> OptKey {
     transition microsoft {
-        true -> {
-            match idx < MS_MIXED_UNIT_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(900u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        },
-        _ -> {
-            match idx < SYSV_MIXED_UNIT_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(800u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        }
+        true -> call_key_at(900u32, MS_MIXED_UNIT_KEY_COUNT, idx),
+        false -> call_key_at(800u32, SYSV_MIXED_UNIT_KEY_COUNT, idx)
     }
 }
 
@@ -307,18 +282,8 @@ public machine mixed_aggregate_call_key_at(
     idx: u64
 ) -> OptKey {
     transition microsoft {
-        true -> {
-            match idx < MS_MIXED_AGG_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(1220u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        },
-        _ -> {
-            match idx < SYSV_MIXED_AGG_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(1100u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        }
+        true -> call_key_at(1220u32, MS_MIXED_AGG_KEY_COUNT, idx),
+        false -> call_key_at(1100u32, SYSV_MIXED_AGG_KEY_COUNT, idx)
     }
 }
 
@@ -327,18 +292,8 @@ public machine float_scalar_call_key_at(
     idx: u64
 ) -> OptKey {
     transition microsoft {
-        true -> {
-            match idx < MS_FLOAT_CALL_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(1800u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        },
-        _ -> {
-            match idx < SYSV_FLOAT_CALL_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(1600u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        }
+        true -> call_key_at(1800u32, MS_FLOAT_CALL_KEY_COUNT, idx),
+        false -> call_key_at(1600u32, SYSV_FLOAT_CALL_KEY_COUNT, idx)
     }
 }
 
@@ -347,28 +302,15 @@ public machine indirect_aggregate_call_key_at(
     idx: u64
 ) -> OptKey {
     transition microsoft {
-        true -> {
-            match idx < MS_INDIRECT_AGG_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(2300u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        },
-        _ -> {
-            match idx < SYSV_INDIRECT_AGG_KEY_COUNT {
-                true -> OptKey { some: true, key: key_call(2200u32 + (idx as u32)) },
-                _ -> OptKey { some: false, key: key_call(0u32) }
-            }
-        }
+        true -> call_key_at(2300u32, MS_INDIRECT_AGG_KEY_COUNT, idx),
+        false -> call_key_at(2200u32, SYSV_INDIRECT_AGG_KEY_COUNT, idx)
     }
 }
 
 public machine system_v_vector128_aggregate_call_key_at(
     idx: u64
 ) -> OptKey {
-    transition idx < SYSV_VEC128_AGG_KEY_COUNT {
-        true -> OptKey { some: true, key: key_call(4000u32 + (idx as u32)) },
-        _ -> OptKey { some: false, key: key_call(0u32) }
-    }
+    call_key_at(4000u32, SYSV_VEC128_AGG_KEY_COUNT, idx)
 }
 
 public machine linux_system_call_key_at(

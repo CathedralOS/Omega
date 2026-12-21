@@ -29,25 +29,19 @@ pub const AARCH64_AAPCS64_CALL: RegisterConstraintKey = RegisterConstraintKey::c
 pub const AARCH64_DARWIN_CALL: RegisterConstraintKey = RegisterConstraintKey::call(1);
 
 pub fn aarch64_darwin_register_call_keys() -> Vec<RegisterConstraintKey> {
-    (11..=19)
-        .chain(40000..40007)
-        .map(RegisterConstraintKey::call)
-        .collect()
+    (18..34).map(RegisterConstraintKey::call).collect()
 }
 
-/// (constraint key, integer inputs, integer result fragments). Keep the ordinary
-/// one- and two-fragment families at their published keys. Private calls with
-/// more than eight integer inputs currently admit only a one-word result.
+/// (constraint key, integer inputs, integer result fragments). Private calls
+/// with more than eight integer inputs admit only a one-word result.
 pub(super) fn register_aggregate_call_shapes(
     darwin: bool,
 ) -> impl Iterator<Item = (RegisterConstraintKey, usize, usize)> {
-    let first = if darwin { 1020 } else { 1000 };
-    let private = if darwin { 40021 } else { 40014 };
+    let first = if darwin { 1025 } else { 1000 };
     let ordinary_shapes = (1..=2).flat_map(|results| (0..=8).map(move |inputs| (inputs, results)));
     let private_shapes = (9..=15).map(|inputs| (inputs, 1));
-    (first..first + 18)
-        .zip(ordinary_shapes)
-        .chain((private..private + 7).zip(private_shapes))
+    (first..)
+        .zip(ordinary_shapes.chain(private_shapes))
         .map(|(key, (inputs, results))| (RegisterConstraintKey::call(key), inputs, results))
 }
 
@@ -70,13 +64,8 @@ pub fn aarch64_darwin_register_unit_call_keys() -> Vec<RegisterConstraintKey> {
     (720..=735).map(RegisterConstraintKey::call).collect()
 }
 
-// Arity-2 keeps its historical published key (2) ahead of 5..=10; keys 40007..40014 cover private high-arity calls.
 pub fn aarch64_aapcs64_register_call_keys() -> Vec<RegisterConstraintKey> {
-    [3, 4, 2, 5, 6, 7, 8, 9, 10]
-        .into_iter()
-        .chain(40007..40014)
-        .map(RegisterConstraintKey::call)
-        .collect()
+    (2..18).map(RegisterConstraintKey::call).collect()
 }
 
 /// Ordinary integer inputs used to derive mixed-bank and aggregate rows.
@@ -94,9 +83,6 @@ pub fn aarch64_aapcs64_normalized_foreign_call_keys() -> Vec<RegisterConstraintK
 pub fn aarch64_darwin_normalized_foreign_call_keys() -> Vec<RegisterConstraintKey> {
     vec![RegisterConstraintKey::call(3300)]
 }
-
-pub const AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64: RegisterConstraintKey =
-    RegisterConstraintKey::call(2);
 
 pub const AARCH64_AAPCS64_RETURN: RegisterConstraintKey = RegisterConstraintKey::ret(0);
 
