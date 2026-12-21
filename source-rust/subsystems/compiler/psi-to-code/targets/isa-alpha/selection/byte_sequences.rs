@@ -11,55 +11,29 @@ impl Selector<'_> {
             .map_err(|_| format!("unsupported Alpha non-local byte sequence {place:?}"))
     }
 
-    // Lays out `{ ptr_to_inline_bytes, len, inline_bytes... }` inside the local
-    // frame slot, writing 8-byte LE words followed by a byte-by-byte tail.
+    // Only the descriptor lives in the frame. The view may escape this
+    // call, including through a returned aggregate or a subslice.
     pub(super) fn establish_byte_sequence_literal(
         &mut self,
         place: PlaceId,
         bytes: &[u8],
     ) -> Result<(), String> {
         self.local_address(place)?;
+        self.code.push(Instruction::LiteralAddress(TEMP1));
+        for chunk in bytes.chunks(16) {
+            let mut block = [0; 16];
+            block[..chunk.len()].copy_from_slice(chunk);
+            self.code.push(Instruction::LiteralBytes {
+                bytes: block,
+                used: chunk.len() as u8,
+            });
+        }
         self.code.extend([
-            Instruction::Mov(TEMP1, SCRATCH),
-            Instruction::Add(TEMP1, STRIDE),
-            Instruction::Add(TEMP1, STRIDE),
             Instruction::Store(SCRATCH, TEMP1),
             Instruction::Add(SCRATCH, STRIDE),
             Instruction::Imm(RIGHT_SCRATCH, bytes.len() as u64),
             Instruction::Store(SCRATCH, RIGHT_SCRATCH),
         ]);
-        if bytes.is_empty() {
-            return Ok(());
-        }
-        self.code.push(Instruction::Add(SCRATCH, STRIDE));
-        let mut offset = 0usize;
-        while offset + 8 <= bytes.len() {
-            let mut chunk = [0u8; 8];
-            chunk.copy_from_slice(&bytes[offset..offset + 8]);
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(chunk)),
-                Instruction::Store(SCRATCH, RIGHT_SCRATCH),
-            ]);
-            offset += 8;
-            if offset < bytes.len() {
-                self.code.push(Instruction::Add(SCRATCH, STRIDE));
-            }
-        }
-        let tail = &bytes[offset..];
-        if !tail.is_empty() {
-            if tail.len() > 1 {
-                self.code.push(Instruction::Imm(AUXILIARY, 1));
-            }
-            for (index, &byte) in tail.iter().enumerate() {
-                if index > 0 {
-                    self.code.push(Instruction::Add(SCRATCH, AUXILIARY));
-                }
-                self.code.extend([
-                    Instruction::Imm(RIGHT_SCRATCH, u64::from(byte)),
-                    Instruction::StoreByte(SCRATCH, RIGHT_SCRATCH),
-                ]);
-            }
-        }
         Ok(())
     }
 

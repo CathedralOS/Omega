@@ -25,7 +25,10 @@ pub(super) fn block(
     for &instruction in code {
         let mut reads = Vec::new();
         let write = match instruction {
-            Instruction::Imm(destination, _) => destination.virtual_value(),
+            Instruction::Imm(destination, _) | Instruction::LiteralAddress(destination) => {
+                destination.virtual_value()
+            }
+            Instruction::LiteralBytes { .. } => None,
             // A parallel move from staging into a target block's parameter
             // binds that value at the receiver's entry, not in the sender block.
             Instruction::Mov(Value(_), Fixed(source)) if source >= FIRST_STAGING => None,

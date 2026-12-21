@@ -98,12 +98,64 @@ fn eval_selected_with_locals_and_output(
     eval_alpha_tape(&bytes)
 }
 
+#[test]
+fn returned_literal_survives_reuse_of_the_callee_frame() {
+    let first = Label::Function(MachineId::new(1).unwrap());
+    let second = Label::Function(MachineId::new(2).unwrap());
+    let saved = Fixed(16);
+    let expected = b"first\0literal crossing a chunk";
+    let mut code = vec![
+        Instruction::Call(first),
+        Instruction::Mov(saved, RESULT),
+        Instruction::Call(second),
+        Instruction::Imm(Fixed(17), 1),
+    ];
+    for _ in expected {
+        code.extend([
+            Instruction::LoadByte(RIGHT_SCRATCH, saved),
+            Instruction::Write(RIGHT_SCRATCH),
+            Instruction::Add(saved, Fixed(17)),
+        ]);
+    }
+    code.extend([
+        Instruction::LoadByte(RESULT, RESULT),
+        Instruction::Halt(RESULT),
+    ]);
+    for (label, bytes) in [(first, expected.as_slice()), (second, b"other")] {
+        let mut sel = selector();
+        sel.locals.push((p(1), 0));
+        sel.byte_locals
+            .push((p(1), LocalByteSequence::ViewSlot { writable: false }));
+        sel.code
+            .extend([Instruction::Label(label), Instruction::EnterFrame]);
+        sel.establish_byte_sequence_literal(p(1), bytes).unwrap();
+        sel.byte_sequence_backing_ptr(p(1), RESULT).unwrap();
+        sel.code
+            .extend([Instruction::LeaveFrame, Instruction::Return]);
+        code.extend(sel.code);
+    }
+    let frame = allocation::plan_scalar_frame(2, 0, &[]).unwrap();
+    let bound = bind(&code, &[], &frame).unwrap();
+    let (startup, compact) = Tape::compact_code(bound.clone());
+    for (init, body) in [(vec![], bound), (startup, compact)] {
+        let mut tape = Tape::default();
+        tape.append(&init).unwrap();
+        tape.append(&body).unwrap();
+        let (result, output) = eval_alpha_tape(&tape.finish().unwrap()).unwrap();
+        assert_eq!(output, expected);
+        assert_eq!(result, u64::from(b'o'));
+    }
+}
+
+const TEST_FRAME: usize = 65536;
+
 fn eval_alpha_tape(bytes: &[u8]) -> Result<(u64, Vec<u8>), ()> {
-    let mut mem = vec![0u8; 4096];
+    let mut mem = vec![0u8; TEST_FRAME + 4096];
+    mem[..bytes.len()].copy_from_slice(bytes);
     let mut regs = [0u64; 256];
     let mut return_stack = Vec::new();
     let mut stdout = Vec::new();
-    regs[1] = 256; // frame base inside test RAM
+    regs[1] = TEST_FRAME as u64;
     regs[2] = WORD_BYTES; // STRIDE constant register
     let mut pc = 0usize;
     let mut steps = 0usize;
@@ -1572,7 +1624,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
         );
     }
 
-    // Local byte sequence literal (16-byte descriptor + 11 bytes = 4 words) + bounded owned buffer.
+    // Local byte sequence literal (16-byte descriptor) + bounded owned buffer.
     let payload = b"Hello,Alpha";
     let mut sel_bytes = selector();
     sel_bytes.locals = vec![(p(1), 0), (p(2), 4), (p(3), 7)];
@@ -2373,8 +2425,8 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
     assert!(sel_write.hosted_write_byte_i32(false, v(4)).is_err());
 
     // 2. Subslice (read-only + writable views), concatenation, and byte equality.
-    // p(1): literal "Hello, " (7B, 1 word)
-    // p(2): literal "xxAlpha!yy" (10B, 2 words)
+    // p(1): literal "Hello, " (7B, 2-word descriptor)
+    // p(2): literal "xxAlpha!yy" (10B, 2-word descriptor)
     // p(3): read-only ViewSlot subslice of p(2)[2..8] == "Alpha!" (2 words)
     // p(4): BoundedOwned(24) concat p(1) + p(3) == "Hello, Alpha!" (4 words)
     // p(5): literal "Hello, Alpha!" (13B, 2 words)
@@ -4355,7 +4407,7 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
     ];
     assert_eq!(
         eval_selected_with_locals(&sel.code, &inputs, v(10), 2).unwrap(),
-        256
+        TEST_FRAME as u64
     );
     assert_eq!(
         eval_selected_with_locals(&sel.code, &inputs, v(11), 2).unwrap(),

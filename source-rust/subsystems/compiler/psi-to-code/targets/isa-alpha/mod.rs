@@ -69,6 +69,10 @@ pub(crate) enum Label {
 pub(crate) enum Instruction {
     Label(Label),
     Imm(Register, u64),
+    // The address is relative to the final image until encoding. Literal
+    // payloads travel with the selected code through binding and compaction.
+    LiteralAddress(Register),
+    LiteralBytes { bytes: [u8; 16], used: u8 },
     Mov(Register, Register),
     Add(Register, Register),
     Sub(Register, Register),

@@ -708,13 +708,9 @@ pub(crate) fn select_with_descriptors(
             Operation::EstablishByteSequenceLiteral {
                 destination,
                 structural_type,
-                bytes,
+                ..
             } => {
-                let total_bytes = bytes
-                    .len()
-                    .checked_add(16)
-                    .ok_or("Alpha byte literal exceeds frame geometry")?;
-                reserve_words(destination.id, total_bytes)?;
+                reserve_words(destination.id, 16)?;
                 place_types.push((destination.id, structural_type.id));
                 byte_locals.push((
                     destination.id,
