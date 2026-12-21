@@ -494,8 +494,14 @@ public machine bundled_content_digest(
     mutable hex_buffer: [u8; 64];
     digest32_to_hex(tree_digest, @mutable hex_buffer);
     mutable hasher: |blake3|::Hasher = |blake3|::init();
-    hash_field_be(@mutable hasher, "omega-source-content-v1");
-    hash_field_be(@mutable hasher, @hex_buffer[..]);
+    // SourceIdentityHasher prefixes fields with little-endian u64 lengths.
+    // PackageKeyIdentity has a separate, big-endian framing contract.
+    let domain_length: [u8; 8] = [23u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let hex_length: [u8; 8] = [64u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |blake3|::update_slice(@mutable hasher, @domain_length[..]);
+    |blake3|::update_slice(@mutable hasher, "omega-source-content-v1");
+    |blake3|::update_slice(@mutable hasher, @hex_length[..]);
+    |blake3|::update_slice(@mutable hasher, @hex_buffer[..]);
     let computed: [u8; 32] = |blake3|::finalize(@hasher);
     copy_out(@computed, content_out, 0u64);
 

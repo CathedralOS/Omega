@@ -110,7 +110,9 @@ public machine test_ocreq_package_key_and_tree_hashing()
     let tree_digest: [u8; 32] = |blake3|::finalize(@tree_hasher);
     mutable content_digest: [u8; 32];
     |alpha_ocreq|::bundled_content_digest(@tree_digest, @mutable content_digest);
-    require_true(|alpha_ocreq|::compare_digest32(@tree_digest, @content_digest) != 0i32);
+    mutable content_hex: [u8; 64];
+    |sha256_stream|::digest_to_lower_hex(@content_digest, @mutable content_hex);
+    require_true(|buffer_lib|::bytes_equal(@content_hex[..], "2e4575630f76e44a48a21939ac14522fdec56d69acb5725f3d6ae60512b98b47"));
 }
 
 public machine test_probe_ladder_and_consistency()
