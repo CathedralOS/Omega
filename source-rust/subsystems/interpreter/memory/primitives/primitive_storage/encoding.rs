@@ -717,20 +717,28 @@ pub(crate) fn shifted_byte_region_endpoint(
             })
         }
         PrimitiveStorageEndpoint::ArrayElement { array, index } => {
+            let start = index.checked_add(byte_offset).ok_or(malformed())?;
+            start.checked_add(byte_length).ok_or(malformed())?;
             Ok(PrimitiveStorageEndpoint::ArrayElement {
                 array: array.clone(),
-                index: index.checked_add(byte_offset).ok_or(malformed())?,
+                index: start,
             })
         }
         PrimitiveStorageEndpoint::OwnedArrayElement { home, index } => {
+            let start = index.checked_add(byte_offset).ok_or(malformed())?;
+            start.checked_add(byte_length).ok_or(malformed())?;
             Ok(PrimitiveStorageEndpoint::OwnedArrayElement {
                 home: *home,
-                index: index.checked_add(byte_offset).ok_or(malformed())?,
+                index: start,
             })
         }
         PrimitiveStorageEndpoint::RepresentationByte(byte) => {
             let index = byte.index.checked_add(byte_offset).ok_or(malformed())?;
-            if index >= byte.view.len() {
+            if index >= byte.view.len()
+                || index
+                    .checked_add(byte_length)
+                    .is_none_or(|end| end > byte.view.len())
+            {
                 return Err(malformed());
             }
             Ok(PrimitiveStorageEndpoint::RepresentationByte(
@@ -741,14 +749,22 @@ pub(crate) fn shifted_byte_region_endpoint(
             ))
         }
         PrimitiveStorageEndpoint::ViewByte { bytes, index } => {
+            let start = index.checked_add(byte_offset).ok_or(malformed())?;
+            if start
+                .checked_add(byte_length)
+                .is_none_or(|end| end > bytes.len())
+            {
+                return Err(malformed());
+            }
             Ok(PrimitiveStorageEndpoint::ViewByte {
                 bytes: bytes.clone(),
-                index: index.checked_add(byte_offset).ok_or(malformed())?,
+                index: start,
             })
         }
-        PrimitiveStorageEndpoint::Scalar(_)
-        | PrimitiveStorageEndpoint::ScalarField(_)
-        | PrimitiveStorageEndpoint::CaseTagByte { .. }
+        PrimitiveStorageEndpoint::CaseTagByte { .. } if byte_offset == 0 && byte_length <= 1 => {
+            Ok(endpoint.clone())
+        }
+        PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_)
             if byte_offset == 0 =>
         {
             Ok(endpoint.clone())
@@ -827,7 +843,7 @@ pub(crate) fn convert_scalar(
 
 /// Bit length of a scalar value carried by the interpreter's u128 bit codec.
 /// A fragment can expose some bits without making its scalar byte-addressable.
-pub(super) fn encoded_bit_width(stored: ScalarType) -> Option<u16> {
+pub(crate) fn encoded_bit_width(stored: ScalarType) -> Option<u16> {
     match stored {
         ScalarType::Integer(integer) if !integer.is_address() => {
             integer.bits().filter(|bits| *bits <= 128)
@@ -926,6 +942,9 @@ pub(crate) fn decode(
             TerminalScalarValue::BooleanBits(bits & mask != 0, width)
         }
         ScalarType::Integer(integer) => {
+            if bit_count == 0 || (bit_count < 128 && bits >> bit_count != 0) {
+                return Err(malformed());
+            }
             let value = match integer.sign() {
                 IntegerSign::Unsigned => IntegerValue::Unsigned(bits),
                 // Sign-extend sub-128-bit integers by setting all bits above `bit_count - 1`.
@@ -1248,5 +1267,67 @@ mod tests {
                 value: IntegerValue::Unsigned(0xaabb_3344),
             }
         );
+    }
+
+    #[test]
+    fn signed_integer_decode_rejects_out_of_width_high_bits() {
+        let i8_type = ScalarType::Integer(integer(IntegerSign::Signed, 8));
+        assert_eq!(
+            decode(i8_type, 0x80).expect("canonical -128"),
+            TerminalScalarValue::Integer {
+                scalar_type: integer(IntegerSign::Signed, 8),
+                value: IntegerValue::Signed(-128),
+            }
+        );
+        assert!(decode(i8_type, 0x180).is_err());
+        assert!(decode(i8_type, u128::MAX).is_err());
+
+        let i3_type = ScalarType::Integer(integer(IntegerSign::Signed, 3));
+        assert!(decode(i3_type, 0b1100).is_err());
+    }
+
+    #[test]
+    fn shifted_byte_region_endpoint_bounds_view_representation_and_case_tag() {
+        use super::{PrimitiveStorageEndpoint, shifted_byte_region_endpoint};
+        use crate::boundary::values::TerminalStructuralValue;
+        use crate::storage::byte_sequences::ByteSequenceView;
+        use crate::storage::byte_sequences::storage::ByteSequenceStorage;
+        use crate::storage::element_views::ElementView;
+        use semantic_vocabulary::{PlaceId, StructuralTypeId};
+        use std::sync::Arc;
+        use terminal_psi::StructuralAccess;
+
+        let bytes = ByteSequenceView::new(ByteSequenceStorage::copy(&[1, 2, 3, 4], None).unwrap());
+        let view_endpoint = PrimitiveStorageEndpoint::ViewByte { bytes, index: 1 };
+        assert!(shifted_byte_region_endpoint(&view_endpoint, 1, 2).is_ok());
+        assert!(shifted_byte_region_endpoint(&view_endpoint, 1, 3).is_err());
+        assert!(shifted_byte_region_endpoint(&view_endpoint, 0, usize::MAX).is_err());
+
+        let element_view = Arc::new(ElementView::structural(
+            TerminalStructuralValue::minted(1, StructuralTypeId::new(1).unwrap(), Vec::new()),
+            4,
+            StructuralAccess::SharedBorrow,
+            None,
+            PlaceId::new(1).unwrap(),
+        ));
+        let repr_endpoint =
+            PrimitiveStorageEndpoint::RepresentationByte(super::super::RepresentationByte {
+                view: element_view,
+                index: 1,
+            });
+        assert!(shifted_byte_region_endpoint(&repr_endpoint, 1, 2).is_ok());
+        assert!(shifted_byte_region_endpoint(&repr_endpoint, 1, 3).is_err());
+        assert!(shifted_byte_region_endpoint(&repr_endpoint, 0, usize::MAX).is_err());
+
+        let tag_endpoint = PrimitiveStorageEndpoint::CaseTagByte {
+            home: crate::boundary::values::StructuralRuntimePlace {
+                opaque_identity: 1,
+                path: Vec::new(),
+            },
+            owner: StructuralTypeId::new(1).unwrap(),
+            index: 0,
+        };
+        assert!(shifted_byte_region_endpoint(&tag_endpoint, 0, 1).is_ok());
+        assert!(shifted_byte_region_endpoint(&tag_endpoint, 0, 2).is_err());
     }
 }
