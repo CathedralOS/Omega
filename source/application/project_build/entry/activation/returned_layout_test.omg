@@ -1,4 +1,5 @@
 use activation/layout_policy.omg as policy;
+use activation/published_policy_test.omg as tagged_policy;
 use {omega_interpreter}/engine.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -117,6 +118,8 @@ machine declarations(
     name(fixture, 15, "offset");
     name(fixture, 16, "Overlay");
     name(fixture, 17, "group");
+    name(fixture, 18, "FieldPlan::CaseTag");
+    name(fixture, 19, "value");
     fixture.records[0].header.type_id = 11;
     fixture.records[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
     fixture.records[0].header.shape.offset = fixture.writer.offset;
@@ -140,8 +143,8 @@ machine declarations(
     fixture.records[2].header.shape.shape_tag = |types|::TAG_SUM;
     fixture.records[2].header.shape.offset = fixture.writer.offset;
     fixture.records[2].cases_start = fixture.writer.offset;
-    fixture.records[2].case_count = 3;
-    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 3) == 0);
+    fixture.records[2].case_count = 4;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 4) == 0);
     check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 8, 51, 8, 5) == 0);
     field(fixture, 13, 0);
     field(fixture, 10, 0);
@@ -152,6 +155,10 @@ machine declarations(
     field(fixture, 15, 0);
     check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 16, 53, 16, 1) == 0);
     field(fixture, 17, 0);
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 18, 54, 18, 3) == 0);
+    field(fixture, 19, 0);
+    field(fixture, 15, 0);
+    field(fixture, 13, 0);
     fixture.records[2].payload_end = fixture.writer.offset;
 }
 
@@ -248,6 +255,19 @@ public machine test_projected_record_policy_owns_its_active_placements(
     check(
         match output.entries[2].representation {
             |layout|::FieldPlan::Overlay { group } -> group == 77,
+            _ -> false
+        }
+    );
+    check(|storage|::case_set(@mutable buffers.vm, 1, overlay, 54));
+    payload(@mutable buffers.vm, overlay, 15, 4);
+    payload(@mutable buffers.vm, overlay, 13, 64);
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(overlay, 19), |values|::u64_val(42)));
+    check(!decode(@fixture, @buffers.vm, @mutable output) && output.entry_count == 0 && output.align == 0);
+    payload(@mutable buffers.vm, overlay, 19, 18446744073709551615);
+    check(decode(@fixture, @buffers.vm, @mutable output));
+    check(
+        match output.entries[2].representation {
+            |layout|::FieldPlan::CaseTag { offset, width, value } -> offset == 4 && width == 64 && value == 18446744073709551615,
             _ -> false
         }
     );
@@ -814,19 +834,23 @@ machine returning_word(
         ..
     };
     buffers.input.structural_type_count = 1;
-    publish_echo(buffers, 1)
+    publish_owned(buffers, 1, 1)
 }
 
-// A closed two-argument function returning its first parameter, with the
-// opaque target declared immediately after that parameter's type.
-machine publish_echo(
+// The opaque target follows the first parameter's type. With equal
+// input and result types the body simply returns the first argument.
+machine publish_owned(
     buffers: @mutable |fixtures|::Buffers,
-    owner: u64
+    owner: u64,
+    result_type: u64
 ) -> |publish|::CanonicalPublishResult
     requires owner < |publish|::CANONICAL_MAX_STRUCTURAL_TYPES
     crashes? Trap {
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
-    let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::echo");
+    let name: u64 = match result_type == owner {
+        true -> |publish|::push_name_bytes(@mutable buffers.input, "pkg::echo"),
+        false -> |publish|::push_name_bytes(@mutable buffers.input, "pkg::plan")
+    };
     let target: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Target");
     check(owner == buffers.input.structural_type_count);
     buffers.input.structural_types[owner] = |publish|::PublishedStructuralTypeSpec {
@@ -845,9 +869,25 @@ machine publish_echo(
     check(|publish|::push_parameter_place(@mutable buffers.input, 0, owner, |tags|::ACCESS_OWNED, false) == 1);
     check(|publish|::push_parameter_place(@mutable buffers.input, 0, owner + 1, |tags|::ACCESS_OWNED, false) == 2);
     check(|publish|::push_result_place(@mutable buffers.input) == 3);
-    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    let returned: u64 = match result_type == owner {
+        true -> 1,
+        false -> |tagged_policy|::emit_plan(@mutable buffers.input)
+    };
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1,
+        op_count: buffers.input.op_count,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
     buffers.input.blocks.count = 1;
-    check(|publish|::push_structural_return(@mutable buffers.input, 0, 1, 1));
+    check(|publish|::push_structural_return(@mutable buffers.input, 0, 1, returned));
+    let places: u64 = buffers.input.structural_place_count;
+    let place_count: u32 = match places <= |publish|::CANONICAL_MAX_STRUCTURAL_PLACES {
+        true -> places as u32,
+        false -> {
+            crash Trap;
+        }
+    };
     mutable key: [u8; 32];
     key[0] = 17;
     buffers.input.machines[0] = |publish|::PublishedMachineSpec {
@@ -862,15 +902,86 @@ machine publish_echo(
         result_kind: |callable|::MACHINE_RESULT_STRUCTURAL,
         result_multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         result_place_id: 3,
-        result_structural_type: owner,
+        result_structural_type: result_type,
         block_ext_count: 1,
         param_order_count: 2,
-        structural_place_count: 3,
+        structural_place_count: place_count,
         structural_param_count: 2,
         ..
     };
     buffers.input.machine_count = 1;
-    |fixtures|::publish_program(buffers)
+    let result: |publish|::CanonicalPublishResult = |publish|::publish_source_psiart_v4(
+        @mutable buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    check(result.ok && result.written > 0);
+    result
+}
+
+public machine test_layout_policy_returns_case_tags(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedLayoutTests::run
+    terminates?
+    crashes? Trap {
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |declarations|::declare_schema(@mutable buffers.input);
+    let owner: u64 = |declarations|::SCHEMA;
+    let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, |tagged_policy|::PLAN);
+    let size: u64 = published.written;
+    transition size <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable input: |layout|::Schema = schema_value();
+            input.field_count = 0;
+            input.fields[0] = unused_field();
+            input.fields[1] = unused_field();
+            input.field_declaration_order[0] = 0;
+            input.cases[0] = schema_case(false);
+            input.cases[0].key = 111;
+            input.cases[1].key = 222;
+            input.case_count = 2;
+            input.retired_field_identity_count = 0;
+            input.retired_case_identity_count = 0;
+            // Inspection needs both the live names and an equally large
+            // scratch range. Schema and LayoutPlan together exceed 64 names.
+            mutable identities: [|prefix|::IdentitySlot; 256];
+            mutable plan: |layout|::LayoutPlan;
+            let result: |policy|::Evaluation = |policy|::execute(
+                @buffers.artifact[..size],
+                published.fingerprint,
+                1,
+                owner,
+                owner + 1,
+                @input,
+                10000,
+                @mutable identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.metadata,
+                @mutable buffers.tables,
+                @mutable buffers.vm,
+                @mutable plan
+            );
+            check(result in |policy|::Evaluation::Returned);
+            check(plan.align == 1 && plan.entry_count == 2 && plan.size_fixed == 1 && !plan.size_is_dynamic);
+            check(plan.entries[0].key == 111 && plan.entries[1].key == 222);
+            check(
+                match plan.entries[0].representation {
+                    |layout|::FieldPlan::CaseTag { offset, width, value } -> offset == 0 && width == 8 && value == 7,
+                    _ -> false
+                }
+            );
+            check(
+                match plan.entries[1].representation {
+                    |layout|::FieldPlan::CaseTag { offset, width, value } -> offset == 0 && width == 8 && value == 42,
+                    _ -> false
+                }
+            );
+        }
+    }
 }
 
 public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
@@ -882,7 +993,7 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
     |publish|::reset_publish_input(@mutable buffers.input);
     |declarations|::declare_schema(@mutable buffers.input);
     let owner: u64 = |declarations|::SCHEMA;
-    let published: |publish|::CanonicalPublishResult = publish_echo(buffers, owner);
+    let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, owner);
     let size: u64 = published.written;
     transition size <= buffers.artifact.length {
         false -> {
