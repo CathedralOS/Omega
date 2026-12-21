@@ -9,7 +9,7 @@
 4. **`typed_runs.md`:** Provide dense linear runs `Run<Provider, Element>` (`Run::Live<Provider, Element>`) with exact cell geometry (keeping ZST counts) and 5 sealed ops (`init_cell`, `extract_cell`, `split`, `merge`, `relocate`).
 5. **`device_access.md`:** Track read/write/bidir DMA loans with confinement receipts and 5 ordering roles (`Publication`, `CacheMaintenance`, `Notification`, `Completion`, `Acquisition`); invalidate publication on overlapping CPU writes; keep ordering barriers intact.
 6. **`content_custody.md`:** Check owner-unique pure `Content<Owner, Algebra>::project`, `IntervalSet<CoordinateSpace>` / `CountedQuantity<Unit>` algebras, `old(place)`, non-nested `separate(...)`, and n-to-m conservation.
-7. **`bounded_growth.md`:** Prove `live_len <= capacity` statically for fixed containers (`FixedVec<Element, CAPACITY>`), rejecting unconstrained symbolic products and capping borrowed slices at `0..live_len`.
+7. **`bounded_growth.md`:** Prove `live_len <= capacity` statically for fixed containers, rejecting unconstrained symbolic products and capping borrowed slices at `0..live_len`.
 8. **`bounded_input.md`:** `Console::read_line(@mutable [u8])` returns ZII-valid `LineReadResult` (`Invalid=0` never returned normally, `count <= dest.length`), stops at `0x0A`, and invalidates UTF-8 until rechecked.
 9. **`entry_stacks.md`:** Compose multi-epoch entry stacks (`Enter`/`Body`/`Exit`), requiring `Nestable(max_depth >= 1)` (reject `Nestable(0)`), `Masked`, and overflow/WCSU checks.
 
@@ -28,6 +28,6 @@
 5. **G5:** `Run<Provider, Element>` init/split/merge/extract/ZST custody and OOB/non-adjacent/leak refusals.
 6. **G6:** DMA loans, ordering roles, publication invalidation, barriers.
 7. **G7:** `Content<Owner, Algebra>` `IntervalSet`/`CountedQuantity` conservation and non-owner/space/nested-`separate` refusals.
-8. **G8:** `FixedVec<Element, CAPACITY>` bounded growth proofs and unbounded-product/spare-slice refusals.
+8. **G8:** Bounded growth proofs and unbounded-product/spare-slice refusals.
 9. **G9:** `Console::read_line` greedy stop, `Invalid` refusal, UTF-8 invalidation.
 10. **G10:** Multi-epoch `EntryStack` composition; `Nestable(0)` / missing `Body` / WCSU refusals.

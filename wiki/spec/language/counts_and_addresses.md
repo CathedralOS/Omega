@@ -275,8 +275,7 @@ The built-in `.length` field reads an array's or view's element count as `u64`:
 - For a growable collection, live length is nonnegative and at most capacity;
   indexing checks live length, not unused capacity.
 - Domain qualification changes neither rule: `[Element; COUNT] in Domain` still has length `COUNT`,
-  and `FixedVec<Element, COUNT> in Domain` keep their declared live-length
-  rules.
+  and a variable-fill owner retains its declared live-length rules.
 
 Index proofs never create modular indices or alter arithmetic semantics, and
 leave no runtime proof object once checked. Lowering may pick the narrowest

@@ -783,18 +783,18 @@ machine main() {
         title: "Checking for a free slot",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/collections/fixed_vec.omg as buffer;
-
-machine has_room(values: @|buffer|::FixedVec<u32, 4>) -> bool reaches none {
-    let used: u64 = values.length;
-    let slots: u64 = values.items.length;
+          code: `machine has_room(
+    readings: @[u32],
+    used: u64
+) -> bool reaches none {
+    let slots: u64 = readings.length;
     used < slots
 }`,
-          highlight: [3, 4, 5, 6],
+          highlight: [2, 3, 5, 6],
         },
         notes: [
-          { for: 3, text: "The caller lends a buffer of four unsigned integers. Checking it needs no allocator." },
-          { for: 4, text: "The length counts the readings in this batch." },
+          { for: 2, text: "Lend the whole array as a slice here, including the unused slots." },
+          { for: 3, text: "Pass the number of readings already in this batch separately." },
           { for: 5, text: "The array has four slots even when this batch is empty." },
           { for: 6, text: "At three readings the answer is true. At four it is false. After processing and resetting the batch it is true again." },
         ],

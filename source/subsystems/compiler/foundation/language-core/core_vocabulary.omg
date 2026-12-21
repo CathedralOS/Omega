@@ -60,7 +60,6 @@ public const CV_EXTENT: u8 = 51u8;
 public const CV_EXTENT_DOMAIN: u8 = 52u8;
 public const CV_PROGRAM_STORAGE_ENTRY: u8 = 53u8;
 public const CV_RUN: u8 = 54u8;
-public const CV_FIXED_VEC: u8 = 55u8;
 public const CV_ASSEMBLY_EFFECT: u8 = 56u8;
 public const CV_EXTERNAL_BINDING: u8 = 57u8;
 public const CV_INTEGER_CARRIER: u8 = 58u8;
@@ -545,13 +544,6 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_FIXED_VEC (15)
-        15u8 -> {
-            transition {
-                bytes_eq(declaration, "FixedVec") -> found_cv(CV_FIXED_VEC, 0u8),
-                _ -> none_cv()
-            }
-        },
         // BF_CORE_FLOAT_FORMAT (16)
         16u8 -> {
             transition {
@@ -853,7 +845,6 @@ public machine core_vocabulary_bundled_file(
             },
         53u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTENT },
         54u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_RUN },
-        55u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FIXED_VEC },
         56u8 ->
             match vocab.sub <= ASM_EFF_ATOMIC_RELEASE_WRITTEN {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY_MODEL },
@@ -999,7 +990,6 @@ public machine core_vocabulary_declaration_name(
             },
         53u8 -> "ProgramStorageEntry",
         54u8 -> "Run",
-        55u8 -> "FixedVec",
         56u8 ->
             match vocab.sub {
                 0u8 -> "port_written",
