@@ -1,0 +1,192 @@
+// Closed declaration graph for the core layout Schema. Publish the actual
+// bounds, case payloads and array extents through the ordinary artifact writer.
+// All names and field IDs below are fixture inputs, never interpreter constants.
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_declaration_encoding}/declarations/structural_requirements.omg as clauses;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+public const SCHEMA: u64 = 12;
+
+machine declare(
+    input: @mutable |publish|::CanonicalPublishInput,
+    name: @[u8],
+    spec: |publish|::PublishedStructuralTypeSpec
+)
+    crashes? Trap {
+    let slot: u64 = input.structural_type_count;
+    transition slot < input.structural_types.length && spec.id == slot + 1 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable row: |publish|::PublishedStructuralTypeSpec = spec;
+            row.name_start = |publish|::push_name_bytes(input, name);
+            row.name_len = name.length;
+            row.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+            row.no_code_affine_cleanup = true;
+            row.descriptor_cleanup = true;
+            row.first_case = input.structural_case_count;
+            row.first_field = input.structural_field_count;
+            input.structural_types[slot] = row;
+            input.structural_type_count = slot + 1;
+        }
+    }
+}
+
+machine variant(
+    input: @mutable |publish|::CanonicalPublishInput,
+    id: u64,
+    name: @[u8],
+    count: u64
+)
+    crashes? Trap {
+    let slot: u64 = input.structural_case_count;
+    transition slot < input.structural_cases.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let start: u64 = |publish|::push_name_bytes(input, name);
+            input.structural_cases[slot] = |publish|::PublishedStructuralCase {
+                id: id,
+                name_start: start,
+                name_len: name.length,
+                first_field: input.structural_field_count,
+                field_count: count
+            };
+            input.structural_case_count = slot + 1;
+        }
+    }
+}
+
+// Zero selects the inline u64 carrier. Other values are declared type IDs.
+machine member(
+    input: @mutable |publish|::CanonicalPublishInput,
+    id: u64,
+    name: @[u8],
+    target: u64
+)
+    crashes? Trap {
+    let slot: u64 = input.structural_field_count;
+    transition slot < input.structural_fields.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let start: u64 = |publish|::push_name_bytes(input, name);
+            input.structural_fields[slot] = |publish|::PublishedStructuralField {
+                id: id,
+                name_start: start,
+                name_len: name.length,
+                relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+                field_type: match target == 0 {
+                    true -> |fields|::FieldType::Scalar {
+                            value: |publish|::publication_type(|scalar|::unsigned_type(64))
+                        },
+                    false -> |fields|::FieldType::Structural { type_id: target }
+                },
+                ..
+            };
+            input.structural_field_count = slot + 1;
+        }
+    }
+}
+
+machine require_bounds(
+    input: @mutable |publish|::CanonicalPublishInput,
+    bounds: @[|clauses|::U64FieldBound]
+)
+    crashes? Trap {
+    mutable bytes: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let valid: u8 = |clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..], bounds);
+    let size: u64 = writer.offset;
+    let owner: u64 = input.structural_type_count;
+    transition {
+        valid != |codec|::CODEC_OK || size > bytes.length -> {
+            crash Trap;
+        },
+        !|publish|::push_structural_requirements(input, owner, @bytes[..size]) -> {
+            crash Trap;
+        },
+        _ -> {}
+    }
+}
+
+public machine declare_schema(
+    input: @mutable |publish|::CanonicalPublishInput
+)
+    crashes? Trap {
+    mutable bounds: [|clauses|::U64FieldBound; 4];
+    declare(
+        input,
+        "u64",
+        |publish|::PublishedStructuralTypeSpec {
+            id: 1,
+            shape_tag: |types|::TAG_PRIMITIVE_SCALAR,
+            primitive_scalar: |publish|::publication_type(|scalar|::unsigned_type(64)),
+            ..
+        }
+    );
+    declare(input, "Optional", |publish|::PublishedStructuralTypeSpec { id: 2, shape_tag: |types|::TAG_SUM, case_count: 2,.. });
+    variant(input, 1, "None", 0);
+    variant(input, 2, "Some", 1);
+    member(input, 1, "value", 0);
+    declare(input, "FieldKind", |publish|::PublishedStructuralTypeSpec { id: 3, shape_tag: |types|::TAG_SUM, case_count: 4,.. });
+    variant(input, 1, "Scalar", 0);
+    variant(input, 2, "Text", 0);
+    variant(input, 3, "Nested", 0);
+    variant(input, 4, "Repeated", 0);
+    declare(input, "FieldLayoutSource", |publish|::PublishedStructuralTypeSpec { id: 4, shape_tag: |types|::TAG_SUM, case_count: 3,.. });
+    variant(input, 1, "Default", 0);
+    variant(input, 2, "Scalar", 0);
+    variant(input, 3, "Explicit", 0);
+
+    declare(input, "SchemaField", |publish|::PublishedStructuralTypeSpec { id: 5, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 6,.. });
+    member(input, 1, "key", 0);
+    member(input, 2, "size", 0);
+    member(input, 3, "align", 0);
+    member(input, 4, "identity", 2);
+    member(input, 5, "kind", 3);
+    member(input, 6, "layout_source", 4);
+    bounds[0] = |clauses|::U64FieldBound::AtLeast { field: 3, limit: 1 };
+    bounds[1] = |clauses|::U64FieldBound::AtMost { field: 3, limit: 16 };
+    require_bounds(input, @bounds[..2]);
+
+    declare(input, "Payload", |publish|::PublishedStructuralTypeSpec { id: 6, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 5, array_length: 32,.. });
+    declare(input, "Words32", |publish|::PublishedStructuralTypeSpec { id: 7, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 1, array_length: 32,.. });
+    declare(input, "SchemaCase", |publish|::PublishedStructuralTypeSpec { id: 8, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 6,.. });
+    member(input, 1, "key", 0);
+    member(input, 2, "identity", 2);
+    member(input, 3, "payload_fields", 6);
+    member(input, 4, "payload_field_count", 0);
+    member(input, 5, "retired_payload_identities", 7);
+    member(input, 6, "retired_payload_identity_count", 0);
+    bounds[0] = |clauses|::U64FieldBound::AtMost { field: 4, limit: 32 };
+    bounds[1] = |clauses|::U64FieldBound::AtMost { field: 6, limit: 32 };
+    require_bounds(input, @bounds[..2]);
+
+    declare(input, "Cases", |publish|::PublishedStructuralTypeSpec { id: 9, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 8, array_length: 32,.. });
+    declare(input, "Words64", |publish|::PublishedStructuralTypeSpec { id: 10, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 1, array_length: 64,.. });
+    declare(input, "Fields", |publish|::PublishedStructuralTypeSpec { id: 11, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 5, array_length: 64,.. });
+    declare(input, "Schema", |publish|::PublishedStructuralTypeSpec { id: SCHEMA, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 9,.. });
+    member(input, 1, "fields", 11);
+    member(input, 2, "field_declaration_order", 10);
+    member(input, 3, "field_count", 0);
+    member(input, 4, "retired_field_identities", 10);
+    member(input, 5, "retired_field_identity_count", 0);
+    member(input, 6, "cases", 9);
+    member(input, 7, "case_count", 0);
+    member(input, 8, "retired_case_identities", 7);
+    member(input, 9, "retired_case_identity_count", 0);
+    bounds[0] = |clauses|::U64FieldBound::AtMost { field: 3, limit: 64 };
+    bounds[1] = |clauses|::U64FieldBound::AtMost { field: 5, limit: 64 };
+    bounds[2] = |clauses|::U64FieldBound::AtMost { field: 7, limit: 32 };
+    bounds[3] = |clauses|::U64FieldBound::AtMost { field: 9, limit: 32 };
+    require_bounds(input, @bounds[..]);
+}
