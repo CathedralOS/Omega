@@ -1,0 +1,129 @@
+// Value forms accepted by direct application publication. These queries
+// read checked types and syntax. They never select an operator or change
+// a carrier. Stage 07 owns the representation of each admitted value.
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {checked_program_to_psi}/production/storage_types.omg as field_storage;
+
+// A truth value in a guard needs no width of its own. A stored value
+// also needs a carrier that Stage 07 can encode without truncation.
+machine boolean(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    |tside|::is_boolean_type(@typed.pool, ty) && |field_storage|::scalar_field(typed, ty)
+}
+
+machine local_scalar(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    boolean(typed, ty) || local_integer(typed, ty) || float_scalar(typed, ty)
+}
+
+// A 128-bit local uses a pooled carrier, with both words available to
+// Stage 07. Leave declaration and transfer checks on their own widths.
+machine local_integer(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) >= 1
+        && |tside|::type_data_b(@typed.pool, type_id) <= 128 && |tside|::type_data_a(@typed.pool, type_id) <= 1)
+}
+
+machine signed_scalar(
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_I8 || type_id == |tside|::TYPE_I16 || type_id == |tside|::TYPE_I32 || type_id == |tside|::TYPE_I64
+}
+
+machine integer_scalar(
+    type_id: u32
+) -> bool {
+    signed_scalar(type_id) || unsigned_scalar(type_id)
+}
+
+machine unsigned_scalar(
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_U8 || type_id == |tside|::TYPE_U16 || type_id == |tside|::TYPE_U32 || type_id == |tside|::TYPE_U64
+}
+
+machine float_scalar(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_F32 || type_id == |tside|::TYPE_F64 || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_FLOAT && (|tside|::type_data_a(
+        @typed.pool,
+        type_id
+    ) == 32u32 || |tside|::type_data_a(@typed.pool, type_id) == 64u32))
+}
+
+// An indexed read can project a fixed scalar array directly from
+// its record. Stage 07 keeps the field and index in the same path.
+machine fixed_scalar_array(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, |tside|::type_data_a(@typed.pool, ty))) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
+}
+
+machine fixed_nested_scalar_array(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    fixed_scalar_array(typed, ty) || (fixed_scalar_array(typed, |tside|::type_data_a(@typed.pool, ty)) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal)
+}
+
+machine direct_value(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, type_id)) || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id)
+        || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
+}
+
+machine expression_result(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || fixed_nested_scalar_array(typed, ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE
+}
+
+machine supported_boolean_operation(
+    typed: @|tside|::TypedSyntaxSideTable,
+    expression: |values|::TableBinaryExpression
+) -> bool {
+    let left: u64 = expression.left.arena_index as u64;
+    let right: u64 = expression.right.arena_index as u64;
+    let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
+    let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
+        || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
+    transition {
+        (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
+        left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
+        _ -> {
+            let lhs: u32 = typed.expr_types[left - 1];
+            let rhs: u32 = typed.expr_types[right - 1];
+            match {
+                // Logical operands contribute truth independently. Equality
+                // requires identical stored carriers, regardless of result width.
+                boolean(typed, lhs) && boolean(typed, rhs) -> logical || (equality && lhs == rhs),
+                logical -> false,
+                lhs == |tside|::TYPE_ADDRESS || rhs == |tside|::TYPE_ADDRESS -> lhs == rhs && (equality || order),
+                lhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, rhs),
+                rhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, lhs),
+                float_scalar(typed, lhs) && float_scalar(typed, rhs) -> lhs == rhs && (equality || order),
+                lhs == |tside|::TYPE_UNTYPED_INT ->
+                    local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM,
+                rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs) || |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM,
+                |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM ->
+                    equality || order,
+                // Comparisons preserve each operand's width. Arithmetic requires one carrier.
+                _ -> local_integer(typed, lhs) && local_integer(typed, rhs)
+            }
+        }
+    }
+}

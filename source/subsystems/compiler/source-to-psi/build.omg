@@ -17,6 +17,7 @@ use driver/source_batch/tests/declarations/inline_members_test.omg;
 use driver/source_batch/tests/stages/type_source_batch_test.omg;
 use driver/source_batch/tests/stages/prepare_source_batch_test.omg;
 use driver/source_batch/tests/entry/build_receiver_test.omg;
+use driver/source_batch/tests/entry/application_values_test.omg;
 use driver/source_batch/tests/entry/retained_program_test.omg;
 use driver/source_batch/tests/stages/lower_source_batch_test.omg;
 use driver/source_batch/tests/stages/stream_source_batch_test.omg;
@@ -225,6 +226,7 @@ machine build(
     _ = builder.tests.group::<|prepare_source_batch_test|::RetainedStorageTests::run>();
     _ = builder.tests.group::<|build_receiver_test|::BuildReceiverTests::run>();
     _ = builder.tests.group::<|build_selection_protocol_test|::ProductDescriptionTests::run>();
+    _ = builder.tests.group::<|application_values_test|::ApplicationValueTests::run>();
     _ = builder.tests.group::<|retained_program_test|::RetainedProgramTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LocalEstablishmentTests::run>();
