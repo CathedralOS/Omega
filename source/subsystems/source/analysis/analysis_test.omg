@@ -1020,6 +1020,84 @@ machine sweep_all_four_field_shapes(
     }
 }
 
+// The analysis input can be sparse or out of order. A field points to
+// type 5 before the first ID, then a reference points to 101. Its dense
+// offset would select type 5 again. Only the second walk includes 200.
+public machine test_sparse_layout_constraints()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable nodes: [|constraints|::ConstraintNode; 5];
+    nodes[0] = |constraints|::ConstraintNode {
+        type_id: 100,
+        has_declaration_identity: true,
+        declaration_identity: 1,
+        shape_kind: |constraints|::SHAPE_OTHER_RECORD,
+        fields_count: 1,
+        ..
+    };
+    nodes[1] = |constraints|::ConstraintNode {
+        type_id: 5,
+        has_declaration_identity: true,
+        declaration_identity: 2,
+        shape_kind: |constraints|::SHAPE_REFERENCE,
+        child_type_id: 101,
+        ..
+    };
+    nodes[2] = |constraints|::ConstraintNode {
+        type_id: 50,
+        has_declaration_identity: true,
+        declaration_identity: 3,
+        shape_kind: |constraints|::SHAPE_PACKED_RECORD,
+        ..
+    };
+    nodes[3] = |constraints|::ConstraintNode {
+        type_id: 101,
+        has_declaration_identity: true,
+        declaration_identity: 4,
+        shape_kind: |constraints|::SHAPE_PACKED_RECORD,
+        ..
+    };
+    nodes[4] = |constraints|::ConstraintNode {
+        type_id: 200,
+        has_declaration_identity: true,
+        declaration_identity: 5,
+        shape_kind: |constraints|::SHAPE_PACKED_RECORD,
+        ..
+    };
+    let fields: [|constraints|::ConstraintFieldRef; 1] = [|constraints|::ConstraintFieldRef { has_structural_type: true, structural_type_id: 5 }];
+    let seeds: [u64; 2] = [200, 100];
+    mutable pending: [u64; 3];
+    mutable visited: [bool; 5];
+    mutable constrained: [bool; 6];
+    let result: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+        @nodes[..],
+        4,
+        @fields[..],
+        @seeds[..],
+        2,
+        6,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable constrained[..],
+        0
+    );
+    require_true(result.ok && constrained[1] && constrained[2] && constrained[4]);
+    require_true(!constrained[3] && !constrained[5] && !visited[4]);
+    let expanded: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+        @nodes[..],
+        nodes.length,
+        @fields[..],
+        @seeds[..],
+        2,
+        6,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable constrained[..],
+        0
+    );
+    require_true(expanded.ok && constrained[5] && visited[4] && !constrained[3]);
+}
+
 // Mirrors `layout/tests.rs` + `layout/constraints.omg`.
 public machine test_layout_ordering_constraints_and_standalone_padding()
     satisfies SourceAnalysisTests::run

@@ -154,12 +154,85 @@ machine push_field_refs(
     }
 }
 
+// Match Rust's dense offset lookup first. A standalone analysis input
+// may also contain sparse or unordered IDs. Only search the active rows,
+// returning their length when an external seed names no declaration.
+machine declaration_index(
+    nodes: @[ConstraintNode],
+    type_id: u64
+) -> u64 {
+    transition {
+        nodes.length == 0 || type_id == 0 -> nodes.length,
+        _ -> {
+            let offset: u64 = type_id -| nodes[0].type_id;
+            transition offset < nodes.length && nodes[offset].type_id == type_id {
+                true -> offset,
+                false -> search(nodes, type_id, 0)
+            }
+        }
+    }
+
+    machine search(
+        nodes: @[ConstraintNode],
+        type_id: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= nodes.length
+        terminates by nodes.length - cursor {
+        transition {
+            cursor == nodes.length -> nodes.length,
+            nodes[cursor].type_id == type_id -> cursor,
+            _ -> search(nodes, type_id, cursor + 1)
+        }
+    }
+}
+
+// Pop one owner. A reference, array or view can replace it with its
+// child in the same slot. A record or sum can contribute several fields.
+machine visit_owner(
+    nodes: @[ConstraintNode],
+    field_refs: @[ConstraintFieldRef],
+    pending: @mutable [u64],
+    top: u64,
+    visited: @mutable [bool],
+    constrained: @mutable [bool]
+) -> PushOutcome
+    requires top < pending.length, nodes.length <= visited.length
+    ensures result.pending_count <= pending.length {
+    let slot: u64 = declaration_index(nodes, pending[top]);
+    transition slot >= nodes.length || visited[slot] {
+        true -> PushOutcome { ok: true, pending_count: top },
+        false -> {
+            let node: ConstraintNode = nodes[slot];
+            let identity: u64 = node.declaration_identity as u64;
+            transition node.shape_kind > SHAPE_OTHER || (node.has_declaration_identity && identity >= constrained.length) {
+                true -> PushOutcome { ok: false, pending_count: top },
+                false -> {
+                    visited[slot] = true;
+                    match node.has_declaration_identity && identity < constrained.length {
+                        true -> {
+                            constrained[identity] = true;
+                        },
+                        false -> {}
+                    };
+                    transition {
+                        node.shape_kind == SHAPE_REFERENCE || node.shape_kind == SHAPE_FIXED_ARRAY || node.shape_kind == SHAPE_ELEMENT_VIEW -> {
+                            pending[top] = node.child_type_id;
+                            PushOutcome { ok: true, pending_count: top + 1 }
+                        },
+                        node.fields_start <= field_refs.length && node.fields_count <= field_refs.length - node.fields_start ->
+                            push_field_refs(field_refs, node.fields_start, node.fields_start + node.fields_count, pending, top),
+                        _ -> PushOutcome { ok: false, pending_count: top }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine propagate_worklist(
     nodes: @[ConstraintNode],
-    node_count: u64,
-    first_type_id: u64,
     field_refs: @[ConstraintFieldRef],
-    identity_count: u64,
     pending: @mutable [u64],
     pending_count: u64,
     peak_pending: u64,
@@ -167,128 +240,20 @@ machine propagate_worklist(
     constrained: @mutable [bool],
     remaining_steps: u64
 ) -> PropagateOutcome
-    requires node_count <= nodes.length
-    requires node_count <= visited.length
-    requires identity_count <= constrained.length
-    requires pending_count <= pending.length
+    requires nodes.length <= visited.length, pending_count <= pending.length
     terminates by remaining_steps {
-    let next_peak: u64 = match pending_count > peak_pending {
+    let peak: u64 = match pending_count > peak_pending {
         true -> pending_count,
-        _ -> peak_pending
+        false -> peak_pending
     };
-    transition pending_count == 0u64 {
-        true -> PropagateOutcome { ok: true, peak_pending: next_peak },
-        false -> {
-            transition remaining_steps == 0u64 {
-                true -> PropagateOutcome { ok: false, peak_pending: next_peak },
-                false -> {
-                    let top_index: u64 = pending_count - 1u64;
-                    let owner_id: u64 = pending[top_index];
-                    transition owner_id < first_type_id {
-                        true ->
-                            propagate_worklist(
-                                nodes,
-                                node_count,
-                                first_type_id,
-                                field_refs,
-                                identity_count,
-                                pending,
-                                top_index,
-                                next_peak,
-                                visited,
-                                constrained,
-                                remaining_steps - 1u64
-                            ),
-                        false -> {
-                            let slot: u64 = owner_id - first_type_id;
-                            transition slot >= node_count || slot >= nodes.length || slot >= visited.length {
-                                true ->
-                                    propagate_worklist(
-                                        nodes,
-                                        node_count,
-                                        first_type_id,
-                                        field_refs,
-                                        identity_count,
-                                        pending,
-                                        top_index,
-                                        next_peak,
-                                        visited,
-                                        constrained,
-                                        remaining_steps - 1u64
-                                    ),
-                                false -> {
-                                    let node: ConstraintNode = nodes[slot];
-                                    transition node.type_id != owner_id || visited[slot] {
-                                        true ->
-                                            propagate_worklist(
-                                                nodes,
-                                                node_count,
-                                                first_type_id,
-                                                field_refs,
-                                                identity_count,
-                                                pending,
-                                                top_index,
-                                                next_peak,
-                                                visited,
-                                                constrained,
-                                                remaining_steps - 1u64
-                                            ),
-                                        false -> {
-                                            transition node.shape_kind > SHAPE_OTHER || (node.has_declaration_identity && (node.declaration_identity as u64) >= identity_count) {
-                                                true -> PropagateOutcome { ok: false, peak_pending: next_peak },
-                                                false -> {
-                                                    visited[slot] = true;
-                                                    match node.has_declaration_identity && (node.declaration_identity as u64) < constrained.length {
-                                                        true -> {
-                                                            constrained[node.declaration_identity as u64] = true;
-                                                        },
-                                                        _ -> {}
-                                                    };
-                                                    let pushed: PushOutcome = match node.shape_kind == SHAPE_REFERENCE || node.shape_kind == SHAPE_FIXED_ARRAY
-                                                            || node.shape_kind == SHAPE_ELEMENT_VIEW {
-                                                        true -> {
-                                                            pending[top_index] = node.child_type_id;
-                                                            PushOutcome { ok: true, pending_count: top_index + 1u64 }
-                                                        },
-                                                        _ ->
-                                                            match node.fields_start <= field_refs.length && node.fields_count <= field_refs.length - node.fields_start {
-                                                                true ->
-                                                                    push_field_refs(
-                                                                        field_refs,
-                                                                        node.fields_start,
-                                                                        node.fields_start + node.fields_count,
-                                                                        pending,
-                                                                        top_index
-                                                                    ),
-                                                                _ -> PushOutcome { ok: false, pending_count: top_index }
-                                                            }
-                                                    };
-                                                    transition !pushed.ok {
-                                                        true -> PropagateOutcome { ok: false, peak_pending: next_peak },
-                                                        false ->
-                                                            propagate_worklist(
-                                                                nodes,
-                                                                node_count,
-                                                                first_type_id,
-                                                                field_refs,
-                                                                identity_count,
-                                                                pending,
-                                                                pushed.pending_count,
-                                                                next_peak,
-                                                                visited,
-                                                                constrained,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    transition {
+        pending_count == 0 -> PropagateOutcome { ok: true, peak_pending: peak },
+        remaining_steps == 0 -> PropagateOutcome { ok: false, peak_pending: peak },
+        _ -> {
+            let next: PushOutcome = visit_owner(nodes, field_refs, pending, pending_count - 1, visited, constrained);
+            transition next.ok {
+                false -> PropagateOutcome { ok: false, peak_pending: peak },
+                true -> propagate_worklist(nodes, field_refs, pending, next.pending_count, peak, visited, constrained, remaining_steps - 1)
             }
         }
     }
@@ -324,22 +289,15 @@ public machine collect_constrained_declarations(
             transition !initial_pending.ok {
                 true -> ConstraintsOutcome { ok: false, peak_scratch_bytes: initial_peak_bytes },
                 false -> {
-                    let first_type_id: u64 = match node_count > 0u64 {
-                        true -> nodes[0u64].type_id,
-                        _ -> 0u64
-                    };
                     let step_budget: u64 = initial_pending.pending_count +% field_refs.length +% node_count +% 1u64;
                     let prop: PropagateOutcome = propagate_worklist(
-                        nodes,
-                        node_count,
-                        first_type_id,
+                        @nodes[..node_count],
                         field_refs,
-                        identity_count,
                         pending_scratch,
                         initial_pending.pending_count,
                         initial_pending.pending_count,
                         visited_scratch,
-                        constrained_out,
+                        @mutable constrained_out[..identity_count],
                         step_budget
                     );
                     let scratch_bytes: u64 = |timings|::buffer_scratch_bytes(prop.peak_pending, 8u64) +% |timings|::buffer_scratch_bytes(node_count, 1u64) +% |timings|::buffer_scratch_bytes(
