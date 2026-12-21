@@ -54,10 +54,24 @@ impl StructuralLayoutProperties {
             qualified_fields.dedup();
         }
 
+        let mut qualified_primitives: Vec<StructuralTypeId> = module
+            .types
+            .scalar_qualifications
+            .primitives
+            .iter()
+            .filter(|row| row.value_type.qualifications != ScalarQualificationSetId::ZERO)
+            .map(|row| row.structural_type)
+            .collect();
+        if qualified_primitives.len() > 1 {
+            qualified_primitives.sort_unstable();
+            qualified_primitives.dedup();
+        }
+
         let mut builder = PrecomputeState {
             types,
             declarations,
             qualified_fields: &qualified_fields,
+            qualified_primitives: &qualified_primitives,
             visit_state: vec![0u8; count],
             entries: vec![0u32; count],
             geometries: vec![None; count],
@@ -145,6 +159,7 @@ struct PrecomputeState<'a> {
     types: &'a StructuralTypeIndex<'a>,
     declarations: &'a [StructuralTypeDeclaration],
     qualified_fields: &'a [StructuralFieldId], // Sorted, deduplicated fields with non-zero scalar qualifications.
+    qualified_primitives: &'a [StructuralTypeId], // Sorted, deduplicated primitive scalar types with non-zero scalar qualifications.
     /// 0 = unvisited, 1 = visiting (on active DFS stack), 2 = finished.
     visit_state: Vec<u8>,
     entries: Vec<u32>, // Parallel to `declarations`; low bits hold `LayoutPropertyFlags`, bit 31 holds `INTERNAL_MISSING_DECLARATION`.
@@ -155,6 +170,11 @@ struct PrecomputeState<'a> {
 impl<'a> PrecomputeState<'a> {
     fn is_field_qualified(&self, field_id: StructuralFieldId) -> bool {
         !self.qualified_fields.is_empty() && self.qualified_fields.binary_search(&field_id).is_ok()
+    }
+
+    fn is_primitive_qualified(&self, type_id: StructuralTypeId) -> bool {
+        !self.qualified_primitives.is_empty()
+            && self.qualified_primitives.binary_search(&type_id).is_ok()
     }
 
     fn compute_slot(&mut self, slot: usize) {
@@ -328,6 +348,11 @@ impl<'a> PrecomputeState<'a> {
                 declaration,
             )
             .is_some()
+            && !super::representation_geometry::zero_sentinel_sum_has_scalar_qualification(
+                |id| self.types.find(id),
+                |field_id| self.is_field_qualified(field_id),
+                declaration,
+            )
         {
             return Ok(true);
         }
@@ -338,7 +363,9 @@ impl<'a> PrecomputeState<'a> {
             return Ok(false);
         }
         match &declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => Ok(is_total_scalar(*scalar)),
+            StructuralTypeShape::PrimitiveScalar(scalar) => {
+                Ok(is_total_scalar(*scalar) && !self.is_primitive_qualified(declaration.id))
+            }
             StructuralTypeShape::FixedArray { element, .. } => {
                 match self.visit_child_slot(*element) {
                     ChildSlotState::Ready(child_slot) => {
@@ -353,7 +380,12 @@ impl<'a> PrecomputeState<'a> {
                     ChildSlotState::Missing => Err(()),
                 }
             }
-            StructuralTypeShape::Record { fields, .. } => {
+            StructuralTypeShape::Record { fields, storage }
+                if !matches!(
+                    storage,
+                    StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_)
+                ) =>
+            {
                 let mut any_qualified = false;
                 for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
                     if self.is_field_qualified(field.id) {
@@ -597,12 +629,13 @@ mod tests {
     use super::*;
     use crate::all_bit_patterns_are_valid;
     use semantic_vocabulary::{
-        AuthoredRecordStorage, IntegerSign, IntegerType, Proposition, ScalarQualificationSetId,
-        StructuralCaseId,
+        AuthoredRecordStorage, BoundedIntegerType, IntegerSign, IntegerType, IntegerValue,
+        Proposition, ScalarQualificationSetId, StructuralCaseId,
     };
     use terminal_psi::{
-        BindingRelevance, LayoutApplicationId, ScalarFieldQualification, StructuralAccess,
-        StructuralCaseDeclaration, StructuralMultiplicity, TerminalIdentityIndex,
+        BindingRelevance, LayoutApplicationId, ScalarFieldQualification,
+        ScalarPrimitiveQualification, StructuralAccess, StructuralCaseDeclaration,
+        StructuralMultiplicity, TerminalIdentityIndex,
     };
 
     fn ty(raw: u64) -> StructuralTypeId {
@@ -785,6 +818,85 @@ mod tests {
                     }),
                 },
             ),
+            decl(15, StructuralTypeShape::PrimitiveScalar(u32_scalar())),
+            decl(
+                16,
+                StructuralTypeShape::Sum {
+                    cases: vec![
+                        StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralCaseId::new(3).expect("case 3"),
+                            identity: TerminalIdentityIndex(3),
+                            fields: Vec::new(),
+                        },
+                        StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralCaseId::new(4).expect("case 4"),
+                            identity: TerminalIdentityIndex(4),
+                            fields: vec![field(
+                                15,
+                                StructuralFieldType::BoundedInteger(Box::new(
+                                    BoundedIntegerType::new(
+                                        IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                                        IntegerValue::Unsigned(1),
+                                        IntegerValue::Unsigned(255),
+                                    )
+                                    .expect("nonzero u8"),
+                                )),
+                            )],
+                        },
+                    ],
+                },
+            ),
+            decl(
+                17,
+                StructuralTypeShape::Sum {
+                    cases: vec![
+                        StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralCaseId::new(5).expect("case 5"),
+                            identity: TerminalIdentityIndex(5),
+                            fields: Vec::new(),
+                        },
+                        StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralCaseId::new(6).expect("case 6"),
+                            identity: TerminalIdentityIndex(6),
+                            fields: vec![field(
+                                16,
+                                StructuralFieldType::BoundedInteger(Box::new(
+                                    BoundedIntegerType::new(
+                                        IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                                        IntegerValue::Unsigned(1),
+                                        IntegerValue::Unsigned(255),
+                                    )
+                                    .expect("nonzero u8"),
+                                )),
+                            )],
+                        },
+                    ],
+                },
+            ),
+            decl(
+                18,
+                StructuralTypeShape::Record {
+                    fields: vec![field(17, StructuralFieldType::Scalar(u32_scalar()))],
+                    storage: StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                        byte_size: 4,
+                        byte_alignment: 4,
+                    }),
+                },
+            ),
+            decl(
+                19,
+                StructuralTypeShape::Record {
+                    fields: vec![field(18, StructuralFieldType::Scalar(u32_scalar()))],
+                    storage: StructuralRecordStorage::Accessor(AuthoredRecordStorage {
+                        byte_size: 4,
+                        byte_alignment: 4,
+                    }),
+                },
+            ),
         ];
         module
             .types
@@ -792,6 +904,28 @@ mod tests {
             .fields
             .push(ScalarFieldQualification {
                 field: StructuralFieldId::new(12).expect("field 12"),
+                value_type: semantic_vocabulary::QualifiedScalarType {
+                    scalar_type: u32_scalar(),
+                    qualifications: ScalarQualificationSetId::new(1),
+                },
+            });
+        module
+            .types
+            .scalar_qualifications
+            .fields
+            .push(ScalarFieldQualification {
+                field: StructuralFieldId::new(16).expect("field 16"),
+                value_type: semantic_vocabulary::QualifiedScalarType {
+                    scalar_type: u8_scalar(),
+                    qualifications: ScalarQualificationSetId::new(1),
+                },
+            });
+        module
+            .types
+            .scalar_qualifications
+            .primitives
+            .push(ScalarPrimitiveQualification {
+                structural_type: ty(15),
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u32_scalar(),
                     qualifications: ScalarQualificationSetId::new(1),
@@ -846,5 +980,11 @@ mod tests {
         // Authored packed vs padded twin.
         assert!(properties.flags(&types, ty(13)).can_recast_from_bytes());
         assert!(!properties.flags(&types, ty(14)).has_no_padding());
+        // Qualified primitive, zero-sentinel sum twin, and access-view/accessor records.
+        assert!(!properties.flags(&types, ty(15)).all_bits_valid());
+        assert!(properties.flags(&types, ty(16)).all_bits_valid());
+        assert!(!properties.flags(&types, ty(17)).all_bits_valid());
+        assert!(!properties.flags(&types, ty(18)).all_bits_valid());
+        assert!(!properties.flags(&types, ty(19)).all_bits_valid());
     }
 }
