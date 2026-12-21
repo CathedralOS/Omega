@@ -5,7 +5,6 @@ use {backend_image_emission}/image_emission.omg;
 use {image_macho}/dyld_linking/rebases.omg as macho_reb;
 use {native_image_elf}/dynamic/version_requirements.omg as elf_vr;
 use {native_image_elf}/dynamic/imports.omg as elf_imp;
-use {native_image}/region_extent.omg as img_extent;
 use {encoding_and_layout}/resolve_layout.omg as enc_layout;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
@@ -70,9 +69,9 @@ public machine test_emit_subpackages()
     require_ok(!|enc_layout|::admit_sealed_bound_form_accepted(99u64, true));
 
     // 2. image (`native_image`)
-    require_ok(|img_extent|::align_to_u64(17u64, 16u64) == 32u64);
-    require_ok(|img_extent|::align_to_u64(16u64, 16u64) == 16u64);
-    require_ok(|img_extent|::align_to_u64(17u64, 0u64) == 17u64);
+    let zero_layout: |img_exports|::FinalImageLayoutRecord = |img_exports|::FinalImageLayoutRecord { text_address: 0u64, data_address: 0u64, bss_address: 0u64 };
+    require_ok(|img_exports|::layout_section_address(zero_layout, |img_sym|::BUILD_SEC_TEXT).has_address);
+    require_ok(!|img_exports|::layout_section_address(zero_layout, |img_sym|::BUILD_SEC_NONE).has_address);
 
     // 3. image-emission (`backend_image_emission`)
     mutable body_call: [u8; 6] = [0xe8, 0, 0, 0, 0, 0xc3];
@@ -738,7 +737,7 @@ public machine test_native_image_modules(
         data_address: 0x402000u64,
         bss_address: 0x403000u64
     };
-    let sec_lu: |img_exports|::SectionAddressLookup = |img_exports|::layout_section_address(lay_rec, |img_sym|::BUILD_SEC_TEXT);
+    let sec_lu: |img_exports|::SectionAddressLookup = |img_exports|::final_image_symbol_address(@digest_syms[..], main_handle, lay_rec);
     require_ok(sec_lu.has_address && sec_lu.address == 0x401000u64);
 
     let exports_ok: [|img_exports|::SharedLibraryExportRow; 1] = [|img_exports|::SharedLibraryExportRow { symbol_handle: main_handle, name_start: 0u64, name_length: 4u64, has_ordinal: false, ordinal: 0u16 }];

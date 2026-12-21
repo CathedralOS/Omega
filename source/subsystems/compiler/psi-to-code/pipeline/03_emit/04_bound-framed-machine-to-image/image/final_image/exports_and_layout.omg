@@ -2,6 +2,7 @@
 final_image_exports_and_layout.omg:
 1:1 Omega port of:
 - `final_image/layout.rs` (`FinalImageLayout::section_address`)
+- `symbols.rs` (`final_image_symbol_address`)
 - `final_image/exports.rs` (`validate_shared_library_exports`)
 - `final_image/executable_regions.rs` (`state_footprint_evidence_digest`,
   `state_effects_evidence_digest`, and origin tags)
@@ -71,6 +72,33 @@ public machine layout_section_address(
                         false -> SectionAddressLookup { has_address: false, address: 0u64 }
                     }
             }
+    }
+}
+
+machine matches_handle(
+    stored: |it|::ImportSymbolHandle,
+    requested: |it|::ImportSymbolHandle
+) -> bool8 {
+    requested.valid && stored.valid && stored.slot == requested.slot && stored.generation == requested.generation
+}
+
+public machine final_image_symbol_address(
+    symbols: @[|sdb|::DigestSymbolRow],
+    handle: |it|::ImportSymbolHandle,
+    layout: FinalImageLayoutRecord
+) -> SectionAddressLookup {
+    let missing: SectionAddressLookup = SectionAddressLookup { has_address: false, address: 0u64 };
+    let slot: u64 = handle.slot as u64;
+    match slot < symbols.length && matches_handle(symbols[slot].handle, handle) {
+        false -> missing,
+        true -> {
+            let symbol: |sdb|::DigestSymbolRow = symbols[slot];
+            let base: SectionAddressLookup = layout_section_address(layout, symbol.section);
+            match base.has_address && symbol.offset <= 18446744073709551615u64 - base.address {
+                false -> missing,
+                true -> SectionAddressLookup { has_address: true, address: base.address + symbol.offset }
+            }
+        }
     }
 }
 
@@ -272,9 +300,7 @@ public machine validate_shared_library_exports(
                     false -> name_status,
                     true -> {
                         let slot_index: u64 = row.symbol_handle.slot as u64;
-                        let handle_valid: bool8 = row.symbol_handle.valid && slot_index < symbol_rows.length && symbol_rows[slot_index].handle.valid
-                            && symbol_rows[slot_index].handle.slot == row.symbol_handle.slot && symbol_rows[slot_index].handle.generation == row.symbol_handle.generation;
-                        match handle_valid {
+                        match slot_index < symbol_rows.length && matches_handle(symbol_rows[slot_index].handle, row.symbol_handle) {
                             false -> EXPORT_ERR_INVALID_HANDLE,
                             true ->
                                 match symbol_span_valid(symbol_rows[slot_index], text_length, data_length) {
