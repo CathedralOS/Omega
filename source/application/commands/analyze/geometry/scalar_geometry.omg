@@ -42,27 +42,65 @@ public machine field(
     }
 }
 
+machine scalar_spec(
+    scalar: |places|::ScalarTypeWire
+) -> |terminal|::ScalarSpec {
+    transition {
+        fixed_integer(scalar) -> |terminal|::scalar_spec_int(scalar.width_bits, scalar.sub_tag == |places|::INT_WIRE_SIGNED),
+        scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == |places|::INT_WIRE_ADDRESS -> |terminal|::scalar_spec_addr(false),
+        scalar.tag == |places|::SCALAR_BOOLEAN -> |terminal|::scalar_spec_bool(),
+        scalar.tag == |places|::SCALAR_CALLABLE -> |terminal|::scalar_spec_callable(),
+        scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY32 -> |terminal|::scalar_spec_float(32),
+        scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY64 -> |terminal|::scalar_spec_float(64),
+        _ -> |terminal|::scalar_spec_none()
+    }
+}
+
+machine from_native(
+    result: |terminal|::ShapeResult
+) -> Shape {
+    match result.error == |terminal|::LAYOUT_OK {
+        true -> Shape {
+                ok: true,
+                size: result.shape.byte_size,
+                alignment: result.shape.alignment as u32
+            },
+        false -> Shape { .. }
+    }
+}
+
+public machine has_storage_codec(
+    scalar: |places|::ScalarTypeWire
+) -> bool {
+    |terminal|::scalar_storage_codec_ok(scalar_spec(scalar))
+}
+
+public machine reference(
+    carries_codec: bool
+) -> Shape {
+    from_native(|terminal|::reference_shape(carries_codec))
+}
+
 public machine standalone(
     scalar: |places|::ScalarTypeWire
 ) -> Shape {
-    transition {
-        fixed_integer(scalar) -> measured(|native|::shape_standalone_integer(scalar.width_bits)),
-        scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == |places|::INT_WIRE_ADDRESS ->
-            measured(|native|::shape_for_closed_scalar(|native|::SCALAR_ADDRESS_INTEGER, 64)),
-        scalar.tag == |places|::SCALAR_BOOLEAN -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_BOOLEAN, 0)),
-        scalar.tag == |places|::SCALAR_CALLABLE -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_CALLABLE, 0)),
-        scalar.tag == |places|::SCALAR_IEEE_FLOAT -> ieee_float(scalar.sub_tag),
-        _ -> Shape { .. }
-    }
+    from_native(|terminal|::scalar_shape(scalar_spec(scalar)))
 }
 
 public machine ieee_float(
     format: u8
 ) -> Shape {
-    transition format {
-        |places|::FLOAT_BINARY32 -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_IEEE_FLOAT, 4)),
-        |places|::FLOAT_BINARY64 -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_IEEE_FLOAT, 8)),
-        _ -> Shape { .. }
+    standalone(|places|::ScalarTypeWire { tag: |places|::SCALAR_IEEE_FLOAT, sub_tag: format,.. })
+}
+
+public machine fixed_array(
+    element: Shape,
+    length: u64,
+    type_id: u64
+) -> Shape {
+    transition !element.ok || element.alignment > 65535 {
+        true -> Shape { .. },
+        false -> from_native(|terminal|::fixed_array_shape(element.size, element.alignment as u16, length, type_id))
     }
 }
 
@@ -80,14 +118,6 @@ public machine byte_sequence(
         kind: u8,
         capacity: u64
     ) -> Shape {
-        let result: |terminal|::ShapeResult = |terminal|::byte_sequence_shape(kind, capacity, 0);
-        match result.error == |terminal|::LAYOUT_OK {
-            true -> Shape {
-                    ok: true,
-                    size: result.shape.byte_size,
-                    alignment: result.shape.alignment as u32
-                },
-            false -> Shape { .. }
-        }
+        from_native(|terminal|::byte_sequence_shape(kind, capacity, 0))
     }
 }

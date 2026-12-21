@@ -282,6 +282,80 @@ machine resolve_sum_cases_loop(
     }
 }
 
+machine is_primitive(
+    tag: u8
+) -> bool {
+    tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED
+}
+
+machine read_primitive(
+    semantic: @[u8],
+    row: |structural|::StructuralRow
+) -> |places|::ReadScalarTypeResult {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+    |places|::decode_scalar_type_wire(@mutable reader, semantic)
+}
+
+data LiteralArray [copy] {
+    element: u64;
+    length: u64;
+}
+
+machine read_literal_array(
+    semantic: @[u8],
+    row: |structural|::StructuralRow
+) -> LiteralArray {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+    let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+    let extent: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+    transition element.status == |codec|::CODEC_OK && extent.status == |codec|::CODEC_OK && extent.value == |stype|::EXTENT_LITERAL {
+        false -> LiteralArray { .. },
+        true -> {
+            let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, semantic);
+            match length.status == |codec|::CODEC_OK {
+                true -> LiteralArray { element: element.value, length: length.value },
+                false -> LiteralArray { .. }
+            }
+        }
+    }
+}
+
+// A zero dimension can enclose a primitive array too large to lay out
+// individually. Follow only literal arrays and bound the walk by the
+// catalog size so missing elements and cycles cannot establish a shape.
+machine has_primitive_leaf(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    transition {
+        remaining == 0 || type_index >= rows.length -> false,
+        _ -> {
+            let row: |structural|::StructuralRow = rows[type_index];
+            let tag: u8 = row.header.shape.shape_tag;
+            transition {
+                is_primitive(tag) -> {
+                    let scalar: |places|::ReadScalarTypeResult = read_primitive(semantic, row);
+                    scalar.status == |codec|::CODEC_OK && |geometry|::has_storage_codec(scalar.value)
+                },
+                tag == |stype|::TAG_FIXED_ARRAY -> {
+                    let array: LiteralArray = read_literal_array(semantic, row);
+                    transition array.element == 0 {
+                        true -> false,
+                        false -> {
+                            let element: u64 = find_type_index_loop(rows, 0, rows.length, array.element);
+                            has_primitive_leaf(semantic, rows, element, remaining - 1)
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 machine compute_type_shape_tag(
     row: |structural|::StructuralRow,
     semantic: @[u8],
@@ -292,25 +366,24 @@ machine compute_type_shape_tag(
     requires type_count <= rows.length, type_count <= shapes.length {
     let tag: u8 = row.header.shape.shape_tag;
     transition {
-        tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+        is_primitive(tag) -> {
+            let scalar: |places|::ReadScalarTypeResult = read_primitive(semantic, row);
             match scalar.status == |codec|::CODEC_OK {
                 true -> |geometry|::standalone(scalar.value),
                 false -> |geometry|::Shape { .. }
             }
         },
         tag == |stype|::TAG_REFERENCE -> {
-            let referent_index: u64 = find_type_index_loop(rows, 0u64, type_count, row.target_type);
-            match referent_index < type_count {
-                false -> |geometry|::Shape { .. },
-                true -> {
-                    let referent_tag: u8 = rows[referent_index].header.shape.shape_tag;
-                    let reference_size: u32 = match referent_tag == |stype|::TAG_PRIMITIVE_SCALAR || referent_tag == |stype|::TAG_PRIMITIVE_RESTRICTED {
-                        true -> 16u32,
-                        false -> 8u32
-                    };
-                    |geometry|::Shape { ok: true, size: reference_size, alignment: 8u32 }
+            let referent: u64 = find_type_index_loop(rows, 0, type_count, row.target_type);
+            transition {
+                referent >= type_count -> |geometry|::Shape { .. },
+                !is_primitive(rows[referent].header.shape.shape_tag) -> |geometry|::reference(false),
+                _ -> {
+                    let scalar: |places|::ReadScalarTypeResult = read_primitive(semantic, rows[referent]);
+                    match scalar.status == |codec|::CODEC_OK {
+                        true -> |geometry|::reference(|geometry|::has_storage_codec(scalar.value)),
+                        false -> |geometry|::Shape { .. }
+                    }
                 }
             }
         },
@@ -359,43 +432,13 @@ machine compute_type_shape_tag(
             }
         },
         tag == |stype|::TAG_FIXED_ARRAY -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-            let extent_tag: |wire|::ReadU8Result = match element.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(@mutable reader, semantic),
-                false -> |wire|::ReadU8Result { status: element.status, value: 0u8 }
-            };
-            match extent_tag.status == |codec|::CODEC_OK && extent_tag.value == |stype|::EXTENT_LITERAL {
-                false -> |geometry|::Shape { .. },
-                true -> {
-                    let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, semantic);
-                    let element_index: u64 = find_type_index_loop(rows, 0u64, type_count, element.value);
-                    match length.status == |codec|::CODEC_OK && element_index < type_count && shapes[element_index].ok {
-                        false -> |geometry|::Shape { .. },
-                        true -> {
-                            let element_size: u32 = shapes[element_index].size;
-                            let element_alignment: u32 = shapes[element_index].alignment;
-                            let stride: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(element_size, element_alignment);
-                            match stride.ok && length.value <= 4294967295u64 {
-                                true -> {
-                                    let byte_count: u64 = (stride.value as u64) * length.value;
-                                    match byte_count <= 4294967295u64 {
-                                        true -> {
-                                            let array_size: u32 = byte_count as u32;
-                                            let array_alignment: u32 = match length.value == 0u64 {
-                                                true -> 1u32,
-                                                false -> element_alignment
-                                            };
-                                            |geometry|::Shape { ok: true, size: array_size, alignment: array_alignment }
-                                        },
-                                        false -> |geometry|::Shape { .. }
-                                    }
-                                },
-                                false -> |geometry|::Shape { .. }
-                            }
-                        }
-                    }
-                }
+            let array: LiteralArray = read_literal_array(semantic, row);
+            let element: u64 = find_type_index_loop(rows, 0, type_count, array.element);
+            transition {
+                array.element == 0 || element >= type_count -> |geometry|::Shape { .. },
+                shapes[element].ok -> |geometry|::fixed_array(shapes[element], array.length, row.header.type_id),
+                array.length == 0 && has_primitive_leaf(semantic, @rows[..type_count], element, type_count) -> |geometry|::Shape { ok: true, alignment: 1, .. },
+                _ -> |geometry|::Shape { .. }
             }
         },
         tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> {

@@ -775,11 +775,22 @@ public machine scalar_storage_codec_ok(
                 spec.kind == |voc|::SCALAR_CALLABLE -> true,
                 spec.kind == |voc|::SCALAR_ADDRESS_INTEGER -> true,
                 spec.kind == |voc|::SCALAR_IEEE_FLOAT && (spec.bits == 32u16 || spec.bits == 64u16) -> true,
-                spec.kind == |voc|::SCALAR_FIXED_INTEGER && spec.bits >= 1u16 && spec.bits <= 128u16 -> true,
+                spec.kind == |voc|::SCALAR_FIXED_INTEGER && spec.bits >= 1u16 && spec.bits <= 64u16 -> true,
                 _ -> false
             }
         }
     }
+}
+
+// A scalar loan carries a second word for its storage codec.
+public machine reference_shape(
+    carries_codec: bool
+) -> ShapeResult {
+    let size: u32 = match carries_codec {
+        true -> SCALAR_REFERENCE_BYTE_SIZE,
+        false -> 8
+    };
+    shape_ok(|voc|::shape_integer(size, 8))
 }
 
 public machine scalar_storage_type(
@@ -907,6 +918,31 @@ public machine is_internal_vector128_type(
                     },
                     _ -> false
                 }
+            }
+        }
+    }
+}
+
+// Check the stored byte count, including zero stride or zero elements.
+// A literal extent need not fit in u32 when the array occupies no bytes.
+public machine fixed_array_shape(
+    element_size: u32,
+    element_alignment: u16,
+    length: u64,
+    type_id: u64
+) -> ShapeResult {
+    let stride: |voc|::OptU32 = checked_align_up_u32(element_size, element_alignment as u32);
+    transition !stride.some {
+        true -> shape_err(LAYOUT_ERR_TOO_LARGE, type_id),
+        false -> {
+            let bytes: |voc|::OptU32 = checked_mul_u32_limit(stride.value as u64, length);
+            let alignment: u16 = match length == 0 {
+                true -> 1,
+                false -> element_alignment
+            };
+            match bytes.some {
+                true -> shape_ok(|voc|::shape_integer(bytes.value, alignment)),
+                false -> shape_err(LAYOUT_ERR_TOO_LARGE, type_id)
             }
         }
     }
@@ -1284,14 +1320,10 @@ public machine resolve_all_structural_shapes(
             d.shape_kind == SHAPE_REFERENCE -> {
                 transition d.referent_idx < ds.length {
                     true -> {
-                        let ref_id: u64 = ds[d.referent_idx].type_id;
-                        let is_scalar_ref: bool = is_package_witness(pw, ref_id) || scalar_storage_type(ds, d.referent_idx).some;
-                        let sz: u32 = match is_scalar_ref {
-                            true -> SCALAR_REFERENCE_BYTE_SIZE,
-                            _ -> 8u32
-                        };
+                        let referent: u64 = ds[d.referent_idx].type_id;
+                        let carries_codec: bool = is_package_witness(pw, referent) || scalar_storage_type(ds, d.referent_idx).some;
                         st[idx] = STATE_RESOLVED;
-                        sh[idx] = shape_ok(|voc|::shape_integer(sz, 8u16));
+                        sh[idx] = reference_shape(carries_codec);
                         true
                     },
                     _ -> {
@@ -1457,34 +1489,14 @@ public machine resolve_all_structural_shapes(
                                         true
                                     },
                                     _ -> {
-                                        let es: |voc|::ValueShape = sh[d.referent_idx].shape;
-                                        let stride: |voc|::OptU32 = checked_align_up_u32(es.byte_size, es.alignment as u32);
-                                        transition stride.some {
-                                            true -> {
-                                                let bytes: |voc|::OptU32 = checked_mul_u32_limit(stride.value as u64, d.array_len);
-                                                transition bytes.some {
-                                                    true -> {
-                                                        let align: u16 = match d.array_len == 0u64 {
-                                                            true -> 1u16,
-                                                            _ -> es.alignment
-                                                        };
-                                                        st[idx] = STATE_RESOLVED;
-                                                        sh[idx] = shape_ok(|voc|::shape_integer(bytes.value, align));
-                                                        true
-                                                    },
-                                                    _ -> {
-                                                        st[idx] = STATE_ERROR;
-                                                        sh[idx] = shape_err(LAYOUT_ERR_TOO_LARGE, d.type_id);
-                                                        true
-                                                    }
-                                                }
-                                            },
-                                            _ -> {
-                                                st[idx] = STATE_ERROR;
-                                                sh[idx] = shape_err(LAYOUT_ERR_TOO_LARGE, d.type_id);
-                                                true
-                                            }
-                                        }
+                                        let element: |voc|::ValueShape = sh[d.referent_idx].shape;
+                                        let result: ShapeResult = fixed_array_shape(element.byte_size, element.alignment, d.array_len, d.type_id);
+                                        st[idx] = match result.error == LAYOUT_OK {
+                                            true -> STATE_RESOLVED,
+                                            false -> STATE_ERROR
+                                        };
+                                        sh[idx] = result;
+                                        true
                                     }
                                 }
                             },

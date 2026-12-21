@@ -1478,6 +1478,24 @@ public machine test_borrowed_record_width(
     }
 }
 
+public machine test_array_extent_uses_stored_bytes(
+    buffers: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap {
+    let empty: |tl|::ShapeResult = |tl|::fixed_array_shape(0, 1, 18446744073709551615, 17);
+    assert_true(empty.error == |tl|::LAYOUT_OK && empty.shape.byte_size == 0 && empty.shape.alignment == 1);
+    let zero_count: |tl|::ShapeResult = |tl|::fixed_array_shape(3, 4, 0, 17);
+    assert_true(zero_count.error == |tl|::LAYOUT_OK && zero_count.shape.byte_size == 0 && zero_count.shape.alignment == 1);
+    let padded: |tl|::ShapeResult = |tl|::fixed_array_shape(3, 4, 2, 17);
+    assert_true(padded.error == |tl|::LAYOUT_OK && padded.shape.byte_size == 8 && padded.shape.alignment == 4);
+    let overflow: |tl|::ShapeResult = |tl|::fixed_array_shape(3, 4, 1073741824, 17);
+    assert_true(overflow.error == |tl|::LAYOUT_ERR_TOO_LARGE && overflow.error_type_id == 17);
+    assert_true(|tl|::scalar_storage_codec_ok(|tl|::scalar_spec_int(64, false)));
+    assert_true(!|tl|::scalar_storage_codec_ok(|tl|::scalar_spec_int(65, false)));
+    assert_true(!|tl|::scalar_storage_codec_ok(|tl|::scalar_spec_int(128, true)));
+}
+
 public machine test_terminal_layout_and_borrowed_storage(
     bufs: @mutable CallingConvBufs
 )

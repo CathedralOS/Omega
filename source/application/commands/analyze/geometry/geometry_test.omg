@@ -25,6 +25,85 @@ machine require_true(
     }
 }
 
+public machine test_wide_integer_reference_has_no_codec_word()
+    satisfies AnalysisGeometryTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 16];
+    mutable rows: [|structural|::StructuralRow; 2];
+    mutable shapes: [|geometry|::Shape; 2];
+    rows[0].header.type_id = 1;
+    rows[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    rows[1].header.type_id = 2;
+    rows[1].header.shape.shape_tag = |stype|::TAG_REFERENCE;
+    rows[1].target_type = 1;
+    mutable scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64,
+        ..
+    };
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_true(|places|::encode_scalar_type_wire(@mutable writer, @mutable bytes[..], scalar) == |codec|::CODEC_OK);
+    |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
+    require_true(shapes[1].ok && shapes[1].size == 16 && shapes[1].alignment == 8);
+    writer = |wire|::writer_new();
+    scalar.width_bits = 128;
+    require_true(|places|::encode_scalar_type_wire(@mutable writer, @mutable bytes[..], scalar) == |codec|::CODEC_OK);
+    |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
+    require_true(shapes[1].ok && shapes[1].size == 8 && shapes[1].alignment == 8);
+}
+
+public machine test_empty_array_keeps_its_element_chain()
+    satisfies AnalysisGeometryTests::run
+    crashes? Trap {
+    let wide: u64 = 4294967296;
+    let empty_outer: |geometry|::Shape = nested_array(64, wide, 0, 1);
+    require_true(empty_outer.ok && empty_outer.size == 0 && empty_outer.alignment == 1);
+    let empty_inner: |geometry|::Shape = nested_array(64, 0, wide, 1);
+    require_true(empty_inner.ok && empty_inner.size == 0 && empty_inner.alignment == 1);
+    require_true(!nested_array(64, wide, 1, 1).ok);
+    require_true(!nested_array(64, wide, 0, 9).ok);
+    require_true(!nested_array(64, wide, 0, 3).ok);
+    require_true(!nested_array(65, wide, 0, 1).ok);
+    let ordinary: |geometry|::Shape = nested_array(24, 3, 2, 1);
+    require_true(ordinary.ok && ordinary.size == 24 && ordinary.alignment == 4);
+
+    machine nested_array(
+        bits: u16,
+        inner_length: u64,
+        outer_length: u64,
+        leaf_id: u64
+    ) -> |geometry|::Shape
+        crashes? Trap {
+        mutable bytes: [u8; 64];
+        mutable writer: |wire|::WireWriter = |wire|::writer_new();
+        let scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: bits,
+            ..
+        };
+        mutable rows: [|structural|::StructuralRow; 3];
+        rows[0].header.type_id = 1;
+        rows[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+        require_true(|places|::encode_scalar_type_wire(@mutable writer, @mutable bytes[..], scalar) == |codec|::CODEC_OK);
+        rows[0].payload_end = writer.offset;
+        rows[1].header.type_id = 2;
+        rows[1].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+        rows[1].header.shape.offset = writer.offset +| 1;
+        require_true(|stype|::encode_fixed_array_literal_shape(@mutable writer, @mutable bytes[..], leaf_id, inner_length) == |codec|::CODEC_OK);
+        rows[1].payload_end = writer.offset;
+        rows[2].header.type_id = 3;
+        rows[2].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+        rows[2].header.shape.offset = writer.offset +| 1;
+        require_true(|stype|::encode_fixed_array_literal_shape(@mutable writer, @mutable bytes[..], 2, outer_length) == |codec|::CODEC_OK);
+        rows[2].payload_end = writer.offset;
+        mutable shapes: [|geometry|::Shape; 3];
+        |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
+        shapes[2]
+    }
+}
+
 public machine test_atomic_array_keeps_compare_exchange_alignment()
     satisfies AnalysisGeometryTests::run
     crashes? Trap {
