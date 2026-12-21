@@ -683,10 +683,29 @@ machine check_instruction(
                                     |cverdict|::set_value_range(verdict, inst.arg_a, a);
                                     |cverdict|::set_value_range(verdict, inst.arg_b, b);
                                     verdict.bounded_sum[inst_slot] = |cverdict|::BoundedSum { left: inst.arg_a, right: inst.arg_b };
+                                    let strict_midpoint: bool = carrier.maximum > carrier.minimum && (|scalar_facts|::strictly_fits_distance(
+                                        @mutable workspace.calls,
+                                        program,
+                                        verdict,
+                                        inst.type_id,
+                                        inst.arg_a,
+                                        inst.arg_b as u64
+                                    ) || |scalar_facts|::strictly_fits_distance(
+                                        @mutable workspace.calls,
+                                        program,
+                                        verdict,
+                                        inst.type_id,
+                                        inst.arg_b,
+                                        inst.arg_a as u64
+                                    ));
+                                    let upper_bound: i128 = match strict_midpoint {
+                                        true -> carrier.maximum -% 1i128,
+                                        false -> carrier.maximum
+                                    };
                                     |cverdict|::Interval {
                                         known: true,
                                         minimum: a.minimum +% b.minimum,
-                                        maximum: carrier.maximum
+                                        maximum: upper_bound
                                     }
                                 },
                                 false -> independent

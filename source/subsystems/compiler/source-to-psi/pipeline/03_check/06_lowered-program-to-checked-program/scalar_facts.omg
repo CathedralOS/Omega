@@ -573,6 +573,33 @@ machine fits_distance(
     }
 }
 
+// Same unsigned exact steps as `fits_distance`, plus a strict contraction:
+// a positive difference (`minimum >= 1`) divided by at least `2` gives
+// `base + (end - base) / divisor <= end - 1 <= carrier.maximum - 1`.
+machine strictly_fits_distance(
+    graph: @mutable |call_progress|::CallGraph,
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    ty: u32,
+    base: u32,
+    value: u64
+) -> bool {
+    let id: u64 = |call_progress|::immutable_producer(graph, program, value);
+    transition {
+        id == 0 || id > value || id > program.insts.length || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
+        _ -> {
+            let step: |lpir|::LoweredInst = program.insts[id - 1];
+            let a: u64 = step.arg_a as u64;
+            let b: u64 = step.arg_b as u64;
+            transition {
+                step.op != |lpir|::OP_DIV || step.type_id != ty || step.imm_u64 != 0 || a == 0 || b == 0 || a >= id || b >= id -> false,
+                !verdict.ranges[a - 1].known || verdict.ranges[a - 1].minimum < 1 || !verdict.ranges[b - 1].known || verdict.ranges[b - 1].minimum < 2 -> false,
+                _ -> fits_distance(graph, program, verdict, ty, base, a)
+            }
+        }
+    }
+}
+
 // A factor divisible by 2^k makes its product divisible by 2^k.
 // Sums and differences retain only the common trailing zero bits.
 machine exact_low_zeros(
