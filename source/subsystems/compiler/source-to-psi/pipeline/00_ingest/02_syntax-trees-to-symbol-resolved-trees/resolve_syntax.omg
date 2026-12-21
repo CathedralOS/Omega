@@ -600,12 +600,42 @@ machine index_generic_parameters(
                         },
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
-                    walk_type_params(source, tables, start_slot, 0u64, count, owner_symbol, resolved)
+                    walk_type_params(source, tables, start_slot, 0u64, count, owner_symbol, resolved);
+                    // A bound can refer to a later parameter. Wait for the whole scope.
+                    match is_ok(resolved) && owner_symbol != 0 && (owner_symbol as u64) <= MAX_SYMBOLS && !resolved.generic_binders[(owner_symbol - 1) as u64].plain_types {
+                        true -> index_bounds(source, tables, owner_symbol, type_span.start.arena_index -| 1, type_span.count, resolved),
+                        false -> {}
+                    }
                 },
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
         false -> {}
+    }
+
+    machine index_bounds(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        owner: u32,
+        start: u32,
+        remaining: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        terminates by remaining {
+        let slot: u64 = (start as u64) + ((remaining -| 1) as u64);
+        transition {
+            remaining == 0 || slot >= tables.generics.types.length || !is_ok(resolved) -> {},
+            _ -> {
+                match tables.generics.types[slot].kind {
+                    |decl|::TypeParameterKind::Const { type_reference } -> {
+                        let binder: u32 = |rside|::formal_binder(resolved, owner, remaining - 1);
+                        |implementations|::index(source, tables, binder, type_reference, resolved)
+                    },
+                    _ -> {}
+                };
+                index_bounds(source, tables, owner, start, remaining - 1, resolved)
+            }
+        }
     }
 
     machine walk_type_params(
@@ -661,10 +691,6 @@ machine index_generic_parameters(
                             param.name.source_span.span.start,
                             param.name.source_span.span.end
                         );
-                        match param.kind {
-                            |decl|::TypeParameterKind::Const { type_reference } -> |implementations|::index(source, tables, binder, type_reference, resolved),
-                            _ -> {}
-                        };
                         match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
                             true -> {
                                 resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
@@ -3769,7 +3795,7 @@ machine enqueue_application(
                         let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
                         // The declaration can belong to another syntax page.
                         // Read its indexed binder, never the caller's type parameters.
-                        let binder: u32 = |implementations|::formal_binder(resolved, target, offset);
+                        let binder: u32 = |rside|::formal_binder(resolved, target, offset);
                         let complete: bool8 = arguments.count == formals.count;
                         let handled_impl: bool8 = complete && |implementations|::argument(source, tables, target, binder, handle, scope, resolved);
                         match handled_impl {

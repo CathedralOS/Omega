@@ -84,7 +84,8 @@ machine subject_name(
 machine accepts_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    symbol: u32
+    symbol: u32,
+    name: u32
 ) -> bool8 {
     let id: u64 = symbol as u64;
     transition {
@@ -92,20 +93,21 @@ machine accepts_subject(
         resolved.symbol_kind[id - 1] == |symbols|::KIND_CONFORMANCE -> true,
         resolved.symbol_kind[id - 1] != |symbols|::KIND_GENERIC_PARAM -> false,
         _ -> {
-            let owner: u64 = resolved.symbol_parent[id - 1] as u64;
-            let slot: u64 = owner -| 1;
-            transition owner > 0 && slot < resolved.type_parameters.length {
-                false -> false,
-                true -> {
+            let owner: u32 = resolved.symbol_parent[id - 1];
+            let position: u32 = |symbols|::type_parameter_position(resolved, owner, name);
+            let slot: u64 = (owner as u64) -| 1;
+            transition {
+                owner == 0 || slot >= resolved.type_parameters.length || position == 0 -> false,
+                _ -> {
                     let parameters: |spans|::PageHandleSpan = resolved.type_parameters[slot];
                     let first: u64 = parameters.start.arena_index as u64;
+                    let subject: u64 = (first -| 1) + ((position - 1) as u64);
                     transition {
-                        parameters.count != 2 || parameters.start.generation != tables.text.sources[0].generation -> false,
-                        first == 0 || first >= tables.generics.types.length || first >= tables.generics.type_count as u64 -> false,
-                        resolved.symbol_decl_index[id - 1] as u64 == first -> tables.generics.types[first - 1].kind in |decl|::TypeParameterKind::Type,
-                        resolved.symbol_kind[slot] == |symbols|::KIND_TYPE_ALIAS && resolved.symbol_decl_index[id - 1] as u64 == first - 1 ->
-                            tables.generics.types[first].kind in |decl|::TypeParameterKind::Type,
-                        _ -> false
+                        first == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
+                        resolved.symbol_kind[slot] != |symbols|::KIND_TYPE_ALIAS && (parameters.count != 2 || position != 1 || resolved.symbol_decl_index[id - 1] as u64 != first) ->
+                            false,
+                        subject >= tables.generics.types.length || subject >= tables.generics.type_count as u64 -> false,
+                        _ -> tables.generics.types[subject].kind in |decl|::TypeParameterKind::Type
                     }
                 }
             }
@@ -130,9 +132,10 @@ public machine index(
                 |types|::TypeReferenceNode::Named { name } -> head(source, tables, name, resolved),
                 |types|::TypeReferenceNode::Generic { base_name, arguments, lifetime_arguments } -> {
                     mutable item: |symbols|::ImplementationHead = head(source, tables, base_name, resolved);
-                    match lifetime_arguments.count == 0 && accepts_subject(tables, resolved, symbol) {
+                    let subject: u32 = subject_name(source, tables, arguments, resolved);
+                    match lifetime_arguments.count == 0 && subject != 0 && accepts_subject(tables, resolved, symbol, subject) {
                         true -> {
-                            item.subject_name = subject_name(source, tables, arguments, resolved);
+                            item.subject_name = subject;
                         },
                         false -> {}
                     };
@@ -176,26 +179,6 @@ public machine trait_symbol(
             transition target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_kind[(target -1) as u64] == |symbols|::KIND_TRAIT {
                 true -> target,
                 false -> 0
-            }
-        }
-    }
-}
-
-// The binder slot is file-local. Match it under its exact owner symbol.
-public machine formal_binder(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    target: u32,
-    offset: u32
-) -> u32 {
-    let owner: u64 = target as u64;
-    transition owner > 0 && owner <= |symbols|::MAX_SYMBOLS {
-        false -> 0,
-        true -> {
-            let formals: |spans|::PageHandleSpan = resolved.type_parameters[owner - 1];
-            let first: u32 = formals.start.arena_index;
-            transition {
-                first == 0 || offset >= formals.count || offset > 4294967295 - first -> 0,
-                _ -> |symbols|::find_child_by_decl_and_kind(resolved, target, first - 1 + offset, |symbols|::KIND_GENERIC_PARAM)
             }
         }
     }
