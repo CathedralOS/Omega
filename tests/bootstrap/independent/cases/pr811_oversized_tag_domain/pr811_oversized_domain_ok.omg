@@ -1,0 +1,3 @@
+public data Big { a: [u64; 150000000]; b: [u64; 150000000]; }
+domain Big::Mem;
+machine main() -> u8 { 42 }

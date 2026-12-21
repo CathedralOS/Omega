@@ -1,0 +1,4 @@
+pr811_oversized_domain_ok	exit	42
+pr811_oversized_req_bad	refuse	2	69	domain
+pr811_oversized_pub_priv_bad	refuse	2	69	domain
+pr811_opaque_domain_bad	refuse	2	36	domain
