@@ -11,21 +11,38 @@ fn mask(bits: u8) -> Result<u128, TerminalInterpretError> {
     Ok(u128::MAX >> (128 - usize::from(bits)))
 }
 
+fn projection_target_bit_width(stored: ScalarType) -> Result<usize, TerminalInterpretError> {
+    reference_storage_byte_width(stored)
+        .map(|bytes| usize::from(bytes) * 8)
+        .or_else(|| encoding::encoded_bit_width(stored).map(usize::from))
+        .filter(|bits| *bits > 0 && *bits <= 128)
+        .ok_or(malformed())
+}
+
 fn projection_bits(
     fragments: &[PrimitiveStorageFragment],
+    stored: ScalarType,
     mut read: impl FnMut(
         &PrimitiveStorageFragment,
     ) -> Result<TerminalScalarValue, TerminalInterpretError>,
 ) -> Result<u128, TerminalInterpretError> {
+    if fragments.is_empty() {
+        return Err(malformed());
+    }
+    let target_bits = projection_target_bit_width(stored)?;
     let mut bits = 0_u128;
     for fragment in fragments {
+        let fragment_stored_bits =
+            usize::from(encoding::encoded_bit_width(fragment.stored).ok_or(malformed())?);
         let source_shift = usize::from(fragment.source_bit_offset);
         let destination_shift = usize::from(fragment.destination_bit_offset);
         let length = usize::from(fragment.bit_length);
-        if source_shift.checked_add(length).is_none_or(|end| end > 128)
+        if source_shift
+            .checked_add(length)
+            .is_none_or(|end| end > fragment_stored_bits)
             || destination_shift
                 .checked_add(length)
-                .is_none_or(|end| end > 128)
+                .is_none_or(|end| end > target_bits)
         {
             return Err(malformed());
         }
@@ -154,7 +171,7 @@ impl TerminalExecution<'_> {
         stored: ScalarType,
         expected: ScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
-        let bits = projection_bits(fragments, |fragment| {
+        let bits = projection_bits(fragments, stored, |fragment| {
             self.read_primitive_storage(
                 source,
                 fragment.storage.clone(),
@@ -206,7 +223,7 @@ impl PrimitiveStorageWrites {
                 }
                 return encoding::decode_observation(codec.view, logical, bits);
             }
-            let bits = projection_bits(fragments, |fragment| {
+            let bits = projection_bits(fragments, *stored, |fragment| {
                 self.pending_storage_value(
                     execution,
                     destination,
@@ -241,6 +258,10 @@ impl PrimitiveStorageWrites {
         stored: ScalarType,
         value: TerminalScalarValue,
     ) -> Result<(), TerminalInterpretError> {
+        if fragments.is_empty() {
+            return Err(malformed());
+        }
+        let target_bits = projection_target_bit_width(stored)?;
         let bits = encoding::encode(stored, value)?;
         for fragment in fragments {
             let stored_bits = encoding::encoded_bit_width(fragment.stored).ok_or(malformed())?;
@@ -252,7 +273,7 @@ impl PrimitiveStorageWrites {
                 .is_none_or(|end| end > usize::from(stored_bits))
                 || destination_shift
                     .checked_add(length)
-                    .is_none_or(|end| end > 128)
+                    .is_none_or(|end| end > target_bits)
             {
                 return Err(malformed());
             }
@@ -287,5 +308,101 @@ impl PrimitiveStorageWrites {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::values::StructuralRuntimePlace;
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::engine::execution::TerminalExecution;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType};
+
+    #[test]
+    fn projection_rejects_empty_and_out_of_width_fragments() {
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u16_type = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+        let backing_place = StructuralRuntimePlace {
+            opaque_identity: 1,
+            path: Vec::new(),
+        };
+        execution
+            .structural_primitive_storage
+            .insert(
+                backing_place.clone(),
+                TerminalScalarValue::Integer {
+                    scalar_type: u8_type,
+                    value: IntegerValue::Unsigned(0x5a),
+                },
+            )
+            .unwrap();
+        let place = PlaceId::new(1).unwrap();
+
+        assert!(
+            execution
+                .read_storage_projection(
+                    place,
+                    &[],
+                    ScalarType::Integer(u8_type),
+                    ScalarType::Integer(u8_type)
+                )
+                .is_err()
+        );
+
+        let oversized_source = [PrimitiveStorageFragment {
+            storage: PrimitiveStorage::canonical(PrimitiveStorageEndpoint::Scalar(
+                backing_place.clone(),
+            )),
+            logical: ScalarType::Integer(u8_type),
+            stored: ScalarType::Integer(u8_type),
+            source_bit_offset: 4,
+            destination_bit_offset: 0,
+            bit_length: 8,
+            addressable_cell: true,
+        }];
+        assert!(
+            execution
+                .read_storage_projection(
+                    place,
+                    &oversized_source,
+                    ScalarType::Integer(u16_type),
+                    ScalarType::Integer(u16_type),
+                )
+                .is_err()
+        );
+
+        let oversized_destination = [PrimitiveStorageFragment {
+            storage: PrimitiveStorage::canonical(PrimitiveStorageEndpoint::Scalar(backing_place)),
+            logical: ScalarType::Integer(u8_type),
+            stored: ScalarType::Integer(u8_type),
+            source_bit_offset: 0,
+            destination_bit_offset: 4,
+            bit_length: 8,
+            addressable_cell: true,
+        }];
+        let mut writes = PrimitiveStorageWrites::default();
+        assert!(
+            writes
+                .stage_projection(
+                    &execution,
+                    place,
+                    &oversized_destination,
+                    ScalarType::Integer(u8_type),
+                    TerminalScalarValue::Integer {
+                        scalar_type: u8_type,
+                        value: IntegerValue::Unsigned(0xff),
+                    },
+                )
+                .is_err()
+        );
     }
 }
