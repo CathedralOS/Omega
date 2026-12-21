@@ -1,118 +1,402 @@
-// Entry point for source-batch parsing support (`compiler_driver_parse_source_batch`).
-//
-// Directory map:
-// - `batch/`: batch paging (`batch_paging.omg`), import advisories (`import_advisories.omg`),
-//   and parsed-unit tables (`parsed_unit_table.omg`).
-// - `store/`: source byte matching (`source_bytes.omg`) and retained parse store
-//   (`toolchain_store.omg`).
-// - `parsed_files/`: parsed-file selection subpackage.
-// - `parse_source_batch.omg`: unified package entrypoints.
+// Rejoin a parsed batch with its admitted source selection before resolution.
+// On Selected, order[..parsed.length] maps each destination to its original
+// parsed position so the caller can move source IDs and items together.
+// All other buffers are scratch. On failure no prefix is published.
+use {source_files}/source_files.omg as loaded;
+use {source_admission}/custody.omg;
+use {symbol_resolved_trees_source_inputs}/source_inputs.omg as inputs;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_driver_parsed_files}/source_bytes.omg as bytes;
 
-use {compiler_driver_advisories}/advisories.omg;
-use {compiler_driver_parsed_files}/parsed_files.omg as pf;
-use {source_files}/source_files.omg as files;
-use {compiler_driver_parsed_files}/batch_paging.omg as psb_bp;
-use batch/import_advisories.omg as psb_ia;
-use {compiler_driver_parsed_files}/parsed_unit_table.omg as psb_put;
-use {compiler_driver_parsed_files}/source_bytes.omg as psb_sb;
-use store/toolchain_store.omg as psb_ts;
-
-public machine psb_select_single_parsed_file_ok(
-    source_id: u64,
-    matches_selected_metadata: bool,
-    expected_selected_count: u64
-) -> bool {
-    let files: [|pf|::ParsedFileOccurrence; 1] = [|pf|::ParsedFileOccurrence { source_id: source_id, matches_selected_metadata: matches_selected_metadata, has_package_identity: true, package_rank: 0u64, logical_name_rank: 0u64, path_rank: 0u64 }];
-    mutable seen: [u64; 1] = [0u64];
-    mutable order: [u64; 1] = [0u64];
-    let status: |pf|::SelectionStatus = |pf|::take_selected_items(@files[..], expected_selected_count, @mutable seen[..], @mutable order[..]);
-    status in |pf|::SelectionStatus::Selected
+// Filled during admission. The path refers to capture bytes and the logical
+// name refers to the caller's name buffer. Sorting only moves positions.
+public data FileKey [copy] {
+    has_package: bool;
+    package_identity: |provenance|::PackageKeyIdentity;
+    path: |custody|::TextSpan;
+    logical_name: |custody|::TextSpan;
 }
 
-public machine psb_page_end(
-    plan: |psb_bp|::PageEnds,
-    page_index: u64,
-    split_ends: @[u64]
-) -> u64
-    requires page_index < plan.page_count
-    requires plan.files_per_page > 0 || page_index < split_ends.length {
-    |psb_bp|::page_end(plan, page_index, split_ends)
+public data SelectionStatus [copy] {
+    case MismatchOrDuplicate;
+    case MissingSource;
+    case InsufficientStorage;
+    case Selected;
 }
 
-public machine psb_use_queried_file(
-    entries: @mutable [|advisories|::AdvisoryEntry],
-    path_rank: u64,
-    source_rank: u64,
-    alias_id: u64
-) {
-    |psb_ia|::use_queried_file(entries, path_rank, source_rank, alias_id);
+public machine take_selected_items(
+    parsed: @[|loaded|::LoadedSourceRecord],
+    paths: @[u8],
+    texts: @[u8],
+    files: @[|custody|::SourceFile],
+    capture: @[u8],
+    select_all: bool,
+    flags: @[bool],
+    seen: @mutable [u64],
+    keys: @mutable [FileKey],
+    names: @mutable [u8],
+    starts: @mutable [u64],
+    lengths: @mutable [u64],
+    order: @mutable [u64]
+) -> SelectionStatus
+    crashes? Trap {
+    let increasing: bool = strictly_increasing(parsed, 0);
+    let words: u64 = match increasing || files.length == 0 {
+        true -> 0,
+        false -> 1 + (files.length - 1) / 64
+    };
+    transition {
+        !select_all && flags.length != files.length -> SelectionStatus::MismatchOrDuplicate,
+        parsed.length > keys.length || parsed.length > order.length || words > seen.length || starts.length != lengths.length ->
+            SelectionStatus::InsufficientStorage,
+        _ -> {
+            clear(@mutable seen[0..words], 0);
+            let result: SelectionStatus = collect(
+                parsed,
+                paths,
+                texts,
+                files,
+                capture,
+                select_all,
+                flags,
+                @mutable seen[0..words],
+                keys,
+                names,
+                starts,
+                lengths,
+                order,
+                0,
+                0
+            );
+            transition {
+                !(result in SelectionStatus::Selected) -> result,
+                !complete(files.length, select_all, flags, 0, parsed.length) -> SelectionStatus::MissingSource,
+                _ -> {
+                    canonicalize_file_order(@keys[0..parsed.length], capture, @names[..], @mutable order[0..parsed.length]);
+                    SelectionStatus::Selected
+                }
+            }
+        }
+    }
 }
 
-public machine psb_fork_source_catalogue(
-    base_admitted_count: u64
-) -> |psb_put|::ForkedSourceCatalogue {
-    |psb_put|::fork_source_catalogue(base_admitted_count)
-}
-
-public machine psb_matches_source(
-    sources: @[u8],
-    start: u64,
-    source: @[u8]
-) -> bool {
-    |psb_sb|::matches_source(sources, start, source)
-}
-
-public machine psb_clear_in_process_parses(
-    store: @mutable |psb_ts|::RetainedParseStore
-)
-    ensures store.count == 0 {
-    |psb_ts|::clear_in_process_parses(store);
-}
-
-public machine psb_lookup_retained_parse_in_slice(
-    entries: @[|psb_ts|::RetainedParseSlot],
-    key: @[u8; 32],
-    sources: @[u8],
-    source: @[u8]
-) -> u64
-    reaches none {
-    |psb_ts|::lookup_retained_parse_in_slice(entries, key, sources, source)
-}
-
-public machine psb_insert_retained_parse_sorted_into(
-    entries: @mutable [|psb_ts|::RetainedParseSlot],
+// Every parsed ID has already been proved selected and unique.
+machine complete(
     count: u64,
-    slot: |psb_ts|::RetainedParseSlot
-) -> u64
-    reaches none
-    requires slot.unit_id > 0
-    requires count <= entries.length
-    ensures result <= entries.length {
-    |psb_ts|::insert_retained_parse_sorted_into(entries, count, slot)
+    select_all: bool,
+    flags: @[bool],
+    index: u64,
+    remaining: u64
+) -> bool
+    requires index <= count
+    terminates by count - index {
+    transition {
+        select_all -> remaining == count,
+        index == count -> remaining == 0,
+        !|inputs|::source_is_selected(count, false, flags, index) -> complete(count, false, flags, index + 1, remaining),
+        remaining == 0 -> false,
+        _ -> complete(count, false, flags, index + 1, remaining - 1)
+    }
 }
 
-public machine psb_load_retained_parses_in_slice(
-    entries: @[|psb_ts|::RetainedParseSlot],
-    identity_bytes: @[u8],
-    identities: |psb_ts|::ParseIdentities,
-    sources: @[u8],
-    requests: @[|files|::LoadedSourceRecord],
-    units: @mutable [u64]
+// LoadedSourceRecord reserves zero for an absent origin. Custody records
+// always carry an origin, starting at zero for user sources.
+machine matches_occurrence(
+    unit: |loaded|::LoadedSourceRecord,
+    paths: @[u8],
+    texts: @[u8],
+    file: |custody|::SourceFile,
+    capture: @[u8]
+) -> bool {
+    file.package_root.start <= capture.length && file.package_root.len <= capture.length - file.package_root.start && file.source_id.index == (unit.source_id as u64)
+        && file.origin <= |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY && unit.origin == file.origin + 1u8 && file.dependency_scope == unit.scope
+        && unit.scope <= |loaded|::DEPENDENCY_SCOPE_BUILD && |custody|::text_span_eq(
+        file.path,
+        capture,
+        |custody|::TextSpan { start: unit.path.offset, len: unit.path.len },
+        paths
+    ) && |custody|::text_span_eq(file.source, capture, |custody|::TextSpan { start: unit.text.offset, len: unit.text.len }, texts)
+}
+
+machine collect(
+    parsed: @[|loaded|::LoadedSourceRecord],
+    paths: @[u8],
+    texts: @[u8],
+    files: @[|custody|::SourceFile],
+    capture: @[u8],
+    select_all: bool,
+    flags: @[bool],
+    seen: @mutable [u64],
+    keys: @mutable [FileKey],
+    names: @mutable [u8],
+    starts: @mutable [u64],
+    lengths: @mutable [u64],
+    order: @mutable [u64],
+    index: u64,
+    used: u64
+) -> SelectionStatus
+    requires index <= parsed.length, parsed.length <= keys.length, parsed.length <= order.length
+    requires used <= names.length, starts.length == lengths.length
+    terminates by parsed.length - index {
+    transition {
+        index == parsed.length -> SelectionStatus::Selected,
+        _ -> {
+            let unit: |loaded|::LoadedSourceRecord = parsed[index];
+            let id: u64 = unit.source_id as u64;
+            transition {
+                id >= files.length || !|inputs|::source_is_selected(files.length, select_all, flags, id) -> SelectionStatus::MismatchOrDuplicate,
+                !matches_occurrence(unit, paths, texts, files[id], capture) -> SelectionStatus::MismatchOrDuplicate,
+                seen.length > 0 && !mark_first(seen, id) -> SelectionStatus::MismatchOrDuplicate,
+                _ -> {
+                    let file: |custody|::SourceFile = files[id];
+                    let name: |custody|::LogicalFilenameResult = |custody|::logical_filename(file, capture, @mutable names[used..], starts, lengths);
+                    // An unavailable logical name (e.g. a default Build) falls
+                    // back to path order. Exhausted workspace is a refusal.
+                    let size: u64 = match name.status == |custody|::CUSTODY_OK {
+                        true -> name.written,
+                        false -> 0
+                    };
+                    transition {
+                        name.status == |custody|::CUSTODY_ERR_CAPACITY || size > names.length - used -> SelectionStatus::InsufficientStorage,
+                        _ -> {
+                            keys[index] = FileKey {
+                                has_package: file.has_package_identity,
+                                package_identity: file.package_identity,
+                                path: file.path,
+                                logical_name: |custody|::TextSpan { start: used, len: size }
+                            };
+                            order[index] = index;
+                            collect(parsed, paths, texts, files, capture, select_all, flags, seen, keys, names, starts, lengths, order, index + 1, used + size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine strictly_increasing(
+    files: @[|loaded|::LoadedSourceRecord],
+    index: u64
+) -> bool
+    requires index <= files.length
+    terminates by files.length - index {
+    transition {
+        index == files.length -> true,
+        index > 0 && files[index - 1].source_id >= files[index].source_id -> false,
+        _ -> strictly_increasing(files, index + 1)
+    }
+}
+
+machine clear(
+    seen: @mutable [u64],
+    index: u64
 )
-    requires requests.length == units.length {
-    |psb_ts|::load_retained_parses_in_slice(entries, identity_bytes, identities, sources, requests, units);
+    requires index <= seen.length
+    terminates by seen.length - index {
+    transition index < seen.length {
+        true -> {
+            seen[index] = 0;
+            clear(seen, index + 1)
+        },
+        false -> {}
+    }
 }
 
-public machine psb_store_retained_parses_into(
-    entries: @mutable [|psb_ts|::RetainedParseSlot],
-    count: u64,
-    identity_bytes: @[u8],
-    identities: |psb_ts|::ParseIdentities,
-    sources: @[u8],
-    requests: @[|files|::LoadedSourceRecord],
-    units: @[u64]
-) -> u64
-    requires requests.length == units.length, count <= entries.length
-    ensures result <= entries.length {
-    |psb_ts|::store_retained_parses_into(entries, count, identity_bytes, identities, sources, requests, units)
+machine mark_first(
+    seen: @mutable [u64],
+    id: u64
+) -> bool {
+    let word: u64 = id / 64u64;
+    let bit: u64 = 1u64 << (id % 64u64);
+    transition {
+        word >= seen.length || (seen[word] & bit) != 0 -> false,
+        _ -> {
+            seen[word] = seen[word] | bit;
+            true
+        }
+    }
+}
+
+// Sort positions, using original positions to break ties.
+machine compare(
+    pool: @[u8],
+    left: |custody|::TextSpan,
+    right: |custody|::TextSpan
+) -> |bytes|::Ordering
+    crashes? Trap {
+    let count: u64 = match left.len < right.len {
+        true -> left.len,
+        false -> right.len
+    };
+    transition {
+        left.start > pool.length || count > pool.length - left.start || right.start > pool.length || count > pool.length - right.start -> {
+            crash Trap;
+        },
+        _ -> {
+            let prefix: |bytes|::Ordering = |bytes|::compare_bytes(@pool[left.start..left.start + count], @pool[right.start..right.start + count], 0);
+            transition {
+                !(prefix in |bytes|::Ordering::Equal) -> prefix,
+                left.len < right.len -> |bytes|::Ordering::Less,
+                left.len > right.len -> |bytes|::Ordering::Greater,
+                _ -> |bytes|::Ordering::Equal
+            }
+        }
+    }
+}
+
+machine precedes(
+    files: @[FileKey],
+    paths: @[u8],
+    names: @[u8],
+    left: u64,
+    right: u64
+) -> bool
+    crashes? Trap {
+    transition {
+        left >= files.length || right >= files.length -> {
+            crash Trap;
+        },
+        _ -> {
+            let a: FileKey = files[left];
+            let b: FileKey = files[right];
+            let package_order: i8 = match a.has_package && b.has_package {
+                true -> |provenance|::package_key_cmp(a.package_identity, b.package_identity),
+                false -> 0i8
+            };
+            transition {
+                a.has_package != b.has_package -> !a.has_package,
+                package_order != 0i8 -> package_order < 0i8,
+                _ -> {
+                    transition compare(names, a.logical_name, b.logical_name) {
+                        |bytes|::Ordering::Less -> true,
+                        |bytes|::Ordering::Greater -> false,
+                        |bytes|::Ordering::Equal -> {
+                            transition compare(paths, a.path, b.path) {
+                                |bytes|::Ordering::Less -> true,
+                                |bytes|::Ordering::Greater -> false,
+                                |bytes|::Ordering::Equal -> left < right
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine canonicalize_file_order(
+    files: @[FileKey],
+    paths: @[u8],
+    names: @[u8],
+    order: @mutable [u64]
+)
+    crashes? Trap
+    requires files.length == order.length {
+    match already_ordered(files, paths, names, 0) {
+        true -> {},
+        false -> {
+            let count: u64 = order.length;
+            build_heap(files, paths, names, order, count / 2);
+            extract(files, paths, names, order, count);
+        }
+    };
+
+    machine already_ordered(
+        files: @[FileKey],
+        paths: @[u8],
+        names: @[u8],
+        index: u64
+    ) -> bool
+        crashes? Trap
+        requires index <= files.length
+        terminates by files.length - index {
+        transition {
+            index == files.length -> true,
+            index > 0 && precedes(files, paths, names, index, index - 1) -> false,
+            _ -> already_ordered(files, paths, names, index + 1)
+        }
+    }
+
+    machine build_heap(
+        files: @[FileKey],
+        paths: @[u8],
+        names: @[u8],
+        order: @mutable [u64],
+        end: u64
+    )
+        crashes? Trap
+        requires end <= order.length
+        terminates by end {
+        transition end > 0 {
+            true -> {
+                let count: u64 = order.length;
+                sift_down(files, paths, names, order, count, end - 1);
+                build_heap(files, paths, names, order, end - 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract(
+        files: @[FileKey],
+        paths: @[u8],
+        names: @[u8],
+        order: @mutable [u64],
+        end: u64
+    )
+        crashes? Trap
+        requires end <= order.length
+        terminates by end {
+        transition end > 1 {
+            true -> {
+                let top: u64 = order[0];
+                order[0] = order[end - 1];
+                order[end - 1] = top;
+                sift_down(files, paths, names, order, end - 1, 0);
+                extract(files, paths, names, order, end - 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine sift_down(
+        files: @[FileKey],
+        paths: @[u8],
+        names: @[u8],
+        order: @mutable [u64],
+        heap_size: u64,
+        root_index: u64
+    )
+        crashes? Trap
+        requires root_index < heap_size, heap_size <= order.length
+        terminates by heap_size - root_index {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match precedes(files, paths, names, order[left_child], order[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && precedes(files, paths, names, order[root_index], order[largest_child]) {
+                    false -> {},
+                    true -> {
+                        let saved_root: u64 = order[root_index];
+                        order[root_index] = order[largest_child];
+                        order[largest_child] = saved_root;
+                        sift_down(files, paths, names, order, heap_size, largest_child)
+                    }
+                }
+            }
+        }
+    }
 }

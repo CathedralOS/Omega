@@ -15,6 +15,7 @@ const TYPE_ANALYSIS: &str =
 const HOST_RESULTS: &str = "build/evaluation/host/results";
 const SERVICES: &str = "codecs/sections/contracts/service_reach_catalog.omg";
 const BUILD_RESULT: &str = "build/evaluation/result";
+const PARSE_BATCH: &str = "source-to-psi/driver/parse_source_batch";
 const PURE_CALL: &str = "source-to-psi/compile_time_invocations/calls/execution";
 const DEMANDS: &str = "source-to-psi/compile_time_invocations/demands_and_frontier";
 const HANDOFF: &str = "source-to-psi/driver/registered_tests_and_package_handoff";
@@ -50,6 +51,11 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     let Some(consumer) = owner.strip_prefix(COMPILER) else {
         return false;
     };
+    // Parsed units carry a SourceId. Reading its index needs direct
+    // registration, without granting imports from the source text package.
+    if consumer == PARSE_BATCH && provider == "source/foundation/source-text" {
+        return imported.is_none();
+    }
     let publication_input = consumer.strip_prefix(PUBLISH) == Some("/source");
     if provider == "source/foundation/record-storage" {
         return publication_input && fixture(&["limits.omg", "reader.omg", "writer.omg"]);
@@ -85,6 +91,17 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         }
         ("source-to-psi/representations/evaluation-receipts", "build/build-time") => {
             reads(&["receipts.omg"])
+        }
+        (PARSE_BATCH, "source-to-psi/representations/source-files/custody") => {
+            reads_from("/parse_source_batch.omg", "custody.omg")
+                || reads_from("/selection_test.omg", "custody.omg")
+        }
+        (PARSE_BATCH, "foundation") => reads_from(
+            "/parse_source_batch.omg",
+            "source-provenance/source_provenance.omg",
+        ),
+        (PARSE_BATCH, "source-to-psi/representations/symbol-resolved-trees/source_inputs") => {
+            reads_from("/parse_source_batch.omg", "source_inputs.omg")
         }
         // Stage 05 consults the same emptiness facts as Psi. It owns the
         // result-type decision, while the solver has no source dependency.
@@ -314,6 +331,38 @@ mod tests {
     use super::*;
     use crate::boundary::{build_fixture, source_subsystem_violations};
     use std::fs;
+
+    #[test]
+    fn parsed_units_only_read_the_selection_and_admitted_file_keys() {
+        let owner = format!("{COMPILER}{PARSE_BATCH}");
+        let driver = format!("{owner}/parse_source_batch.omg");
+        let test = format!("{owner}/selection_test.omg");
+        let store = format!("{owner}/store/toolchain_store.omg");
+        let text = "source/foundation/source-text";
+        assert!(permits(&owner, text, "build.omg", None));
+        assert!(!permits(&owner, text, &driver, Some("source_text.omg")));
+        for (path, module) in [
+            (
+                "source-to-psi/representations/source-files/custody",
+                "custody.omg",
+            ),
+            ("foundation", "source-provenance/source_provenance.omg"),
+            (
+                "source-to-psi/representations/symbol-resolved-trees/source_inputs",
+                "source_inputs.omg",
+            ),
+        ] {
+            let source = format!("{COMPILER}{path}");
+            assert!(permits(&owner, &source, "build.omg", None));
+            assert!(permits(&owner, &source, &driver, Some(module)));
+            assert_eq!(
+                permits(&owner, &source, &test, Some(module)),
+                module == "custody.omg"
+            );
+            assert!(!permits(&owner, &source, &driver, Some("other.omg")));
+            assert!(!permits(&owner, &source, &store, Some(module)));
+        }
+    }
 
     #[test]
     fn source_receipts_only_read_the_build_time_charge_policy() {

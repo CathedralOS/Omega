@@ -1,0 +1,216 @@
+use {source_files}/source_files.omg as loaded;
+use {source_admission}/custody.omg;
+use parse_source_batch.omg as batch;
+
+public trait ParsedSourceSelectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition !ok {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    }
+}
+
+machine file(
+    id: u64,
+    offset: u64,
+    package_id: u8
+) -> |custody|::SourceFile {
+    mutable f: |custody|::SourceFile = zero_value::<|custody|::SourceFile>();
+    f.source_id.index = id;
+    f.path = |custody|::TextSpan { start: offset, len: 7 };
+    f.package_root = |custody|::TextSpan { start: offset, len: 1 };
+    f.source = |custody|::TextSpan { start: 0, len: 4 };
+    f.origin = |custody|::SOURCE_ORIGIN_USER;
+    f.has_package_identity = package_id != 0;
+    f.package_identity.digest[31] = package_id;
+    f
+}
+
+machine unit(
+    id: u32,
+    offset: u64
+) -> |loaded|::LoadedSourceRecord {
+    |loaded|::LoadedSourceRecord {
+        source_id: id,
+        path: |loaded|::ByteSliceRange { offset: offset, len: 7 },
+        text: |loaded|::ByteSliceRange { offset: 1, len: 4 },
+        origin: |loaded|::SOURCE_ORIGIN_USER,
+        scope: |loaded|::DEPENDENCY_SCOPE_PRODUCT
+    }
+}
+
+machine select(
+    parsed: @[|loaded|::LoadedSourceRecord],
+    files: @[|custody|::SourceFile],
+    all_files: bool,
+    flags: @[bool],
+    seen: @mutable [u64],
+    names: @mutable [u8],
+    order: @mutable [u64]
+) -> |batch|::SelectionStatus
+    crashes? Trap {
+    mutable keys: [|batch|::FileKey; 67];
+    mutable starts: [u64; 4];
+    mutable lengths: [u64; 4];
+    |batch|::take_selected_items(
+        parsed,
+        "z/a.omga/z.omga/a.omg",
+        "-data+",
+        files,
+        "dataz/a.omga/z.omga/a.omg",
+        all_files,
+        flags,
+        seen,
+        @mutable keys[..],
+        names,
+        @mutable starts[..],
+        @mutable lengths[..],
+        order
+    )
+}
+
+public machine test_file_order_uses_package_then_logical_name_then_path()
+    satisfies ParsedSourceSelectionTests::run
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 5] = [
+        file(0, 4, 2),
+        file(1, 11, 1),
+        file(2, 4, 1),
+        file(3, 18, 1),
+        file(4, 4, 0)
+    ];
+    let units: [|loaded|::LoadedSourceRecord; 5] = [unit(0, 0), unit(1, 7), unit(2, 0), unit(3, 14), unit(4, 0)];
+    let flags: [bool; 0] = [];
+    mutable order: [u64; 5];
+    mutable seen: [u64; 0] = [];
+    mutable names: [u8; 25];
+    // The default Build has no package or logical filename.
+    files[4].package_root.start = 0;
+    check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::Selected);
+    check(order[0] == 4 && order[1] == 3 && order[2] == 2 && order[3] == 1 && order[4] == 0);
+    check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..], @mutable names[..19], @mutable order[..]) in |batch|::SelectionStatus::InsufficientStorage);
+    check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..], @mutable names[..], @mutable order[..4]) in |batch|::SelectionStatus::InsufficientStorage);
+}
+
+public machine test_only_selected_occurrences_with_matching_custody_are_returned()
+    satisfies ParsedSourceSelectionTests::run
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 3] = [file(0, 4, 1), file(1, 11, 2), file(2, 18, 1)];
+    mutable units: [|loaded|::LoadedSourceRecord; 2] = [unit(0, 0), unit(2, 14)];
+    let flags: [bool; 3] = [true, false, true];
+    mutable order: [u64; 2];
+    mutable seen: [u64; 1];
+    mutable names: [u8; 10];
+    check(select(@units[..0], @files[..0], true, @flags[..0], @mutable seen[..0], @mutable names[..0], @mutable order[..0]) in |batch|::SelectionStatus::Selected);
+    check(select(@units[..0], @files[..], true, @flags[..0], @mutable seen[..0], @mutable names[..0], @mutable order[..0]) in |batch|::SelectionStatus::MissingSource);
+    check(select(@units[..], @files[..], false, @flags[..], @mutable seen[..], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::Selected);
+    check(order[0] == 1 && order[1] == 0);
+    check(order[0] < 2 && units[order[0]].source_id == 2u32);
+    check(select(@units[..1], @files[..], false, @flags[..], @mutable seen[..], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::MissingSource);
+    check(select(@units[..], @files[..], false, @flags[..2], @mutable seen[..], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::MismatchOrDuplicate);
+    units[1] = unit(1, 7);
+    reject(@units[..], @files[..], @flags[..]);
+    units[1] = unit(3, 14);
+    reject(@units[..], @files[..], @flags[..]);
+    units[1] = unit(2, 0);
+    reject(@units[..], @files[..], @flags[..]);
+    units[1] = unit(2, 14);
+    units[1].text.offset = 2;
+    reject(@units[..], @files[..], @flags[..]);
+    units[1].text.offset = 18446744073709551615u64;
+    reject(@units[..], @files[..], @flags[..]);
+    units[1] = unit(2, 14);
+    units[1].scope = |loaded|::DEPENDENCY_SCOPE_BUILD;
+    reject(@units[..], @files[..], @flags[..]);
+    units[1] = unit(2, 14);
+    units[1].origin = |loaded|::SOURCE_ORIGIN_NONE;
+    reject(@units[..], @files[..], @flags[..]);
+    units[1].origin = |loaded|::SOURCE_ORIGIN_TOOLCHAIN;
+    reject(@units[..], @files[..], @flags[..]);
+    files[2].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(select(@units[..], @files[..], false, @flags[..], @mutable seen[..], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::Selected);
+    files[2].package_root.len = 18446744073709551615u64;
+    reject(@units[..], @files[..], @flags[..]);
+    files[2].package_root.len = 1;
+    files[2].source_id.index = 0;
+    reject(@units[..], @files[..], @flags[..]);
+
+    machine reject(
+        parsed: @[|loaded|::LoadedSourceRecord],
+        admitted: @[|custody|::SourceFile],
+        selected: @[bool]
+    )
+        crashes? Trap {
+        mutable scratch: [u64; 1];
+        mutable text: [u8; 10];
+        mutable ids: [u64; 2];
+        check(select(parsed, admitted, false, selected, @mutable scratch[..], @mutable text[..], @mutable ids[..]) in |batch|::SelectionStatus::MismatchOrDuplicate);
+    }
+}
+
+public machine test_unsorted_ids_cross_word_boundaries_and_ties_keep_capture_order()
+    satisfies ParsedSourceSelectionTests::run
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 67];
+    mutable units: [|loaded|::LoadedSourceRecord; 67];
+    mutable order: [u64; 67];
+    mutable seen: [u64; 2] = [1, 7];
+    mutable names: [u8; 335];
+    let flags: [bool; 0] = [];
+    fill(@mutable files[..], @mutable units[..], 0);
+    check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..0], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::Selected);
+    check_order(@order[..], 0);
+    files[66].has_package_identity = false;
+    let temp: |loaded|::LoadedSourceRecord = units[2];
+    units[2] = units[65];
+    units[65] = temp;
+    check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..1], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::InsufficientStorage);
+    check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::Selected);
+    check(order[0] == 66);
+    check_order(@order[1..], 0);
+    check(order[3] < 67 && units[order[3]].source_id == 65u32);
+    units[66] = units[2];
+    check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::MismatchOrDuplicate);
+
+    machine fill(
+        files: @mutable [|custody|::SourceFile],
+        units: @mutable [|loaded|::LoadedSourceRecord],
+        i: u64
+    )
+        requires i <= 67, files.length == 67, units.length == 67
+        terminates by 67 - i {
+        transition i < 67 {
+            true -> {
+                files[i] = file(i, 4, 1);
+                units[i] = unit(i as u32, 0);
+                fill(files, units, i + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_order(
+        order: @[u64],
+        i: u64
+    )
+        crashes? Trap
+        requires i <= order.length
+        terminates by order.length - i {
+        transition i < order.length {
+            true -> {
+                check(order[i] == i);
+                check_order(order, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
