@@ -236,9 +236,9 @@ public machine check_hoisted_length(
         false -> {
             let base_id: u64 = load.use0;
             let res_id: u64 = load.def0;
-            let base_idx: u64 = find_vreg_idx(vregs, base_id, 0u64);
-            let res_idx: u64 = find_vreg_idx(vregs, res_id, 0u64);
-            match base_idx >= vregs.length || res_idx >= vregs.length {
+            let base_idx: u64 = find_unique_vreg_idx(vregs, base_id, 0u64, 0u64, 0u64);
+            let res_idx: u64 = find_unique_vreg_idx(vregs, res_id, 0u64, 0u64, 0u64);
+            match base_id == res_id || base_idx >= vregs.length || res_idx >= vregs.length {
                 true -> OptHoistedPair { has: false, place: 0u64, vreg_id: 0u64 },
                 false -> {
                     let base: SelectedVregInfo = vregs[base_idx];
@@ -256,7 +256,7 @@ public machine check_hoisted_length(
                                 false -> {
                                     let mem_ok: bool8 = check_unique_read_record(mem_accesses, load.inst_id, place, entry_source_block, 0u64, 0u64);
                                     let prior_use: bool8 = used_before_at(entry_insts, at, res_id, 0u64);
-                                    let redef: bool8 = redefined_elsewhere(all_insts_and_terms, load.inst_id, base_id, res_id, 0u64);
+                                    let redef: bool8 = redefined_elsewhere(all_insts_and_terms, load.inst_id, base_id, res_id, 0u64, false);
                                     match mem_ok && !prior_use && !redef {
                                         true -> OptHoistedPair { has: true, place: place, vreg_id: res_id },
                                         false -> OptHoistedPair { has: false, place: 0u64, vreg_id: 0u64 }
@@ -270,20 +270,31 @@ public machine check_hoisted_length(
         }
     }
 
-    machine find_vreg_idx(
+    machine find_unique_vreg_idx(
         vs: @[SelectedVregInfo],
         vid: u64,
-        idx: u64
+        idx: u64,
+        matches: u64,
+        first_idx: u64
     ) -> u64
-        requires idx <= vs.length
+        requires idx <= vs.length && (matches == 0u64 || first_idx < vs.length)
+        ensures result <= vs.length
         terminates by vs.length - idx
         reaches none {
         match idx >= vs.length {
-            true -> vs.length,
+            true ->
+                match matches == 1u64 {
+                    true -> first_idx,
+                    false -> vs.length
+                },
             false ->
                 match vs[idx].vreg_id == vid {
-                    true -> idx,
-                    false -> find_vreg_idx(vs, vid, idx + 1u64)
+                    true ->
+                        match matches == 0u64 {
+                            true -> find_unique_vreg_idx(vs, vid, idx + 1u64, 1u64, idx),
+                            false -> vs.length
+                        },
+                    false -> find_unique_vreg_idx(vs, vid, idx + 1u64, matches, first_idx)
                 }
         }
     }
@@ -356,7 +367,8 @@ public machine check_hoisted_length(
         load_id: u64,
         base_id: u64,
         res_id: u64,
-        idx: u64
+        idx: u64,
+        seen_load_res_def: bool8
     ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx
@@ -365,9 +377,17 @@ public machine check_hoisted_length(
             true -> false,
             false -> {
                 let row: SelectedEntryInst = rows[idx];
-                match row.inst_id != load_id && (inst_defs_vreg(row, base_id) || inst_defs_vreg(row, res_id)) {
+                match inst_defs_vreg(row, base_id) {
                     true -> true,
-                    false -> redefined_elsewhere(rows, load_id, base_id, res_id, idx + 1u64)
+                    false ->
+                        match inst_defs_vreg(row, res_id) {
+                            true ->
+                                match row.inst_id != load_id || seen_load_res_def {
+                                    true -> true,
+                                    false -> redefined_elsewhere(rows, load_id, base_id, res_id, idx + 1u64, true)
+                                },
+                            false -> redefined_elsewhere(rows, load_id, base_id, res_id, idx + 1u64, seen_load_res_def)
+                        }
                 }
             }
         }
@@ -804,17 +824,27 @@ public machine collect_widening_and_exact_cast_aliases(
     machine find_single_edge_arg(
         se: @[SingleEdgeBinding],
         param_val: u64,
-        idx: u64
+        idx: u64,
+        matches: u64,
+        first_arg: u64
     ) -> OptU64
         requires idx <= se.length
         terminates by se.length - idx
         reaches none {
         match idx >= se.length {
-            true -> OptU64 { has: false, val: 0u64 },
+            true ->
+                match matches == 1u64 {
+                    true -> OptU64 { has: true, val: first_arg },
+                    false -> OptU64 { has: false, val: 0u64 }
+                },
             false ->
                 match se[idx].param_value == param_val {
-                    true -> OptU64 { has: true, val: se[idx].arg_value },
-                    false -> find_single_edge_arg(se, param_val, idx + 1u64)
+                    true ->
+                        match matches == 0u64 {
+                            true -> find_single_edge_arg(se, param_val, idx + 1u64, 1u64, se[idx].arg_value),
+                            false -> OptU64 { has: false, val: 0u64 }
+                        },
+                    false -> find_single_edge_arg(se, param_val, idx + 1u64, matches, first_arg)
                 }
         }
     }
@@ -879,8 +909,8 @@ public machine collect_widening_and_exact_cast_aliases(
                                     },
                                     false -> {}
                                 };
-                                let inc: OptU64 = find_single_edge_arg(se, w.operand, 0u64);
-                                match inc.has && is_present_in_exact_uses(ds, uses, inc.val, w.source_type) && next_w < out.length {
+                                let inc: OptU64 = find_single_edge_arg(se, w.operand, 0u64, 0u64, 0u64);
+                                match inc.has && inc.val != w.result_value && is_present_in_exact_uses(ds, uses, inc.val, w.source_type) && next_w < out.length {
                                     true -> {
                                         out[next_w] = WideningAliasRow {
                                             machine_id: mid,
@@ -923,10 +953,8 @@ public machine collect_widening_and_exact_cast_aliases(
             false -> {
                 let r: WideningInstRow = rows[idx];
                 let shape_ok: bool8 = r.kind == CONV_KIND_INTEGER_EXACT_CAST && r.has_result && r.source_type.is_integer && r.result_type.is_integer
-                    && r.source_type.bits <= 64u16 && r.result_type.bits <= 64u16 && r.operand != r.result_value && r.ownership_len == 0u64 && !digest_is_zero(
-                    @r.accepted_fact[..],
-                    0u64
-                );
+                    && !r.source_type.is_address && !r.result_type.is_address && r.source_type.bits >= 1u16 && r.source_type.bits <= 64u16 && r.result_type.bits >= 1u16
+                    && r.result_type.bits <= 64u16 && r.operand != r.result_value && r.ownership_len == 0u64 && !digest_is_zero(@r.accepted_fact[..], 0u64);
                 match !shape_ok {
                     true -> walk_exact_casts(mid, rows, ds, uses, ev, out, idx + 1u64, written),
                     false -> {

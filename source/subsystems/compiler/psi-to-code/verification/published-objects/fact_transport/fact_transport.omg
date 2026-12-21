@@ -1978,7 +1978,7 @@ machine collect_field_reads_loop(
                                 row.path_len,
                                 row.path_digest
                             );
-                            match earlier.found && earlier.scalar_type == row.result_scalar_type {
+                            match earlier.found && earlier.scalar_type == row.result_scalar_type && earlier.value_id != row.result_value_id {
                                 false -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written),
                                 true -> {
                                     transition written < out_forwarded.length {
@@ -2038,20 +2038,23 @@ machine verify_eliminated_blocks_loop(
     blocks: @[EliminatedDescriptorBlock],
     block_count: u64,
     idx: u64,
-    established: bool8
+    established: bool8,
+    saw_header: bool8
 ) -> bool8
     requires block_count <=
     blocks.length
     requires idx <= block_count
     terminates by block_count - idx {
     transition idx < block_count {
-        false -> established,
+        false -> established && saw_header,
         true -> {
             let blk: EliminatedDescriptorBlock = blocks[idx];
-            let params_ok: bool8 = match blk.block_id == header_block_id {
-                true -> blk.lowered_params_empty,
+            let is_header: bool8 = blk.block_id == header_block_id;
+            let params_ok: bool8 = match is_header {
+                true -> !saw_header && blk.lowered_params_empty,
                 false -> blk.lowered_params_equal_original
             };
+            let next_saw_header: bool8 = saw_header || is_header;
             let ops_ok: bool8 = !blk.ops_output_tracks_descriptor && !blk.ops_have_unsupported_descriptor_use;
             let incoming_match: bool8 = blk.orig_incoming_to_header == blk.lowered_incoming_to_header;
             match params_ok && ops_ok && incoming_match {
@@ -2071,7 +2074,8 @@ machine verify_eliminated_blocks_loop(
                                         blocks,
                                         block_count,
                                         idx + 1u64,
-                                        established
+                                        established,
+                                        next_saw_header
                                     )
                             },
                         true -> {
@@ -2095,7 +2099,8 @@ machine verify_eliminated_blocks_loop(
                                         blocks,
                                         block_count,
                                         idx + 1u64,
-                                        established || is_entry
+                                        established || is_entry,
+                                        next_saw_header
                                     )
                             }
                         }
@@ -2121,7 +2126,8 @@ public machine verify_eliminated_slice_parameter(
     blocks.length {
     match block_counts_match && header_block_id != entry_block_id && root_place_id != param_place_id && root_contract_matches_param {
         false -> false,
-        true -> verify_eliminated_blocks_loop(entry_block_id, header_block_id, root_place_id, param_place_id, param_access, blocks, block_count, 0u64, false)
+        true ->
+            verify_eliminated_blocks_loop(entry_block_id, header_block_id, root_place_id, param_place_id, param_access, blocks, block_count, 0u64, false, false)
     }
 }
 
@@ -2412,7 +2418,7 @@ public machine checked_exact_definition(
 ) -> CheckedExactDefinitionResult
     requires count <= definitions.length
     ensures result.status != EXACT_DEF_MATCH || result.definition_index < count {
-    match selected_kind > SELECTED_EXACT_SHIFT_RIGHT_U64 {
+    match selected_kind > SELECTED_EXACT_SHIFT_RIGHT_U64 || digest32_is_zero(accepted_fact) {
         true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_INVALID_KIND, definition_index: 0u64 },
         false -> {
             let start: u64 = exact_def_lower_bound(definitions, 0u64, count, machine_id, obligation_id, accepted_fact);
@@ -3872,7 +3878,10 @@ public machine loop_header_cleanup_matches(
     parameter_count: u64
 ) -> bool8
     reaches none {
-    scan_actions(actions, 0u64, tracked_root_place_id, tracked_parameter_place_id, has_copy, copy_place_id, parameter_count, false)
+    match parameter_count == 0u64 {
+        true -> false,
+        false -> scan_actions(actions, 0u64, tracked_root_place_id, tracked_parameter_place_id, has_copy, copy_place_id, parameter_count, false)
+    }
 
     machine scan_actions(
         actions: @[LoopHeaderCleanupAction],
@@ -3913,7 +3922,7 @@ public machine loop_header_cleanup_matches(
                                                 )
                                         },
                                     false ->
-                                        match parameter_count == 1u64 {
+                                        match parameter_count <= 1u64 {
                                             true -> false,
                                             false ->
                                                 scan_actions(
