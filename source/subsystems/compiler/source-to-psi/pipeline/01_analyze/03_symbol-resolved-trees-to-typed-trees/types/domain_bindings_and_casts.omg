@@ -531,7 +531,8 @@ machine is_builtin_numeric_policy_cast(
 }
 
 // A cast destination or the other operand supplies a width. The literal
-// stays plain until an explicit cast establishes the qualification.
+// (or untyped integer arithmetic tree over literals) stays plain until an
+// explicit cast establishes the qualification.
 machine policy_operand(
     tables: @|trees|::SyntaxTreeTables,
     operand: |rel|::PageHandle,
@@ -539,20 +540,126 @@ machine policy_operand(
     expected: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let id: u64 = operand.arena_index as u64;
+    let ty: u32 = match |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_POLICY_INTEGER {
+        true -> |tside|::type_data_a(@typed.pool, expected),
+        false -> 0u32
+    };
+    let integer: |carrier|::FixedInteger = |destinations|::integer_carrier(@typed.pool, ty);
     transition {
-        actual != |tside|::TYPE_UNTYPED_INT -> actual,
-        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_POLICY_INTEGER -> actual,
-        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.expr_types.length -> actual,
+        actual != |tside|::TYPE_UNTYPED_INT || ty == 0u32 || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT || integer.width == 0 -> actual,
         _ -> {
-            let ty: u32 = |tside|::type_data_a(@typed.pool, expected);
-            let integer: |carrier|::FixedInteger = |destinations|::integer_carrier(@typed.pool, ty);
-            match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } if !value.has_landing && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && integer.width > 0 && |destinations|::integer_fits(value, integer) -> {
-                    typed.expr_types[id - 1] = ty;
+            mutable work: [|rel|::PageHandle; 32];
+            work[0] = operand;
+            transition untyped_tree_fits(tables, integer, typed, @mutable work[..], 1u64, 64u64) {
+                true -> {
+                    work[0] = operand;
+                    stamp_untyped_tree(tables, ty, typed, @mutable work[..], 1u64, 64u64);
                     ty
                 },
-                _ -> actual
+                false -> actual
+            }
+        }
+    }
+
+    machine is_arithmetic_binary(
+        operator: |exprs|::BinaryOperator
+    ) -> bool {
+        match operator {
+            |exprs|::BinaryOperator::Add -> true,
+            |exprs|::BinaryOperator::Subtract -> true,
+            |exprs|::BinaryOperator::Multiply -> true,
+            |exprs|::BinaryOperator::Divide -> true,
+            |exprs|::BinaryOperator::Modulo -> true,
+            |exprs|::BinaryOperator::BitwiseAnd -> true,
+            |exprs|::BinaryOperator::BitwiseOr -> true,
+            |exprs|::BinaryOperator::BitwiseXor -> true,
+            _ -> false
+        }
+    }
+
+    machine untyped_tree_fits(
+        tables: @|trees|::SyntaxTreeTables,
+        integer: |carrier|::FixedInteger,
+        typed: @|tside|::TypedSyntaxSideTable,
+        work: @mutable [|rel|::PageHandle],
+        top: u64,
+        fuel: u64
+    ) -> bool
+        requires top <= work.length && work.length <= 32u64
+        terminates by fuel {
+        transition {
+            top == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let handle: |rel|::PageHandle = work[top - 1u64];
+                let id: u64 = handle.arena_index as u64;
+                transition {
+                    id == 0u64 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.expr_types.length -> false,
+                    typed.expr_types[id - 1u64] != |tside|::TYPE_UNTYPED_INT -> false,
+                    _ ->
+                        match tables.expressions.nodes[id - 1u64] {
+                            |exprs|::ExpressionNode::Integer { value,.. } ->
+                                match !value.has_landing && |destinations|::integer_fits(value, integer) {
+                                    true -> untyped_tree_fits(tables, integer, typed, work, top - 1u64, fuel - 1u64),
+                                    false -> false
+                                },
+                            |exprs|::ExpressionNode::Binary { expression } ->
+                                match is_arithmetic_binary(expression.operator) && top < work.length {
+                                    true -> {
+                                        work[top - 1u64] = expression.right;
+                                        work[top] = expression.left;
+                                        untyped_tree_fits(tables, integer, typed, work, top + 1u64, fuel - 1u64)
+                                    },
+                                    false -> false
+                                },
+                            |exprs|::ExpressionNode::Unary { expression } -> {
+                                work[top - 1u64] = expression.operand;
+                                untyped_tree_fits(tables, integer, typed, work, top, fuel - 1u64)
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine stamp_untyped_tree(
+        tables: @|trees|::SyntaxTreeTables,
+        ty: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        work: @mutable [|rel|::PageHandle],
+        top: u64,
+        fuel: u64
+    )
+        requires top <= work.length && work.length <= 32u64
+        terminates by fuel {
+        transition {
+            top == 0u64 || fuel == 0u64 -> {},
+            _ -> {
+                let handle: |rel|::PageHandle = work[top - 1u64];
+                let id: u64 = handle.arena_index as u64;
+                transition id > 0u64 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.expr_types.length {
+                    false -> {},
+                    true -> {
+                        typed.expr_types[id - 1u64] = ty;
+                        match tables.expressions.nodes[id - 1u64] {
+                            |exprs|::ExpressionNode::Binary { expression } ->
+                                match top < work.length {
+                                    true -> {
+                                        work[top - 1u64] = expression.right;
+                                        work[top] = expression.left;
+                                        stamp_untyped_tree(tables, ty, typed, work, top + 1u64, fuel - 1u64)
+                                    },
+                                    false -> {}
+                                },
+                            |exprs|::ExpressionNode::Unary { expression } -> {
+                                work[top - 1u64] = expression.operand;
+                                stamp_untyped_tree(tables, ty, typed, work, top, fuel - 1u64)
+                            },
+                            _ -> stamp_untyped_tree(tables, ty, typed, work, top - 1u64, fuel - 1u64)
+                        }
+                    }
+                }
             }
         }
     }
