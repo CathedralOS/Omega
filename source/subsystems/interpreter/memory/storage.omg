@@ -777,6 +777,33 @@ public machine cell_get(
     }
 }
 
+// An embedding can populate a fresh root in one pass when its typed
+// traversal visits each path exactly once. This is initialization only.
+// Overwrites and copies into existing homes still need the lookup in set.
+public machine append_initial_scalar(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    val: |vals|::ScalarVal
+) -> bool {
+    root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= MAX_PATH_DEPTH && append_leaf(
+        vm,
+        LeafCell { root_id: root_id, path: path, val: val, .. }
+    )
+}
+
+public machine append_initial_case(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    case_id: u64
+) -> bool {
+    root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= MAX_PATH_DEPTH && case_id != 0 && append_case(
+        vm,
+        CaseCell { root_id: root_id, path: path, case_id: case_id }
+    )
+}
+
 public machine cell_set(
     vm: @mutable InterpreterState,
     root_id: u64,

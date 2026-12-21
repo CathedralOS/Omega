@@ -160,18 +160,27 @@ data Binding [copy] {
     explicit_source: u64;
 }
 
+machine gated_record(
+    records: @[|catalog|::StructuralRow],
+    owner: u64,
+    count: u64
+) -> bool {
+    let index: u64 = |catalog|::structural_type_position(records, owner);
+    transition {
+        index >= records.length -> false,
+        records[index].field_count != count || !records[index].header.shape.declares_requires || records[index].header.owns_linear_claim -> false,
+        _ -> records[index].header.shape.shape_tag == |types|::TAG_RECORD_PACKED || records[index].header.shape.shape_tag == |types|::TAG_RECORD_AUTHORED
+    }
+}
+
 machine bind(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
     owner: u64
 ) -> Binding {
-    let index: u64 = |catalog|::structural_type_position(records, owner);
     transition {
-        index >= records.length -> Binding { .. },
-        records[index].field_count != 6 || !records[index].header.shape.declares_requires || records[index].header.owns_linear_claim -> Binding { .. },
-        records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED && records[index].header.shape.shape_tag != |types|::TAG_RECORD_AUTHORED ->
-            Binding { .. },
+        !gated_record(records, owner, 6) -> Binding { .. },
         _ -> {
             let identity: Member = structural(|catalog|::find_field(semantic, identities, records, owner, "identity"));
             let kind: Member = structural(|catalog|::find_field(semantic, identities, records, owner, "kind"));
@@ -232,19 +241,29 @@ machine write_field(
         |layout|::FieldLayoutSource::Explicit -> binding.explicit_source
     };
     transition {
-        !|storage|::cell_set(vm, root, member(path, binding.key), |values|::u64_val(field.key)) -> false,
-        !|storage|::cell_set(vm, root, member(path, binding.size), |values|::u64_val(field.size)) -> false,
-        !|storage|::cell_set(vm, root, member(path, binding.align), |values|::u64_val(field.align)) -> false,
-        !|storage|::case_set(vm, root, member(path, binding.kind), kind) -> false,
-        !|storage|::case_set(vm, root, member(path, binding.source), source) -> false,
-        _ ->
-            match field.identity {
-                |option|::Optional::None -> |storage|::case_set(vm, root, identity, binding.none),
-                |option|::Optional::Some { value } -> {
-                    let payload: |storage|::PathKey = |storage|::path_append(identity, |storage|::SEG_KIND_CASE_FIELD, binding.some.payload);
-                    |storage|::case_set(vm, root, identity, binding.some.id) && |storage|::cell_set(vm, root, payload, |values|::u64_val(value))
-                }
-            }
+        !|storage|::append_initial_scalar(vm, root, member(path, binding.key), |values|::u64_val(field.key)) -> false,
+        !|storage|::append_initial_scalar(vm, root, member(path, binding.size), |values|::u64_val(field.size)) -> false,
+        !|storage|::append_initial_scalar(vm, root, member(path, binding.align), |values|::u64_val(field.align)) -> false,
+        !|storage|::append_initial_case(vm, root, member(path, binding.kind), kind) -> false,
+        !|storage|::append_initial_case(vm, root, member(path, binding.source), source) -> false,
+        _ -> write_optional(vm, root, identity, binding.none, binding.some, @field.identity)
+    }
+}
+
+machine write_optional(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    path: |storage|::PathKey,
+    none: u64,
+    some: Alternative,
+    input: @|option|::Optional<u64>
+) -> bool {
+    match input {
+        |option|::Optional::None -> |storage|::append_initial_case(vm, root, path, none),
+        |option|::Optional::Some { value } -> {
+            let payload: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE_FIELD, some.payload);
+            |storage|::append_initial_case(vm, root, path, some.id) && |storage|::append_initial_scalar(vm, root, payload, |values|::u64_val(value))
+        }
     }
 }
 
@@ -262,28 +281,28 @@ public machine write(
 ) -> bool {
     let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, array_type);
     transition {
-        root == 0 || root > vm.next_root_id || (array.len as u64) + 3 > |storage|::MAX_PATH_DEPTH -> false,
+        root == 0 || root != vm.next_root_id || (array.len as u64) + 3 > |storage|::MAX_PATH_DEPTH -> false,
         shape.element == 0 || shape.extent != input.length -> false,
         _ -> {
             let binding: Binding = bind(semantic, identities, records, shape.element);
             complete(binding) && write_items(vm, root, array, binding, input, 0)
         }
     }
+}
 
-    machine write_items(
-        vm: @mutable |storage|::InterpreterState,
-        root: u64,
-        array: |storage|::PathKey,
-        binding: Binding,
-        input: @[|layout|::SchemaField],
-        index: u64
-    ) -> bool
-        requires index <= input.length
-        terminates by input.length - index {
-        transition {
-            index >= input.length -> true,
-            !write_field(vm, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), binding, @input[index]) -> false,
-            _ -> write_items(vm, root, array, binding, input, index + 1)
-        }
+machine write_items(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array: |storage|::PathKey,
+    binding: Binding,
+    input: @[|layout|::SchemaField],
+    index: u64
+) -> bool
+    requires index <= input.length
+    terminates by input.length - index {
+    transition {
+        index >= input.length -> true,
+        !write_field(vm, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), binding, @input[index]) -> false,
+        _ -> write_items(vm, root, array, binding, input, index + 1)
     }
 }
