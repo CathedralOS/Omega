@@ -2011,6 +2011,8 @@ pr323_inline_param_sum_call_ok	exit	42
 pr323_inline_param_sum_call_bad	refuse	2	0	let direct: u64 = need(pad_up(1990u64, 16u64));
 pr323_inline_param_sum_field_bad	refuse	2	0	ensures result.size <= 2000u64 {
 frame-split	exit	42
+frame-extent	exit	42
+frame-overflow	refuse	2	0	public machine main() -> u8 {
 frame-full	refuse	2	0	public machine main() -> u8 {
 frame-index	refuse	1	0	machine use_other(first: @Scratch) -> u64 {
 pr324_call_proj_field_ceiling_ok	exit	42

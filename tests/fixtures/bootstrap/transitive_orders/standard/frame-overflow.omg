@@ -1,0 +1,5 @@
+public machine main() -> u8 {
+    mutable bytes: [u8; 2147483641];
+    bytes[0] = 42u8;
+    bytes[0]
+}

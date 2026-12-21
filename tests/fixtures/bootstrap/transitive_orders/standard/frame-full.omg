@@ -1,5 +1,5 @@
 data Scratch {
-    words: [u64; 67108864];
+    words: [u64; 134217728];
 }
 
 public machine main() -> u8 {
