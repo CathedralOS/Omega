@@ -100,6 +100,18 @@ public data RequestStructureResult [copy] {
     outcome_requested: u64;
 }
 
+// Borrowed coordinates in the validated request. A registration resolves
+// against the supplier name and lineage, never against a requester alias.
+public data PackageLocation [copy] {
+    case Repository;
+    case Directory(family: u8, digest: u64, path: u64, end: u64);
+}
+
+public data PackageOrigin [copy] {
+    case Anonymous;
+    case Named(name: u64, name_end: u64, lineage_end: u64, location: PackageLocation);
+}
+
 // All offsets refer to the original request. A local Build carries
 // just the core revision. A default Build carries both revisions.
 public data PackageHeader [copy] {
@@ -108,7 +120,7 @@ public data PackageHeader [copy] {
     owner_kind: u32;
     build_offset: u64;
     build_kind: u32;
-    identity_start: u64;
+    origin: PackageOrigin;
     role_offset: u64;
     role: u32;
     snapshot_count: u32;
@@ -702,7 +714,8 @@ machine decode_lineage_git(
 machine decode_lineage_body(
     request_bytes: @[u8],
     after_family: CursorState,
-    family_tag: u32
+    family_tag: u32,
+    location: @mutable PackageLocation
 ) -> CursorState
     requires after_family.section_end <= request_bytes.length && after_family.cursor <= after_family.section_end
     reaches none
@@ -716,14 +729,27 @@ machine decode_lineage_body(
         2u32 -> decode_lineage_git(request_bytes, after_family),
         _ -> {
             let after_digest: CursorState = take_fixed(after_family, OCREQ_LINEAGE_DIGEST_BYTES);
-            take_bytes(request_bytes, after_digest)
+            let after_path: CursorState = take_bytes(request_bytes, after_digest);
+            match after_path.ok && family_tag <= 255u32 {
+                true -> {
+                    $location = PackageLocation::Directory {
+                        family: family_tag as u8,
+                        digest: after_family.cursor,
+                        path: after_digest.cursor +| 4,
+                        end: after_path.cursor
+                    };
+                },
+                false -> {}
+            };
+            after_path
         }
     }
 }
 
 machine take_lineage(
     request_bytes: @[u8],
-    state: CursorState
+    state: CursorState,
+    location: @mutable PackageLocation
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
@@ -749,7 +775,7 @@ machine take_lineage(
                     match after_family.ok && after_family.section_end <= request_bytes.length && after_family.cursor <= after_family.section_end {
                         false -> check_lineage_tail(after_family, parent_end),
                         _ -> {
-                            let after_body: CursorState = decode_lineage_body(request_bytes, after_family, after_family.value);
+                            let after_body: CursorState = decode_lineage_body(request_bytes, after_family, after_family.value, location);
                             check_lineage_tail(after_body, parent_end)
                         }
                     }
@@ -874,17 +900,31 @@ machine walk_snapshot_rows(
 
 machine decode_named_identity(
     request_bytes: @[u8],
-    state: CursorState
+    state: CursorState,
+    origin: @mutable PackageOrigin
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
     ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     let after_name: CursorState = take_bytes(request_bytes, state);
-    let after_lineage: CursorState = take_lineage(request_bytes, after_name);
+    mutable location: PackageLocation = PackageLocation::Repository;
+    let after_lineage: CursorState = take_lineage(request_bytes, after_name, @mutable location);
     let after_revision: CursorState = take_bytes(request_bytes, after_lineage);
     let after_tree: CursorState = take_bytes(request_bytes, after_revision);
     let after_content: CursorState = take_bytes(request_bytes, after_tree);
-    take_bytes(request_bytes, after_content)
+    let after_member: CursorState = take_bytes(request_bytes, after_content);
+    match after_member.ok {
+        true -> {
+            $origin = PackageOrigin::Named {
+                name: state.cursor +| 4,
+                name_end: after_name.cursor,
+                lineage_end: after_lineage.cursor,
+                location: location
+            };
+        },
+        false -> {}
+    };
+    after_member
 }
 
 public machine read_package_header(
@@ -911,8 +951,9 @@ public machine read_package_header(
         true -> take_fixed(after_core, OCREQ_COMMITMENT_BYTES),
         _ -> after_core
     };
+    mutable origin: PackageOrigin = PackageOrigin::Anonymous;
     let after_identity: CursorState = match after_default.ok && owner_kind == OWNER_NAMED {
-        true -> decode_named_identity(request_bytes, after_default),
+        true -> decode_named_identity(request_bytes, after_default, @mutable origin),
         _ -> after_default
     };
     let after_role: CursorState = take_tag(request_bytes, after_identity, ROLE_PACKAGE, ROLE_APPLICATION);
@@ -925,7 +966,7 @@ public machine read_package_header(
                 owner_kind: owner_kind,
                 build_offset: after_owner.cursor,
                 build_kind: build_kind,
-                identity_start: after_default.cursor,
+                origin: origin,
                 role_offset: after_identity.cursor,
                 role: after_role.value,
                 snapshot_count: after_snapshot_count.value,
@@ -938,7 +979,7 @@ public machine read_package_header(
                 owner_kind: 0u32,
                 build_offset: cursor,
                 build_kind: 0u32,
-                identity_start: cursor,
+                origin: PackageOrigin::Anonymous,
                 role_offset: cursor,
                 role: 0u32,
                 snapshot_count: 0u32,
