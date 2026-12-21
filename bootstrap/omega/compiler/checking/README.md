@@ -17,15 +17,22 @@
 
 [Call checking](contracts/entry_bounds.epsilon) asks the
 [normalizer](contracts/diff_normalizer.epsilon) about scalar orders, offsets,
-constant differences and intervals. Each query uses immutable, unprojected
-cells of one integer type and a zero node for constants. For example,
-`first <= middle + 2`, `middle + 3 <= next` and `next <= last + 1` imply
+constant differences and intervals. Exact arithmetic, word ceilings and slice
+indexes use the same fallback. Each query interns immutable
+cells of one integer type and a zero node for constants.
+A cell is identified by root, byte offset and field identity. An immutable
+local adds two edges for its checked initializer when it has the form
+`atom + offset`. A call adds only the directions its result contract proves.
+Each local is visited once, including aliases introduced in match arms.
+An unsigned addition can also query the common carrier maximum by seeding
+all atoms at distance zero. This proves slack without encoding a wide maximum.
+For example, `first <= middle + 2`, `middle + 3 <= next` and `next <= last + 1` imply
 `first <= last`. Checked arithmetic must already be exact. A subtraction
 contract also needs independent evidence that the unsigned result cannot
 underflow.
 
 The graph lives for one query. Entry requirements belong to the current
-state, including on loop iterations. Only the current branch outcomes and
+state, including on loop iterations. The current branch outcomes and
 enclosing matches supply additional edges. Unsupported facts add no edges.
 The search allows 128 nodes and 512 edges, and keeps finite weights and
 distances within ±1,073,741,823. Capacity exhaustion, an unrepresentable

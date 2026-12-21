@@ -1,0 +1,15 @@
+data Limits { unrelated: u64; pivot: u64; }
+machine accept(first: u64, last: u64) -> u8 requires first < last { 42u8 }
+machine chain(first: u64, limits: Limits, bridge: u64, last: u64) -> u8 {
+    match first <= limits.pivot && limits.pivot <= 100u64 {
+        true -> {
+            let next: u64 = limits.pivot + 3u64;
+            match next <= bridge && bridge <= 200u64 && bridge + 4u64 <= last { true -> accept(first + 6u64, last), _ -> 7u8 }
+        },
+        _ -> 7u8
+    }
+}
+machine main() -> u8 {
+    let limits: Limits = Limits { unrelated: 1u64, pivot: 10u64 };
+    chain(10u64, limits, 13u64, 17u64)
+}

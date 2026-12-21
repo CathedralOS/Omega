@@ -1,0 +1,7 @@
+machine choose(value: u64) -> u64 ensures result <= value { value }
+machine narrow(first: u64, middle: u64, bridge: u64) -> u8 requires first <= middle, middle <= 300u64 {
+    let selected: u64 = choose(first);
+    let limit: u64 = middle + 5u64;
+    match bridge <= 250u64 && limit <= bridge + 4u64 { true -> (selected + 6u64) as u8, _ -> 7u8 }
+}
+machine main() -> u8 { narrow(36u64, 36u64, 41u64) }

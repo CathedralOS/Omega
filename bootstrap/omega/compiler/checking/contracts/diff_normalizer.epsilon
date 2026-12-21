@@ -1,5 +1,5 @@
 // Each query owns one carrier and a fresh graph. A path from right to left
-// with weight cap witnesses left - right <= cap. Root -1 denotes zero.
+// with weight cap witnesses left - right <= cap. Atom 0 denotes zero.
 data OmegaDifferenceEdge {
     start: i32;
     end: i32;
@@ -9,6 +9,10 @@ data OmegaDifferenceEdge {
 data OmegaDifferenceSearch {
     carrier: i32;
     roots: [i32; 128];
+    offsets: [i32; 128];
+    fields: [i32; 128];
+    exhausted: i32;
+    carrier_limit: i32;
     distance: [i32; 128];
     nodes: i32;
     edges: [OmegaDifferenceEdge; 512];
@@ -24,7 +28,7 @@ machine omega_difference_fits(value: i32) -> i32 {
     return (value >= -1073741823) && (value <= 1073741823);
 }
 
-machine OmegaScalarCompiler::difference_node(@mutable self, root: i32) -> i32 {
+machine OmegaScalarCompiler::difference_node(@mutable self, root: i32, offset: i32, field: i32) -> i32 {
     transition true { true -> scan(0) }
     machine scan(index: i32) {
         transition index < self.difference.nodes {
@@ -33,17 +37,26 @@ machine OmegaScalarCompiler::difference_node(@mutable self, root: i32) -> i32 {
         }
     }
     machine existing(index: i32) {
-        transition self.difference.roots[index] == root {
+        transition (self.difference.roots[index] == root) &&
+            (self.difference.offsets[index] == offset) && (self.difference.fields[index] == field) {
             true -> index
             _ -> scan(index + 1)
         }
     }
     machine reserve(index: i32) {
-        transition index < 128 { true -> insert(index) _ -> -1 }
+        transition index < 128 { true -> insert(index) _ -> full() }
+    }
+    machine full() {
+        self.difference.exhausted = 1;
+        return -1;
     }
     machine insert(index: i32) {
+        self.difference.offsets[index] = offset;
+        self.difference.fields[index] = field;
         self.difference.roots[index] = root;
-        self.difference.distance[index] = 2147483647;
+        // For an overflow goal every atom is at most the common carrier
+        // maximum. Seed all distances from this implicit upper endpoint.
+        self.difference.distance[index] = 2147483647 * (1 - self.difference.carrier_limit);
         self.difference.nodes = index + 1;
         return index;
     }
@@ -51,7 +64,7 @@ machine OmegaScalarCompiler::difference_node(@mutable self, root: i32) -> i32 {
 
 machine OmegaScalarCompiler::difference_edge(@mutable self, left: i32, right: i32, cap: i32) -> i32 {
     transition omega_difference_fits(cap) {
-        1 -> endpoints(self.difference_node(left), self.difference_node(right), self.difference.count)
+        1 -> endpoints(left, right, self.difference.count)
         _ -> 0
     }
     machine endpoints(end: i32, start: i32, index: i32) {
@@ -69,9 +82,38 @@ machine OmegaScalarCompiler::difference_edge(@mutable self, left: i32, right: i3
     }
 }
 
+// A field at offset 8 is distinct from a slice length.
+// Intern only stable places, even inside the initializer of a frozen alias.
+machine OmegaScalarCompiler::difference_cell(
+    @mutable self, state: i32, root: i32, offset: i32, field: i32
+) -> i32 {
+    let kind: i32 = self.difference.carrier;
+    transition field >= 0 {
+        true -> projected(kind)
+        _ -> plain(kind)
+    }
+    machine projected(kind: i32) {
+        transition (self.field_types[field] == kind) &&
+            (self.immutable_record_field_cell(state, root, offset, field, kind) == 1) {
+            true -> self.difference_node(root, offset, field)
+            _ -> -1
+        }
+    }
+    machine plain(kind: i32) {
+        transition ((offset == 0) && (self.immutable_integer_cell(state, root, kind) == 1)) ||
+            ((kind == 64) && (offset == 8) &&
+             ((self.immutable_slice_length_cell(state, root, offset, field) == 1) ||
+              ((root >= 65536) && (root < 81920) && (omega_slice_element(self.cell_types[root]) > 0) &&
+               (self.parser.local_data_statements[root - 65536].is_mutable == 0)))) {
+            true -> self.difference_node(root, offset, -1)
+            _ -> -1
+        }
+    }
+}
+
 // Accumulate coefficients on the left, constants on the right. Only
 // checked exact operations can be reassociated. Reject a second variable
-// of either polarity, projections, conversions and mutable snapshots.
+// of either polarity.
 machine OmegaScalarCompiler::difference_term(
     @mutable self, state: i32, expression: i32, positive: i32, depth: i32
 ) -> i32 {
@@ -93,27 +135,32 @@ machine OmegaScalarCompiler::difference_term(
         }
     }
     machine place(root: i32) {
-        transition (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) &&
-            (self.place_indirect[expression] == 0) &&
-            (self.immutable_integer_cell(state, root, self.difference.carrier) == 1) {
-            true -> variable(root)
+        transition (self.index_plans[expression].schema == 0) &&
+            ((self.place_fields[expression] < 0) || (self.immutable_integer_place(state, expression) == 1)) {
+            true -> variable(self.difference_cell(state, root, self.place_offsets[expression], self.place_fields[expression]))
             _ -> 0
         }
     }
-    machine variable(root: i32) {
-        transition positive {
-            1 -> upper(root)
-            _ -> lower(root)
+    machine variable(atom: i32) {
+        transition atom > 0 {
+            true -> assign(atom)
+            _ -> 0
         }
     }
-    machine upper(root: i32) {
-        let free: i32 = self.difference.positive == -1;
-        self.difference.positive = root;
+    machine assign(atom: i32) {
+        transition positive {
+            1 -> upper(atom)
+            _ -> lower(atom)
+        }
+    }
+    machine upper(atom: i32) {
+        let free: i32 = self.difference.positive == 0;
+        self.difference.positive = atom;
         return free;
     }
-    machine lower(root: i32) {
-        let free: i32 = self.difference.negative == -1;
-        self.difference.negative = root;
+    machine lower(atom: i32) {
+        let free: i32 = self.difference.negative == 0;
+        self.difference.negative = atom;
         return free;
     }
     machine nonnegative(value: i32) {
@@ -159,8 +206,8 @@ machine OmegaScalarCompiler::difference_term(
 machine OmegaScalarCompiler::normalize_difference(
     @mutable self, state: i32, left: i32, right: i32, cap: i32
 ) -> i32 {
-    self.difference.positive = -1;
-    self.difference.negative = -1;
+    self.difference.positive = 0;
+    self.difference.negative = 0;
     self.difference.cap = cap;
     transition (omega_difference_fits(cap) == 1) &&
         ((left < 0) || (self.difference_term(state, left, 1, 16) == 1)) {
@@ -196,9 +243,17 @@ machine OmegaScalarCompiler::difference_guard(
     }
     machine checked() {
         transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::MatchPatternTest -> pattern(self.parser.expressions[expression])
             OmegaCheckedValueKind::LogicalNot -> self.difference_guard(state, self.value_payloads[expression], 1 - truth, depth - 1)
             OmegaCheckedValueKind::SignedComparison -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> skip()
+        }
+    }
+    machine pattern(row: OmegaExpressionSyntax) {
+        transition (self.cell_types[98304 + row.payload0] == 1) &&
+            ((self.is_bool_literal(row.payload1, 1) == 1) || (self.is_bool_literal(row.payload1, 0) == 1)) {
+            true -> self.difference_guard(state, row.payload0, truth == self.is_bool_literal(row.payload1, 1), depth - 1)
             _ -> skip()
         }
     }
@@ -229,59 +284,45 @@ machine OmegaScalarCompiler::difference_guard(
 }
 
 machine OmegaScalarCompiler::difference_entry(@mutable self, state: i32, row: OmegaEntryBound) -> i32 {
-    transition (row.field < 0) &&
-        (self.immutable_integer_cell(state, row.root, self.difference.carrier) == 1) {
-        true -> projection()
-        _ -> 1
-    }
-    // DifferenceOrder uses offset 1 to distinguish a constant limit from
-    // a third operand. Strict integer limits were decremented at decoding.
-    machine projection() {
-        transition row.offset {
-            0 -> bound()
-            1 -> constant_limit()
-            _ -> skip()
-        }
-    }
-    machine constant_limit() {
-        transition row.kind {
-            OmegaEntryBoundKind::DifferenceOrder{strength} -> difference(strength)
-            _ -> skip()
-        }
-    }
-    machine difference(strength: i32) {
-        transition (strength == 0) && (row.minimum == -1) && (row.ceiling_high == 0) &&
-            (row.maximum >= 0) && (omega_difference_fits(row.maximum) == 1) {
-            true -> pair(row.maximum, 0)
-            _ -> skip()
-        }
-    }
-    machine bound() {
-        transition row.kind {
-            OmegaEntryBoundKind::StrictOrder -> pair(-1, 0)
-            OmegaEntryBoundKind::InclusiveOrder -> pair(0, 0)
-            OmegaEntryBoundKind::EqualOrder -> pair(0, 1)
-            OmegaEntryBoundKind::OffsetOrder{shift} -> pair(shift, 0)
-            OmegaEntryBoundKind::Interval -> interval(row.minimum >= 0, row.maximum >= 0)
-            OmegaEntryBoundKind::SignedRange{has_min, has_max} -> interval(has_min, has_max)
-            OmegaEntryBoundKind::UnsignedCeiling -> interval(0, (row.ceiling_high == 0) && (row.maximum >= 0))
-            _ -> skip()
-        }
+    // DifferenceOrder overloads offset 1 for a constant limit. Decode it
+    // before interpreting offsets as byte coordinates.
+    transition row.kind {
+        OmegaEntryBoundKind::DifferenceOrder{strength} -> difference(strength)
+        OmegaEntryBoundKind::StrictOrder -> order(-1, 0)
+        OmegaEntryBoundKind::InclusiveOrder -> order(0, 0)
+        OmegaEntryBoundKind::EqualOrder -> order(0, 1)
+        OmegaEntryBoundKind::OffsetOrder{shift} -> order(shift, 0)
+        OmegaEntryBoundKind::Interval -> interval(row.minimum >= 0, row.maximum >= 0)
+        OmegaEntryBoundKind::SignedRange{has_min, has_max} -> interval(has_min, has_max)
+        OmegaEntryBoundKind::UnsignedCeiling -> interval(0, (row.ceiling_high == 0) && (row.maximum >= 0))
+        _ -> skip()
     }
     machine skip() { return 1; }
-    machine interval(has_min: i32, has_max: i32) {
-        return ((has_min == 0) || (omega_difference_fits(row.minimum) == 0) ||
-                (self.difference_edge(-1, row.root, 0 - row.minimum) == 1)) &&
-            ((has_max == 0) || (omega_difference_fits(row.maximum) == 0) ||
-                (self.difference_edge(row.root, -1, row.maximum) == 1));
-    }
-    machine pair(weight: i32, equal: i32) {
-        transition (row.right_field < 0) && (row.right_offset == 0) &&
-            (self.immutable_integer_cell(state, row.right, self.difference.carrier) == 1) {
-            true -> (self.difference_edge(row.root, row.right, weight) == 1) &&
-                ((equal == 0) || (self.difference_edge(row.right, row.root, 0) == 1))
-            _ -> 1
+    machine difference(strength: i32) {
+        transition (row.offset == 1) && (row.field < 0) && (row.right_offset == 0) &&
+            (row.right_field < 0) && (strength == 0) && (row.minimum == -1) &&
+            (row.ceiling_high == 0) && (row.maximum >= 0) && (omega_difference_fits(row.maximum) == 1) {
+            true -> pair(self.difference_cell(state, row.root, 0, -1),
+                self.difference_cell(state, row.right, 0, -1), row.maximum, 0)
+            _ -> skip()
         }
+    }
+    machine interval(has_min: i32, has_max: i32) {
+        let atom: i32 = self.difference_cell(state, row.root, row.offset, row.field);
+        return (atom < 0) || (((has_min == 0) || (omega_difference_fits(row.minimum) == 0) ||
+                (self.difference_edge(0, atom, 0 - row.minimum) == 1)) &&
+            ((has_max == 0) || (omega_difference_fits(row.maximum) == 0) ||
+                (self.difference_edge(atom, 0, row.maximum) == 1)));
+    }
+    machine order(weight: i32, equal: i32) {
+        transition true {
+            true -> pair(self.difference_cell(state, row.root, row.offset, row.field),
+                self.difference_cell(state, row.right, row.right_offset, row.right_field), weight, equal)
+        }
+    }
+    machine pair(left: i32, right: i32, weight: i32, equal: i32) {
+        return (left < 0) || (right < 0) || ((self.difference_edge(left, right, weight) == 1) &&
+            ((equal == 0) || (self.difference_edge(right, left, 0) == 1)));
     }
 }
 
@@ -338,6 +379,15 @@ machine OmegaScalarCompiler::difference_path(@mutable self, start: i32, end: i32
 machine OmegaScalarCompiler::prove_difference(
     @mutable self, state: i32, before: i32, left: i32, right: i32, cap: i32, guard: i32, truth: i32
 ) -> i32 {
+    return self.difference_query(state, before, left, right, -1, 0, cap, guard, truth);
+}
+
+// A slice obligation names its descriptor directly, without inventing a
+// synthetic AST expression for the length.
+machine OmegaScalarCompiler::difference_query(
+    @mutable self, state: i32, before: i32, left: i32, right: i32, slice: i32,
+    carrier_limit: i32, cap: i32, guard: i32, truth: i32
+) -> i32 {
     transition left >= 0 {
         true -> carrier(self.cell_types[98304 + left])
         _ -> carrier(self.cell_types[98304 + right])
@@ -346,16 +396,33 @@ machine OmegaScalarCompiler::prove_difference(
         self.difference.carrier = kind;
         self.difference.nodes = 0;
         self.difference.count = 0;
+        self.difference.exhausted = 0;
+        self.difference.carrier_limit = carrier_limit;
         transition ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) &&
+            (self.difference_node(-1, 0, -1) == 0) &&
             (self.normalize_difference(state, left, right, cap) == 1) {
-            true -> goal(self.difference.positive, self.difference.negative, self.difference.cap)
+            true -> target(self.difference.positive, self.difference.negative, self.difference.cap)
+            _ -> 0
+        }
+    }
+    machine target(upper: i32, lower: i32, limit: i32) {
+        transition slice >= 0 {
+            true -> length(upper, lower, limit, self.difference_cell(state, slice, 8, -1))
+            _ -> goal(upper, lower, limit)
+        }
+    }
+    machine length(upper: i32, lower: i32, limit: i32, atom: i32) {
+        transition (lower == 0) && (atom > 0) {
+            true -> goal(upper, atom, limit)
             _ -> 0
         }
     }
     machine goal(upper: i32, lower: i32, limit: i32) {
-        transition (self.collect_differences(state, guard, truth) == 1) &&
-            (self.difference_statement_guards(state, before) == 1) {
-            true -> self.difference_path(self.difference_node(lower), self.difference_node(upper), limit)
+        transition ((carrier_limit == 0) || (lower == 0)) &&
+            (self.collect_differences(state, guard, truth) == 1) &&
+            (self.difference_statement_guards(state, before) == 1) &&
+            (self.difference_aliases(state) == 1) && (self.difference.exhausted == 0) {
+            true -> self.difference_path(lower, upper, limit)
             _ -> 0
         }
     }
@@ -444,5 +511,87 @@ machine OmegaScalarCompiler::difference_statement_guards(
             1 -> visit(self.enclosing_match_edges[test])
             _ -> 0
         }
+    }
+}
+
+// Process each interned local once, including those discovered in earlier
+// initializers. Never substitute a mutable source for a frozen snapshot.
+// A let binds both directions. A call supplies only its checked directions.
+machine OmegaScalarCompiler::difference_aliases(@mutable self, state: i32) -> i32 {
+    transition true { true -> next(1) }
+    machine next(atom: i32) {
+        transition atom < self.difference.nodes {
+            true -> inspect(atom, self.difference.roots[atom])
+            _ -> 1
+        }
+    }
+    machine inspect(atom: i32, root: i32) {
+        transition (root >= 65536) && (root < 81920) && (self.difference.fields[atom] < 0) &&
+            (self.difference.offsets[atom] == 0) {
+            true -> local(atom, self.parser.local_data_statements[root - 65536])
+            _ -> next(atom + 1)
+        }
+    }
+    machine local(atom: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> source_value(atom, row.initial_value)
+            _ -> next(atom + 1)
+        }
+    }
+    machine source_value(atom: i32, expression: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> summary(atom, expression, self.value_payloads[expression])
+            _ -> advance(atom, self.difference_binding(state, atom, expression, 1, 1, 0))
+        }
+    }
+    machine summary(atom: i32, expression: i32, callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (omega_unsigned_width(self.difference.carrier) > 0) {
+            true -> interval(atom, expression, callee, self.result_bound_min[callee], self.result_bound_max[callee])
+            _ -> next(atom + 1)
+        }
+    }
+    machine interval(atom: i32, expression: i32, callee: i32, minimum: i32, maximum: i32) {
+        transition ((minimum < 0) || (omega_difference_fits(minimum) == 0) ||
+                (self.difference_edge(0, atom, 0 - minimum) == 1)) &&
+            ((minimum < 0) || (maximum < 0) || (omega_difference_fits(maximum) == 0) ||
+                (self.difference_edge(atom, 0, maximum) == 1)) {
+            true -> arguments(atom, callee, self.parser.call_expressions[self.parser.expressions[expression].payload0])
+            _ -> 0
+        }
+    }
+    machine arguments(atom: i32, callee: i32, row: OmegaCallExpressionSyntax) {
+        transition self.pure_arguments(row.first_argument, row.argument_count) {
+            1 -> advance(atom,
+                (self.difference_argument(state, atom, row, self.result_param_upper[callee], 1, self.result_param_strict[callee]) == 1) &&
+                (self.difference_argument(state, atom, row, self.result_param_lower[callee], 0, self.result_param_lower_strict[callee]) == 1))
+            _ -> next(atom + 1)
+        }
+    }
+    machine advance(atom: i32, ok: i32) {
+        transition ok { 1 -> next(atom + 1) _ -> 0 }
+    }
+}
+
+machine OmegaScalarCompiler::difference_argument(
+    @mutable self, state: i32, atom: i32, row: OmegaCallExpressionSyntax, index: i32, upper: i32, strict: i32
+) -> i32 {
+    transition (index >= 0) && (index < row.argument_count) {
+        true -> self.difference_binding(state, atom, self.parser.call_arguments[row.first_argument + index],
+            upper, 1 - upper, strict)
+        _ -> 1
+    }
+}
+
+machine OmegaScalarCompiler::difference_binding(
+    @mutable self, state: i32, atom: i32, expression: i32, upper: i32, lower: i32, strict: i32
+) -> i32 {
+    transition (self.normalize_difference(state, -1, expression, 0) == 1) && (self.difference.positive == 0) {
+        true -> link(self.difference.negative, self.difference.cap)
+        _ -> 1
+    }
+    machine link(base: i32, shift: i32) {
+        return ((upper == 0) || (self.difference_edge(atom, base, shift - strict) == 1)) &&
+            ((lower == 0) || (self.difference_edge(base, atom, 0 - shift - strict) == 1));
     }
 }

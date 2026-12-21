@@ -203,6 +203,19 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     maximum: i32, cap_high: i32, guard: i32, truth: i32
 ) -> i32 {
+    transition self.prove_word_ceiling_direct(source, state_index, before,
+        expression, maximum, cap_high, guard, truth) {
+        1 -> 1
+        _ -> (cap_high == 0) && (maximum >= 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (self.prove_difference(state_index, before, expression, -1, maximum, guard, truth) == 1)
+    }
+}
+
+machine OmegaScalarCompiler::prove_word_ceiling_direct(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
+    maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
     let width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
     transition omega_carrier_fits_ceiling(width, maximum, cap_high) {
         1 -> 1
