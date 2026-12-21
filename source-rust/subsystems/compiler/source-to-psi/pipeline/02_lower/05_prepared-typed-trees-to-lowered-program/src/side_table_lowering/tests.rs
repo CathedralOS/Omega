@@ -9789,3 +9789,52 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
     .expect("attaching unowned fused selection must succeed");
     assert!(local_elab.module.boundary_calling_abi(boundary_id).is_err());
 }
+
+#[test]
+fn direct_arrival_preserves_the_typed_scalar_order_and_result() {
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+    let mut elaboration = lowered_addition();
+    let entry = super::MachineId::new(1).unwrap();
+    elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+    let scalar = elaboration.module.machines[0].parameters[0].scalar_type;
+    super::attach_side_table_program_entry_contracts(
+        &mut elaboration,
+        &[super::SideTableEntryContractInput {
+            calling_origin: None,
+            entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+            target_name: "linux_x86_64",
+            entry_machine: Some(entry),
+            boundary_schema: "Startup",
+            semantic_arrival_requirement: "Startup::enter",
+            physical_arrival_requirement: Some("Startup::enter"),
+            physical_parameters: &["Alias", "Alias"],
+            physical_result: Some("Alias"),
+            physical_source_digest: [1; 32],
+            policy_machine: Some(entry),
+            custody: DeclarationCustody::Toolchain,
+        }],
+        semantic_vocabulary::IntegerType::supported_address_representation(),
+    )
+    .unwrap();
+    let [signature] = elaboration
+        .module
+        .interfaces
+        .calling_abi_signatures
+        .as_slice()
+    else {
+        panic!("one direct signature")
+    };
+    let storage = signature.storage.as_ref().unwrap();
+    assert_eq!(storage.parameters.len(), 2);
+    for parameter in &storage.parameters {
+        assert_eq!(parameter.access, terminal_psi::StructuralAccess::Owned);
+        assert_eq!(
+            elaboration
+                .module
+                .structural_type(parameter.structural_type)
+                .unwrap()
+                .shape,
+            terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar)
+        );
+    }
+}

@@ -434,6 +434,7 @@ pub(super) enum CanonicalConformanceMember {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CanonicalGenericArg {
+    Witness(StructuralTypeId),
     ValueIndex,
     Raw(u32),
     ConstU64(u64),
@@ -464,6 +465,7 @@ struct DataInstanceEntry {
 
 fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
     match arg {
+        CanonicalGenericArg::Witness(record) => fnv1a_mix_u64(fnv1a_mix_u32(hash, 9), record.get()),
         CanonicalGenericArg::ValueIndex => fnv1a_mix_u32(hash, 1),
         CanonicalGenericArg::Raw(raw) => fnv1a_mix_u32(fnv1a_mix_u32(hash, 2), *raw),
         CanonicalGenericArg::ConstU64(value) => fnv1a_mix_u64(fnv1a_mix_u32(hash, 3), *value),

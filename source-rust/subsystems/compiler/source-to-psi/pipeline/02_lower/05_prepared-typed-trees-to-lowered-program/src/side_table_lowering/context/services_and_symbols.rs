@@ -314,6 +314,17 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
                 TypeKind::GenericParam => {
+                    if let Some(witness) = self
+                        .active_some_witness_for_param(arg_row.data_second as usize)
+                        .or_else(|| {
+                            self.some_witness_for_owner_param(
+                                arg_row.data_first,
+                                arg_row.data_second as usize,
+                            )
+                        })
+                    {
+                        return (CanonicalGenericArg::Witness(witness), false);
+                    }
                     if let Some(spec_index) = self
                         .matched_generic_param_spec_index(None, arg_row, spec_type_args.len())
                         .or_else(|| {
