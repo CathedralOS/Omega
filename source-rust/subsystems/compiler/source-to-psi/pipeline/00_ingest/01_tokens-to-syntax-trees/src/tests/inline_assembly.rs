@@ -2,7 +2,7 @@
 
 use crate::tests::{entry_state, parse_error, parse_source, root_machine_unwrap};
 use syntax_trees::expression::ExpressionNode;
-use syntax_trees::statement::{AssemblyOperands, StatementNode};
+use syntax_trees::statement::{AssemblyOperands, StatementNode, TransitionTargetNode};
 
 #[test]
 fn rejected_assembly_bodies_leave_previous_operands_intact() {
@@ -26,10 +26,12 @@ fn rejected_assembly_bodies_leave_previous_operands_intact() {
     for rejected in [
         "registers eax = count, { ret }",
         "registers eax = count { mov eax, count ret }",
+        "{ jmp next(count) ret }",
     ] {
         assert!(!parse(&mut trees, rejected));
         assert_eq!(trees.expressions.expression_count(), expressions);
         assert_eq!(trees.statements.statement_count(), 1);
+        assert_eq!(trees.statements.transition_target_count(), 0);
     }
     assert!(parse(&mut trees, complete));
     assert_eq!(trees.expressions.expression_count(), 2 * expressions);
@@ -44,7 +46,7 @@ fn preserves_authored_mnemonics_operands_and_facts() {
             transition -> first;
             asm machine first requires main.ready {
                 vendor.op main.port, main.value;
-                jmp done()
+                jmp done(main.port)
             }
         }
     "#;
@@ -99,7 +101,16 @@ fn preserves_authored_mnemonics_operands_and_facts() {
         ));
     }
     assert_eq!(jump.mnemonic.as_str(&tree), "jmp");
-    assert!(matches!(&jump.operands, AssemblyOperands::Transition(_)));
+    let AssemblyOperands::Transition(target) = jump.operands else {
+        panic!("jump target");
+    };
+    let TransitionTargetNode::Named(call) = tree.statements.transition_target(target) else {
+        panic!("named successor");
+    };
+    let ExpressionNode::Call(call) = tree.expressions.expression(*call) else {
+        panic!("successor call");
+    };
+    assert_eq!(call.arguments.len(), 1);
 }
 
 #[test]

@@ -9,6 +9,7 @@ use lower/build_prelude_lower.omg as prelude_lower;
 use read/typing/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
 use read/bodies/casts.omg;
+use read/bodies/assembly_operands.omg;
 use read/coverage/match_rows.omg as rows;
 use read/proofs/parameter_bounds.omg;
 use read/storage/record_storage.omg;
@@ -1680,7 +1681,7 @@ machine finish_authored_assembly(
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
             let graph_blocks: |rel|::PageHandleSpan = tables.statements.assembly.graphs[idx - 1u64].blocks;
-            validate_assembly_operands(tables, graph_blocks, program);
+            |assembly_operands|::validate(tables, graph_blocks, handle.generation, program);
             let regs: |rel|::PageHandleSpan = tables.statements.assembly.graphs[idx - 1u64].registers;
             let start: u64 = regs.start.arena_index as u64;
             let count: u64 = regs.count as u64;
@@ -1736,103 +1737,6 @@ machine finish_authored_assembly(
                     false -> added
                 };
                 append_regs(tables, base, offset + 1u64, count, val_map, program, next_added)
-            }
-        }
-    }
-
-    // Checked assembly operands must be typed places or immediates, never
-    // bracketed `[...]` raw memory addressing (parsed as `ArrayLiteral`).
-    machine validate_assembly_operands(
-        tables: @|trees|::SyntaxTreeTables,
-        blocks: |rel|::PageHandleSpan,
-        program: @mutable |lpir|::LoweredProgram
-    ) {
-        let start: u64 = blocks.start.arena_index as u64;
-        let count: u64 = blocks.count as u64;
-        transition {
-            count == 0u64 -> {},
-            start == 0u64 || start - 1u64 > tables.statements.assembly.blocks.length || count > tables.statements.assembly.blocks.length - (start - 1u64) ->
-                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-            _ -> check_blocks(tables, start - 1u64, 0u64, count, program)
-        }
-
-        machine check_blocks(
-            tables: @|trees|::SyntaxTreeTables,
-            base: u64,
-            offset: u64,
-            count: u64,
-            program: @mutable |lpir|::LoweredProgram
-        )
-            requires offset <= count && base <= tables.statements.assembly.
-            blocks.length && count <= tables.statements.assembly.
-            blocks.length - base
-            terminates by count - offset {
-            transition offset == count || !|lpir|::is_ok(program) {
-                true -> {},
-                false -> {
-                    let insts: |rel|::PageHandleSpan = tables.statements.assembly.blocks[base + offset].instructions;
-                    let istart: u64 = insts.start.arena_index as u64;
-                    let icount: u64 = insts.count as u64;
-                    match {
-                        icount == 0u64 -> {},
-                        istart == 0u64 || istart - 1u64 > tables.statements.assembly.instructions.length || icount > tables.statements.assembly.instructions.length - (istart - 1u64) ->
-                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                        _ -> check_insts(tables, istart - 1u64, 0u64, icount, program)
-                    };
-                    check_blocks(tables, base, offset + 1u64, count, program)
-                }
-            }
-        }
-
-        machine check_insts(
-            tables: @|trees|::SyntaxTreeTables,
-            base: u64,
-            offset: u64,
-            count: u64,
-            program: @mutable |lpir|::LoweredProgram
-        )
-            requires offset <= count && base <= tables.statements.assembly.instructions.length && count <= tables.statements.assembly.instructions.length - base
-            terminates by count - offset {
-            transition offset == count || !|lpir|::is_ok(program) {
-                true -> {},
-                false -> {
-                    let ops: |rel|::PageHandleSpan = tables.statements.assembly.instructions[base + offset].operands;
-                    let ostart: u64 = ops.start.arena_index as u64;
-                    let ocount: u64 = ops.count as u64;
-                    match {
-                        ocount == 0u64 -> {},
-                        ostart == 0u64 || ostart - 1u64 > tables.statements.assembly.operands.length || ocount > tables.statements.assembly.operands.length - (ostart - 1u64) ->
-                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                        _ -> check_ops(tables, ostart - 1u64, 0u64, ocount, program)
-                    };
-                    check_insts(tables, base, offset + 1u64, count, program)
-                }
-            }
-        }
-
-        machine check_ops(
-            tables: @|trees|::SyntaxTreeTables,
-            base: u64,
-            offset: u64,
-            count: u64,
-            program: @mutable |lpir|::LoweredProgram
-        )
-            requires offset <= count && base <= tables.statements.assembly.operands.length && count <= tables.statements.assembly.operands.length - base
-            terminates by count - offset {
-            transition offset == count || !|lpir|::is_ok(program) {
-                true -> {},
-                false -> {
-                    let op_handle: |rel|::PageHandle = tables.statements.assembly.operands[base + offset];
-                    let op_idx: u64 = op_handle.arena_index as u64;
-                    match {
-                        op_idx == 0u64 || op_idx > tables.expressions.nodes.length ->
-                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                        tables.expressions.nodes[op_idx - 1u64] in |exprs|::ExpressionNode::ArrayLiteral ->
-                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, op_handle.arena_index),
-                        _ -> {}
-                    };
-                    check_ops(tables, base, offset + 1u64, count, program)
-                }
             }
         }
     }

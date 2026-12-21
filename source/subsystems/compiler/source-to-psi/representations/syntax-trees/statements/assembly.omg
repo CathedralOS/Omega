@@ -35,11 +35,18 @@ public data Block [copy] {
     instructions: |rel|::PageHandleSpan;
 }
 
+// AssemblyOperands in statements/assembly.rs. A bare label is an expression.
+// A transfer with a target uses the same target page as a transition arm.
+public data AssemblyOperands [copy] {
+    case Expressions(handles: |rel|::PageHandleSpan);
+    case Transition(target: |rel|::PageHandle);
+}
+
 public data Instruction [copy] {
     source_span: |rel|::SyntaxSourceSpan;
     mnemonic: |ids|::Identifier;
     condition: |ids|::Identifier;
-    operands: |rel|::PageHandleSpan;
+    operands: AssemblyOperands;
 }
 
 // File-local ranges use the same one-based handles as the statement page.
