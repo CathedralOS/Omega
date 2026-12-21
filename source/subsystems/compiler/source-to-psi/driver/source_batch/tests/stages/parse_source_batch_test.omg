@@ -1,4 +1,7 @@
 use {syntax_trees_text}/storage/string_pool.omg;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -232,6 +235,109 @@ public machine test_packed_import_retry_preserves_installed_suffix()
             _ -> {
                 rows[index] = file(index, 0, 16);
                 fill(rows, index + 1)
+            }
+        }
+    }
+}
+
+// Each file fits the parser. Together they exceed both single-page
+// declaration columns before the last directory slot is occupied.
+public machine test_packed_declarations_share_rows_across_files()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    let source: @[u8] = "data A { x: u64; } data B { x: u64; } data C { x: u64; } data D { x: u64; } data E { x: u64; } data F { x: u64; } data G { x: u64; } data H { x: u64; } data I { x: u64; } data J { x: u64; } data K { x: u64; } data L { x: u64; } data M { x: u64; } data N { x: u64; } data O { x: u64; } data P { x: u64; } data Q { x: u64; } data R { x: u64; } data S { x: u64; } data T { x: u64; }";
+    mutable block: [|batch|::ParsedSource; 1];
+    mutable page: |syntax|::ParsedText;
+    // A standalone caller supplies one parser destination per file.
+    block[0].file = file(7, 0, source.length);
+    check(|syntax|::parse_page(source, 7, 8, @mutable block[0].parsed) in |syntax|::ParseResult::Complete);
+    check(|packed|::read(@block[..], 0, @mutable page));
+    check(page.roots.items[19] in |parser|::Root::Data);
+    match page.roots.tables.data_members[19] {
+        |declarations|::DataMember::Field { value } -> check(value.name.source_span.source_id == 7),
+        _ -> check(false)
+    };
+
+    append_files(source, @mutable block[..], @mutable page, 0);
+    let count: u64 = |packed|::length(@block[..]);
+    check(count == |packed|::FILES_PER_BLOCK);
+    verify(@block[..], |packed|::FILES_PER_BLOCK - 1, @mutable page);
+    // The files containing rows 768 and 512 straddle the two pages.
+    verify(@block[..], |parser|::ROOT_ITEM_CAPACITY / 20, @mutable page);
+    verify(@block[..], |trees|::DATA_MEMBER_CAPACITY / 20, @mutable page);
+    verify(@block[..], 0, @mutable page);
+
+    machine append_files(
+        bytes: @[u8],
+        blocks: @mutable [|batch|::ParsedSource],
+        scratch: @mutable |syntax|::ParsedText,
+        index: u64
+    )
+        requires index <= |packed|::FILES_PER_BLOCK
+        terminates by |packed|::FILES_PER_BLOCK - index
+        crashes? Trap {
+        transition {
+            index == |packed|::FILES_PER_BLOCK -> {},
+            _ -> {
+                check(|syntax|::parse_page(bytes, index as u32, (index + 1) as u32, scratch) in |syntax|::ParseResult::Complete);
+                check(|packed|::append(blocks, index, file(index, 0, bytes.length), scratch));
+                append_files(bytes, blocks, scratch, index + 1)
+            }
+        }
+    }
+
+    machine verify(
+        blocks: @[|batch|::ParsedSource],
+        index: u64,
+        scratch: @mutable |syntax|::ParsedText
+    )
+        crashes? Trap {
+        check(|packed|::read(blocks, index, scratch));
+        check(scratch.roots.count == 20 && scratch.roots.tables.data_member_count == 20);
+        check(scratch.roots.items[19] in |parser|::Root::Data);
+        match scratch.roots.tables.data_members[19] {
+            |declarations|::DataMember::Field { value } -> check(value.name.source_span.source_id as u64 == index),
+            _ -> check(false)
+        }
+    }
+}
+
+public machine test_packed_type_references_cross_the_parser_page()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    let source: @[u8] = "data A { x: u64; y: u32; }";
+    mutable block: [|batch|::ParsedSource; 1];
+    mutable page: |syntax|::ParsedText;
+    check(|syntax|::parse_page(source, 0, 1, @mutable page) in |syntax|::ParseResult::Complete);
+    // Fill the unused tail with unit nodes so the next file has one slot
+    // in the original page and the remainder in the overflow.
+    let used: u64 = page.roots.tables.type_references.count;
+    match used <= page.roots.tables.type_references.nodes.length {
+        true -> fill(@mutable page.roots.tables.type_references.nodes[..], used),
+        false -> check(false)
+    };
+    page.roots.tables.type_references.count = |types|::TYPE_NODE_CAPACITY - 1;
+    check(|packed|::append(@mutable block[..], 0, file(0, 0, source.length), @page));
+    check(|syntax|::parse_page(source, 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
+    check(|packed|::append(@mutable block[..], 1, file(1, 0, source.length), @page));
+    check(|packed|::read(@block[..], 0, @mutable page));
+    check(page.roots.tables.type_references.nodes[|types|::TYPE_NODE_CAPACITY - 2] in |types|::TypeReferenceNode::Unit);
+    check(|packed|::read(@block[..], 1, @mutable page));
+    check(page.roots.tables.type_references.count == 2);
+    check(page.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::Named);
+    check(page.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Named);
+
+    machine fill(
+        nodes: @mutable [|types|::TypeReferenceNode],
+        index: u64
+    )
+        requires index <= nodes.length
+        terminates by nodes.length - index {
+        transition {
+            index >= nodes.length -> {},
+            _ -> {
+                nodes[index] = |types|::TypeReferenceNode::Unit;
+                fill(nodes, index + 1)
             }
         }
     }
