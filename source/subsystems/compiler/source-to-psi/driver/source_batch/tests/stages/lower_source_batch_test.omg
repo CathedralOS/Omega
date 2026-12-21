@@ -3597,6 +3597,11 @@ public machine test_prepared_layout_survives_record_lowering()
     let requirement: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_TRAIT, |side|::ROOT_SYMBOL, trait_name, true, 2, 0, 1);
     let policy_name: u32 = |side|::intern_name(@mutable resolved.names, "Bits");
     let provider: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_CONFORMANCE, |side|::ROOT_SYMBOL, policy_name, true, 3, 0, 1);
+    check(provider > 0 && provider <= resolved.implementation_heads.length);
+    resolved.implementation_heads[provider - 1].selected_trait = requirement;
+    let leaf: u32 = |side|::intern_name(@mutable resolved.names, "plan");
+    let member: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_MACHINE, provider, leaf, true, 0, 0, 1);
+    check(member != 0);
     let policy: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, schema);
     let args: u32 = typed.pool.args_count;
     check(|types|::append_type_arg(@mutable typed.pool, schema));

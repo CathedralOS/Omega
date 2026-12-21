@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as side;
@@ -178,6 +179,64 @@ public machine test_slice_view_alias_rows_and_arithmetic_indices()
         |type_indices|::invalid_type_handle(),
         |type_indices|::ARITHMETIC_DOMAIN_WRAPPING
     )));
+}
+
+public machine test_layout_plan_must_belong_to_the_selected_implementation()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    |side|::init_typed_side_table(@mutable typed);
+    let storage: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "LayoutStorage");
+    let owner: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Reading");
+    let requirement: u32 = declare(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "Layout");
+    let other: u32 = declare(@mutable resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "Other");
+    let provider: u32 = declare(@mutable resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "Packed");
+    match storage > 0 && storage <= resolved.layout_types.length && provider > 0 && provider <= resolved.implementation_heads.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    resolved.layout_types[storage - 1] = |symbols|::LAYOUT_STORAGE;
+    resolved.implementation_heads[provider - 1].selected_trait = requirement;
+    let subject: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, owner, 0, 0);
+    let policy: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, subject);
+    let args: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, subject));
+    require_true(|side|::append_type_arg(@mutable typed.pool, policy));
+    let record: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, storage, args, 2);
+    let target: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_x86_64");
+    let app: |plans|::Application = |plans|::Application {
+        record_type: record,
+        schema_type: subject,
+        record_name: |symbols|::intern_name(@mutable resolved.names, "Selected"),
+        policy_name: |symbols|::intern_name(@mutable resolved.names, "Packed"),
+        plan_name: |symbols|::intern_name(@mutable resolved.names, "Packed::plan")
+    };
+    _ = declare(@mutable resolved, |symbols|::KIND_MACHINE, other, "plan");
+    _ = declare(@mutable resolved, |symbols|::KIND_MACHINE, provider, "helper");
+    require_true(!|side|::bound_record_layout(@resolved, @typed.pool, app, target));
+    let entry: u32 = declare(@mutable resolved, |symbols|::KIND_MACHINE, provider, "plan");
+    require_true(entry != 0 && |side|::bound_record_layout(@resolved, @typed.pool, app, target));
+    let selected: |side|::RecordLayoutSelection = |side|::select_record_layout(@resolved, @typed.pool, record);
+    require_true(selected.plan_symbol == entry && selected.schema_type == subject && selected.policy_name == app.policy_name);
+    mutable wrong: |plans|::Application = app;
+    wrong.policy_name = |symbols|::lookup_name_id(@resolved.names, "Other");
+    require_true(!|side|::bound_record_layout(@resolved, @typed.pool, wrong, target));
+    resolved.implementation_heads[provider - 1].selected_trait = 0;
+    require_true(!|side|::bound_record_layout(@resolved, @typed.pool, app, target));
+
+    machine declare(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        kind: u8,
+        parent: u32,
+        name: @[u8]
+    ) -> u32 {
+        let id: u32 = |symbols|::intern_name(@mutable resolved.names, name);
+        |symbols|::insert_symbol_raw(resolved, kind, parent, id, true, 0, 0, 1)
+    }
 }
 
 public machine test_last_resolved_symbol_has_a_typed_row()

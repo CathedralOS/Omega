@@ -1087,33 +1087,53 @@ public machine bound_record_layout(
     app: |record_layouts|::Application,
     target: u32
 ) -> bool {
-    let carrier: u32 = layout_argument(resolved, pool, app.record_type, |symbols|::LAYOUT_STORAGE);
+    let selected: RecordLayoutSelection = select_record_layout(resolved, pool, app.record_type);
     let names: u32 = resolved.names.count;
-    carrier != TYPE_NONE && carrier != app.record_type && carrier == app.schema_type && closed_layout_policy(resolved, pool, app.record_type, carrier)
-        && target != 0 && target <= names && app.record_name != 0 && app.record_name <= names && app.policy_name != 0 && app.policy_name <= names
-        && app.plan_name != 0 && app.plan_name <= names
+    selected.plan_symbol != |symbols|::SYMBOL_NONE && selected.schema_type == app.schema_type && selected.policy_name == app.policy_name && target != 0
+        && target <= names && app.record_name != 0 && app.record_name <= names && app.plan_name != 0 && app.plan_name <= names
 }
 
-// Projection needs the semantic argument alone. A stored plan also
-// needs the closed implementation selected for that same argument.
-machine closed_layout_policy(
+public data RecordLayoutSelection [copy] {
+    schema_type: u32;
+    policy_name: u32;
+    plan_symbol: u32;
+}
+
+// Resolve the protocol member under the implementation chosen during typing.
+// Only the symbol identifies the source machine. A retained display name or
+// a plan under another conformance cannot select an entry.
+public machine select_record_layout(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
-    record: u32,
-    carrier: u32
-) -> bool {
+    record: u32
+) -> RecordLayoutSelection {
+    let none: RecordLayoutSelection = RecordLayoutSelection { .. };
+    let carrier: u32 = layout_argument(resolved, pool, record, |symbols|::LAYOUT_STORAGE);
     let kind: u8 = type_kind(pool, carrier);
     let at: u64 = (type_data_b(pool, record) as u64) + 1;
     transition {
-        kind != TY_KIND_DATA && kind != TY_KIND_GENERIC_INSTANCE -> false,
-        type_data_c(pool, record) != 2 || at >= pool.args.length || at >= (pool.args_count as u64) -> false,
+        carrier == TYPE_NONE || carrier == record || (kind != TY_KIND_DATA && kind != TY_KIND_GENERIC_INSTANCE) -> none,
+        type_data_c(pool, record) != 2 || at >= pool.args.length || at >= (pool.args_count as u64) -> none,
         _ -> {
             let policy: u32 = pool.args[at];
             let provider: u64 = type_data_a(pool, policy) as u64;
             let requirement: u64 = type_data_b(pool, policy) as u64;
-            type_kind(pool, policy) == TY_KIND_CONST_IMPLEMENTATION && type_data_c(pool, policy) == carrier && provider > 0 && provider <= (resolved.symbol_count as u64)
-                && provider <= resolved.symbol_kind.length && resolved.symbol_kind[provider - 1] == |symbols|::KIND_CONFORMANCE && requirement > 0
-                && requirement <= (resolved.symbol_count as u64) && requirement <= resolved.symbol_kind.length && resolved.symbol_kind[requirement - 1] == |symbols|::KIND_TRAIT
+            transition {
+                type_kind(pool, policy) != TY_KIND_CONST_IMPLEMENTATION || type_data_c(pool, policy) != carrier -> none,
+                provider == 0 || provider > resolved.symbol_count as u64 || provider > |symbols|::MAX_SYMBOLS -> none,
+                requirement == 0 || requirement > resolved.symbol_count as u64 || requirement > |symbols|::MAX_SYMBOLS -> none,
+                resolved.symbol_kind[provider - 1] != |symbols|::KIND_CONFORMANCE || resolved.symbol_kind[requirement - 1] != |symbols|::KIND_TRAIT -> none,
+                resolved.implementation_heads[provider - 1].selected_trait != requirement as u32 -> none,
+                _ -> {
+                    let name: u32 = resolved.symbol_name[provider - 1];
+                    let plan: u32 = |symbols|::lookup_name_id(@resolved.names, "plan");
+                    let entry: u32 = |symbols|::find_child_by_name_and_kind(resolved, provider as u32, plan, |symbols|::KIND_MACHINE);
+                    transition {
+                        name == 0 || name > resolved.names.count || entry == |symbols|::SYMBOL_NONE || |symbols|::overloaded(resolved, entry) -> none,
+                        _ -> RecordLayoutSelection { schema_type: carrier, policy_name: name, plan_symbol: entry }
+                    }
+                }
+            }
         }
     }
 }

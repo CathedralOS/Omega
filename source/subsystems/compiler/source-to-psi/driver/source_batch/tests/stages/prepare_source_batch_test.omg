@@ -914,6 +914,11 @@ machine check_returned_layout(
     let requirement: u32 = |side|::insert_symbol_raw(@mutable work.resolved, |side|::KIND_TRAIT, |side|::ROOT_SYMBOL, layout, true, 3, 0, 1);
     let policy_name: u32 = |side|::intern_name(@mutable work.resolved.names, "Packed");
     let provider: u32 = |side|::insert_symbol_raw(@mutable work.resolved, |side|::KIND_CONFORMANCE, |side|::ROOT_SYMBOL, policy_name, true, 4, 0, 1);
+    check(provider > 0 && provider <= work.resolved.implementation_heads.length);
+    work.resolved.implementation_heads[provider - 1].selected_trait = requirement;
+    let leaf: u32 = |side|::intern_name(@mutable work.resolved.names, "plan");
+    let member: u32 = |side|::insert_symbol_raw(@mutable work.resolved, |side|::KIND_MACHINE, provider, leaf, true, 0, 0, 1);
+    check(member != 0);
     let policy: u32 = |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, schema.subject);
     let args: u32 = work.typed.pool.args_count;
     check(|types|::append_type_arg(@mutable work.typed.pool, schema.subject));
