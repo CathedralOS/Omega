@@ -39,9 +39,9 @@ machine name(
     }
 }
 
-// An unguarded crash allowance grants no service or input. Stage 06
-// already checked the body's crash ceiling against its requirement.
-// Discovery must still reject guards and other entry obligations.
+// These checked clauses impose no obligations on the runner. In
+// particular, permitting a wait or opting out of a termination guarantee
+// does not grant an input, a service, or an unbounded execution budget.
 machine direct_clauses(
     page: @|machines|::ClausePage,
     first: u64,
@@ -54,6 +54,11 @@ machine direct_clauses(
         _ -> {
             let clause: |machines|::OperationalClause = page.items[first - 1];
             let allowed: bool = match clause.kind {
+                |machines|::ClauseKind::ReachesNone -> true,
+                |machines|::ClauseKind::TerminatesQuestion -> true,
+                |machines|::ClauseKind::TerminatesBy -> true,
+                |machines|::ClauseKind::Suspends -> true,
+                |machines|::ClauseKind::Blocks -> true,
                 |machines|::ClauseKind::Crashes { cause, modality } ->
                     clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |ir|::CRASH_TRAP || cause == |ir|::CRASH_ABORT),
                 _ -> false
@@ -82,8 +87,8 @@ machine direct(
         body.generics.type_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
         body.clauses.count != 0 && body.clauses.start.generation != generation -> false,
         !direct_clauses(@roots.clauses, body.clauses.start.arena_index as u64, body.clauses.count as u64) -> false,
-        body.service_reaches.count != 0 || body.service_reach_is_installation_bound || body.suspend_modality != |semantics|::MODALITY_NEVER || body.block_modality != |semantics|::MODALITY_NEVER ->
-            false,
+        body.service_reaches.count != 0 || body.service_reach_is_installation_bound -> false,
+        body.suspend_modality > |semantics|::MODALITY_MAY || body.block_modality > |semantics|::MODALITY_MAY -> false,
         _ -> {
             let signature: u32 = typed.sym_types[at];
             |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == 0 && |types|::type_data_c(
@@ -117,6 +122,21 @@ machine trait_name(
 data Requirement [copy] {
     symbol: u32;
     direct: bool;
+}
+
+// A satisfier may promise more than its requirement. Keep the exact
+// edge even when its contract prevents direct invocation so only its
+// own registration can be refused during selection.
+machine direct_requirement(
+    roots: @|parser|::ParsedRootItems,
+    generation: u32,
+    signature: |machines|::Machine,
+    body: |machines|::Machine,
+    typed: @|types|::TypedSyntaxSideTable,
+    id: u32
+) -> bool {
+    (!signature.terminates_guarantee || body.terminates_guarantee) && |semantics|::modality_satisfies(body.block_modality, signature.block_modality)
+        && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && direct(roots, generation, signature, typed, id)
 }
 
 machine requirement(
@@ -158,11 +178,11 @@ machine requirement(
                             let index: u64 = table.symbol_decl_index[at] as u64;
                             transition {
                                 index >= (roots.signatures.used as u64) || index >= roots.signatures.items.length -> missing,
-                                !roots.signatures.items[index].bodyless || body.terminates_guarantee != roots.signatures.items[index].terminates_guarantee ->
-                                    missing,
-                                _ -> Requirement {
+                                !roots.signatures.items[index].bodyless -> missing,
+                                _ ->
+                                    Requirement {
                                         symbol: id,
-                                        direct: direct(roots, binding.generation, roots.signatures.items[index], typed, id)
+                                        direct: direct_requirement(roots, binding.generation, roots.signatures.items[index], body, typed, id)
                                     }
                             }
                         }

@@ -4774,7 +4774,10 @@ public machine reopen_publication_in(
                         module: |closed|::closed_received(identity, scope, start, len, work, false)
                     }
                 },
-                !synchronization_free(@bytes[start..start + len], @summary, @scratch.tables) -> ReopenedPublication::Refused,
+                // A synchronous local body may advertise blocking. As in
+                // synchronization.rs::reviewed, this needs no installer.
+                // No boundary calls or suspension rows may remain.
+                !matches_sync_obligation_count(@bytes[start..start + len], @summary, @scratch.tables, 0) -> ReopenedPublication::Refused,
                 _ -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
                     ReopenedPublication::Checked { module: |closed|::closed_local(identity, scope, start, len) }
