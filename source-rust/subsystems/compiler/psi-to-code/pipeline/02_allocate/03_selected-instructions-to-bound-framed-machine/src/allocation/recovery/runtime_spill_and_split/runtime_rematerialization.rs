@@ -2,7 +2,7 @@
 //
 // Instead of allocating a stack spill slot, `admission` checks whether a victim
 // virtual register's definition can be safely re-emitted before each use: pure
-// integer/float/packed-zero constants, local or incoming `FrameAddress`,
+// integer/float/packed-zero constants, local or incoming `FrameAddress`, single-LEA offsets,
 // `ByteLiteral` image addresses, incoming frame loads, or 1-input packed loads
 // off a provably read-only `SharedBorrow` base. `rewrite` then inserts fresh
 // definitions immediately before each use (deduplicating identical fixed-view
@@ -48,3 +48,18 @@ failed_display!(
     RuntimeRematerializationError,
     "invalid runtime-value rematerialization"
 );
+
+/// Both selected forms encode as a single flag-preserving LEA. Larger
+/// unsigned displacements need a sequence of instructions on x86-64.
+pub(crate) fn single_lea_offset(
+    architecture: target::Architecture,
+    kind: selected_instructions::SelectedInstructionKind,
+) -> bool {
+    use selected_instructions::SelectedInstructionKind;
+    architecture == target::Architecture::X86_64
+        && (matches!(kind, SelectedInstructionKind::AddressOffset { byte_offset } if i32::try_from(byte_offset).is_ok())
+            || matches!(
+                kind,
+                SelectedInstructionKind::WrappingAddI64Immediate { .. }
+            ))
+}

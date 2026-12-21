@@ -11054,3 +11054,5 @@ fn check_loop_state(local: bool) {
     assert_eq!(traffic[1], if local { 3 } else { 0 }, "{traffic:?}");
     assert!(traffic[0] >= 3 && traffic[2] >= 3, "{traffic:?}");
 }
+
+mod cheap_rematerialization;

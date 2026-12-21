@@ -1609,14 +1609,10 @@ pub(super) fn admissible_rematerialization_indexed(
     )>,
     RuntimeSpillAllocationError,
 > {
-    // Pre-empt spills for cheap rematerializations before spilling real live
-    // values to stack slots: a single-instruction immediate (`movz`/`movn`,
-    // such as `0`, `1`, `1 << 26`, `1 << 30`, `-1`) used up to 15 times
-    // (`occurrences <= 16`), a multi-instruction 64-bit immediate used at most
-    // 3 times (`occurrences <= 4`), or a frame address used at most 2 times
-    // (`occurrences <= 3`). High-use struct frame pointers (e.g. a 48-byte
-    // aggregate copied word-by-word 12 times) stay in the spill roster and are
-    // only rematerialized if normal cost ranking selects them.
+    // A single x86 MOV (including movabs) or LEA needs no spill store
+    // and costs one instruction per use. Give these priority over memory
+    // traffic even above the normal frequency caps. Keep the caps for
+    // multi-instruction recipes, loads and other targets.
     const MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES: u32 = 16;
     const MAX_PREEMPTIVE_IMM_OCCURRENCES: u32 = 4;
     const MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES: u32 = 8;
@@ -1642,7 +1638,20 @@ pub(super) fn admissible_rematerialization_indexed(
         ),
         (usize, VirtualRegisterId),
     )> = Vec::new();
-    domain.visit_rewrite_candidates(scope, |reg, direct_relief| {
+    // With multiple failures the first pass normally rewrites only failed
+    // members, but it can spill any interfering register. Include cheap GPR
+    // neighbors in the same decision before committing to a memory spill.
+    let x86_gpr = (roster.architecture == target::Architecture::X86_64)
+        .then(|| environment.constraint(environment.selected_keys().materialize_i64))
+        .flatten()
+        .and_then(|row| row.operands.first())
+        .map(|operand| operand.class);
+    let search_scope = if x86_gpr.is_some() {
+        RewriteScope::InterferingDomains
+    } else {
+        scope
+    };
+    domain.visit_rewrite_candidates(search_scope, |reg, direct_relief| {
         if direct_relief == 0
             || roster.active_position(reg).is_none()
             || roster.is_remat_inadmissible(reg)
@@ -1662,15 +1671,30 @@ pub(super) fn admissible_rematerialization_indexed(
             RematerializableKind::CheapFrameAddress => MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES,
             RematerializableKind::FrameAddress => MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES,
         };
-        if occs > max_occs {
+        let single_instruction = matches!(
+            kind,
+            RematerializableKind::CheapImmediate | RematerializableKind::CheapFrameAddress
+        ) && body
+            .virtual_register(reg)
+            .is_some_and(|value| Some(value.class) == x86_gpr);
+        if !single_instruction
+            && (occs > max_occs
+                || (matches!(scope, RewriteScope::FailedDomain)
+                    && domain.members.binary_search(&reg).is_err()))
+        {
             return;
         }
         ordered.push((
             (
                 std::cmp::Reverse(direct_relief),
-                kind.rank(),
-                domain.loop_uses_of(reg),
-                occs,
+                if single_instruction { 0 } else { kind.rank() },
+                match domain.index {
+                    Some(index) if single_instruction => {
+                        index.rematerialization_loop_cost(domain.ranges, body, reg)
+                    }
+                    _ => domain.loop_uses_of(reg),
+                },
+                occs.saturating_sub(1),
                 std::cmp::Reverse(domain.live_points_of(reg)),
                 reg,
             ),
@@ -1737,11 +1761,6 @@ fn is_single_halfword_immediate(value: u64) -> bool {
     non_zero <= 1 || non_ones <= 1
 }
 
-#[inline]
-fn is_cheap_x86_64_immediate(bits: u64) -> bool {
-    bits <= u64::from(u32::MAX) || (bits as i32 as i64 as u64) == bits
-}
-
 /// The caller offers only active candidates with measured overlap. Keep the
 /// earliest listed one regardless of the allocator's traversal order.
 pub(super) fn consider(
@@ -1800,6 +1819,13 @@ fn rematerializable_kind(
         reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
     )]
     match defined.kind {
+        kind if crate::allocation::rewrites::runtime_rematerialization::single_lea_offset(
+            architecture,
+            kind,
+        ) =>
+        {
+            Some(RematerializableKind::CheapFrameAddress)
+        }
         // Hosted targets regenerate a zero vector with one MOVI or VPXOR.
         selected_instructions::SelectedInstructionKind::PackedMaterializeZero
         | selected_instructions::SelectedInstructionKind::PackedMaterializeZero256 => {
@@ -1811,7 +1837,7 @@ fn rematerializable_kind(
                 semantic_vocabulary::IntegerValue::Unsigned(v) => v as u64,
             };
             let cheap = match architecture {
-                target::Architecture::X86_64 => is_cheap_x86_64_immediate(bits),
+                target::Architecture::X86_64 => true,
                 target::Architecture::Aarch64 => is_single_halfword_immediate(bits),
                 target::Architecture::Alpha
                 | target::Architecture::Riscv64

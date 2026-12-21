@@ -1366,6 +1366,28 @@ impl BatchFunctionIndex {
         self.loop_use_index.get(ranges, register)
     }
 
+    /// The ordinary loop score charges both the store and reloads. A
+    /// rematerialized value has one definition and pays only at its uses.
+    pub(super) fn rematerialization_loop_cost(
+        &self,
+        ranges: &FunctionLiveRanges,
+        body: &SelectedFunction,
+        register: VirtualRegisterId,
+    ) -> u64 {
+        let total = self.loop_uses_of(ranges, register);
+        if total == 0 {
+            return 0;
+        }
+        let store = body
+            .virtual_register(register)
+            .and_then(|value| value.origin.origin_instruction())
+            .and_then(|definition| body.blocks.instruction_block(definition))
+            .and_then(|block| self.topology.depths.get(body.blocks[block].id.0 as usize))
+            .copied()
+            .map_or(0, loop_depth_weight);
+        total.saturating_sub(store)
+    }
+
     #[inline]
     pub(super) fn register_degree(&self, register: VirtualRegisterId) -> usize {
         self.degrees.get(register.0 as usize).copied().unwrap_or(0) as usize
