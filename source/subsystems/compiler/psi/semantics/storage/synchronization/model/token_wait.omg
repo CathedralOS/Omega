@@ -127,6 +127,7 @@ public const UNRANKED_BACK_EDGE: u32 = 8u32;
 public const TOKEN_ESCAPE: u32 = 9u32;
 public const MASKED_BLOCKING: u32 = 10u32;
 public const WAIT_CYCLE: u32 = 11u32;
+public const TOKEN_SUSPEND: u32 = 12u32;
 public const UNPROVED: u32 = 3u32;
 
 public machine held_role_of_kind(
@@ -162,6 +163,7 @@ public data LiveToken [copy] {
     passed_foreign: bool8;
     may_block: bool8;
     may_suspend: bool8;
+    internal_suspend: bool8;
     internal_wait: bool8;
     target: PlacePath;
     target_role: u64;
@@ -183,9 +185,13 @@ machine local_rule(
                             match token.stored_shared || token.passed_foreign {
                                 true -> TOKEN_ESCAPE,
                                 false ->
-                                    match token.kind == INTERRUPT_MASK_GUARD && (token.may_block || token.may_suspend) {
+                                    match token.kind == INTERRUPT_MASK_GUARD && (token.may_block || token.may_suspend || token.internal_suspend) {
                                         true -> MASKED_BLOCKING,
-                                        false -> PROVED
+                                        false ->
+                                            match token.internal_suspend {
+                                                true -> TOKEN_SUSPEND,
+                                                false -> PROVED
+                                            }
                                     }
                             }
                     }

@@ -21,6 +21,7 @@ public const FAIL_UNPROVED_CONTINUATION: u8 = 11u8;
 public const FAIL_LOCK_ORDER_CYCLE: u8 = 12u8;
 public const FAIL_CIRCULAR_COMPLETION: u8 = 13u8;
 public const FAIL_CAPACITY_EXHAUSTED: u8 = 14u8;
+public const FAIL_TOKEN_SUSPEND: u8 = 15u8;
 
 public data PausedCall [copy] {
     machine_id: u64;
@@ -63,7 +64,8 @@ public machine wait_failure(
 public machine failure_is_violation(
     cause: u8
 ) -> bool8 {
-    cause == FAIL_DEADLOCK || cause == FAIL_TOKEN_CRASH || cause == FAIL_TOKEN_BACK_EDGE || cause == FAIL_TOKEN_ESCAPE || cause == FAIL_MASKED_WAIT
+    cause == FAIL_DEADLOCK || cause == FAIL_TOKEN_CRASH || cause == FAIL_TOKEN_BACK_EDGE || cause == FAIL_TOKEN_ESCAPE || cause == FAIL_TOKEN_SUSPEND
+        || cause == FAIL_MASKED_WAIT
 }
 
 public machine map_token_wait_status(
@@ -75,6 +77,7 @@ public machine map_token_wait_status(
         |tw|::RECOVERABLE_CRASH -> FAIL_TOKEN_CRASH,
         |tw|::UNRANKED_BACK_EDGE -> FAIL_TOKEN_BACK_EDGE,
         |tw|::TOKEN_ESCAPE -> FAIL_TOKEN_ESCAPE,
+        |tw|::TOKEN_SUSPEND -> FAIL_TOKEN_SUSPEND,
         |tw|::MASKED_BLOCKING -> FAIL_MASKED_WAIT,
         |tw|::WAIT_CYCLE -> FAIL_LOCK_ORDER_CYCLE,
         _ ->

@@ -348,7 +348,10 @@ or a new `reaches` primitive:
    Omega sync tokens and any Omega callback passed to foreign code is checked
    by its own contract), while internal Omega waits (`acquire`, `wait`, `send`,
    `receive`, `acquire_permit`) while holding a `Guard` are checked directly by
-   the Token-Wait DAG. Holding `Obligation`, `ChannelSender`,
+   the Token-Wait DAG. Internal cooperative activation parking
+   (`activation::park`, `park_shared`, `park_mutable`) returns control directly
+   to Omega scheduler code and is forbidden while holding any live
+   synchronization token. Holding `Obligation`, `ChannelSender`,
    `ChannelReceiver`, or `Permit` likewise permits external `blocks?` I/O while
    checking internal Omega waits in the Token-Wait DAG.
 4. **Unified capacity-aware Token-Wait DAG.** Whenever a participant holds a

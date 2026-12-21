@@ -130,6 +130,10 @@ pub enum Effect<'a> {
     PassTokenToForeign,
     ExternalBlock,
     ExternalSuspend,
+    /// Cooperative activation parking (`activation::park`, `park_shared`,
+    /// `park_mutable`) returns control to Omega scheduler code and cannot
+    /// carry any live synchronization token across the suspension point.
+    InternalSuspend,
     Wait(Wait<'a>),
     /// All waits of a synchronous callback, instantiated at this call.
     /// Report other effects (including external blocking) at the same site.
@@ -155,6 +159,7 @@ pub enum Failure {
     Crash,
     BackEdge,
     Escape,
+    TokenSuspend,
     MaskedWait,
     UnknownCallback,
     Cycle,
@@ -184,8 +189,11 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
             }
             Effect::RecoverableCrash if !live.is_empty() => return Err((site, Failure::Crash)),
             Effect::UnrankedBackEdge if !live.is_empty() => return Err((site, Failure::BackEdge)),
-            Effect::ExternalBlock | Effect::ExternalSuspend if masked => {
+            Effect::ExternalBlock | Effect::ExternalSuspend | Effect::InternalSuspend if masked => {
                 return Err((site, Failure::MaskedWait));
+            }
+            Effect::InternalSuspend if !live.is_empty() => {
+                return Err((site, Failure::TokenSuspend));
             }
             Effect::UnknownCallback => return Err((site, Failure::UnknownCallback)),
             Effect::Wait(ref wait) => std::slice::from_ref(wait),
@@ -196,7 +204,8 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
             | Effect::RecoverableCrash
             | Effect::UnrankedBackEdge
             | Effect::ExternalBlock
-            | Effect::ExternalSuspend => &[],
+            | Effect::ExternalSuspend
+            | Effect::InternalSuspend => &[],
         };
         if masked && !waits.is_empty() {
             return Err((site, Failure::MaskedWait));
@@ -770,6 +779,40 @@ mod tests {
         assert_eq!(
             verify(&[forward(), descending()]),
             Err((1, Failure::UnprovedAlias))
+        );
+    }
+
+    #[test]
+    fn internal_suspend_rejects_held_tokens_and_masked_interrupts() {
+        // Parking with no live tokens is admitted.
+        assert_eq!(verify(&[site(&[], InternalSuspend)]), Ok(()));
+
+        // External suspension permits an ordinary Guard, but forbids InterruptMaskGuard.
+        let guard = [token(Guard, place(0))];
+        let mask = [token(InterruptMaskGuard, place(1))];
+        assert_eq!(verify(&[site(&guard, ExternalSuspend)]), Ok(()));
+        assert_eq!(
+            verify(&[site(&mask, ExternalSuspend)]),
+            Err((0, Failure::MaskedWait))
+        );
+
+        // Internal cooperative park forbids every live synchronization token,
+        // preserving MaskedWait precedence when InterruptMaskGuard is live.
+        for kind in [Guard, Obligation, ChannelSender, ChannelReceiver, Permit] {
+            let held = [token(kind, place(0))];
+            assert_eq!(
+                verify(&[site(&held, InternalSuspend)]),
+                Err((0, Failure::TokenSuspend))
+            );
+        }
+        let guard_and_mask = [token(Guard, place(0)), token(InterruptMaskGuard, place(1))];
+        assert_eq!(
+            verify(&[site(&mask, InternalSuspend)]),
+            Err((0, Failure::MaskedWait))
+        );
+        assert_eq!(
+            verify(&[site(&guard_and_mask, InternalSuspend)]),
+            Err((0, Failure::MaskedWait))
         );
     }
 }

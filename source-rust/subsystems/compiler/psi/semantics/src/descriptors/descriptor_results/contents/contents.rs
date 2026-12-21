@@ -902,6 +902,11 @@ impl DescriptorContentsQuery {
         // policies and the referent's field policies both apply.
         if through_contents
             && let StructuralTypeShape::Reference { referent, .. } = index.find(selected)?.shape
+            && !(matches!(path.first(), Some(StructuralPathSegment::Referent))
+                && !matches!(
+                    index.find(referent).map(|ty| &ty.shape),
+                    Some(StructuralTypeShape::Reference { .. })
+                ))
         {
             query.steps.push(DescriptorContentsStep::Address(
                 DescriptorPathSegment::Referent,

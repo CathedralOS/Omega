@@ -760,6 +760,7 @@ pub(super) fn conclude(
             | ProgressFailure::TokenCrash
             | ProgressFailure::TokenBackEdge
             | ProgressFailure::TokenEscape
+            | ProgressFailure::TokenSuspend
             | ProgressFailure::MaskedWait => {
                 let violation = refusal(
                     RefusalReason::Violation,

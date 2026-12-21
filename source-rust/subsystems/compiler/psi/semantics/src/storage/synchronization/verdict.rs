@@ -40,6 +40,7 @@ pub enum ProgressFailure {
     TokenCrash,
     TokenBackEdge,
     TokenEscape,
+    TokenSuspend,
     MaskedWait,
     TokenAlias,
     UnknownCallback,
@@ -69,6 +70,9 @@ impl ProgressFailure {
             }
             Self::TokenEscape => {
                 "a synchronization token escapes into shared storage or foreign code"
+            }
+            Self::TokenSuspend => {
+                "a live synchronization token cannot be held across an internal activation park"
             }
             Self::MaskedWait => "blocking or suspension is forbidden while interrupts are masked",
             Self::TokenAlias => "possibly overlapping resource paths form a token-wait cycle",
@@ -113,6 +117,7 @@ impl std::fmt::Display for PrivateWaitFailure {
             ProgressFailure::TokenCrash
             | ProgressFailure::TokenBackEdge
             | ProgressFailure::TokenEscape
+            | ProgressFailure::TokenSuspend
             | ProgressFailure::MaskedWait => "synchronization violation",
             ProgressFailure::TokenAlias
             | ProgressFailure::UnknownCallback

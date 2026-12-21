@@ -1468,13 +1468,31 @@ impl Projection {
     pub(crate) fn static_access_path(
         &self,
     ) -> Option<std::borrow::Cow<'_, [StructuralPathSegment]>> {
-        if self.indirect || self.window.is_some() || self.captured_at.is_some() {
+        if self.window.is_some()
+            || self.captured_at.is_some()
+            || self.is_native_enclosing_storage()
+            || self.is_within_region_enclosing_storage()
+            || self.is_resident_extent_view()
+        {
             return None;
         }
-        if self.exact {
+        if !self.indirect && self.exact {
             return Some(std::borrow::Cow::Borrowed(&self.path));
         }
-        let path = self.captured_storage_path()?;
+        let mut path = Vec::new();
+        for step in self.address.as_ref()? {
+            let AddressStep::Path(segments, at) = step else {
+                return None;
+            };
+            if segments
+                .iter()
+                .any(|segment| segment.runtime_index().is_some())
+                && at.is_none()
+            {
+                return None;
+            }
+            path.extend_from_slice(segments);
+        }
         path.iter()
             .all(|step| {
                 matches!(
@@ -1482,6 +1500,7 @@ impl Projection {
                     StructuralPathSegment::Field(_)
                         | StructuralPathSegment::Case(_)
                         | StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::Referent
                         | StructuralPathSegment::RepresentationView { .. }
                 )
             })
