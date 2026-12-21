@@ -65,8 +65,8 @@ the ordinary input and output limits of the constructor itself. Reuse
 the executable for each [probe](closure_probe.py).
 
 ```sh
-python3 tests/bootstrap/route.py build/closure-route --gamma native --delta native --epsilon native --case omega-constructor --seconds 300
-python3 tests/bootstrap/independent/closure_probe.py --constructor build/closure-route/subject.elf
+python3 tests/bootstrap/route.py build/closure-route --gamma native --delta native --epsilon native --case omega-constructor --seconds 1200
+python3 tests/bootstrap/independent/closure_probe.py --constructor build/closure-route/subject.elf --seconds 1800
 ```
 
 Repeat `--package` to select rungs, for example `--package source-text
@@ -89,11 +89,15 @@ bytes. Run it alone with `--package standalone_request`.
 The `isa-alpha` caller checks the return opcode and calls the production
 entry stub encoder. It checks refusals for an invalid address and a short
 buffer, then verifies the reported length, register setup, call target bytes
-and halt instruction for a valid stub. The `alpha_entry` caller reads the
-completion constant. The `source-to-psi` caller checks the exported stage 02
-root symbol. Neither caller invokes the compiler request handler. Allow time
+and halt instruction for a valid stub.
+
+The `source-to-psi` caller parses `machine answer() -> u8 { 42u8 }` with
+`parse_scalar_page`, the entry the Alpha request driver uses for the root
+file and its imports. It requires `ParseResult::Complete`. This exercises
+lexing and parsing only. The `alpha_entry` caller reads the completion
+constant. Neither caller invokes the compiler request handler. Allow time
 for the large dependency closures with `--package source-to-psi --package
-alpha_entry --seconds 600`.
+alpha_entry --seconds 1800`.
 
 A pass requires a nonempty tape, exit 42 and empty output streams. The probe
 exits 1 if any rung fails. Compiler exits 1, 2 and 3 indicate invalid input,
