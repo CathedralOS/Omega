@@ -472,7 +472,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     satisfies RegistrationTests::run
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta() crashes? Trap; } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
     mutable build: Entry;
     prepare(pool, true, @mutable build);
     exercise_product(pool, @build)
