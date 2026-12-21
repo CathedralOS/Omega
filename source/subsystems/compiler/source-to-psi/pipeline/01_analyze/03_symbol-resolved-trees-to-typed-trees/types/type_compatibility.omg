@@ -126,16 +126,37 @@ machine types_compatible_with_generic_core(
     expected: u32,
     actual: u32
 ) -> bool8 {
+    types_compatible_with_generic_core_at(pool, expected, actual, 0u8)
+}
+
+machine types_compatible_with_generic_core_at(
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32,
+    depth: u8
+) -> bool8
+    requires depth <= 12u8
+    terminates by 12u8 - depth {
     let ek: u8 = |tside|::type_kind(pool, expected);
     let ak: u8 = |tside|::type_kind(pool, actual);
-    match {
+    transition {
         |tside|::types_compatible(pool, expected, actual) -> true,
         expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
         ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
         ek == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
-            let e_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, expected));
-            let a_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, actual));
-            |members|::compatible_reference_access(pool, expected, actual) && (e_inner == |tside|::TY_KIND_GENERIC_PARAM || a_inner == |tside|::TY_KIND_GENERIC_PARAM)
+            let e_inner: u32 = |tside|::type_data_a(pool, expected);
+            let a_inner: u32 = |tside|::type_data_a(pool, actual);
+            let e_kind: u8 = |tside|::type_kind(pool, e_inner);
+            let a_kind: u8 = |tside|::type_kind(pool, a_inner);
+            let e_access: u32 = |tside|::type_data_b(pool, expected);
+            let a_access: u32 = |tside|::type_data_b(pool, actual);
+            let reborrow_ok: bool8 = e_access == a_access || (e_access == |tside|::REF_ACCESS_SHARED && a_access == |tside|::REF_ACCESS_MUTABLE);
+            transition {
+                |members|::compatible_reference_access(pool, expected, actual) && (e_kind == |tside|::TY_KIND_GENERIC_PARAM || a_kind == |tside|::TY_KIND_GENERIC_PARAM) ->
+                    true,
+                reborrow_ok && depth < 12u8 -> types_compatible_with_generic_core_at(pool, e_inner, a_inner, depth + 1u8),
+                _ -> false
+            }
         },
         ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, expected) == |tside|::type_data_b(pool, actual) -> true,
         ek == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) -> {

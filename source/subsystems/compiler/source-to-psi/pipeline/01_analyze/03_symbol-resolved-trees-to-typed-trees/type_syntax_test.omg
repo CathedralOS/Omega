@@ -8,6 +8,7 @@ use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use expressions/call_resolution.omg as calls;
 use expressions/pattern_checks.omg as patterns;
 use types/domain_bindings_and_casts.omg as domains;
+use types/type_compatibility.omg as compatibility;
 use types/type_declarations.omg;
 use types/record_fields.omg as records;
 use types/input_indices.omg;
@@ -5354,4 +5355,34 @@ public machine test_owned_byte_array_field_keeps_only_its_declared_domain()
             require_ok(|tside|::is_ok(@typed) && typed.byte_field_domains[slot] == 0);
         }
     };
+}
+
+public machine test_reference_reborrow_compatibility_twins()
+    satisfies PolicyBoundaryTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let shared_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let write_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |semantics|::REF_WRITE_ONLY as u32, 0u32);
+    let shared_u32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U32, |tside|::REF_ACCESS_SHARED, 0u32);
+    let arr_u8_4: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U8, 4u32, 0u32);
+    let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let slice_u32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U32, 0u32, 0u32);
+    let mut_arr_u8_4: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_u8_4, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_SHARED, 0u32);
+    let shared_slice_u32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u32, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    // Positive: shared reborrow from mutable reference (concrete and nested array-to-slice).
+    require_ok(|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_u64, mut_u64));
+    require_ok(|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, mut_u64, mut_u64));
+    require_ok(|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_slice_u8, mut_arr_u8_4));
+
+    // Negative twins: widening access, mismatched referent, and write-only coercion fail closed.
+    require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, mut_u64, shared_u64));
+    require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_u32, mut_u64));
+    require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, write_u64, mut_u64));
+    require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_slice_u32, mut_arr_u8_4));
 }
