@@ -84,8 +84,8 @@ python3 tests/bootstrap/independent/closure_probe.py --constructor build/closure
 Repeat `--package` to select rungs, for example `--package source-text
 --package native_layouts`. Each v1 packet includes a small caller and the
 selected package's transitive hosted dependencies in first-visit order.
-The standalone request and the last five rungs also include the implicitly
-imported bundled core.
+The standalone request and all rungs from `bound-framed-machine` onward
+include the implicitly imported bundled core.
 The probe reads unmodified working files, excluding Build and `*_test.omg`
 units. Counts include the caller. This measures source construction only.
 
@@ -102,6 +102,11 @@ The `isa-alpha` caller checks the return opcode and calls the production
 entry stub encoder. It checks refusals for an invalid address and a short
 buffer, then verifies the reported length, register setup, call target bytes
 and halt instruction for a valid stub.
+
+The `wire` caller imports Psi operation evidence across a package boundary.
+It records operation 64, reads the second dense word as `OperationWord` and
+checks the owner, presence and seal masks, and work charged. Run it alone
+with `--package wire`.
 
 The `lowered-program` caller exercises `lowered_program_names`. It stores a
 name at a nonzero byte offset, checks that an overfull write fails without

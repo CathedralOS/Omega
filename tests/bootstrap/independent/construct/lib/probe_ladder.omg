@@ -3,7 +3,7 @@ use {compiler_cases}/buffer.omg as buffer_lib;
 // Pure closure probe ladder definitions and standalone request consistency
 // checker matching `tests/bootstrap/independent/closure_probe.py`.
 
-public const LADDER_RUNG_COUNT: u64 = 10u64;
+public const LADDER_RUNG_COUNT: u64 = 11u64;
 
 public machine ladder_package_name(
     rung_index: u64
@@ -20,6 +20,7 @@ public machine ladder_package_name(
         7u64 -> "compiler_source_to_psi",
         8u64 -> "alpha_entry",
         9u64 -> "lowered_program_names",
+        10u64 -> "psi_artifact_wire",
         _ -> ""
     }
 }
@@ -39,6 +40,7 @@ public machine ladder_package_basename(
         7u64 -> "source-to-psi",
         8u64 -> "alpha_entry",
         9u64 -> "lowered-program",
+        10u64 -> "wire",
         _ -> ""
     }
 }

@@ -101,6 +101,13 @@ LADDER = (
         rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&
         spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&
         text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"""),
+    ("psi_artifact_wire", "verification/operation_evidence.omg",
+     """mutable sites: |subject|::SiteMatches;
+    sites.owner = 7u64;
+    sites.work.limit = 2u64;
+    |subject|::observe_operation(@mutable sites, 64u64, 0u64);
+    let word: |subject|::OperationWord = sites.dense_operations[1u64];
+    match word.owner == 7u64 && word.present == 1u64 && word.sealed == 0u64 && sites.work.used == 1u64"""),
 )
 ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES}
 
@@ -126,7 +133,7 @@ def packet(subject, filename, check, second_unit=None):
     # Bundled core is implicit in the hosted graph. These closures import it
     # through {omega}/language/core/ without a named dependency edge.
     if subject in ("standalone_request", "bound_framed_machine", "backend_isa_alpha",
-                   "lowered_program_names", "compiler_source_to_psi", "alpha_entry"):
+                   "lowered_program_names", "compiler_source_to_psi", "alpha_entry", "psi_artifact_wire"):
         pending.append("omega_language_core")
     indices = {name: index for index, name in enumerate(pending, 1)}
     for owner, name in enumerate(pending, 1):
