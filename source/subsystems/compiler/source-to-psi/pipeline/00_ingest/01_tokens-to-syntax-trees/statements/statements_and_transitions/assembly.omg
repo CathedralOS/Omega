@@ -1,5 +1,6 @@
 // assembly/parse.rs. Statements own their written graph, and operands use
 // the same expression parser and handles as the surrounding machine.
+use transitions/transitions.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
 use {source_parser_expressions}/primary/paths.omg;
@@ -53,20 +54,6 @@ machine location(
     }
 }
 
-machine rows(
-    first: u32,
-    end: u32,
-    generation: u32
-) -> |spans|::PageHandleSpan {
-    transition first < end {
-        false -> |spans|::PageHandleSpan { .. },
-        true -> |spans|::PageHandleSpan {
-                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
-                count: end - first
-            }
-    }
-}
-
 public machine parse_machine_body(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -84,6 +71,7 @@ public machine parse_machine_body(
         true -> {
             // Register initializers, facts and instruction operands share
             // the surrounding expression and type pages.
+            let targets: u32 = table.statements.target_count;
             let operands: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
             mutable contract: |ir|::Contract;
             let owner: ContractOwner = ContractOwner::Entry { first_register: first.registers };
@@ -98,11 +86,11 @@ public machine parse_machine_body(
             };
             transition result {
                 Result::Parsed { rest } -> {
-                    let blocks: |spans|::PageHandleSpan = rows(first.blocks, table.statements.assembly.used.blocks, generation);
+                    let blocks: |spans|::PageHandleSpan = |spans|::page_handle_span(first.blocks, table.statements.assembly.used.blocks, generation);
                     table.statements.assembly.graphs[index] = |ir|::AuthoredAssembly {
                         source_span: location(stream, cursor, rest),
                         contract: contract,
-                        registers: rows(first.registers, table.statements.assembly.used.registers, generation),
+                        registers: |spans|::page_handle_span(first.registers, table.statements.assembly.used.registers, generation),
                         blocks: blocks
                     };
                     table.statements.assembly.used.graphs = (index + 1) as u32;
@@ -114,6 +102,7 @@ public machine parse_machine_body(
                 },
                 _ -> {
                     |trees|::rewind_operand(table, operands);
+                    table.statements.target_count = targets;
                     table.statements.assembly.used = first;
                     result
                 }
@@ -172,7 +161,7 @@ machine read_contract(
                                 expression: handle
                             };
                             table.statements.assembly.used.facts = (slot + 1) as u32;
-                            contract.facts = rows(first, (slot + 1) as u32, generation);
+                            contract.facts = |spans|::page_handle_span(first, (slot + 1) as u32, generation);
                             let next: |input|::ParserCursor = skip_semicolon(stream, rest);
                             read_contract(source, stream, next, generation, table, stack, contract, owner, remaining - 1)
                         }
@@ -306,7 +295,7 @@ machine read_blocks(
                     };
                     transition body {
                         Result::Parsed { rest } -> {
-                            block.instructions = rows(first, table.statements.assembly.used.instructions, generation);
+                            block.instructions = |spans|::page_handle_span(first, table.statements.assembly.used.instructions, generation);
                             let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation };
                             table.statements.assembly.blocks[index] = block;
                             table.statements.assembly.used.blocks = handle.arena_index;
@@ -420,21 +409,9 @@ machine instructions(
         remaining == 0 || slot >= table.statements.assembly.instructions.length -> Result::Incomplete,
         _ -> {
             mutable item: |ir|::Instruction;
-            let first: u32 = table.statements.assembly.used.operands;
             let head: Result = mnemonic(stream, cursor, generation, @mutable item);
             let result: Result = match head {
-                Result::Parsed { rest } -> {
-                    let single_name: bool = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, rest)) && instruction_end(
-                        stream,
-                        |input|::cursor_advance(stream, rest)
-                    );
-                    let transfer: u32 = |rules|::classify_assembly_transfer_operands(word, single_name, instruction_end(stream, rest));
-                    match {
-                        instruction_end(stream, rest) -> head,
-                        item.condition.source_span.span.end == 0 && transfer == |rules|::ASSEMBLY_TRANSFER_TRANSITION_TARGET -> Result::Incomplete,
-                        _ -> operands(source, stream, rest, generation, table, stack, |tokens|::COMPACT_MAX_TOKENS)
-                    }
-                },
+                Result::Parsed { rest } -> read_operands(source, stream, rest, generation, table, stack, word, @mutable item),
                 _ -> head
             };
             transition result {
@@ -443,7 +420,6 @@ machine instructions(
                         false -> Result::Invalid { issue: Issue::Separator, site: rest },
                         true -> {
                             item.source_span = location(stream, cursor, rest);
-                            item.operands = rows(first, table.statements.assembly.used.operands, generation);
                             table.statements.assembly.instructions[slot] = item;
                             table.statements.assembly.used.instructions = (slot + 1) as u32;
                             instructions(source, stream, skip_semicolon(stream, rest), generation, table, stack, block, remaining - 1)
@@ -482,7 +458,59 @@ machine mnemonic(
     }
 }
 
-machine operands(
+// As in parse_instruction, bare labels and dotted mnemonics take ordinary
+// operands. A transfer target consumes one expression and no trailing comma.
+machine read_operands(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    word: @[u8],
+    item: @mutable |ir|::Instruction
+) -> Result {
+    let single_name: bool = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) && instruction_end(
+        stream,
+        |input|::cursor_advance(stream, cursor)
+    );
+    let end: bool = instruction_end(stream, cursor);
+    let transfer: u32 = |rules|::classify_assembly_transfer_operands(word, single_name, end);
+    transition {
+        end -> Result::Parsed { rest: cursor },
+        item.condition.source_span.span.end == 0 && transfer == |rules|::ASSEMBLY_TRANSFER_TRANSITION_TARGET -> {
+            transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expressions|::Goal::Expression, table, stack) {
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    let slot: u32 = table.statements.target_count;
+                    transition (slot as u64) < table.statements.targets.length && slot < 4294967295u32 {
+                        false -> Result::Incomplete,
+                        true -> {
+                            table.statements.targets[slot as u64] = |transitions|::target_node(stream, cursor, @table.expressions, handle);
+                            table.statements.target_count = slot + 1u32;
+                            item.operands = |ir|::AssemblyOperands::Transition {
+                                target: |spans|::PageHandle { arena_index: slot + 1u32, generation: generation }
+                            };
+                            Result::Parsed { rest: rest }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let first: u32 = table.statements.assembly.used.operands;
+            let result: Result = expression_operands(source, stream, cursor, generation, table, stack, |tokens|::COMPACT_MAX_TOKENS);
+            item.operands = |ir|::AssemblyOperands::Expressions {
+                handles: |spans|::page_handle_span(first, table.statements.assembly.used.operands, generation)
+            };
+            result
+        }
+    }
+}
+
+machine expression_operands(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -504,7 +532,7 @@ machine operands(
                     table.statements.assembly.operands[slot] = handle;
                     table.statements.assembly.used.operands = (slot + 1) as u32;
                     transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
-                        true -> operands(source, stream, |input|::cursor_advance(stream, rest), generation, table, stack, remaining - 1),
+                        true -> expression_operands(source, stream, |input|::cursor_advance(stream, rest), generation, table, stack, remaining - 1),
                         false -> Result::Parsed { rest: rest }
                     }
                 }

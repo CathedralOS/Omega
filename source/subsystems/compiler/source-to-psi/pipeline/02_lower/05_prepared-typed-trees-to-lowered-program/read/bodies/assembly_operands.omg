@@ -1,0 +1,184 @@
+// Stage 05 checks the graph before publishing OP_AUTHORED_ASSEMBLY.
+// Instruction operands name either an expression range or a single
+// transition target. All rows belong to the graph's syntax generation.
+use {omega_source_text}/source_text.omg;
+use {syntax_trees_text}/storage/string_pool.omg as strings;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/statements/assembly.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public machine validate(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |rel|::PageHandleSpan,
+    generation: u32,
+    program: @mutable |ir|::LoweredProgram
+) {
+    transition graph_blocks.count == 0 || generation == 0 || graph_blocks.start.generation != generation {
+        true -> invalid(program),
+        false -> check_blocks(tables, graph_blocks, 0, program)
+    }
+}
+
+machine invalid(
+    program: @mutable |ir|::LoweredProgram
+) {
+    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0u32)
+}
+
+machine check_blocks(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |rel|::PageHandleSpan,
+    offset: u32,
+    program: @mutable |ir|::LoweredProgram
+)
+    requires offset <= graph_blocks.count
+    terminates by graph_blocks.count - offset {
+    let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
+    transition {
+        offset == graph_blocks.count || !|ir|::is_ok(program) -> {},
+        index == 0 || index > tables.statements.assembly.used.blocks as u64 || index > tables.statements.assembly.blocks.length -> invalid(program),
+        _ -> {
+            check_instructions(tables, graph_blocks, tables.statements.assembly.blocks[index - 1].instructions, 0, program);
+            check_blocks(tables, graph_blocks, offset + 1u32, program)
+        }
+    }
+}
+
+machine check_instructions(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |rel|::PageHandleSpan,
+    instructions: |rel|::PageHandleSpan,
+    offset: u32,
+    program: @mutable |ir|::LoweredProgram
+)
+    terminates by 4294967295u32 - offset {
+    let index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
+    transition {
+        offset >= instructions.count || !|ir|::is_ok(program) -> {},
+        instructions.start.generation != graph_blocks.start.generation || index == 0 || index > tables.statements.assembly.used.instructions as u64 || index > tables.statements.assembly.instructions.length ->
+            invalid(program),
+        _ -> {
+            match tables.statements.assembly.instructions[index - 1].operands {
+                |assembly|::AssemblyOperands::Expressions { handles } -> check_operands(tables, handles, graph_blocks.start.generation, 0, program),
+                |assembly|::AssemblyOperands::Transition { target } -> check_target(tables, graph_blocks, target, program)
+            };
+            check_instructions(tables, graph_blocks, instructions, offset + 1u32, program)
+        }
+    }
+}
+
+machine check_operands(
+    tables: @|trees|::SyntaxTreeTables,
+    operands: |rel|::PageHandleSpan,
+    generation: u32,
+    offset: u32,
+    program: @mutable |ir|::LoweredProgram
+)
+    terminates by 4294967295u32 - offset {
+    let index: u64 = (operands.start.arena_index as u64) + (offset as u64);
+    transition {
+        offset >= operands.count || !|ir|::is_ok(program) -> {},
+        operands.start.generation != generation || index == 0 || index > tables.statements.assembly.used.operands as u64 || index > tables.statements.assembly.operands.length ->
+            invalid(program),
+        _ -> {
+            let handle: |rel|::PageHandle = tables.statements.assembly.operands[index - 1];
+            let expression: u64 = handle.arena_index as u64;
+            transition {
+                handle.generation != generation || expression == 0 || expression > tables.expressions.count || expression > tables.expressions.nodes.length ->
+                    invalid(program),
+                tables.expressions.nodes[expression - 1] in |expressions|::ExpressionNode::ArrayLiteral ->
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, handle.arena_index),
+                _ -> check_operands(tables, operands, generation, offset + 1u32, program)
+            }
+        }
+    }
+}
+
+// authored_assembly.rs::bare_identifier. Parsing preserves a complete call
+// for diagnostics, but a local branch requires a single block label.
+machine check_target(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |rel|::PageHandleSpan,
+    target: |rel|::PageHandle,
+    program: @mutable |ir|::LoweredProgram
+) {
+    let index: u64 = target.arena_index as u64;
+    transition {
+        target.generation != graph_blocks.start.generation || index == 0 || index > tables.statements.target_count as u64 || index > tables.statements.targets.length ->
+            invalid(program),
+        _ -> {
+            let handle: |rel|::PageHandle = |flow|::target_expression(tables.statements.targets[index - 1]);
+            let expression: u64 = handle.arena_index as u64;
+            transition {
+                handle.generation != graph_blocks.start.generation || expression == 0 || expression > tables.expressions.count || expression > tables.expressions.nodes.length ->
+                    invalid(program),
+                is_block_label(tables, graph_blocks, tables.expressions.nodes[expression - 1]) -> {},
+                _ -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, handle.arena_index)
+            }
+        }
+    }
+}
+
+machine is_block_label(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |rel|::PageHandleSpan,
+    node: |expressions|::ExpressionNode
+) -> bool {
+    transition node {
+        |expressions|::ExpressionNode::Name { members, application,.. } -> {
+            let index: u64 = members.start.arena_index as u64;
+            transition {
+                |expressions|::has_application(application) || application.member.arena_index != 0 -> false,
+                members.count != 1 || members.start.generation != graph_blocks.start.generation -> false,
+                index == 0 || index > tables.expressions.path_count as u64 || index > tables.expressions.path_members.length -> false,
+                _ -> {
+                    let name: |ids|::Identifier = tables.expressions.path_members[index - 1];
+                    let span: |rel|::SyntaxSpan = name.source_span.span;
+                    name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_gen == graph_blocks.start.generation && contains_label(
+                        tables,
+                        graph_blocks,
+                        |strings|::spelling(@tables.spellings, span.start, span.end),
+                        0
+                    )
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Search this graph's preorder range only. A sibling machine can reuse the
+// same spelling and its label must never satisfy this transfer.
+machine contains_label(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |rel|::PageHandleSpan,
+    name: @[u8],
+    offset: u32
+) -> bool
+    requires offset <= graph_blocks.count
+    terminates by graph_blocks.count - offset {
+    let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
+    transition {
+        name.length == 0 || offset == graph_blocks.count || index == 0 || index > tables.statements.assembly.blocks.length || index > tables.statements.assembly.used.blocks as u64 ->
+            false,
+        _ -> {
+            let label: |ids|::Identifier = tables.statements.assembly.blocks[index - 1].label;
+            let span: |rel|::SyntaxSpan = label.source_span.span;
+            let spelling: @[u8] = |strings|::spelling(@tables.spellings, span.start, span.end);
+            let matches: bool = label.kind == |ids|::IDENT_KIND_SOURCE_BACKED && label.source_gen == graph_blocks.start.generation && |source_text|::source_bytes_eq(
+                name,
+                |source_text|::SourceByteRange { start: 0, end: name.length },
+                spelling,
+                |source_text|::SourceByteRange { start: 0, end: spelling.length }
+            );
+            transition matches {
+                true -> true,
+                false -> contains_label(tables, graph_blocks, name, offset + 1u32)
+            }
+        }
+    }
+}

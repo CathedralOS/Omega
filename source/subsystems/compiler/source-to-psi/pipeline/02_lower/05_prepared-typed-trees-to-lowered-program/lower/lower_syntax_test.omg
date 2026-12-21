@@ -1,3 +1,4 @@
+use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use {syntax_trees_text}/storage/string_pool.omg as strings;
 use read/proofs/ranking_inputs.omg;
@@ -2847,6 +2848,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     tables.statements.assembly.graphs[0].registers = make_span(0u64, 1u64);
     tables.statements.assembly.graphs[0].blocks = make_span(0u64, 1u64);
     tables.statements.assembly.used.graphs = 1u32;
+    tables.statements.assembly.used.blocks = 1u32;
 
     // Statements: AuthoredAssembly(0), Expr(9) atomic store, Expr(1) size_of, Expr(4) indirect call (return)
     tables.statements.statements[0] = |flow|::StatementNode::AuthoredAssembly { handle: make_handle(0u64) };
@@ -2890,7 +2892,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     // Case 35 twin: AuthoredAssembly rejects bracketed `[...]` operand (`ArrayLiteral`) and admits typed place operand.
     tables.statements.assembly.blocks[0].instructions = make_span(0u64, 1u64);
     tables.statements.assembly.used.instructions = 1u32;
-    tables.statements.assembly.instructions[0].operands = make_span(0u64, 1u64);
+    tables.statements.assembly.instructions[0].operands = |assembly|::AssemblyOperands::Expressions { handles: make_span(0u64, 1u64) };
     tables.statements.assembly.used.operands = 1u32;
     tables.statements.assembly.operands[0] = make_handle(0u64);
     |lowerer|::init_lowered_program(@mutable program);
@@ -2898,12 +2900,47 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     tables.expressions.nodes[12] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0u64, 1u64) };
+    tables.expressions.count = 13u64;
     tables.statements.assembly.operands[0] = make_handle(12u64);
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, src);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    tables.expressions.count = 10;
+
+    // A transfer references one target, never an expression-operand slot.
+    tables.statements.assembly.instructions[0].operands = |assembly|::AssemblyOperands::Transition { target: make_handle(0) };
+    tables.statements.target_count = 1;
+    tables.statements.targets[0] = |flow|::TransitionTargetNode::Named { expression: make_handle(4) };
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, src);
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    tables.statements.targets[0] = |flow|::TransitionTargetNode::Value { expression: make_handle(0) };
+    tables.expressions.path_members[0].source_gen = 1;
+    tables.statements.assembly.blocks[1].label = tables.expressions.path_members[0];
+    tables.statements.assembly.used.blocks = 2;
+    // The spelling exists, but only outside this graph.
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, src);
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    tables.statements.assembly.graphs[0].blocks.count = 2;
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, src);
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+
+    tables.statements.target_count = 0;
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, src);
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
     tables.statements.assembly.blocks[0].instructions = |rel|::PageHandleSpan { .. };
+    tables.statements.assembly.used.blocks = 1;
+    tables.statements.assembly.graphs[0].blocks.count = 1;
     tables.statements.assembly.used.instructions = 0u32;
     tables.statements.assembly.used.operands = 0u32;
 
