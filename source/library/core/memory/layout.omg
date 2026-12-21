@@ -77,6 +77,8 @@ public data SchemaCase
 public data Schema
     requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 {
     fields: [SchemaField; 64];
+    // For each live declaration position, the corresponding index in fields.
+    field_declaration_order: [u64; 64];
     field_count: u64;
     retired_field_identities: [u64; 64];
     retired_field_identity_count: u64;

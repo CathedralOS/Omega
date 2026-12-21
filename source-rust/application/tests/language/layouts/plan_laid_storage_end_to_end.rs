@@ -243,3 +243,42 @@ machine main() crashes? Trap {
     );
     drop(scratch_neg);
 }
+
+#[test]
+fn omega_layout_preserves_default_record_storage() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let target = TargetProfile::host().target_name();
+    let build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "omega_layout_e2e" }};
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+}}
+"#
+    );
+    // Identity order would pack the two small fields together and shrink the record.
+    let source = include_str!("../../fixtures/layouts/run/omega_layout/main.omg");
+    let scratch = project::stage(
+        "omega-layout-e2e",
+        &[("main.omg", source), ("build.omg", &build)],
+    );
+    let psi = run_psi(scratch.path(), &library);
+    assert!(psi.status.success(), "Psi failed: {psi:?}");
+    let built = build_and_run_native(scratch.path(), &library);
+    assert!(built.compiler.status.success(), "{:?}", built.compiler);
+    let native = built.execution.expect("expected a native executable");
+    assert!(native.status.success(), "native failed: {native:?}");
+    assert_eq!(psi.stdout, native.stdout);
+    assert_eq!(psi.stderr, native.stderr);
+
+    let mismatch = source.replace("OmegaPolicy<Record>", "OmegaPolicy<Header>");
+    let scratch = project::stage(
+        "omega-layout-mismatch",
+        &[("main.omg", &mismatch), ("build.omg", &build)],
+    );
+    let rejected = run_psi(scratch.path(), &library);
+    assert!(!rejected.status.success());
+    let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+    assert!(diagnostic.contains("TypeMismatch"), "{diagnostic}");
+    assert!(diagnostic.contains("OmegaPolicy<Header>"), "{diagnostic}");
+}
