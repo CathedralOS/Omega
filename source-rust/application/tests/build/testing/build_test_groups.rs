@@ -900,12 +900,8 @@ machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Pa
     );
 }
 
-#[test]
-fn registered_test_replays_an_inline_run_slice_with_a_distinct_specialization() {
-    let Some(host) = target::TargetProfile::host_if_supported() else {
-        return;
-    };
-    let scratch = project::stage(
+fn registered_run_slice() -> platform_custody::temporary_directory::TemporaryDirectory {
+    project::stage(
         "registered-run-slice",
         &[
             (
@@ -917,7 +913,38 @@ fn registered_test_replays_an_inline_run_slice_with_a_distinct_specialization() 
                 include_str!("../../fixtures/build/run/registered_run_slice/main.omg"),
             ),
         ],
-    );
+    )
+}
+
+#[test]
+fn registered_run_slice_admits_target_sized_addresses_on_wasi() {
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        let scratch = registered_run_slice();
+        let (passed, report) = project::status(&project::omega(
+            scratch.path(),
+            &["run", "--tests", "--target", target, "build.omg"],
+        ));
+        assert!(
+            passed
+                && report.lines().any(|line| line
+                    .contains("test `empty_buffer_has_no_capacity` in group `Checks::check`")
+                    && line.contains("passed on Psi interpreter")),
+            "{target}: {report}"
+        );
+        let (built, report) = project::status(&project::omega(
+            scratch.path(),
+            &["build", "--target", target, "build.omg"],
+        ));
+        assert!(built, "{target}: {report}");
+    }
+}
+
+#[test]
+fn registered_test_replays_an_inline_run_slice_with_a_distinct_specialization() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let scratch = registered_run_slice();
     let result = project::omega(
         scratch.path(),
         &[

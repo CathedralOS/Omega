@@ -75,13 +75,6 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-### Run custody assumes every address occupies 64 bits
-- Category: Re-deriving
-- Where: [address_scalar](source-rust/subsystems/compiler/psi/semantics/src/storage/activation/run_custody.rs#L543) and [Extent](source/library/core/memory/extent.omg#L23)
-- Saw: The shared Psi contract recognizes an address by testing for 64 integer bits. The library uses target-sized `address` for the base and `u64` for length.
-- Cost: Adding a `wasm32_wasi` entry to `registered_run_slice` fails in both Psi and native admission before target lowering. The same test passes on `wasm64_wasi`. Check the admitted address carrier independently from the count width.
-- Reported: 2026-12-21, Codex, while verifying Wasm run lowering
-
 ### Field-entry assignments collapse to a flag before access policy publication
 - Category: A verdict with nothing behind it.
 - Where: [policy.rs:325](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views/policy.rs#L325), [views.rs:126](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views.rs#L126), [qualifications.rs:698](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/qualifications.rs#L698).
