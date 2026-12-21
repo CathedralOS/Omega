@@ -3150,17 +3150,19 @@ machine expand_row(
         true -> tables.statements.dispatches.used.arms as u64,
         false -> tables.expressions.arm_count as u64
     };
-    transition {
+    let refusal: u8 = match {
         end > limit + 1 || end > |exprs|::MATCH_ARM_CAPACITY + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
+            |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > tables.expressions.subjects.length) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
-        terminal && (row.refusal != 0 || (row.value.arena_index == 0 && result != |tside|::TYPE_UNIT)) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
-        row.refusal != 0 -> |lpir|::record_refusal(program, row.refusal, span.start, span.end, 0),
-        followed && last && row.count != 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
-        last && row.count != 0 && (!row.finite || !|rows|::covered(tables, resolved, typed, expression)) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
+            |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        row.refusal != 0 -> row.refusal,
+        terminal && row.value.arena_index == 0 && result != |tside|::TYPE_UNIT -> |lpir|::LOWER_REFUSAL_INVALID_TRANSITION,
+        last && row.count != 0 && (followed || !row.finite) -> |lpir|::LOWER_REFUSAL_INVALID_TRANSITION,
+        last && row.count != 0 -> |rows|::check_coverage(tables, resolved, typed, expression, |rows|::MAX_MATRIX_WORK),
+        _ -> |lpir|::LOWER_REFUSAL_NONE
+    };
+    transition {
+        refusal != 0 -> |lpir|::record_refusal(program, refusal, span.start, span.end, 0),
         offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
         _ -> {
             // Only a row without tests shadows the pending completion.

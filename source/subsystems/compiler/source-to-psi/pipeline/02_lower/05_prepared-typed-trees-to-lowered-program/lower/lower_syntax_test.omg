@@ -1,3 +1,4 @@
+use read/coverage/match_rows.omg as coverage_rows;
 use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use {syntax_trees_text}/storage/string_pool.omg as strings;
@@ -3476,6 +3477,106 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
 public trait NotEqualLowerTests {
     machine run()
         crashes? Trap;
+}
+
+public machine test_dispatch_compares_boolean_literals_on_one_subject()
+    satisfies NotEqualLowerTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "flag");
+    let binding: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, |rside|::ROOT_SYMBOL, name, false, 0, 0, 4);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let flag: u32 = |tside|::intern_boolean(@mutable typed.pool, 24);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Equal,
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(3),
+            right: make_handle(0),
+            operator: |exprs|::BinaryOperator::NotEqual,
+            ..
+        }
+    };
+    tables.expressions.count = 5;
+    resolved.expr_syms[0] = binding;
+    typed.expr_types[0] = flag;
+    typed.expr_types[1] = flag;
+    typed.expr_types[2] = flag;
+    typed.expr_types[3] = flag;
+    typed.expr_types[4] = flag;
+    tables.statements.targets[0] = |flow|::TransitionTargetNode::Terminal;
+    tables.statements.target_count = 1;
+    tables.statements.dispatches.arms[0] = |flow|::DispatchArm {
+        guard: |flow|::TransitionGuardNode::When { condition: make_handle(2) },
+        target: make_handle(0),
+        ..
+    };
+    tables.statements.dispatches.arms[1] = |flow|::DispatchArm {
+        guard: |flow|::TransitionGuardNode::When { condition: make_handle(4) },
+        target: make_handle(0),
+        ..
+    };
+    tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, arms: 2, .. };
+    let dispatch: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch { terminal: true, arms: make_span(0, 2), .. };
+    // flag == true and true != flag are complementary.
+    require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_NONE);
+    require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch, 1) == |lpir|::LOWER_REFUSAL_CAPACITY);
+    // false != flag covers exactly the same values as flag == true.
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: false };
+    require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+
+    // Without a third arm, a stale range must not behave like a wildcard.
+    let missing: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch { terminal: true, arms: make_span(0, 3), .. };
+    require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, missing, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    // Only the final comparison closes this run.
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: true };
+    let positive: |flow|::DispatchArm = tables.statements.dispatches.arms[0];
+    let negative: |flow|::DispatchArm = tables.statements.dispatches.arms[1];
+    fill(@mutable tables.statements.dispatches.arms[..], positive, 64);
+    tables.statements.dispatches.arms[64] = negative;
+    tables.statements.dispatches.used.arms = 65;
+    let run: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch { terminal: true, arms: make_span(0, 65), .. };
+    require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, run, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_NONE);
+
+    // An opaque guard splits the reads on either side into different axes.
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(5), .. }
+    };
+    typed.expr_types[6] = flag;
+    tables.expressions.count = 7;
+    tables.statements.dispatches.arms[63].guard = |flow|::TransitionGuardNode::When { condition: make_handle(6) };
+    require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, run, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+
+    machine fill(
+        arms: @mutable [|flow|::DispatchArm],
+        arm: |flow|::DispatchArm,
+        count: u64
+    )
+        requires count <= arms.length
+        terminates by count {
+        transition count > 0 {
+            true -> {
+                arms[count - 1] = arm;
+                fill(arms, arm, count - 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_interior_not_equal_emits_scalar_guard()

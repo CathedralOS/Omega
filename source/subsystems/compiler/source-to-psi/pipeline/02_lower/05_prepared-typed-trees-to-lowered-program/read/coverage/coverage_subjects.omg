@@ -1,4 +1,3 @@
-// patterns/equality_and_exhaustiveness/exhaustiveness/{arms,subjects}.rs.
 // Keep the expression handles so coverage can compare resolved paths without
 // evaluating a guard or interning another copy of the source expressions.
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -149,10 +148,9 @@ public machine classify(
                             let left: u32 = typed.expr_types[a];
                             let right: u32 = typed.expr_types[b];
                             let candidate: Test = match {
-                                |types|::is_boolean_type(@typed.pool, left) && |types|::is_boolean_type(@typed.pool, right) && equal ->
-                                    boolean_comparison(expression, table.nodes[a], table.nodes[b]),
-                                (|types|::is_boolean_type(@typed.pool, left) && |types|::is_boolean_type(@typed.pool, right)) || (|types|::is_int_type(@typed.pool, left) && |types|::is_int_type(@typed.pool, right)) ->
-                                    comparison(expression, equal),
+                                |types|::is_boolean_type(@typed.pool, left) && |types|::is_boolean_type(@typed.pool, right) ->
+                                    boolean_comparison(expression, table.nodes[a], table.nodes[b], equal),
+                                |types|::is_int_type(@typed.pool, left) && |types|::is_int_type(@typed.pool, right) -> comparison(expression, equal),
                                 _ -> opaque
                             };
                             match same(table, resolved, typed, candidate, candidate) {
@@ -167,17 +165,20 @@ public machine classify(
         }
     }
 
+    // A Boolean literal fixes the expected value of the other operand.
+    // Inequality reverses that value without changing the subject.
     machine boolean_comparison(
         binary: |exprs|::TableBinaryExpression,
         left_node: |exprs|::ExpressionNode,
-        right_node: |exprs|::ExpressionNode
+        right_node: |exprs|::ExpressionNode,
+        equal: bool8
     ) -> Test {
         transition right_node {
-            |exprs|::ExpressionNode::Boolean { value } -> boolean_test(binary.left, value),
+            |exprs|::ExpressionNode::Boolean { value } -> boolean_test(binary.left, value == equal),
             _ -> {
                 transition left_node {
-                    |exprs|::ExpressionNode::Boolean { value } -> boolean_test(binary.right, value),
-                    _ -> comparison(binary, true)
+                    |exprs|::ExpressionNode::Boolean { value } -> boolean_test(binary.right, value == equal),
+                    _ -> comparison(binary, equal)
                 }
             }
         }

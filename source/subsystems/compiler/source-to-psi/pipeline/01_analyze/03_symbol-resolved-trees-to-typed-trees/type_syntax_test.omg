@@ -54,9 +54,6 @@ use expressions/projection_embeddings.omg as embeddings;
 use declarations/mathematical_predicates.omg as predicates;
 use {domain_constraints_and_aliases}/domain_aliases.omg as dom_alias;
 use {domain_constraints_and_aliases}/domain_constraints_and_qualifications.omg as dom_cons;
-use {exhaustiveness}/arm_dispatch.omg as exh_arm;
-use {exhaustiveness}/matrix_search.omg as exh_mat;
-use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
 use {stage03_items_and_atomics}/atomic_calls.omg as atomics;
 use {stage03_items_and_atomics}/items.omg as item_rules;
 use {stage03_items_and_atomics}/machine_and_data_lowering.omg as item_mach;
@@ -2135,7 +2132,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
-public machine test_domains_casts_exhaustiveness_and_patterns_twins()
+public machine test_domains_casts_and_patterns_twins()
     satisfies TypeSyntaxTests::run
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -2266,31 +2263,7 @@ public machine test_domains_casts_exhaustiveness_and_patterns_twins()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
     require_ok(typed.refusal.expected_type == 4 && typed.refusal.found_type == 5);
 
-    // 3. `exhaustiveness`: uncovered variant bit & uncovered matrix cell fail closed.
-    let partial_arms: [|exh_arm|::GuardArm; 1] = [|exh_arm|::GuardArm { kind: 1u8, may_change_storage: false, subject_id: 1u32, rhs_id: 0u32, subject_unchanged: true, rhs_unchanged: true, negated: false, variant_mask: 1u64 }];
-    |tside|::init_typed_side_table(@mutable typed);
-    require_ok(!|dom_pat|::check_single_subject_exhaustiveness(@partial_arms[..], 3u64, 0u64, 4u64, @mutable typed));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE);
-
-    let axes: [|exh_mat|::FiniteAxis; 1] = [|exh_mat|::FiniteAxis { subject_id: 1u32, epoch: 0u32, is_bool: true, arity: 2u64 }];
-    let arm_ranges: [|exh_mat|::ArmRange; 1] = [|exh_mat|::ArmRange { start: 0u64, end: 1u64 }];
-    let constraints: [|exh_mat|::ArmConstraint; 1] = [|exh_mat|::ArmConstraint { arm_id: 0u32, axis_idx: 0u64, is_bool: true, expected_bool: true, variant_mask: 0u64 }];
-    let empty_guard_nodes: [|exh_subj|::GuardExprNode; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
-    require_ok(!|dom_pat|::check_matrix_exhaustiveness(
-        @axes[..],
-        @arm_ranges[..],
-        @constraints[..],
-        @empty_guard_nodes[..],
-        0u32,
-        64u64,
-        0u64,
-        4u64,
-        @mutable typed
-    ));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE);
-
-    // 4. `patterns`: sum used as record & payload case compared as bare value fail closed.
+    // 3. `patterns`: sum used as record & payload case compared as bare value fail closed.
     let decl_fields: [|pat_data|::DeclaredField; 1] = [|pat_data|::DeclaredField { symbol: 11u32, name_id: 100u32, exact_owner: true, is_variant: false }];
     let pat_rows: [|pat_data|::PatternRowInput; 1] = [|pat_data|::PatternRowInput { selector: |pat_data|::SEL_NAME, position: 0u32, member_name_id: 100u32, action: |pat_data|::ACTION_BIND }];
     |tside|::init_typed_side_table(@mutable typed);
