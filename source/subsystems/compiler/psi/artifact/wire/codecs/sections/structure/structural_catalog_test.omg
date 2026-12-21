@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/sections/structure/layout_catalog.omg as layout;
@@ -912,20 +913,20 @@ public machine test_authored_fragmented_boolean()
     bytes[56] = 3;
     bytes[64] = 1;
     bytes[66] = 1;
-    bytes[67] = 1; // Boolean
+    bytes[67] = |places|::SCALAR_BOOLEAN; // Compact bool8
     bytes[68] = 6; // fragmented
     bytes[69] = 1;
     bytes[73] = 1; // last byte of the record
     bytes[81] = 8;
-    bytes[89] = 7;
-    bytes[105] = 1;
+    bytes[89] = 0;
+    bytes[105] = 8;
     check_status(@bytes[..113], |codec|::CODEC_OK);
-    bytes[89] = 8;
+    bytes[89] = 1; // the full byte would spill past the container
     check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[89] = 0;
-    bytes[105] = 8; // a byte fits the container but exceeds the selected bit
+    bytes[105] = 1; // one truth bit does not cover a bool8 carrier
     check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[105] = 1;
+    bytes[105] = 8;
     bytes[97] = 1;
     check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[97] = 0;
@@ -943,7 +944,7 @@ public machine test_authored_fragmented_boolean()
     check_status(@bytes[..113], |codec|::CODEC_OK);
     bytes[69] = 2;
     bytes[121] = 8;
-    bytes[145] = 1;
+    bytes[145] = 8;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 

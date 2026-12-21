@@ -676,7 +676,7 @@ public machine test_target_record_fragment_coverage()
     satisfies LayoutCatalogTests::run
     crashes? Trap {
     mutable bytes: [u8; 512];
-    // Target record 11, application 3, one Boolean with sparse field ID 101.
+    // Target record 11, application 3, one bool1 with sparse field ID 101.
     bytes[0] = 1;
     bytes[5] = 11;
     bytes[13] = 2;
@@ -694,7 +694,11 @@ public machine test_target_record_fragment_coverage()
     bytes[67] = 3;
     bytes[75] = 1;
     bytes[77] = 1;
-    bytes[78] = 1;
+    // A single high bit requires an explicit width. The compact Boolean tag
+    // describes a full byte, even when the storage is fragmented.
+    bytes[78] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[79] = 1;
+    bytes[80] = 0;
     mutable records: [|structural|::StructuralRow; 1];
     mutable names: [|prefix|::IdentitySlot; 6];
     mutable paths: [|paths|::CanonicalStructuralSegment; 1];
@@ -707,7 +711,7 @@ public machine test_target_record_fragment_coverage()
         @mutable names[..],
         @mutable ids[..]
     );
-    require_true(decoded.status == |codec|::CODEC_OK && decoded.next == 79 && decoded.type_count == 1);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.next == 81 && decoded.type_count == 1);
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = decoded.next;
     put_u32(@mutable writer, @mutable bytes[..], 1);
@@ -756,7 +760,7 @@ public machine test_target_record_fragment_coverage()
     // and the target realization. Compare the complete layout section.
     mutable encoded: [u8; 768];
     mutable cursor: |wire|::WireWriter = |wire|::writer_new();
-    require_true(|wire|::write_bytes(@mutable cursor, @mutable encoded[..], @bytes[..79]) == |codec|::CODEC_OK);
+    require_true(|wire|::write_bytes(@mutable cursor, @mutable encoded[..], @bytes[..81]) == |codec|::CODEC_OK);
     put_u32(@mutable cursor, @mutable encoded[..], 1);
     let application: |selected|::RecordApplication = |selected|::RecordApplication {
         id: 3,
@@ -813,7 +817,7 @@ public machine test_target_record_fragment_coverage()
         @storage[..],
         @fragments[..]
     );
-    require_true(short == |codec|::CODEC_ERR_UNEXPECTED_END && cursor.offset == 83);
+    require_true(short == |codec|::CODEC_ERR_UNEXPECTED_END && cursor.offset == 85);
     let missing: u8 = |selected|::encode_record_application(
         @mutable cursor,
         @mutable encoded[..],
@@ -825,7 +829,7 @@ public machine test_target_record_fragment_coverage()
         @storage[..],
         @fragments[..1]
     );
-    require_true(missing == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && cursor.offset == 83);
+    require_true(missing == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && cursor.offset == 85);
     let written: u8 = |selected|::encode_record_application(
         @mutable cursor,
         @mutable encoded[..],
@@ -844,7 +848,7 @@ public machine test_target_record_fragment_coverage()
 
     // A second target has a different transfer container. Retain the
     // identity roster and only use the selected storage slice for each.
-    cursor.offset = 83;
+    cursor.offset = 85;
     fields[0].has_identity = true;
     fields[0].identity = 8;
     retired[0] = 5;
@@ -925,7 +929,7 @@ public machine test_target_record_fragment_coverage()
         mutable native: [|layouts|::NativeLayoutRecordRow; 1];
         let result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs_with_types(
             bytes,
-            79,
+            81,
             records,
             type_count,
             @mutable targets[..],
@@ -934,7 +938,7 @@ public machine test_target_record_fragment_coverage()
         require_true(result.status == expected);
         match expected == |codec|::CODEC_OK {
             true -> require_true(result.next == bytes.length && result.target_application_count == 1),
-            false -> require_true(result.next == 79 && result.target_application_count == 0 && result.native_record_count == 0)
+            false -> require_true(result.next == 81 && result.target_application_count == 0 && result.native_record_count == 0)
         };
     }
 }
