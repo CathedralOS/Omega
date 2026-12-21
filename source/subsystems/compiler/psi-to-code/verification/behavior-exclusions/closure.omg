@@ -380,43 +380,54 @@ public machine establish_behavior_exclusions_into(
                 first_gap_kind: GAP_NONE,
                 first_gap_target: 0u64
             };
-            transition exclusion_counts.service_count > excluded_services.length {
+            transition (exclusion_counts.crash_mask & 252u8) != 0u8 {
                 true -> {
-                    record_gap(@mutable report, GAP_SCRATCH_CAPACITY, 0u64);
+                    record_gap(@mutable report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, exclusion_counts.crash_mask as u64);
                     report
                 },
                 _ -> {
-                    transition entries.length == 0u64 {
-                        true -> report,
+                    transition exclusion_counts.service_count > excluded_services.length || !|ex|::u64_slice_strictly_sorted(
+                            excluded_services,
+                            exclusion_counts.service_count
+                        ) {
+                        true -> {
+                            record_gap(@mutable report, GAP_SCRATCH_CAPACITY, 0u64);
+                            report
+                        },
                         _ -> {
-                            transition visited.length == 0u64 || queue.length == 0u64 {
-                                true -> {
-                                    record_gap(@mutable report, GAP_SCRATCH_CAPACITY, entries[0u64]);
-                                    report
-                                },
+                            transition entries.length == 0u64 {
+                                true -> report,
                                 _ -> {
-                                    mutable v_count: u64 = 0u64;
-                                    let svc_slice: @[u64] = @excluded_services[0u64..exclusion_counts.service_count];
-                                    walk_entries(
-                                        machines,
-                                        ops,
-                                        boundaries,
-                                        services,
-                                        parent_edges,
-                                        service_pool,
-                                        realization_pool,
-                                        entries,
-                                        0u64,
-                                        exclusion_counts.crash_mask,
-                                        svc_slice,
-                                        visited,
-                                        @mutable v_count,
-                                        queue,
-                                        svc_visited,
-                                        svc_stack,
-                                        @mutable report
-                                    );
-                                    report
+                                    transition visited.length == 0u64 || queue.length == 0u64 {
+                                        true -> {
+                                            record_gap(@mutable report, GAP_SCRATCH_CAPACITY, entries[0u64]);
+                                            report
+                                        },
+                                        _ -> {
+                                            mutable v_count: u64 = 0u64;
+                                            let svc_slice: @[u64] = @excluded_services[0u64..exclusion_counts.service_count];
+                                            walk_entries(
+                                                machines,
+                                                ops,
+                                                boundaries,
+                                                services,
+                                                parent_edges,
+                                                service_pool,
+                                                realization_pool,
+                                                entries,
+                                                0u64,
+                                                exclusion_counts.crash_mask,
+                                                svc_slice,
+                                                visited,
+                                                @mutable v_count,
+                                                queue,
+                                                svc_visited,
+                                                svc_stack,
+                                                @mutable report
+                                            );
+                                            report
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -482,24 +493,37 @@ public machine establish_behavior_exclusions_into(
     machine enqueue_callee(
         machines: @[MachineBehaviorNode],
         callee: u64,
+        visited: @mutable [u64],
+        v_count: @mutable u64,
         queue: @mutable [u64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
     ) {
-        let idx: u64 = find_machine_index(machines, callee, 0u64);
-        transition idx >= machines.length {
-            true -> record_gap(report, GAP_UNKNOWN_CALLEE, callee),
+        let vc: u64 = $v_count;
+        transition vc <= visited.length && is_visited(@visited[..], vc, callee, 0u64) {
+            true -> {},
             _ -> {
-                transition !machines[idx].has_unoptimized_behavior {
-                    true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, callee),
+                let idx: u64 = find_machine_index(machines, callee, 0u64);
+                transition idx >= machines.length {
+                    true -> record_gap(report, GAP_UNKNOWN_CALLEE, callee),
                     _ -> {
-                        let tail: u64 = $q_tail;
-                        transition tail < queue.length {
-                            true -> {
-                                queue[tail] = idx;
-                                $q_tail = tail + 1u64;
-                            },
-                            _ -> record_gap(report, GAP_SCRATCH_CAPACITY, callee)
+                        transition !machines[idx].has_unoptimized_behavior {
+                            true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, callee),
+                            _ -> {
+                                let tail: u64 = $q_tail;
+                                transition tail < queue.length {
+                                    true -> {
+                                        transition mark_visited(visited, v_count, callee, report) {
+                                            true -> {
+                                                queue[tail] = idx;
+                                                $q_tail = tail + 1u64;
+                                            },
+                                            _ -> {}
+                                        }
+                                    },
+                                    _ -> record_gap(report, GAP_SCRATCH_CAPACITY, callee)
+                                }
+                            }
                         }
                     }
                 }
@@ -513,6 +537,8 @@ public machine establish_behavior_exclusions_into(
         start: u64,
         len: u64,
         i: u64,
+        visited: @mutable [u64],
+        v_count: @mutable u64,
         queue: @mutable [u64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
@@ -523,8 +549,8 @@ public machine establish_behavior_exclusions_into(
         terminates by len - i {
         transition i < len {
             true -> {
-                enqueue_callee(machines, realization_pool[start + i], queue, q_tail, report);
-                enqueue_realizations(machines, realization_pool, start, len, i + 1u64, queue, q_tail, report)
+                enqueue_callee(machines, realization_pool[start + i], visited, v_count, queue, q_tail, report);
+                enqueue_realizations(machines, realization_pool, start, len, i + 1u64, visited, v_count, queue, q_tail, report)
             },
             _ -> {}
         }
@@ -608,9 +634,14 @@ public machine establish_behavior_exclusions_into(
                     svc_stack,
                     report
                 );
-                transition (crash_mask & b.crash_mask) != 0u8 {
-                    true -> record_prohibited(report),
-                    _ -> {}
+                transition (b.crash_mask & 252u8) != 0u8 {
+                    true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, b.id),
+                    _ -> {
+                        transition (crash_mask & b.crash_mask) != 0u8 {
+                            true -> record_prohibited(report),
+                            _ -> {}
+                        }
+                    }
                 }
             },
             _ -> {}
@@ -627,6 +658,8 @@ public machine establish_behavior_exclusions_into(
         boundary_id: u64,
         crash_mask: u8,
         excluded_services: @[u64],
+        visited: @mutable [u64],
+        v_count: @mutable u64,
         queue: @mutable [u64],
         q_tail: @mutable u64,
         svc_visited: @mutable [u64],
@@ -670,7 +703,7 @@ public machine establish_behavior_exclusions_into(
                                 let rs: u64 = b.realizations_start;
                                 let rl: u64 = b.realizations_len;
                                 transition rs <= realization_pool.length && rl <= realization_pool.length - rs {
-                                    true -> enqueue_realizations(machines, realization_pool, rs, rl, 0u64, queue, q_tail, report),
+                                    true -> enqueue_realizations(machines, realization_pool, rs, rl, 0u64, visited, v_count, queue, q_tail, report),
                                     _ -> record_gap(report, GAP_SCRATCH_CAPACITY, boundary_id)
                                 }
                             }
@@ -691,6 +724,8 @@ public machine establish_behavior_exclusions_into(
         realization_pool: @[u64],
         crash_mask: u8,
         excluded_services: @[u64],
+        visited: @mutable [u64],
+        v_count: @mutable u64,
         queue: @mutable [u64],
         q_tail: @mutable u64,
         svc_visited: @mutable [u64],
@@ -698,7 +733,7 @@ public machine establish_behavior_exclusions_into(
         report: @mutable ClosureReport
     ) {
         transition op.kind == BOP_INVOCATION || op.kind == BOP_NOMINAL_CLEANUP {
-            true -> enqueue_callee(machines, op.target_id, queue, q_tail, report),
+            true -> enqueue_callee(machines, op.target_id, visited, v_count, queue, q_tail, report),
             _ -> {
                 transition op.kind == BOP_BOUNDARY_INVOCATION {
                     true ->
@@ -712,6 +747,8 @@ public machine establish_behavior_exclusions_into(
                             op.target_id,
                             crash_mask,
                             excluded_services,
+                            visited,
+                            v_count,
                             queue,
                             q_tail,
                             svc_visited,
@@ -781,6 +818,8 @@ public machine establish_behavior_exclusions_into(
         i: u64,
         crash_mask: u8,
         excluded_services: @[u64],
+        visited: @mutable [u64],
+        v_count: @mutable u64,
         queue: @mutable [u64],
         q_tail: @mutable u64,
         svc_visited: @mutable [u64],
@@ -803,6 +842,8 @@ public machine establish_behavior_exclusions_into(
                     realization_pool,
                     crash_mask,
                     excluded_services,
+                    visited,
+                    v_count,
                     queue,
                     q_tail,
                     svc_visited,
@@ -822,6 +863,8 @@ public machine establish_behavior_exclusions_into(
                     i + 1u64,
                     crash_mask,
                     excluded_services,
+                    visited,
+                    v_count,
                     queue,
                     q_tail,
                     svc_visited,
@@ -875,41 +918,32 @@ public machine establish_behavior_exclusions_into(
         transition midx < machines.length {
             true -> {
                 let m: MachineBehaviorNode = machines[midx];
-                let vc: u64 = $v_count;
-                transition vc <= visited.length && !is_visited(@visited[..], vc, m.machine_id, 0u64) {
-                    true -> {
-                        transition mark_visited(visited, v_count, m.machine_id, report) {
-                            true -> {
-                                let os: u64 = m.ops_start;
-                                let ol: u64 = m.ops_len;
-                                transition os <= ops.length && ol <= ops.length - os {
-                                    true ->
-                                        inspect_ops(
-                                            machines,
-                                            ops,
-                                            boundaries,
-                                            services,
-                                            parent_edges,
-                                            service_pool,
-                                            realization_pool,
-                                            os,
-                                            ol,
-                                            0u64,
-                                            crash_mask,
-                                            excluded_services,
-                                            queue,
-                                            q_tail,
-                                            svc_visited,
-                                            svc_stack,
-                                            report
-                                        ),
-                                    _ -> record_gap(report, GAP_SCRATCH_CAPACITY, m.machine_id)
-                                }
-                            },
-                            _ -> {}
-                        }
-                    },
-                    _ -> {}
+                let os: u64 = m.ops_start;
+                let ol: u64 = m.ops_len;
+                transition os <= ops.length && ol <= ops.length - os {
+                    true ->
+                        inspect_ops(
+                            machines,
+                            ops,
+                            boundaries,
+                            services,
+                            parent_edges,
+                            service_pool,
+                            realization_pool,
+                            os,
+                            ol,
+                            0u64,
+                            crash_mask,
+                            excluded_services,
+                            visited,
+                            v_count,
+                            queue,
+                            q_tail,
+                            svc_visited,
+                            svc_stack,
+                            report
+                        ),
+                    _ -> record_gap(report, GAP_SCRATCH_CAPACITY, m.machine_id)
                 }
             },
             _ -> record_gap(report, GAP_SCRATCH_CAPACITY, midx)
@@ -1014,27 +1048,32 @@ public machine establish_behavior_exclusions_into(
                         transition !machines[idx].has_unoptimized_behavior {
                             true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, entry_id),
                             _ -> {
-                                queue[0u64] = idx;
-                                mutable q_tail: u64 = 1u64;
-                                drain_queue(
-                                    machines,
-                                    ops,
-                                    boundaries,
-                                    services,
-                                    parent_edges,
-                                    service_pool,
-                                    realization_pool,
-                                    crash_mask,
-                                    excluded_services,
-                                    visited,
-                                    v_count,
-                                    queue,
-                                    0u64,
-                                    @mutable q_tail,
-                                    svc_visited,
-                                    svc_stack,
-                                    report
-                                )
+                                transition mark_visited(visited, v_count, entry_id, report) {
+                                    true -> {
+                                        queue[0u64] = idx;
+                                        mutable q_tail: u64 = 1u64;
+                                        drain_queue(
+                                            machines,
+                                            ops,
+                                            boundaries,
+                                            services,
+                                            parent_edges,
+                                            service_pool,
+                                            realization_pool,
+                                            crash_mask,
+                                            excluded_services,
+                                            visited,
+                                            v_count,
+                                            queue,
+                                            0u64,
+                                            @mutable q_tail,
+                                            svc_visited,
+                                            svc_stack,
+                                            report
+                                        )
+                                    },
+                                    _ -> {}
+                                }
                             }
                         }
                     }
@@ -1177,7 +1216,7 @@ public machine validate_semantic_scope_into(
         _ -> {
             transition has_selected_scope {
                 true -> {
-                    transition !|ex|::sorted_u64_contains(selected_machines, selected_machines.length, entry) {
+                    transition !u64_slice_contains(selected_machines, entry, 0u64) {
                         true -> SCOPE_ERR_DOES_NOT_COVER_ENTRY,
                         _ -> {
                             let rep: ClosureReport = establish_behavior_exclusions_into(
@@ -1252,6 +1291,23 @@ public machine validate_semantic_scope_into(
                     }
                 }
             }
+        }
+    }
+
+    machine u64_slice_contains(
+        items: @[u64],
+        needle: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx < items.length {
+            true ->
+                match items[idx] == needle {
+                    true -> true,
+                    _ -> u64_slice_contains(items, needle, idx + 1u64)
+                },
+            _ -> false
         }
     }
 
