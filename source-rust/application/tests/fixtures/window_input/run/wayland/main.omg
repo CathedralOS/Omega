@@ -7,7 +7,7 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 
 boundary trait Pause {
     machine sleep_test(
@@ -18,7 +18,7 @@ boundary trait Pause {
 }
 
 public machine main()
-    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     blocks?
     terminates? {
@@ -58,25 +58,32 @@ machine input_test(
     |seat|::keyboard_event(window, @mutable event, @words);
     let focused: bool = event.kind == |input|::FOCUS && event.input.focused;
     words[1] = 0x180003;
+    words[3] = 0xFFFF_FFFE;
     words[4] = 30;
     words[5] = 1;
     |seat|::keyboard_event(window, @mutable event, @words);
-    let key: bool = event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed;
-    // Reuse an event that previously carried a repeat.
+    let key: bool = event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed && event.input.timestamp_ms == 0xFFFF_FFFE;
+    // Reuse the event to verify the pending text carries the key time.
+    event.input.timestamp_ms = 13;
     event.input.repeated = true;
-    let text: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT && event.input.scalar != 0 && !event.input.repeated;
+    let text: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT && event.input.scalar != 0 && !event.input.repeated
+        && event.input.timestamp_ms == 0xFFFF_FFFE;
     words[1] = 0x180000;
+    words[3] = 7;
     words[4] = 3200;
     words[5] = 4352;
     |seat|::pointer(window, @mutable event, @words);
-    let motion: bool = event.kind == |input|::MOTION && !event.input.motion_buttons.left && event.input.horizontal == 12.5 && event.input.vertical == 17.0;
+    let motion: bool = event.kind == |input|::MOTION && event.input.timestamp_ms == 0 && !event.input.motion_buttons.left && event.input.horizontal == 12.5
+        && event.input.vertical == 17.0;
     words[1] = 0x180003;
+    words[3] = 5;
     words[4] = 272;
     words[5] = 1;
     |seat|::pointer(window, @mutable event, @words);
-    let click: bool = event.kind == |input|::BUTTON && event.input.pressed && event.input.button == 1;
+    let click: bool = event.kind == |input|::BUTTON && event.input.timestamp_ms == 5 && event.input.pressed && event.input.button == 1;
     let buttons: bool = drag_buttons(window, @mutable event, @mutable words);
     words[1] = 0x140004;
+    words[2] = 71;
     words[3] = 0;
     words[4] = 0xFFFFFF00;
     |seat|::pointer(window, @mutable event, @words);
@@ -84,7 +91,8 @@ machine input_test(
         |input|::ScrollPosition::Client { x, y } -> x == 12.5 && y == 17.0,
         |input|::ScrollPosition::Unavailable -> false
     };
-    focused && key && text && motion && click && buttons && event.kind == |input|::SCROLL && event.input.vertical == 1.0 && positioned
+    focused && key && text && motion && click && buttons && event.kind == |input|::SCROLL && event.input.timestamp_ms == 71 && event.input.vertical == 1.0
+        && positioned
 }
 
 // Press right alongside left, release just left, then leave and re-enter
@@ -111,7 +119,7 @@ machine drag_buttons(
     words[4] = 3200;
     words[5] = 4352;
     |seat|::pointer(window, event, words);
-    chord && released && event.kind == |input|::MOTION && !event.input.motion_buttons.left && !event.input.motion_buttons.right
+    chord && released && event.kind == |input|::MOTION && event.input.timestamp_ms == 0 && !event.input.motion_buttons.left && !event.input.motion_buttons.right
 
     machine motion_has(
         window: @mutable |api|::Window,
@@ -121,10 +129,11 @@ machine drag_buttons(
         right: bool
     ) -> bool {
         words[1] = 0x140002;
+        words[2] = 42;
         words[3] = 3200;
         words[4] = 4352;
         |seat|::pointer(window, event, words);
-        event.kind == |input|::MOTION && event.input.motion_buttons.left == left && event.input.motion_buttons.right == right
+        event.kind == |input|::MOTION && event.input.timestamp_ms == 42 && event.input.motion_buttons.left == left && event.input.motion_buttons.right == right
     }
 }
 

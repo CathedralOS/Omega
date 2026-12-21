@@ -131,7 +131,10 @@ machine message_event(
             event.kind = |api|::CLOSE_REQUESTED;
             true
         },
-        _ -> |events|::decode(window, event, kind, window.win32_message.words[2], window.win32_message.words[3])
+        _ -> {
+            event.input.timestamp_ms = |win|::windows_message_time_ms(@window.win32_message);
+            |events|::decode(window, event, kind, window.win32_message.words[2], window.win32_message.words[3])
+        }
     }
 }
 

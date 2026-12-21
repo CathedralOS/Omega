@@ -200,7 +200,7 @@ machine messages(
             }
         },
         client && |gui|::windows_message_kind(@window.win32_message) == 0x0203 ->
-            seen && delivered && event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed,
+            seen && delivered && event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && event.input.timestamp_ms == (window.win32_message.words[4] & 0xFFFF_FFFF),
         _ -> messages(window, seen, remaining - 1)
     }
 }

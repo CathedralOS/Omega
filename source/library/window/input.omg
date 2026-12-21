@@ -33,6 +33,7 @@ public data State {
     modifiers: u32;
     high_surrogate: u32;
     pending: u32;
+    pending_time_ms: u64;
     horizontal: f64;
     vertical: f64;
 }
@@ -44,6 +45,8 @@ public data ScrollPosition [copy] {
 }
 
 public data Details {
+    // Milliseconds on the native input clock, modulo 2^32.
+    timestamp_ms: u64;
     physical: u32;
     logical: u32;
     native_code: u32;

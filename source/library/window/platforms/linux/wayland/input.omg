@@ -20,6 +20,8 @@ public machine pointer(
         words[1] == 0x180000 && words[3] == 7 -> {
             window.input.buttons = |input|::PointerButtons { .. };
             window.pointer_inside = true;
+            // wl_pointer.enter has a serial but no timestamp.
+            event.input.timestamp_ms = 0;
             motion(window, event, words[4], words[5]);
         },
         words[1] == 0x100001 -> {
@@ -28,11 +30,13 @@ public machine pointer(
         },
         !window.pointer_inside -> {},
         words[1] == 0x140002 -> {
+            event.input.timestamp_ms = words[2] as u64;
             motion(window, event, words[3], words[4]);
         },
         words[1] == 0x180003 -> {
             window.selection.serial = words[2];
             window.selection.can_offer = true;
+            event.input.timestamp_ms = words[3] as u64;
             event.kind = |input|::BUTTON;
             event.input.horizontal = window.input.horizontal;
             event.input.vertical = window.input.vertical;
@@ -48,6 +52,7 @@ public machine pointer(
             |input|::set_button(@mutable window.input.buttons, event.input.button, event.input.pressed);
         },
         words[1] == 0x140004 && words[3] <= 1 -> {
+            event.input.timestamp_ms = words[2] as u64;
             event.kind = |input|::SCROLL;
             event.input.unit = |input|::SURFACE;
             event.input.scroll_position = |input|::ScrollPosition::Client { x: window.input.horizontal, y: window.input.vertical };
@@ -96,6 +101,8 @@ public machine keyboard_event(
         words[1] == 0x180003 && window.input.focused -> {
             window.selection.serial = words[2];
             window.selection.can_offer = true;
+            event.input.timestamp_ms = words[3] as u64;
+            window.input.pending_time_ms = event.input.timestamp_ms;
             |keyboard|::key(window, event, words[4], words[5] == 1);
         },
         words[1] == 0x1C0004 -> {

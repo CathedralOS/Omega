@@ -32,6 +32,7 @@ public machine next_scalar(
             transition scalar != 0 && (scalar < 0xF700 || scalar > 0xF8FF) {
                 true -> {
                     event.input.scalar = scalar;
+                    event.input.timestamp_ms = window.input.pending_time_ms;
                     event.input.repeated = window.text_repeated;
                     event.kind = |input|::TEXT;
                     true
@@ -97,6 +98,7 @@ machine key_event(
                     window.text_string = value(record, window.selectors.text);
                     window.text_length = value(window.text_string, window.selectors.length);
                     window.text_index = 0;
+                    window.input.pending_time_ms = event.input.timestamp_ms;
                     window.text_repeated = event.input.repeated;
                     true
                 },
@@ -113,12 +115,24 @@ machine pointer_button(
     (|numeric|::narrow_u64_to_u32_wrapping(value(record, selector)) & 65535) + 1
 }
 
+// NSEvent timestamps use seconds since startup.
+machine milliseconds(
+    seconds: f64
+) -> u64 {
+    let value: f64 = seconds * 1000.0;
+    transition value == value && value >= 0.0 && value < 18446744073709551616.0 {
+        true -> |floats|::U64::from_f64(value) & 0xFFFF_FFFF,
+        false -> 0
+    }
+}
+
 public machine decode(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
 ) -> bool {
     let record: u64 = window.mac.evt;
     let kind: u64 = value(record, window.selectors.kind);
+    event.input.timestamp_ms = milliseconds(|native|::AppKitInput::timestamp(record, window.selectors.timestamp));
     event.input.modifiers = flags(value(record, window.selectors.flags));
     transition {
         value(record, window.selectors.owner) != window.handle -> false,

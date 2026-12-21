@@ -58,6 +58,16 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|mac|::AppKitInput::timestamp>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
     Build::bind_native::<|mac|::AppKitInput::delta>(
         builder,
         macos_x86_64,
@@ -111,6 +121,16 @@ machine configure(
         }
     );
     Build::bind_native::<|mac|::AppKitInput::point>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::AppKitInput::timestamp>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
