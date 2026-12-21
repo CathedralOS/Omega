@@ -105,6 +105,37 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
     }
 }
 
+public machine test_token_spans_become_visible_together_at_finish(
+    bufs: @mutable CompactTestBufs
+)
+    satisfies CompactTests::run
+    crashes? Trap {
+    // name"" has two tokens, including an empty decoded literal.
+    |cm|::stream_init(@mutable bufs.stream, 6u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32));
+    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 4u32, 0u64));
+    require_true(|cm|::stream_span(@bufs.stream, 0u64).end == 0u32);
+    require_true(|cm|::stream_span(@bufs.stream, 1u64).start == 0u32);
+    require_true(|cm|::stream_literal_bytes(@bufs.stream, 1u64).found);
+
+    |cm|::stream_finish(@mutable bufs.stream);
+    |cm|::stream_finish(@mutable bufs.stream);
+    require_true(!|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 6u32));
+    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 6u32, 0u64));
+    require_true(bufs.stream.token_len == 2u64 && bufs.stream.decoded_len == 1u64);
+    let name: |cm|::TokenSpan = |cm|::stream_span(@bufs.stream, 0u64);
+    let literal: |cm|::TokenSpan = |cm|::stream_span(@bufs.stream, 1u64);
+    require_true(name.start == 0u32 && name.end == 4u32);
+    require_true(literal.start == 4u32 && literal.end == 6u32);
+
+    |cm|::stream_init(@mutable bufs.stream, 4u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32));
+    require_true(|cm|::stream_span(@bufs.stream, 0u64).end == 0u32);
+    |cm|::stream_finish(@mutable bufs.stream);
+    require_true(|cm|::stream_span(@bufs.stream, 0u64).end == 4u32);
+    require_true(!|cm|::stream_literal_bytes(@bufs.stream, 1u64).found);
+}
+
 public machine test_compact_stream_spans_and_literal_lookup(
     bufs: @mutable CompactTestBufs
 )

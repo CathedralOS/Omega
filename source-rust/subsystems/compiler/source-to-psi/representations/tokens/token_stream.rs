@@ -40,6 +40,9 @@ pub struct DecodedLiteralEntry {
 ///
 /// Finished streams maintain `starts.len() == kinds.len() + 1`, where
 /// `starts[kinds.len()] == source_text().len() as u32`.
+/// Fill the stream, call [`Self::finish`] to publish all spans, then read
+/// tokens or [`recycle`](Self::recycle) the buffers. Appending after finish
+/// is a builder error. Decoded literal bytes are available as soon as committed.
 #[derive(Debug, Clone)]
 pub struct TokenStream<'source> {
     source: SourceBacking<'source>,
@@ -156,9 +159,25 @@ impl<'source> TokenStream<'source> {
         };
     }
 
+    // The extra start is the end sentinel. It also records completion, so
+    // recycling the columns resets the stream without a second state flag.
+    #[inline]
+    fn is_finished(&self) -> bool {
+        self.starts.len() == self.kinds.len() + 1
+    }
+
+    #[inline]
+    fn require_building(&self) {
+        assert!(
+            !self.is_finished(),
+            "cannot append to a finished token stream"
+        );
+    }
+
     /// Appends a pre-encoded compact token kind and its byte start offset.
     #[inline(always)]
     pub fn push_raw(&mut self, kind_code: u8, start: usize) {
+        self.require_building();
         self.kinds.push(kind_code);
         self.starts.push(start as u32);
     }
@@ -179,8 +198,13 @@ impl<'source> TokenStream<'source> {
         &mut self,
         extend: impl FnOnce(&mut Vec<u8>, &mut Vec<u32>) -> R,
     ) -> R {
+        self.require_building();
         let result = extend(&mut self.kinds, &mut self.starts);
-        debug_assert_eq!(self.kinds.len(), self.starts.len());
+        assert_eq!(
+            self.kinds.len(),
+            self.starts.len(),
+            "unpaired token columns"
+        );
         result
     }
 
@@ -199,6 +223,7 @@ impl<'source> TokenStream<'source> {
         start: usize,
         decode: impl FnOnce(&mut Vec<u8>) -> Result<Span, E>,
     ) -> Result<(), E> {
+        self.require_building();
         let bytes = Arc::make_mut(
             self.decoded_bytes
                 .get_or_insert_with(|| Arc::new(Vec::new())),
@@ -223,11 +248,12 @@ impl<'source> TokenStream<'source> {
         }
     }
 
-    /// Appends the sentinel end offset (`source_text().len() as u32`), completing the stream.
+    /// Publish all token spans by writing the source end exactly once.
     #[inline(always)]
     pub fn finish(&mut self) {
-        self.starts.push(self.source.text().len() as u32);
-        debug_assert_eq!(self.starts.len(), self.kinds.len() + 1);
+        if !self.is_finished() {
+            self.starts.push(self.source.text().len() as u32);
+        }
     }
 
     /// Retains the exact `Arc<str>` source text so the stream can outlive the borrowed slice.
@@ -308,9 +334,17 @@ impl<'source> TokenStream<'source> {
         self.compact_kind(index).to_token_kind()
     }
 
-    /// Returns the byte [`Span`] of token `index`.
+    #[inline]
+    fn has_span(&self, index: usize) -> bool {
+        self.is_finished() && index < self.kinds.len()
+    }
+
+    /// Returns an empty span before finish or past the last token.
     #[inline(always)]
     pub fn span(&self, index: usize) -> Span {
+        if !self.has_span(index) {
+            return Span::default();
+        }
         Span::new(self.starts[index] as usize, self.starts[index + 1] as usize)
     }
 
@@ -323,10 +357,10 @@ impl<'source> TokenStream<'source> {
         }
     }
 
-    /// Materializes a [`Token`] value view if `index` is within bounds.
+    /// Returns no token until the stream is finished, or for an invalid index.
     #[inline(always)]
     pub fn get(&self, index: usize) -> Option<Token> {
-        if index < self.kinds.len() {
+        if self.has_span(index) {
             Some(self.token(index))
         } else {
             None
@@ -342,9 +376,8 @@ impl<'source> TokenStream<'source> {
     /// The exact source bytes covered by token `index`, including quotes and escapes.
     #[inline(always)]
     pub fn spelling(&self, index: usize) -> &str {
-        let byte_start = self.starts[index] as usize;
-        let byte_end = self.starts[index + 1] as usize;
-        &self.source.text()[byte_start..byte_end]
+        let span = self.span(index);
+        &self.source.text()[span.start..span.end]
     }
 
     #[inline]
@@ -388,28 +421,28 @@ impl<'source> TokenStream<'source> {
         Some(&bytes[range])
     }
 
-    /// Iterates [`Token`] value views in source order.
+    /// Iterates published tokens in source order. Empty until finish.
     #[inline]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = Token> + '_ {
         self.iter_range(0..self.kinds.len())
     }
 
-    /// Iterates [`Token`] value views for a subrange of token indices.
+    /// Iterates a subrange of published tokens. Empty until finish.
     #[inline]
     pub fn iter_range(
         &self,
         range: std::ops::Range<usize>,
     ) -> impl ExactSizeIterator<Item = Token> + '_ {
-        let start = range.start;
-        let end = range.end.max(start);
-        let starts_slice = if start == end {
-            &self.starts[0..0]
+        let (kinds, starts) = if self.is_finished() {
+            let start = range.start;
+            let end = range.end.max(start);
+            (&self.kinds[start..end], &self.starts[start..=end])
         } else {
-            &self.starts[start..end + 1]
+            (&[][..], &[][..])
         };
-        self.kinds[start..end]
+        kinds
             .iter()
-            .zip(starts_slice.windows(2))
+            .zip(starts.windows(2))
             .map(|(&kind_code, window)| Token {
                 kind: CompactTokenKind(kind_code).to_token_kind(),
                 span: Span::new(window[0] as usize, window[1] as usize),
