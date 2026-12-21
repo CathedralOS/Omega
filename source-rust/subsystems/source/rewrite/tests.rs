@@ -1336,3 +1336,89 @@ fn rollback_rejects_trailing_dot_and_separator_targets_and_restores_missing_root
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[cfg(unix)]
+#[test]
+fn transaction_rejects_fifos_without_blocking_and_retries_past_staging_symlinks() {
+    let base = temp_dir("txn_fifo_and_staging");
+    let root = base.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+
+    // Named pipe target must be rejected immediately without blocking on open.
+    let fifo_target = root.join("pipe.omg");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo_target)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let target_error = commit_file_edits(
+        &root,
+        &[FileRewriteCommit {
+            path: fifo_target.clone(),
+            original_bytes: Vec::new(),
+            updated_text: "machine m() { }\n".to_owned(),
+        }],
+    )
+    .expect_err("FIFO rewrite target must be refused");
+    assert!(
+        target_error.contains("not a regular file"),
+        "unexpected FIFO target error: {target_error}"
+    );
+    let _ = std::fs::remove_file(&fifo_target);
+
+    // Named pipe backup in a recovery journal must also be rejected without blocking.
+    let journal = root.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    let fifo_backup = journal.join("backup_000000.orig");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo_backup)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(
+        journal.join("manifest.txt"),
+        "backup_000000.orig\trestored.omg\n",
+    )
+    .unwrap();
+    let backup_error =
+        rollback_recovery_journal(&root).expect_err("FIFO recovery backup must be refused");
+    assert!(
+        backup_error.contains("not a regular file"),
+        "unexpected FIFO backup error: {backup_error}"
+    );
+    let _ = std::fs::remove_dir_all(&journal);
+
+    // Preexisting staging regular files and symlinks must be skipped without touching symlink targets.
+    let victim = base.join("victim.omg");
+    std::fs::write(&victim, "machine victim() { }\n").unwrap();
+    let target = root.join("main.omg");
+    let original = "machine main() -> u64 terminates? { 1 }\n";
+    let updated = "machine main() -> u64 { 1 }\n";
+    std::fs::write(&target, original).unwrap();
+    let pid = std::process::id();
+    let next_seq = super::transaction::TEMP_FILE_COUNTER.load(Ordering::Relaxed);
+    for offset in 0..8u64 {
+        let colliding = root.join(format!(".omega-rewrite-tmp-{pid}-{}", next_seq + offset));
+        if offset % 2 == 0 {
+            std::fs::write(&colliding, b"stale").unwrap();
+        } else {
+            std::os::unix::fs::symlink(&victim, &colliding).unwrap();
+        }
+    }
+    commit_file_edits(
+        &root,
+        &[FileRewriteCommit {
+            path: target.clone(),
+            original_bytes: original.as_bytes().to_vec(),
+            updated_text: updated.to_owned(),
+        }],
+    )
+    .expect("commit must retry past colliding staging files and symlinks");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), updated);
+    assert_eq!(
+        std::fs::read_to_string(&victim).unwrap(),
+        "machine victim() { }\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

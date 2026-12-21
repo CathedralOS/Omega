@@ -1477,6 +1477,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "calling-conventions",
+ "platform-custody",
  "semantic-vocabulary",
  "source-syntax",
  "target",

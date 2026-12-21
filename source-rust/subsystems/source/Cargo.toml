@@ -10,6 +10,7 @@ path = "source.rs"
 
 [dependencies]
 calling-conventions = { path = "../compiler/psi-to-code/targets/calling-conventions", optional = true }
+platform-custody = { path = "../../foundation/filesystem" }
 target = { path = "../compiler/psi-to-code/targets/target", optional = true }
 wire = { path = "../../foundation/wire", optional = true }
 application-identity = { path = "../compiler/psi/identities/applications", optional = true }
