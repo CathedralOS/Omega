@@ -128,7 +128,9 @@ machine rotate_right_u32(
     shift_bits: u8
 ) -> u32
     requires shift_bits > 0u8 && shift_bits < 32u8 {
-    (value >> shift_bits) | wrapping_shl_u32(value, 32u8 - shift_bits)
+    // The shifts fill disjoint ranges, so addition cannot carry. This
+    // avoids a full bit scan on targets that implement OR in software.
+    wrapping_add_u32(value >> shift_bits, wrapping_shl_u32(value, 32u8 - shift_bits))
 }
 
 machine le_u32_from_bytes(
@@ -137,7 +139,10 @@ machine le_u32_from_bytes(
     byte_2: u8,
     byte_3: u8
 ) -> u32 {
-    (byte_0 as u32) | wrapping_shl_u32(byte_1 as u32, 8u8) | wrapping_shl_u32(byte_2 as u32, 16u8) | wrapping_shl_u32(byte_3 as u32, 24u8)
+    // Each byte occupies one lane, with no carry between lanes.
+    let low: u32 = wrapping_add_u32(byte_0 as u32, wrapping_shl_u32(byte_1 as u32, 8u8));
+    let high: u32 = wrapping_add_u32(wrapping_shl_u32(byte_2 as u32, 16u8), wrapping_shl_u32(byte_3 as u32, 24u8));
+    wrapping_add_u32(low, high)
 }
 
 machine words_from_le_bytes_64(
